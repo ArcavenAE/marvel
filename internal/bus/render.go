@@ -162,6 +162,11 @@ func RenderConf(s Spec) (string, error) {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "# Rendered by marvel for cluster %s. Edit the bus section of\n", s.Domain)
 	fmt.Fprintf(&b, "# ~/.marvel/config.yaml instead; this file is regenerated.\n\n")
+	// The broker's name is the cluster's, so a hub lists its leaves by name.
+	// Left out, the name is the server id, new on every start. Domain is a
+	// validated subject token, so it needs no quoting. The broker applies a
+	// changed name at its next start, not on a reload (aae-orc-a7h5h).
+	fmt.Fprintf(&b, "server_name: %s\n", s.Domain)
 	fmt.Fprintf(&b, "listen: %s\n", s.Listen)
 	fmt.Fprintf(&b, "http: %s\n\n", monitor)
 	fmt.Fprintf(&b, "jetstream {\n  store_dir: %q\n  domain: %s\n", filepath.Join(s.StoreDir, "store"), s.Domain)
