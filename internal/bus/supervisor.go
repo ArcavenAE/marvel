@@ -603,6 +603,9 @@ func (s *Supervisor) Reload() error {
 	return nil
 }
 
+// ServerName is the compile-only stub of BrokerNamer: it reports no broker.
+func (s *Supervisor) ServerName() (string, bool, error) { return "", false, nil }
+
 // reloadVerdictWait bounds how long Reload waits for the broker to say what it
 // did with a SIGHUP. The answer normally lands within milliseconds.
 const reloadVerdictWait = 3 * time.Second
