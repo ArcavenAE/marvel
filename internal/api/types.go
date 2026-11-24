@@ -318,6 +318,12 @@ type Session struct {
 	// role at spawn (marvel#255 build item 2). Empty on a session spawned
 	// before placement existed.
 	WorkDir string `toml:"workdir,omitempty"`
+	// Company and CompanyHash record the library this launch resolved, as
+	// "name@version" and the tree hash read at launch. Empty when the team pins
+	// none. A launch sets them fresh, so a re-plan does not carry the previous
+	// launch's version forward (docs/design/companies.md, "Pinning a team").
+	Company     string `json:"company,omitempty" toml:"company,omitempty"`
+	CompanyHash string `json:"company_hash,omitempty" toml:"company_hash,omitempty"`
 	// Task is the task key the session works on: a bd id or an ask id, set at
 	// cast and never changed. It is the fleet's form of the A2A attribute
 	// a2a.task.id. Empty means the session carries none.
@@ -1272,6 +1278,13 @@ type Team struct {
 	// migration so a team that had no root keeps its place
 	// (docs/design/seat-bootstrap.md section 3). Empty for a declared WorkDir.
 	WorkDirSource string `toml:"workdir_source,omitempty"`
+	// Company pins the definition library the team's roles are drawn from, as
+	// "name@version" or a bare "name" that follows the library's current.
+	// Recipes pins a library of kind recipes the same way. Both are empty on
+	// every team that predates them, and such a team launches as it always did
+	// (docs/design/companies.md, "Pinning a team").
+	Company string `toml:"company,omitempty"`
+	Recipes string `toml:"recipes,omitempty"`
 	// Budget is the team's declared resource ceiling. The zero value
 	// declares no gate, which is every manifest written before this field
 	// existed. See budget.go and aae-orc-qiay.

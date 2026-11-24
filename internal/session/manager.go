@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/company"
 	"github.com/arcavenae/marvel/internal/events"
 	"github.com/arcavenae/marvel/internal/paths"
 	"github.com/arcavenae/marvel/internal/runtime"
@@ -75,6 +76,10 @@ type Manager struct {
 	// SecretNote. A nil gate waits for nothing.
 	SpawnGate func() string
 	NetMounts func() []string
+	// CompanyEnv is what a launch reads to resolve a team's company pin: the
+	// configured roots and the running marvel's version. Nil means the team's
+	// pins are not resolved. The daemon supplies the real one.
+	CompanyEnv company.Env
 
 	// roleReader replaces the store read that answers which role a session is
 	// and whether it names a sandbox profile; nil means the store. A seam for
@@ -1490,6 +1495,9 @@ type launchPlan struct {
 	// firstPrompt is which first message the launch carried, for the
 	// session.first-prompt event.
 	firstPrompt runtime.FirstPrompt
+	// companyRefusal is set when the team's company or recipes pin could not be
+	// resolved or checked; the spawn is not made.
+	companyRefusal string
 }
 
 // prepareSessionHome gives this launch a private harness state home, for an
