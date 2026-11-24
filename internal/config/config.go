@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -251,10 +252,29 @@ type Config struct {
 	// Display holds client display preferences. Nothing here changes what
 	// a daemon does.
 	Display Display `yaml:"display,omitempty"`
+	// Companies holds the company roots marvel reads installed libraries from
+	// (docs/design/companies.md, "Stores and roots"). Empty means no root.
+	Companies Companies `yaml:"companies,omitempty"`
 	// AccountNamesRefused is why Load dropped the display.account_names map, or nil.
 	// It is not part of the file; a display mistake never reaches the caller as a
 	// load error, so no caller can mistake it for an unreadable config.
 	AccountNamesRefused error `yaml:"-"`
+}
+
+// Companies is the companies section of the client config.
+type Companies struct {
+	// Roots lists the directories laid out <root>/<name>/<version>/, in
+	// configuration order.
+	Roots []string `yaml:"roots,omitempty"`
+}
+
+// CompanyRoots returns the configured company roots, a copy, in configuration
+// order. It is empty when none is set.
+func (c *Config) CompanyRoots() []string {
+	if c == nil {
+		return nil
+	}
+	return slices.Clone(c.Companies.Roots)
 }
 
 // Display is the client's display preferences.

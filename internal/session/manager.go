@@ -1061,6 +1061,12 @@ func (m *Manager) Create(sess *api.Session) error {
 		return m.refuseSeatDir(sess, plan.dirRefusal)
 	}
 	m.clearSeatDirRefusal(sess)
+	if plan.companyRefusal != "" {
+		_ = m.store.DeleteSession(sess.Key())
+		m.teardownViews(sess.Key())
+		return m.refuseCompany(sess, plan.companyRefusal)
+	}
+	m.clearCompanyRefusal(sess)
 
 	// Layer A: write the per-session backend overlay for a role that declared a
 	// non-default backend, and stamp its path so cast-launch.sh passes it as
@@ -1784,6 +1790,10 @@ func (m *Manager) planLaunch(sess *api.Session) launchPlan {
 	// The reason a launch started without the privacy-folder deny is the launch's
 	// too, set where the deny is dropped and read by marvel doctor.
 	sess.TCCDenyNote = ""
+	// The company a launch resolved is the launch's too: a re-plan must not
+	// carry the previous launch's version forward.
+	sess.Company = ""
+	sess.CompanyHash = ""
 	// Look up team and role for full adapter context. Store returns
 	// snapshots — taking addresses of these locals is safe because the
 	// adapter is read-only and the LaunchContext doesn't outlive this
@@ -1808,6 +1818,12 @@ func (m *Manager) planLaunch(sess *api.Session) launchPlan {
 	ws, wsErr := m.store.GetWorkspace(sess.Workspace)
 	if wsErr != nil {
 		return m.directPlan(sess)
+	}
+
+	// A team that pins a company or recipes library has the pin resolved before
+	// anything else is prepared, so a refused pin starts no seat.
+	if why := m.resolveCompany(sess, team, *role); why != "" {
+		return launchPlan{companyRefusal: why}
 	}
 
 	// Build the seat's views before the command line is made, so
@@ -2973,6 +2989,7 @@ const (
 	RefusalContainerImage   = "container image"
 	RefusalContainerRuntime = "container runtime"
 	RefusalHarnessHome      = "harness home"
+	RefusalCompany          = "company pin"
 	RefusalPrivateDir       = "private directory"
 	RefusalEnvPlaceholder   = "env placeholder"
 	// The reasons a profiled spawn is refused; all key under #sandbox.

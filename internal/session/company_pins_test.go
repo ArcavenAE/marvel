@@ -1,6 +1,7 @@
 package session
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,6 +63,7 @@ name = "squad"
   [[team.role]]
   name = "reviewer"
   replicas = 1
+%s
 
     [team.role.runtime]
     image = "placementspy"
@@ -85,16 +87,24 @@ func pinLibrary(t *testing.T) (root, verDir string) {
 
 func pinManager(t *testing.T, env *pinEnv, teamLine string) (*Manager, *placementSpy) {
 	t.Helper()
+	return pinManagerRole(t, env, teamLine, "")
+}
+
+// pinManagerRole is pinManager with one more line in the role's table.
+func pinManagerRole(t *testing.T, env *pinEnv, teamLine, roleLine string) (*Manager, *placementSpy) {
+	t.Helper()
 	mgr := &Manager{
 		store:         api.NewStore(),
 		adapters:      runtime.NewRegistry(),
 		ProjectionDir: t.TempDir(),
 		Events:        events.NewRing(16),
-		CompanyEnv:    env,
+	}
+	if env != nil {
+		mgr.CompanyEnv = env
 	}
 	spy := &placementSpy{}
 	mgr.adapters.Register(spy)
-	m, err := api.ParseManifestBytes([]byte(strings.Replace(pinManifestFmt, "%s", teamLine, 1)))
+	m, err := api.ParseManifestBytes([]byte(strings.Replace(strings.Replace(pinManifestFmt, "%s", teamLine, 1), "%s", roleLine, 1)))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -213,8 +223,15 @@ func TestPlanLaunchLeavesATeamWithNoPinAlone(t *testing.T) {
 	if spy.got == nil {
 		t.Fatal("the adapter was not asked to prepare the launch")
 	}
-	if !strings.Contains(plan.command, "placementspy") {
-		t.Errorf("command = %q, want the adapter's own command", plan.command)
+	// The baseline is the same manifest planned by a Manager that has no
+	// company environment at all, which is how a launch ran before pins existed.
+	base, _ := pinManager(t, nil, ``)
+	basePlan := base.planLaunch(sessionFor("reviewer", "placementspy"))
+	if plan.command != basePlan.command {
+		t.Errorf("command = %q, want the baseline %q", plan.command, basePlan.command)
+	}
+	if !maps.Equal(plan.env, basePlan.env) {
+		t.Errorf("env differs from the baseline: got %v, want %v", plan.env, basePlan.env)
 	}
 }
 
@@ -250,8 +267,7 @@ func TestPlanLaunchRunsCheckAndRefusesAPinOfTheWrongKind(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(verDir, "company.toml"), []byte(wrong), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	mgr, spy := pinManager(t, &pinEnv{roots: []string{root}}, `company = "acme-roles@2026-11-01-ecc28ac"`)
-	setRoleDefinition(t, mgr, "squad", "reviewer", "role/builder--steady")
+	mgr, spy := pinManagerRole(t, &pinEnv{roots: []string{root}}, `company = "acme-roles@2026-11-01-ecc28ac"`, `definition = "role/builder--steady"`)
 	plan := mgr.planLaunch(sessionFor("reviewer", "placementspy"))
 	if plan.companyRefusal == "" {
 		t.Fatal("companyRefusal is empty: Check must refuse a company pin of kind recipes")
@@ -304,23 +320,5 @@ teams:
 	}
 	if len(team.Roles) != 1 || team.Roles[0].Definition != "role/builder--steady" {
 		t.Errorf("Role.Definition = %+v, want the YAML definition key", team.Roles)
-	}
-}
-
-// setRoleDefinition names a definition on a stored role. The manifest carries
-// it once green wires the key; until then this puts it in the store so the
-// Check test reaches the code it is about.
-func setRoleDefinition(t *testing.T, mgr *Manager, team, role, def string) {
-	t.Helper()
-	err := mgr.store.UpdateTeam("acme/"+team, func(tm *api.Team) error {
-		for i := range tm.Roles {
-			if tm.Roles[i].Name == role {
-				tm.Roles[i].Definition = def
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("update team: %v", err)
 	}
 }

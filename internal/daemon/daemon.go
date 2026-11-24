@@ -447,6 +447,7 @@ func NewWithOptions(opts Options) (*Daemon, error) {
 	// On macOS every seat starts under the deny of the privacy folders and
 	// network volumes, with no setting; a role opts out with tcc_deny = false.
 	sessMgr.TCCDeny = true
+	sessMgr.CompanyEnv = companyEnv{}
 	teamCtrl := team.NewController(store, sessMgr)
 	// Zero leaves the controller on its built-in default (10 minutes);
 	// a nonzero value from --shift-timeout / MARVEL_SHIFT_TIMEOUT overrides.

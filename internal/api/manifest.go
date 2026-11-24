@@ -102,8 +102,12 @@ type ManifestTeam struct {
 	Budget  *ManifestBudget `toml:"budget,omitempty" yaml:"budget,omitempty"`
 	// AccountLabel is the login label every role of the team runs on unless
 	// the role declares its own. See api.Runtime.AccountLabel.
-	AccountLabel string         `toml:"account_label,omitempty" yaml:"account_label,omitempty"`
-	Roles        []ManifestRole `toml:"role"  yaml:"roles"`
+	AccountLabel string `toml:"account_label,omitempty" yaml:"account_label,omitempty"`
+	// Company and Recipes pin the libraries the team's roles are drawn from, as
+	// "name@version" or a bare "name" that follows current. See Team.Company.
+	Company string         `toml:"company,omitempty" yaml:"company,omitempty"`
+	Recipes string         `toml:"recipes,omitempty" yaml:"recipes,omitempty"`
+	Roles   []ManifestRole `toml:"role"  yaml:"roles"`
 }
 
 // ManifestBudget is the budget section within a team — the operator's
@@ -144,6 +148,9 @@ func (b *ManifestBudget) Budget() Budget {
 // ManifestRole is a role section within a team.
 // Name is the job function. Persona and Identity are the costume and lens.
 type ManifestRole struct {
+	// Definition names the definition in the team's pinned company this role is
+	// launched from. See Role.Definition.
+	Definition string `toml:"definition,omitempty" yaml:"definition,omitempty"`
 	// SettingsSources declares which settings sources a bare claude seat
 	// loads, from user, project and local. Omitted, every source loads, as
 	// before this key existed.
@@ -1246,6 +1253,7 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 				Task:                 mr.Task,
 				SettingsSources:      mr.SettingsSources,
 				Writes:               normalizeWrites(mr.Writes),
+				Definition:           mr.Definition,
 			}
 			if mr.RestartPolicy != "" {
 				role.RestartPolicy = RestartPolicy(mr.RestartPolicy)
@@ -1314,6 +1322,8 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 			Workspace:  m.Workspace.Name,
 			Roles:      roles,
 			Budget:     budget,
+			Company:    mt.Company,
+			Recipes:    mt.Recipes,
 			WorkDir:    teamAnchor(m.Workspace.Root, mt.WorkDir),
 			Generation: 1,
 			Claims:     claim(nil, source, now),
@@ -1329,6 +1339,8 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 			if err := store.UpdateTeam(team.Key(), func(live *Team) error {
 				live.Roles = roles
 				live.Budget = budget
+				live.Company = mt.Company
+				live.Recipes = mt.Recipes
 				live.Claims = claim(live.Claims, source, now)
 				// A team the file names again stops pruning, in the same hold
 				// that claims it (docs/design/work-prune.md section 5).
