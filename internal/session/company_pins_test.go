@@ -22,7 +22,11 @@ const (
 
 // pinDefs is a definitions library that decodes. Resolve reads the bytes of
 // its company.toml and nothing else, so the launch tests need no definition
-// files.
+// files. Its requires_marvel is 0.9.0 and pinEnv reports the running version
+// "dev", which has no order, so the requirement passes unchecked (Result
+// RequiresMarvel "unchecked: dev"). That is the reading these tests intend: no
+// test here depends on marvel's own version, and none may turn into a
+// requires_marvel refusal by accident.
 const pinDefs = `name = "acme-roles"
 version = "2026-11-01-ecc28ac"
 kind = "definitions"
@@ -79,7 +83,7 @@ func pinLibrary(t *testing.T) (root, verDir string) {
 	return root, verDir
 }
 
-func pinManager(t *testing.T, env *pinEnv, teamLine string) *Manager {
+func pinManager(t *testing.T, env *pinEnv, teamLine string) (*Manager, *placementSpy) {
 	t.Helper()
 	mgr := &Manager{
 		store:         api.NewStore(),
@@ -88,7 +92,8 @@ func pinManager(t *testing.T, env *pinEnv, teamLine string) *Manager {
 		Events:        events.NewRing(16),
 		CompanyEnv:    env,
 	}
-	mgr.adapters.Register(&placementSpy{})
+	spy := &placementSpy{}
+	mgr.adapters.Register(spy)
 	m, err := api.ParseManifestBytes([]byte(strings.Replace(pinManifestFmt, "%s", teamLine, 1)))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -96,7 +101,7 @@ func pinManager(t *testing.T, env *pinEnv, teamLine string) *Manager {
 	if err := m.Apply(mgr.store); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
-	return mgr
+	return mgr, spy
 }
 
 // Given a team that pins a version no root holds, when a role launches, then
@@ -105,7 +110,7 @@ func TestPlanLaunchRefusesACompanyPinNoRootHolds(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	env := &pinEnv{roots: []string{root}}
-	mgr := pinManager(t, env, `company = "acme-roles@2026-11-01-ecc28ac"`)
+	mgr, spy := pinManager(t, env, `company = "acme-roles@2026-11-01-ecc28ac"`)
 	plan := mgr.planLaunch(sessionFor("reviewer", "placementspy"))
 	if plan.companyRefusal == "" {
 		t.Fatal("companyRefusal is empty: a pin held by no root must refuse the launch")
@@ -114,6 +119,9 @@ func TestPlanLaunchRefusesACompanyPinNoRootHolds(t *testing.T) {
 		if !strings.Contains(plan.companyRefusal, want) {
 			t.Errorf("companyRefusal = %q, want it to name %q", plan.companyRefusal, want)
 		}
+	}
+	if spy.got != nil {
+		t.Error("the adapter was asked to prepare a launch the pin refused")
 	}
 }
 
@@ -126,7 +134,7 @@ func TestPlanLaunchRecordsTheResolvedCompany(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tree hash: %v", err)
 	}
-	mgr := pinManager(t, &pinEnv{roots: []string{root}}, `company = "acme-roles@2026-11-01-ecc28ac"`)
+	mgr, _ := pinManager(t, &pinEnv{roots: []string{root}}, `company = "acme-roles@2026-11-01-ecc28ac"`)
 	sess := sessionFor("reviewer", "placementspy")
 	plan := mgr.planLaunch(sess)
 	if plan.companyRefusal != "" {
@@ -150,7 +158,7 @@ func TestPlanLaunchResolvesANameOnlyPinThroughCurrent(t *testing.T) {
 	if err := os.Symlink(pinLibVer, link); err != nil {
 		t.Fatal(err)
 	}
-	mgr := pinManager(t, &pinEnv{roots: []string{root}}, `company = "acme-roles"`)
+	mgr, _ := pinManager(t, &pinEnv{roots: []string{root}}, `company = "acme-roles"`)
 	first := sessionFor("reviewer", "placementspy")
 	mgr.planLaunch(first)
 	if want := pinLibName + "@" + pinLibVer; first.Company != want {
@@ -180,5 +188,139 @@ func TestPlanLaunchResolvesANameOnlyPinThroughCurrent(t *testing.T) {
 	}
 	if want := pinLibName + "@" + pinLibVer; first.Company != want {
 		t.Errorf("the first session's record changed to %q, want %q: a running session never changes version", first.Company, want)
+	}
+}
+
+// Given a team that pins nothing, when a role launches, then no root is read,
+// no refusal is set, nothing is recorded on the session and the adapter's
+// command is the one it always made. It guards a green that reads roots for
+// every team; it passes against the stubs and stays green.
+func TestPlanLaunchLeavesATeamWithNoPinAlone(t *testing.T) {
+	t.Parallel()
+	env := &pinEnv{roots: []string{t.TempDir()}}
+	mgr, spy := pinManager(t, env, ``)
+	sess := sessionFor("reviewer", "placementspy")
+	plan := mgr.planLaunch(sess)
+	if env.rootReads != 0 {
+		t.Errorf("Roots was read %d times for a team with no company or recipes key, want 0", env.rootReads)
+	}
+	if plan.companyRefusal != "" {
+		t.Errorf("companyRefusal = %q, want none", plan.companyRefusal)
+	}
+	if sess.Company != "" || sess.CompanyHash != "" {
+		t.Errorf("Session.Company, CompanyHash = %q, %q, want both empty", sess.Company, sess.CompanyHash)
+	}
+	if spy.got == nil {
+		t.Fatal("the adapter was not asked to prepare the launch")
+	}
+	if !strings.Contains(plan.command, "placementspy") {
+		t.Errorf("command = %q, want the adapter's own command", plan.command)
+	}
+}
+
+// Given a team that pins a recipes library no root holds, when a role
+// launches, then the launch is refused under the recipes key and the adapter is
+// not asked to prepare it.
+func TestPlanLaunchRefusesARecipesPinNoRootHolds(t *testing.T) {
+	t.Parallel()
+	root, _ := pinLibrary(t)
+	mgr, spy := pinManager(t, &pinEnv{roots: []string{root}}, `company = "acme-roles@2026-11-01-ecc28ac"
+recipes = "acme-recipes@2026-11-01-b41d0e2"`)
+	plan := mgr.planLaunch(sessionFor("reviewer", "placementspy"))
+	if plan.companyRefusal == "" {
+		t.Fatal("companyRefusal is empty: a recipes pin held by no root must refuse the launch")
+	}
+	for _, want := range []string{"recipes pin", "acme-recipes", "2026-11-01-b41d0e2", root} {
+		if !strings.Contains(plan.companyRefusal, want) {
+			t.Errorf("companyRefusal = %q, want it to name %q", plan.companyRefusal, want)
+		}
+	}
+	if spy.got != nil {
+		t.Error("the adapter was asked to prepare a launch the pin refused")
+	}
+}
+
+// Given a company pin that resolves to a library of kind recipes and a role
+// that names a definition, when it launches, then Check refuses it (the row for
+// a pin of the wrong kind) and no spawn is made.
+func TestPlanLaunchRunsCheckAndRefusesAPinOfTheWrongKind(t *testing.T) {
+	t.Parallel()
+	root, verDir := pinLibrary(t)
+	wrong := strings.Replace(pinDefs, `kind = "definitions"`, `kind = "recipes"`, 1)
+	if err := os.WriteFile(filepath.Join(verDir, "company.toml"), []byte(wrong), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mgr, spy := pinManager(t, &pinEnv{roots: []string{root}}, `company = "acme-roles@2026-11-01-ecc28ac"`)
+	setRoleDefinition(t, mgr, "squad", "reviewer", "role/builder--steady")
+	plan := mgr.planLaunch(sessionFor("reviewer", "placementspy"))
+	if plan.companyRefusal == "" {
+		t.Fatal("companyRefusal is empty: Check must refuse a company pin of kind recipes")
+	}
+	for _, want := range []string{"kind recipes", "company needs kind definitions"} {
+		if !strings.Contains(plan.companyRefusal, want) {
+			t.Errorf("companyRefusal = %q, want it to say %q", plan.companyRefusal, want)
+		}
+	}
+	if spy.got != nil {
+		t.Error("the adapter was asked to prepare a launch Check refused")
+	}
+}
+
+// ParseManifestBytes tries YAML first, so a YAML manifest is the common path
+// and has to carry the pin to the stored team.
+func TestParseManifestBytesCarriesTheCompanyPinFromYAML(t *testing.T) {
+	t.Parallel()
+	const doc = `workspace:
+  name: acme
+teams:
+  - name: squad
+    company: acme-roles@2026-11-01-ecc28ac
+    recipes: acme-recipes
+    roles:
+      - name: reviewer
+        replicas: 1
+        definition: role/builder--steady
+        runtime:
+          image: placementspy
+          command: placementspy
+`
+	m, err := api.ParseManifestBytes([]byte(doc))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	st := api.NewStore()
+	if err := m.Apply(st); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	team, err := st.GetTeam("acme/squad")
+	if err != nil {
+		t.Fatalf("get team: %v", err)
+	}
+	if team.Company != "acme-roles@2026-11-01-ecc28ac" {
+		t.Errorf("Team.Company = %q, want the YAML company key", team.Company)
+	}
+	if team.Recipes != "acme-recipes" {
+		t.Errorf("Team.Recipes = %q, want the YAML recipes key", team.Recipes)
+	}
+	if len(team.Roles) != 1 || team.Roles[0].Definition != "role/builder--steady" {
+		t.Errorf("Role.Definition = %+v, want the YAML definition key", team.Roles)
+	}
+}
+
+// setRoleDefinition names a definition on a stored role. The manifest carries
+// it once green wires the key; until then this puts it in the store so the
+// Check test reaches the code it is about.
+func setRoleDefinition(t *testing.T, mgr *Manager, team, role, def string) {
+	t.Helper()
+	err := mgr.store.UpdateTeam("acme/"+team, func(tm *api.Team) error {
+		for i := range tm.Roles {
+			if tm.Roles[i].Name == role {
+				tm.Roles[i].Definition = def
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("update team: %v", err)
 	}
 }

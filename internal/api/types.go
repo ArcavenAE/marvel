@@ -842,8 +842,12 @@ type Role struct {
 	// given. Empty means every source today; SB-1 makes the default depend on
 	// where the seat is placed (docs/design/seat-bootstrap.md section 4).
 	SettingsSources []string `toml:"settings_sources,omitempty"`
-	Name            string   `toml:"name"`
-	Replicas        int      `toml:"replicas"`
+	// Definition names the definition in the team's pinned company this role is
+	// launched from, as "role/<id>". Empty on every role that predates it: such
+	// a role launches as it always did (docs/design/companies.md).
+	Definition string `toml:"definition,omitempty"`
+	Name       string `toml:"name"`
+	Replicas   int    `toml:"replicas"`
 	// Writes names the functions this role writes. A role that names one is not
 	// started while its slot carries an exposure record for it (marvel#945).
 	// Empty on every role that predates the key.
