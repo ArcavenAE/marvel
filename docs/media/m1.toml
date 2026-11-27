@@ -3,7 +3,8 @@
 # figure it reports is made up. It fills its context window until marvel asks
 # for a handoff, writes one, and its successor reads it.
 #
-# Run it on a scratch host with scripts/ and bin/ first on the daemon's PATH:
+# Run the daemon on a scratch host with HOME set to a scratch directory.
+# Give marvel the same HOME, with scripts/ and bin/ first on the daemon's PATH:
 #   just build
 #   PATH="$PWD/scripts:$PWD/bin:$PATH" marvel daemon &
 #   marvel work docs/media/m1.toml

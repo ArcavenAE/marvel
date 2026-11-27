@@ -318,6 +318,34 @@ func TestTapeSeatReportsEachIntervalAndEnds(t *testing.T) {
 	}
 }
 
+// The pid file is named for the session, so a seat with no name, or one that
+// holds a slash, is refused before it writes anything.
+func TestTapeSeatRefusesASessionNameThatCannotNameItsPidFile(t *testing.T) {
+	for _, tc := range []struct{ name, session string }{
+		{"empty", ""},
+		{"a key", "demo/crew-worker-g1-0"},
+		{"a path out of seat-pids", "../escaped"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			cmd := tapeSeatCommand(t, home, fakeMarvel(t),
+				[]string{"MARVEL_SESSION=" + tc.session, "MARVEL_WORKSPACE=demo"},
+				"--window", "200000", "--interval", "1", "--lifetime", "1")
+			out, err := cmd.CombinedOutput()
+			if err == nil || !strings.Contains(string(out), "MARVEL_SESSION") {
+				t.Errorf("MARVEL_SESSION %q: want a refusal that names it, got err %v:\n%s", tc.session, err, out)
+			}
+			left, err := os.ReadDir(home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(left) != 0 {
+				t.Errorf("MARVEL_SESSION %q: the seat wrote %s under HOME", tc.session, left[0].Name())
+			}
+		})
+	}
+}
+
 // A successor says whom it replaces, and reads that seat's handoff where there
 // is one: M1 after a shift, E2 after a crash with no handoff declared.
 func TestTapeSeatSuccessorReadsItsPredecessor(t *testing.T) {

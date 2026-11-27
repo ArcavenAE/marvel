@@ -3,7 +3,8 @@
 # figure they report is made up. Each role runs under its own image name, which
 # makes marvel count two accounts; account_label names them in the table.
 #
-# Run it on a scratch host with scripts/ and bin/ first on the daemon's PATH:
+# Run the daemon on a scratch host with HOME set to a scratch directory.
+# Give marvel the same HOME, with scripts/ and bin/ first on the daemon's PATH:
 #   just build
 #   PATH="$PWD/scripts:$PWD/bin:$PATH" marvel daemon &
 #   marvel work docs/media/m2.toml

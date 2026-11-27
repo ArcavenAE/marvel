@@ -3,7 +3,8 @@
 # figure they report is made up. The tape ends one seat's process by the pid it
 # wrote under ~/seat-pids, and marvel starts a replacement.
 #
-# Run it on a scratch host with scripts/ and bin/ first on the daemon's PATH:
+# Run the daemon on a scratch host with HOME set to a scratch directory.
+# Give marvel the same HOME, with scripts/ and bin/ first on the daemon's PATH:
 #   just build
 #   PATH="$PWD/scripts:$PWD/bin:$PATH" marvel daemon &
 #   marvel work docs/media/e2.toml

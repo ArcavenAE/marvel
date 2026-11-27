@@ -105,11 +105,14 @@ if [[ -n $print_tick ]]; then
   exit 0
 fi
 
+# The pid file below is named for the session, so the name has to be one path
+# element.
+[[ -n $session && $session != */* ]] ||
+  die "MARVEL_SESSION '$session' cannot name a pid file: it is empty or holds a slash"
+
 echo "stand-in seat: reports every ${interval}s, ends after ${lifetime}s"
 
-if [[ -n $session ]]; then
-  mkdir -p "$HOME/seat-pids" && echo $$ >"$HOME/seat-pids/$session"
-fi
+mkdir -p "$HOME/seat-pids" && echo $$ >"$HOME/seat-pids/$session"
 
 if [[ -n $predecessor ]]; then
   echo "stand-in seat: replaces $predecessor"
