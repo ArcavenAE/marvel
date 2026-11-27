@@ -1,0 +1,37 @@
+# The M1 tape's team: hand off at the context limit (aae-orc-90kp4).
+# The seat is a stand-in, scripts/tape-seat.sh: no model, no login, and every
+# figure it reports is made up. It fills its context window until marvel asks
+# for a handoff, writes one, and its successor reads it.
+#
+# Run it on a scratch host with scripts/ and bin/ first on the daemon's PATH:
+#   just build
+#   PATH="$PWD/scripts:$PWD/bin:$PATH" marvel daemon &
+#   marvel work docs/media/m1.toml
+
+[workspace]
+name = "demo"
+
+[[team]]
+name = "crew"
+
+  [[team.role]]
+  name = "worker"
+  replicas = 1
+
+    [team.role.runtime]
+    image = "stand-in"
+    command = "tape-seat.sh"
+    args = ["--window", "200000", "--profile", "climb", "--interval", "2"]
+    context_window = 200000
+
+    [team.role.healthcheck]
+    type = "heartbeat"
+    timeout = "10s"
+    failure_threshold = 3
+
+    [team.role.shift]
+    on = "context-pressure"
+    headroom_tokens = 40000
+    handoff = "~/handoffs/{session}.md"
+    handoff_marker = "HANDOFF-COMPLETE"
+    handoff_window = "2m"

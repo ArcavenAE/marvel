@@ -1,0 +1,30 @@
+# The E2 tape's team: a crashed agent comes back (aae-orc-90kp4).
+# The seats are stand-ins, scripts/tape-seat.sh: no model, no login, and every
+# figure they report is made up. The tape ends one seat's process by the pid it
+# wrote under ~/seat-pids, and marvel starts a replacement.
+#
+# Run it on a scratch host with scripts/ and bin/ first on the daemon's PATH:
+#   just build
+#   PATH="$PWD/scripts:$PWD/bin:$PATH" marvel daemon &
+#   marvel work docs/media/e2.toml
+
+[workspace]
+name = "demo"
+
+[[team]]
+name = "crew"
+
+  [[team.role]]
+  name = "worker"
+  replicas = 2
+  restart_policy = "always"
+
+    [team.role.runtime]
+    image = "stand-in"
+    command = "tape-seat.sh"
+    args = ["--profile", "flat", "--interval", "2"]
+
+    [team.role.healthcheck]
+    type = "heartbeat"
+    timeout = "10s"
+    failure_threshold = 3

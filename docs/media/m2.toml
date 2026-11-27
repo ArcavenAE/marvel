@@ -1,0 +1,47 @@
+# The Budgets tape's team: usage across two logins (aae-orc-90kp4).
+# The seats are stand-ins, scripts/tape-seat.sh: no model, no login, and every
+# figure they report is made up. Each role runs under its own image name, which
+# makes marvel count two accounts; account_label names them in the table.
+#
+# Run it on a scratch host with scripts/ and bin/ first on the daemon's PATH:
+#   just build
+#   PATH="$PWD/scripts:$PWD/bin:$PATH" marvel daemon &
+#   marvel work docs/media/m2.toml
+
+[workspace]
+name = "demo"
+
+[[team]]
+name = "crew"
+
+  [[team.role]]
+  name = "builder"
+  replicas = 2
+
+    [team.role.runtime]
+    image = "stand-in-a"
+    command = "tape-seat.sh"
+    args = ["--window", "200000", "--interval", "2", "--five-hour", "82", "--seven-day", "64", "--cost", "4.10"]
+    context_window = 200000
+    account_label = "plan-a"
+
+    [team.role.healthcheck]
+    type = "heartbeat"
+    timeout = "10s"
+    failure_threshold = 3
+
+  [[team.role]]
+  name = "reviewer"
+  replicas = 1
+
+    [team.role.runtime]
+    image = "stand-in-b"
+    command = "tape-seat.sh"
+    args = ["--window", "200000", "--interval", "2", "--five-hour", "23", "--seven-day", "31", "--cost", "1.35"]
+    context_window = 200000
+    account_label = "plan-b"
+
+    [team.role.healthcheck]
+    type = "heartbeat"
+    timeout = "10s"
+    failure_threshold = 3
