@@ -6,8 +6,11 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/arcavenae/marvel/internal/api"
 )
 
 // The E1 tape (docs/media/e1.tape) and its committed transcript
@@ -130,8 +133,8 @@ func TestE1TapeShowsTheFourBeatsInOrder(t *testing.T) {
 }
 
 // The committed transcript is plain text a page can read, with no path from
-// the machine that recorded it.
-func TestE1TranscriptIsPlainASCIIWithNoHomePath(t *testing.T) {
+// the machine that recorded it: neither a home directory nor a scratch one.
+func TestE1TranscriptIsPlainASCIIWithNoHostPath(t *testing.T) {
 	for i, line := range strings.Split(readE1File(t, "e1.txt"), "\n") {
 		for _, r := range line {
 			if r > 0x7e || (r < 0x20 && r != '\t') {
@@ -139,9 +142,10 @@ func TestE1TranscriptIsPlainASCIIWithNoHomePath(t *testing.T) {
 				break
 			}
 		}
-		for _, home := range []string{"/Users/", "/home/"} {
-			if strings.Contains(line, home) {
-				t.Errorf("e1.txt line %d holds a %s path from the recording host", i+1, home)
+		for _, root := range []string{"/Users/", "/home/", "/private/tmp/", "/var/folders/", "/tmp/"} {
+			if strings.Contains(line, root) {
+				t.Errorf("e1.txt line %d holds a %s path from the recording host", i+1, root)
+				break
 			}
 		}
 	}
@@ -171,12 +175,99 @@ func TestE1TranscriptShowsTheTapesCommandsInOrder(t *testing.T) {
 	}
 }
 
-// E1 shows a fleet that is up. A transcript recorded while sessions were
-// dying runs the right commands and shows the wrong thing.
-func TestE1TranscriptShowsNoCrashedSession(t *testing.T) {
-	for i, line := range strings.Split(readE1File(t, "e1.txt"), "\n") {
-		if strings.Contains(line, "crashed") || strings.Contains(line, "crashloop-backoff") {
-			t.Errorf("e1.txt line %d shows a session that is down: %q", i+1, line)
+// e1TourSize is the number of sessions the tour manifest asks for.
+func e1TourSize(t *testing.T) int {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "examples", "tour.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := api.ParseManifestBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := 0
+	for _, team := range m.Teams {
+		for _, role := range team.Roles {
+			size += role.Replicas
 		}
+	}
+	if size == 0 {
+		t.Fatal("examples/tour.toml asks for no sessions, so there is nothing to hold e1.txt to")
+	}
+	return size
+}
+
+var (
+	e1HiddenColumns = regexp.MustCompile(`^\d+ columns? hidden`)
+	e1Totals        = regexp.MustCompile(`^totals\s+(\d+) sessions?\b`)
+)
+
+// e1IsRow reports whether a line under a table header is still a row of it.
+func e1IsRow(line string) bool {
+	return strings.TrimSpace(line) != "" && !strings.HasPrefix(line, "$ ") &&
+		!strings.HasPrefix(line, "# ") && !e1HiddenColumns.MatchString(line)
+}
+
+// e1Cell is the word that starts a row's cell at a header's column.
+func e1Cell(line string, column int) string {
+	if column >= len(line) {
+		return ""
+	}
+	words := strings.Fields(line[column:])
+	if len(words) == 0 {
+		return ""
+	}
+	return words[0]
+}
+
+// E1 shows a fleet that is up. A transcript recorded while sessions were dying
+// runs the right commands and shows the wrong thing, so each listing that has a
+// STATE column must hold one row for every tour session, each running and
+// healthy or alive, and the watch frame must count the same number.
+func TestE1TranscriptShowsTheTourUp(t *testing.T) {
+	want := e1TourSize(t)
+	lines := strings.Split(readE1File(t, "e1.txt"), "\n")
+	command := ""
+	listed := map[string]bool{}
+	counted := false
+	for i := 0; i < len(lines); i++ {
+		if c, ok := strings.CutPrefix(lines[i], "$ "); ok {
+			command = c
+			continue
+		}
+		if m := e1Totals.FindStringSubmatch(lines[i]); m != nil && command == "marvel get sessions -w" {
+			counted = true
+			if m[1] != strconv.Itoa(want) {
+				t.Errorf("e1.txt line %d counts %s sessions, and the tour has %d", i+1, m[1], want)
+			}
+		}
+		state, health := strings.Index(lines[i], " STATE "), strings.Index(lines[i], " HEALTH ")
+		if state < 0 || health < state {
+			continue
+		}
+		listed[command] = true
+		header, rows := i+1, 0
+		for i+1 < len(lines) && e1IsRow(lines[i+1]) {
+			i++
+			rows++
+			if got := e1Cell(lines[i], state+1); got != "running" {
+				t.Errorf("e1.txt line %d reads state %q, want running: %q", i+1, got, lines[i])
+			}
+			if got := e1Cell(lines[i], health+1); got != "healthy" && got != "alive" {
+				t.Errorf("e1.txt line %d reads health %q, want healthy or alive: %q", i+1, got, lines[i])
+			}
+		}
+		if rows != want {
+			t.Errorf("the listing headed at e1.txt line %d has %d rows, and the tour has %d sessions", header, rows, want)
+		}
+	}
+	for _, c := range []string{"marvel get sessions", "marvel get sessions -w"} {
+		if !listed[c] {
+			t.Errorf("e1.txt shows no listing with STATE and HEALTH under %q", c)
+		}
+	}
+	if !counted {
+		t.Error("e1.txt shows no totals line in the watch frame")
 	}
 }
