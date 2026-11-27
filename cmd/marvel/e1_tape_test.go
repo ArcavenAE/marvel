@@ -110,6 +110,8 @@ func TestE1TapeWritesOnlyIgnoredMedia(t *testing.T) {
 	}
 }
 
+// The four beats are five commands: the attach beat lists the desks before it
+// prints the command for one.
 func TestE1TapeShowsTheFourBeatsInOrder(t *testing.T) {
 	shown := e1TapeCommands(readE1File(t, "e1.tape"))
 	next := 0
