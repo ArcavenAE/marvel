@@ -14,6 +14,13 @@
 # isolation the host's rules require. Two settings serve a sandboxed run:
 # E1_SCRATCH_PARENT moves the scratch directory under a path the sandbox
 # allows, and E1_PATH_PREPEND puts a directory in front of the sessions' PATH.
+#
+# The transcript is written only if the four tour sessions read running at every
+# listing, healthy or alive where the listing shows health. The scratch socket
+# path in the watch header is written as <scratch-socket>. Before teardown the
+# daemon's events and its lines about panes go to stderr; a failed run adds the
+# unfinished transcript and one extra simulator run, to show how it behaves in a
+# pane. Lines naming a token are left out.
 set -euo pipefail
 
 die() {
@@ -86,9 +93,72 @@ daemon_alive() {
   [[ -n "$daemon_pid" ]] && kill -0 "$daemon_pid" 2>/dev/null
 }
 
+# all_up fails the run unless the listing in $2 has each tour session on a row
+# reading running, and no other tour row. With a third argument of "health" each
+# row must also read healthy or alive.
+all_up() {
+  printf '%s\n' "$2" | awk -v want="$tour_names" -v health="${3:-}" '
+    BEGIN { n = split(want, w, " "); for (i = 1; i <= n; i++) need[w[i]] = 1 }
+    {
+      name = ""
+      up = 0
+      well = (health == "")
+      for (i = 1; i <= NF; i++) {
+        if ($i ~ /^crew-/) name = $i
+        if ($i == "running") up = 1
+        if ($i == "healthy" || $i == "alive") well = 1
+      }
+      if (name == "") next
+      if ((name in need) && up && well) { seen[name] = 1; next }
+      bad = 1
+      print "e1-transcript: not up: " $0 > "/dev/stderr"
+    }
+    END {
+      for (k in need) if (!(k in seen)) { bad = 1; print "e1-transcript: no running row for " k > "/dev/stderr" }
+      exit bad
+    }' || die "$1: the four tour sessions do not all read running"
+}
+
+no_token() {
+  grep -v -i token || true
+}
+
+# report prints what the scratch daemon saw, while it can still be asked.
+report() {
+  echo "e1-transcript: marvel events:"
+  bounded 15 m events -n 200 2>&1 | no_token
+  echo "e1-transcript: daemon lines about panes:"
+  grep -E -i 'pane|crash|backoff' "$scratch/daemon.out" | no_token | tail -n 100
+}
+
+# probe_simulator runs one more simulator, with a tour worker's flags, in a pane
+# that stays after exit. marvel closes a tour pane when its command ends, so the
+# daemon cannot say how the simulator ended.
+probe_simulator() {
+  local cmd
+  cmd=$(printf '%q ' "${clean_env[@]}" "$scratch/bin/marvel-simulator" --tick 1000 \
+    --name probe --workspace demo --team crew --role worker --socket "$sock")
+  echo "e1-transcript: simulator probe, 6 seconds:"
+  t -L "$watch_server" -f /dev/null new-session -d -s probe -x 160 -y 40 -c "$scratch/w" "sleep 1; exec $cmd"
+  t -L "$watch_server" set-option -w -t probe remain-on-exit on
+  sleep 6
+  t -L "$watch_server" list-panes -t probe -F 'pane dead=#{pane_dead} status=#{pane_dead_status} signal=#{pane_dead_signal}'
+  t -L "$watch_server" capture-pane -t probe -p -S - | no_token
+}
+
 cleanup() {
   local rc=$? end
   trap - EXIT
+  if daemon_alive; then
+    report >&2 || true
+    if ((rc != 0)); then
+      probe_simulator >&2 || true
+    fi
+  fi
+  if ((rc != 0)) && [[ -s "$scratch/e1.txt" ]]; then
+    echo "e1-transcript: the unfinished transcript, not written to docs/media:" >&2
+    no_token <"$scratch/e1.txt" >&2
+  fi
   t -L "$watch_server" kill-server >/dev/null 2>&1 || true
   if daemon_alive; then
     bounded 30 m stop --teardown >&2 || true
@@ -135,13 +205,19 @@ done
 
 bounded 30 m work tour.toml >&2
 end=$((SECONDS + 60))
-until (($(bounded 5 m get sessions --columns name,state | grep -c ' running') >= 4)); do
+tour_names=""
+until (($(printf '%s' "$tour_names" | wc -w) == 4)); do
   ((SECONDS < end)) || die "the tour team did not reach 4 running sessions within 60s"
   sleep 1
+  tour_names=$(bounded 5 m get sessions --columns name,state |
+    awk '$1 ~ /^crew-/ && $2 == "running" { printf "%s ", $1 }')
 done
 sleep 8 # let heartbeats fill the health and context columns
+state=$(bounded 10 m get sessions --columns name,state)
+all_up "after the warm-up" "$state"
 
 out="$scratch/e1.txt"
+socket_label='<scratch-socket>'
 
 # beat prints one "$ marvel ..." line and what the command printed.
 beat() {
@@ -151,7 +227,9 @@ beat() {
 
 {
   echo "# get sessions"
-  beat get sessions
+  listing=$(beat get sessions)
+  printf '%s\n' "$listing"
+  all_up "get sessions" "$listing" health
   echo
 
   # -w redraws until it is told to quit, so one frame is read from a scratch
@@ -161,8 +239,13 @@ beat() {
   watch_cmd=$(printf '%q ' "${clean_env[@]}" "$scratch/bin/marvel" --socket "$sock" get sessions -w)
   t -L "$watch_server" -f /dev/null new-session -d -s watch -x 160 -y 30 -c "$scratch/w" "$watch_cmd"
   sleep 4
-  t -L "$watch_server" capture-pane -t watch -p |
-    awk '{ line[NR] = $0 } /[^ ]/ { last = NR } END { for (i = 1; i <= last; i++) print line[i] }'
+  listing=$(t -L "$watch_server" capture-pane -t watch -p |
+    awk '{ line[NR] = $0 } /[^ ]/ { last = NR } END { for (i = 1; i <= last; i++) print line[i] }')
+  listing=${listing//"$sock"/$socket_label}
+  printf '%s\n' "$listing"
+  all_up "the watch frame" "$listing" health
+  printf '%s\n' "$listing" | grep -E -q '^totals +4 sessions' ||
+    die "the watch frame does not count 4 sessions"
   t -L "$watch_server" send-keys -t watch q
   echo
 
@@ -172,11 +255,21 @@ beat() {
   echo
 
   echo "# attach"
+  # This listing has no state column, so state is read on both sides of it.
+  state=$(bounded 10 m get sessions --columns name,state)
+  all_up "before the desk listing" "$state"
   beat get sessions --columns name,desk
   desk=$(bounded 10 m get sessions --columns name,desk | awk '/^run-/ && d == "" {d = $2} END {print d}')
   [[ "$desk" =~ ^%?[0-9]+$ ]] || die "no desk for the run- session, got '$desk'"
   beat attach --print "${desk#%}"
+  state=$(bounded 10 m get sessions --columns name,state)
+  all_up "after the last beat" "$state"
 } >"$out"
+
+# A truncated or new path in some listing would slip past the label above.
+if grep -q -F "${scratch%/*}/" "$out"; then
+  die "the transcript still shows a path on the recording host"
+fi
 
 mkdir -p "$repo/docs/media"
 cp "$out" "$repo/docs/media/e1.txt"
