@@ -1,10 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/runtime"
@@ -13,9 +16,24 @@ import (
 // Each tape that uses the stand-in seat has a manifest in docs/media. These
 // tests hold each manifest to the story its tape tells (aae-orc-90kp4).
 
-// tapeManifestRoles parses docs/media/<name>.toml and returns the roles of its
-// one team.
+// tapeViews is the --columns list of each tape that uses the stand-in seat.
+var tapeViews = map[string]string{
+	"m1": "team,role,generation,state,context,age,last-active,llm,rss",
+	"e2": "team,role,generation,name,state,health,age,rss,cpu",
+	"m2": "team,role,account,5h,7d,7d-reset,cost,context,llm",
+}
+
+// A seat that outlives this is longer than any tape.
+const tapeLongest = 10 * time.Minute
+
+// tapeManifestRoles returns the roles of the tape's one team.
 func tapeManifestRoles(t *testing.T, name string) []api.ManifestRole {
+	t.Helper()
+	return tapeManifestTeam(t, name).Roles
+}
+
+// tapeManifestTeam parses docs/media/<name>.toml and returns its one team.
+func tapeManifestTeam(t *testing.T, name string) api.ManifestTeam {
 	t.Helper()
 	m, err := api.ParseManifest(filepath.Join("..", "..", "docs", "media", name+".toml"))
 	if err != nil {
@@ -24,7 +42,7 @@ func tapeManifestRoles(t *testing.T, name string) []api.ManifestRole {
 	if len(m.Teams) != 1 || len(m.Teams[0].Roles) == 0 {
 		t.Fatalf("docs/media/%s.toml: want one team with at least one role", name)
 	}
-	return m.Teams[0].Roles
+	return m.Teams[0]
 }
 
 // flagValue is the argument after flag, or "".
@@ -48,6 +66,56 @@ func TestTapeManifestsRunTheStandInSeat(t *testing.T) {
 				}
 				if r.HealthCheck == nil || r.HealthCheck.Type != "heartbeat" {
 					t.Errorf("role %s has no heartbeat healthcheck, so HEALTH does not show the seat reporting", r.Name)
+				}
+			}
+		})
+	}
+}
+
+// A seat's reading arms a shift and fills CTX% only while it is fresh, and the
+// seat must not end under its tape: restart_policy always would replace it, and
+// an M1 seat could end before its handoff.
+func TestTapeManifestsKeepTheSeatReportingForTheWholeTape(t *testing.T) {
+	for name := range tapeViews {
+		t.Run(name, func(t *testing.T) {
+			for _, r := range tapeManifestRoles(t, name) {
+				interval, err := strconv.Atoi(flagValue(r.Runtime.Args, "--interval"))
+				if err != nil || interval <= 0 || time.Duration(interval)*time.Second >= api.DefaultQuietWindow {
+					t.Errorf("role %s --interval %q, want whole seconds above 0 and below the %s a reading stays fresh", r.Name, flagValue(r.Runtime.Args, "--interval"), api.DefaultQuietWindow)
+				}
+				if !slices.Contains(r.Runtime.Args, "--lifetime") {
+					continue
+				}
+				life, err := strconv.Atoi(flagValue(r.Runtime.Args, "--lifetime"))
+				if err != nil || time.Duration(life)*time.Second < tapeLongest {
+					t.Errorf("role %s --lifetime %q ends the seat inside a tape; leave it out or give at least %s", r.Name, flagValue(r.Runtime.Args, "--lifetime"), tapeLongest)
+				}
+			}
+		})
+	}
+}
+
+// CTX% is blank without a window, so a tape that shows the column declares one
+// on each role, and the seat reports against the same figure.
+func TestTapeManifestsDeclareAWindowWhereContextShows(t *testing.T) {
+	for name, view := range tapeViews {
+		columns := strings.Split(view, ",")
+		if !slices.Contains(columns, "context") {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			for _, c := range columns {
+				if _, ok := lookupSessionColumn(c); !ok {
+					t.Errorf("the %s view names %q, which is not a column", name, c)
+				}
+			}
+			for _, r := range tapeManifestRoles(t, name) {
+				window := r.Runtime.ContextWindow
+				if window <= 0 {
+					t.Errorf("role %s declares no runtime.context_window, so its CTX%% would be blank", r.Name)
+				}
+				if got := flagValue(r.Runtime.Args, "--window"); got != strconv.Itoa(window) {
+					t.Errorf("role %s: the seat reports against window %q and the role declares %d; they must match", r.Name, got, window)
 				}
 			}
 		})
@@ -79,9 +147,6 @@ func TestM1ManifestAsksForAHandoffOnContextPressure(t *testing.T) {
 	if got := flagValue(r.Runtime.Args, "--profile"); got != "climb" {
 		t.Errorf("m1's seat runs profile %q, want climb, so its context fills", got)
 	}
-	if got, want := flagValue(r.Runtime.Args, "--window"), r.Runtime.ContextWindow; got != strconv.Itoa(want) {
-		t.Errorf("m1's seat reports against window %q and the role declares %d; they must match", got, want)
-	}
 }
 
 func TestE2ManifestReplacesACrashedSeat(t *testing.T) {
@@ -99,17 +164,20 @@ func TestE2ManifestReplacesACrashedSeat(t *testing.T) {
 }
 
 func TestM2ManifestShowsTwoAccounts(t *testing.T) {
-	roles := tapeManifestRoles(t, "m2")
+	team := tapeManifestTeam(t, "m2")
+	roles := team.Roles
 	if len(roles) < 2 {
 		t.Fatalf("m2 wants two roles on two accounts; got %d", len(roles))
 	}
 	keys, labels, fiveHour := map[api.AccountKey]bool{}, map[string]bool{}, map[string]bool{}
 	for _, r := range roles {
 		keys[api.AccountKeyOf(api.Session{Runtime: api.Runtime{Name: r.Runtime.Image}})] = true
-		if r.Runtime.AccountLabel == "" {
-			t.Errorf("m2 role %s declares no account_label, so ACCOUNT shows a hash", r.Name)
+		// The label a role runs on: its own, or else the team's.
+		label := cmp.Or(r.Runtime.AccountLabel, team.AccountLabel)
+		if label == "" {
+			t.Errorf("m2 role %s has no account_label of its own or its team's, so ACCOUNT shows a hash", r.Name)
 		}
-		labels[r.Runtime.AccountLabel] = true
+		labels[label] = true
 		fiveHour[flagValue(r.Runtime.Args, "--five-hour")] = true
 	}
 	if len(keys) != len(roles) || len(labels) != len(roles) {

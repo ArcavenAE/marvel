@@ -1,14 +1,20 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/usage"
 )
 
 // The stand-in seat (scripts/tape-seat.sh) plays an agent on the M1, E2 and M2
@@ -135,6 +141,138 @@ func TestTapeSeatClimbCrossesTheM1TriggerOnce(t *testing.T) {
 			t.Errorf("a successor's report %d holds %d tokens, want some and at most the trigger %d", tick, got, trigger)
 		}
 	}
+}
+
+// What the seat sends has to give the daemon a window and a token count on the
+// session, fresh: that is what the context-pressure trigger reads. The payload
+// goes through the real ctx-forward, and the heartbeat into a store that
+// resolves windows as the daemon does.
+func TestTapeSeatReadingArmsTheM1Trigger(t *testing.T) {
+	role := tapeManifestRoles(t, "m1")[0]
+	window := role.Runtime.ContextWindow
+	if role.Shift == nil || window <= 0 {
+		t.Fatal("docs/media/m1.toml declares no shift or no context window, so there is no trigger to arm")
+	}
+	trigger := window - role.Shift.HeadroomTokens
+	var payload []byte
+	for tick := 1; tick <= 30 && payload == nil; tick++ {
+		raw := tapeSeatPayload(t, tick, nil, role.Runtime.Args...)
+		if _, _, _, tokens, _, _ := renderForward(raw); tokens > trigger {
+			payload = raw
+		}
+	}
+	if payload == nil {
+		t.Fatalf("30 reports never pass the trigger %d, so there is no reading to arm it with", trigger)
+	}
+
+	socket, methods, _ := fakeDaemon(t)
+	seatEnv(t, socket)
+	withStdin(t, payload, func() {
+		if err := newCtxForwardCmd().RunE(newCtxForwardCmd(), nil); err != nil {
+			t.Fatalf("ctx-forward: %v", err)
+		}
+	})
+	if got := waitForMethods(t, methods, 2); !slices.Contains(got, "heartbeat") {
+		t.Fatalf("ctx-forward sent %v for the stand-in's payload, want a heartbeat", got)
+	}
+	beat, ok := lastHeartbeat.Load().(api.HeartbeatRequest)
+	if !ok {
+		t.Fatal("no heartbeat was decoded")
+	}
+
+	store := api.NewStore()
+	resolver := usage.NewResolver(usage.DefaultTable())
+	store.SetContextLimitResolver(func(workspace, harness, model string, args []string, manifestLimit, feedLimit int, redirection api.BackendRedirection) (int, string) {
+		limit, src, _ := resolver.Resolve(usage.Request{
+			Workspace: workspace, Harness: harness, StreamModel: model, RuntimeArgs: args,
+			ManifestLimit: manifestLimit, FeedLimit: feedLimit, Redirection: redirection,
+		})
+		return limit, string(src)
+	})
+	seat := &api.Session{Workspace: "ws", Name: "seat-0", Runtime: api.Runtime{Name: role.Runtime.Image, ContextWindow: window}}
+	if err := store.CreateSession(seat); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpdateSessionHeartbeat(beat); err != nil {
+		t.Fatalf("the daemon's store refuses the heartbeat: %v", err)
+	}
+	got, err := store.GetSession(seat.Key())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ContextLimit != window {
+		t.Errorf("ContextLimit = %d, want the role's context_window %d", got.ContextLimit, window)
+	}
+	if got.ContextTokens != beat.ContextTokens || got.ContextTokens <= trigger {
+		t.Errorf("ContextTokens = %d (sent %d), want the sent count, above the trigger %d", got.ContextTokens, beat.ContextTokens, trigger)
+	}
+	if got.ContextAt.IsZero() || time.Since(got.ContextAt) > api.DefaultQuietWindow {
+		t.Errorf("ContextAt = %v, want a fresh reading", got.ContextAt)
+	}
+}
+
+// A tape host copies the seat into a scratch bin that is first on the daemon's
+// PATH, and each manifest runs it by name.
+func TestTapeSeatRunsByNameFromAScratchBin(t *testing.T) {
+	script, err := os.ReadFile(tapeSeatScript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "tape-seat.sh"), script, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(tapeSeatScript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o111 == 0 {
+		t.Errorf("%s is not executable, so a copy made with its mode cannot run by name", tapeSeatScript)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "tape-seat.sh --window 200000 --print-payload 1")
+	cmd.Env = []string{"HOME=" + t.TempDir(), "PATH=" + bin + ":" + tapeSeatSystemPath}
+	cmd.WaitDelay = 2 * time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("tape-seat.sh does not run by name from a bin on PATH: %v", err)
+	}
+	if _, _, _, _, _, send := renderForward(out); !send {
+		t.Errorf("run by name, the seat prints no payload ctx-forward forwards:\n%s", out)
+	}
+}
+
+var tapeSeatEndsAfter = regexp.MustCompile(`ends after (\d+)s`)
+
+// With no --lifetime the seat still ends, so a lost one does not run on, but not
+// inside a tape. It says which at start.
+func TestTapeSeatDefaultLifetimeOutlastsATape(t *testing.T) {
+	cmd := tapeSeatCommand(t, t.TempDir(), fakeMarvel(t),
+		[]string{"MARVEL_SESSION=crew-worker-g1-0", "MARVEL_WORKSPACE=demo"},
+		"--window", "200000", "--interval", "1")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
+	lines := bufio.NewScanner(stdout)
+	for lines.Scan() {
+		if m := tapeSeatEndsAfter.FindStringSubmatch(lines.Text()); m != nil {
+			secs, err := strconv.Atoi(m[1])
+			if err != nil || time.Duration(secs)*time.Second < tapeLongest {
+				t.Errorf("the default lifetime is %ss, want at least %s", m[1], tapeLongest)
+			}
+			return
+		}
+	}
+	t.Error("the seat does not say when it ends (\"ends after <n>s\"), so its default lifetime is unchecked")
 }
 
 // With no input to read, the seat still reports once per interval, records its
