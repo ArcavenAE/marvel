@@ -170,3 +170,13 @@ func TestE1TranscriptShowsTheTapesCommandsInOrder(t *testing.T) {
 		}
 	}
 }
+
+// E1 shows a fleet that is up. A transcript recorded while sessions were
+// dying runs the right commands and shows the wrong thing.
+func TestE1TranscriptShowsNoCrashedSession(t *testing.T) {
+	for i, line := range strings.Split(readE1File(t, "e1.txt"), "\n") {
+		if strings.Contains(line, "crashed") || strings.Contains(line, "crashloop-backoff") {
+			t.Errorf("e1.txt line %d shows a session that is down: %q", i+1, line)
+		}
+	}
+}
