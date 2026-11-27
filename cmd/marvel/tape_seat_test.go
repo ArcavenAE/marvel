@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/daemon"
 	"github.com/arcavenae/marvel/internal/usage"
 )
 
@@ -145,8 +146,8 @@ func TestTapeSeatClimbCrossesTheM1TriggerOnce(t *testing.T) {
 
 // What the seat sends has to give the daemon a window and a token count on the
 // session, fresh: that is what the context-pressure trigger reads. The payload
-// goes through the real ctx-forward, and the heartbeat into a store that
-// resolves windows as the daemon does.
+// goes through the real ctx-forward, and the heartbeat into a store with the
+// daemon's own window resolver.
 func TestTapeSeatReadingArmsTheM1Trigger(t *testing.T) {
 	role := tapeManifestRoles(t, "m1")[0]
 	window := role.Runtime.ContextWindow
@@ -181,14 +182,7 @@ func TestTapeSeatReadingArmsTheM1Trigger(t *testing.T) {
 	}
 
 	store := api.NewStore()
-	resolver := usage.NewResolver(usage.DefaultTable())
-	store.SetContextLimitResolver(func(workspace, harness, model string, args []string, manifestLimit, feedLimit int, redirection api.BackendRedirection) (int, string) {
-		limit, src, _ := resolver.Resolve(usage.Request{
-			Workspace: workspace, Harness: harness, StreamModel: model, RuntimeArgs: args,
-			ManifestLimit: manifestLimit, FeedLimit: feedLimit, Redirection: redirection,
-		})
-		return limit, string(src)
-	})
+	store.SetContextLimitResolver(daemon.NewContextLimitResolveFunc(usage.NewResolver(usage.DefaultTable())))
 	seat := &api.Session{Workspace: "ws", Name: "seat-0", Runtime: api.Runtime{Name: role.Runtime.Image, ContextWindow: window}}
 	if err := store.CreateSession(seat); err != nil {
 		t.Fatal(err)
