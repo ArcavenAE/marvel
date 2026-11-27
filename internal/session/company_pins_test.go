@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/arcavenae/marvel/internal/company"
 	"github.com/arcavenae/marvel/internal/events"
 	"github.com/arcavenae/marvel/internal/runtime"
+	"github.com/arcavenae/marvel/internal/tmux/tmuxtest/fake"
 )
 
 // Step 1 of the build order in docs/design/companies.md: a team's company pin
@@ -320,5 +322,66 @@ teams:
 	}
 	if len(team.Roles) != 1 || team.Roles[0].Definition != "role/builder--steady" {
 		t.Errorf("Role.Definition = %+v, want the YAML definition key", team.Roles)
+	}
+}
+
+// Given a pin no root holds and a standing harness home refusal and private
+// directory refusal for the same role, when Create launches the role, then the
+// launch is refused with one placement-refused event, leaves no session row and
+// no pane, and the two standing refusals are still listed beside the pin's.
+// planLaunch returns at the pin before the home and directory checks run, so
+// Create must not clear refusals those checks did not re-judge.
+func TestCreateKeepsStandingHomeAndDirRefusalsWhenThePinRefuses(t *testing.T) {
+	t.Parallel()
+	drv := fake.New()
+	ring := events.NewRing(64)
+	mgr := NewManager(api.NewStore(), drv)
+	mgr.ProjectionDir = t.TempDir()
+	mgr.Events = ring
+	mgr.CompanyEnv = &pinEnv{roots: []string{t.TempDir()}}
+	mgr.adapters.Register(&placementSpy{})
+	m, err := api.ParseManifestBytes([]byte(strings.Replace(strings.Replace(pinManifestFmt, "%s", `company = "acme-roles@2026-11-01-ecc28ac"`, 1), "%s", "", 1)))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if err := m.Apply(mgr.store); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	sess := sessionFor("reviewer", "placementspy")
+	sess.WorkDir = t.TempDir()
+
+	for _, standing := range []struct{ suffix, reason string }{
+		{harnessHomeRefusalSuffix, RefusalHarnessHome},
+		{privateDirRefusalSuffix, RefusalPrivateDir},
+	} {
+		mgr.refusedMu.Lock()
+		mgr.noteRefusal(sess, sess.Workspace+"/"+sess.Team+"/"+sess.Role+standing.suffix, standing.reason,
+			events.KindSessionPlacementRefused, "", "standing "+standing.reason)
+		mgr.refusedMu.Unlock()
+	}
+	before := len(ring.Snapshot(events.Filter{Kind: events.KindSessionPlacementRefused}, 0))
+
+	err = mgr.Create(sess)
+	if err == nil || !errors.Is(err, ErrPlacementRefused) {
+		t.Fatalf("Create = %v, want an error wrapping ErrPlacementRefused", err)
+	}
+	if _, gerr := mgr.store.GetSession(sess.Key()); gerr == nil {
+		t.Error("a refused spawn left a session record")
+	}
+	if n := drv.PaneCount(); n != 0 {
+		t.Errorf("%d panes after a refused spawn, want none", n)
+	}
+	after := len(ring.Snapshot(events.Filter{Kind: events.KindSessionPlacementRefused}, 0))
+	if after-before != 1 {
+		t.Errorf("%d placement-refused events from the refused Create, want exactly 1", after-before)
+	}
+	got := map[string]bool{}
+	for _, r := range mgr.PlacementRefusals() {
+		got[r.Reason] = true
+	}
+	for _, want := range []string{RefusalHarnessHome, RefusalPrivateDir, RefusalCompany} {
+		if !got[want] {
+			t.Errorf("standing refusals = %v, want %q listed", got, want)
+		}
 	}
 }
