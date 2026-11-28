@@ -1,0 +1,244 @@
+# Plan for the secret file lifecycle
+
+Design: `secret-file-lifecycle.md`. Flat tickets with blocks edges; no umbrella.
+
+One PR on ArcavenAE/marvel per ticket unless it says otherwise. A red test
+fails on main for the reason given and passes once its own ticket and the
+tickets it depends on have merged. A guard passes on main and must keep
+passing. "Blocks" means the later ticket cannot be built or tested first.
+
+Order of work: #1628 lands first as the stopgap, per ruling R3,
+with its password-user fix. Then S1, S2, S4, S5, S7 and S8 can proceed; S3
+and S6 follow; S10 waits for ruling R4; S9 is in director and stands alone.
+
+## S1. Record each launch's secret paths under the layout home
+
+The secrets dir is `<layout home>/run/<name>/`, 0700, with a name distinct
+from `run/seat-secrets`, both from one `paths.Layout` function. `Create`
+picks `TokenPath` and `PassPath` as random 128-bit hex names from
+crypto/rand and stores them in the same write as the hash. Launch writes
+there. `removeTokenFile` and `busPassFile` use the recorded path. No per-pid
+fallback for secrets. The path guard (inside the secrets dir, or inside
+`MARVEL_TOKEN_DIR` when set; pattern name; not a link; the dir itself not a
+link) covers every write and delete. `marvel describe session` shows the
+recorded paths, never contents. The `types.go:546-552` comment is corrected.
+PR body: the release note (sandbox profile order; no downgrade past S1
+without relaunching seats).
+
+Red tests (internal/session, internal/paths, cmd/marvel):
+- `TestSecretPathsAreRecordedInTheCreateWrite`
+- `TestTwoIncarnationsOfOneKeyNeverShareATokenPath`
+- `TestSecretsDirIsUnderTheLayoutHomeNotTMPDIR` (clears `MARVEL_TOKEN_DIR`)
+- `TestNoPerPidFallbackForSecrets`
+- `TestRemoveUsesTheRecordedPath`
+- `TestBusPassFileAcceptsTheRecordedPathInTheSecretsDir`
+- `TestARecordedPathOutsideTheSecretsDirIsNeverWritten`
+- `TestASymlinkedSecretsDirIsRefused`
+- `TestTheGuardUsesTheTokenDirOverrideWhenSet`
+- `TestATokenDirOverrideUnderTMPDIRIsAnEvent`
+- `TestDescribeSessionShowsTheRecordedSecretPaths`
+
+Blocks: S2, S4, S5, S6, S7.
+
+## S2. Written hash, stat fingerprint, launched bus user, writer lock
+
+Fields `TokenFileHash`, `TokenFileStat`, `PassFileHash`, `PassFileStat`
+(dev, inode, size, mode, uid, mtime, ctime, taken by `lstat` after the
+rename), and `BusUser`. Launch commits them. One per-session writer lock
+covers launch and every later write. A pure `needsRepair(record, lstat)`
+returns missing, written-hash mismatch, or fingerprint change. A running
+record with no written hash (made by an S1-only build) is backfilled from
+`lstat` on its first pass, not skipped. No mint.
+
+Red tests (internal/session, internal/api):
+- `TestLaunchCommitsTheWrittenHashAndFingerprint`
+- `TestLaunchRecordsTheBusUser`
+- `TestTheFingerprintIsTakenAfterTheRename`
+- `TestNeedsRepairOnAMissingFile`; `TestNeedsRepairOnAReplacedFile` (new
+  inode); `TestNeedsRepairOnATruncatedFile` (size);
+  `TestNeedsRepairOnACopyOntoTheFile` (ctime only)
+- `TestLaunchAndRepairOfOneSessionNeverInterleave`
+- `TestARunningRecordWithNoWrittenHashIsBackfilledNotSkipped`
+- `TestAPassSkipsALaunchInFlight`
+
+Blocked by: S1. Blocks: S3, S4, S10.
+
+## S3. Restore without a mint, on adopt and on every pass
+
+When `needsRepair` says so: rewrite the password file with the password of
+the recorded `BusUser`; rewrite the token file only while this daemon holds
+the token in memory (the seats it launched). Never mint. The pass emits
+`secret.file.missing` (onset), the restore event, and a clear once the
+written hash and fingerprint are committed. A failed restore stays in
+HEALTH. `marvel describe session` shows `secret repairs: N, last <time>
+<cause>`; daemon.status carries repair counts per cause. This supersedes
+#1628's restore logic.
+
+Red tests (internal/session, internal/team, cmd/marvel):
+- `TestTheReconcilePassRestoresAMissingTokenFileWhileTheTokenIsHeld`
+- `TestTheReconcilePassRestoresAMissingPassFileForTheLaunchedUser` (the role
+  user is confirmed after launch; the file still holds the launched user's
+  password)
+- `TestAReplacedOrTruncatedPassFileIsRewritten`
+- `TestARotatedPasswordIsWrittenToThePassFile`
+- `TestAdoptAfterARestartRestoresThePasswordButNotTheToken` (nothing held;
+  the token condition stays in HEALTH)
+- `TestRestoreNeverTouchesAnotherIncarnationsPath`
+- `TestThePassEmitsMissingRestoreAndClearEvents`
+- `TestDescribeSessionShowsSecretRepairs`
+- `TestDaemonStatusCountsRepairsByCause`
+- `TestAFailedRestoreStaysInHealth`
+- Guard: `TestAWrongTokenRefusalNeverTriggersARestore`
+
+Blocked by: S2, and S4 for the HEALTH condition it extends. Blocks: S6, S10.
+
+## S4. Name the refusal and show it
+
+On a no-token refusal for a by-file seat, on both the heartbeat and the
+account.limits paths, `lstat` the recorded path and name the cause:
+`token-file-missing`, `token-dir-missing`, `token-file-replaced` (needs S2's
+fingerprint) or `token-file-present`. `token-file-present` is recorded as an
+orphan sighting in `marvel orphans`. Session fields `RefusedSince`,
+`RefusedCause`, `RefusedCount` count every refusal, including those whose
+notice is throttled. One generic HEALTH condition rendering on every
+healthcheck type, which S3, S6 and S10 reuse. Onset and clear events are not
+throttled. daemon.status counts refusals per cause. The default sessions
+view prints one line when any seat is refused.
+
+Red tests (internal/daemon, cmd/marvel):
+- `TestANoTokenRefusalForAMissingFileNamesTheFile`
+- `TestANoTokenRefusalWithNoDirIsTokenDirMissing`
+- `TestANoTokenRefusalWithAReplacedFileIsTokenFileReplaced`
+- `TestTokenFilePresentIsRecordedAsAnOrphanSighting`
+- `TestAnAccountLimitsRefusalIsClassifiedToo`
+- `TestRefusedCountIncludesThrottledRefusals`
+- `TestTheHealthCellShowsARefusalForAProcessAliveRole`
+- `TestRefusalOnsetAndClearEventsAreNotThrottled`
+- `TestDaemonStatusCountsRefusalsByCause`
+- `TestTheDefaultSessionsViewNotesRefusedSeats`
+
+Blocked by: S1, S2. Blocks: S3.
+
+## S5. Exclude the secrets dir from backup (macOS)
+
+`tmutil addexclusion` (sticky, no root) through an injectable runner, at
+every creation of the dir, including a repair that recreates it; a failure
+is an event.
+
+Red tests (internal/session):
+- `TestTheSecretsDirIsExcludedFromBackupOnDarwin`
+- `TestARecreatedSecretsDirIsExcludedAgain`
+- `TestAnExclusionFailureIsAnEventNotARefusal`
+
+Blocked by: S1. Blocks: S8.
+
+## S6. Seats launched before S1 (per ruling R2)
+
+On first adopt, for a running record with no recorded path: derive the
+legacy path for each known legacy class (the temp dir before #1628, and
+#1628's key-derived names in the new dir), record it when `lstat` shows a
+regular 0600 file owned by this user, and mark `legacy-path`; mark
+`legacy-path-unknown` when no class matches. The path guard accepts exactly
+the layout's own legacy dirs, only for a marked record. What follows is R2:
+show and recommend a re-cast (option c), or also restore in place (option
+a, with Batten's confirmation by the next admitted beat).
+
+Red tests (internal/session):
+- `TestAdoptRecordsALegacyPathOnlyWhenTheFileChecksOut`
+- `TestALegacySeatIsMarkedInHealth`
+- `TestALegacySeatWithNoMatchingPathIsMarkedUnknown`
+- `TestTheGuardAcceptsTheLegacyDirOnlyForAMarkedRecord`
+- `TestALegacyFileIsRestoredInPlace` (only if R2 rules option a)
+
+Blocked by: S1, S3, and ruling R2. Blocks: S7.
+
+## S7. The start sweep
+
+Only in a dir the daemon holds a flock on, under the bolt lock: pattern
+names that no record names, and recorded legacy paths whose session is
+gone; one event per file. Never `$TMPDIR/marvel-tokens-*` wholesale.
+
+Red tests (internal/session):
+- `TestTheSweepRemovesOnlyUnrecordedPatternFiles`
+- `TestTheSweepEmitsAnEventPerFile`
+- `TestTheSweepNeverTouchesAnotherTokenDir`
+- `TestTheSweepDoesNothingInADirItCannotLock`
+- `TestTheSweepRemovesARecordedLegacyPathWhoseSessionIsGone`
+
+Blocked by: S1, S6.
+
+## S8. Exclude `state/nats` from backup (macOS)
+
+Red test: `TestTheNatsStateDirIsExcludedFromBackupOnDarwin`.
+
+Blocked by: S5.
+
+## S9. director: bus.beat does not stay off after an unreadable token at start (ArcavenAE/director)
+
+`newBusBeat` keeps the feed on when the token is unreadable, since `send`
+re-reads it on every beat. No new RPC: a beat sent with no token is a
+no-token refusal, which marvel's S4 classifies.
+
+Red test (director cmd/director-mcp):
+`TestBusBeatStartsWithAnUnreadableTokenFileAndBeatsOnceItIsWritten`.
+
+Stands alone. The design's recovery claim names it.
+
+## S10. Token repair by re-mint, with the grace slot (only if ruling R4 adopts it)
+
+Re-mint in the order of design section 5, the store rollback on a failed
+commit, the rate cap with a sticky `remint-capped` condition, the grace slot
+of section 6, revoke callers (session delete, reap) clearing it.
+
+Red tests (internal/session, internal/api, internal/daemon):
+- `TestRemintCommitsTheHashBeforeWritingTheFile`
+- `TestAFailedCommitRestoresTheInMemoryHash`
+- `TestCrashBetweenCommitAndRenameConvergesOnTheNextPass`
+- `TestCrashBetweenRenameAndFileHashConvergesOnTheNextPass`
+- `TestAdoptAfterARestartRemintsAMissingTokenWithoutARelaunch`
+- `TestPrevHashAdmitsHeartbeatAndBusBeatWithinTheGrace`
+- `TestABeatAdmittedOnPrevHashIsCountedAsPrevToken`
+- `TestARevokeClearsAnOpenGrace`; `TestAnExpiredGraceIsClearedAtStart`;
+  `TestASecondRepairReplacesTheGraceSlot`
+- `TestRemintIsRateCappedAndStaysInHealth`
+- `TestTheRemintEventCarriesHashPrefixesNeverTheToken`
+- `TestNoPlaintextTokenInTheStoreEventsOrLogAfterARemint`
+- Guard: `TestPrevHashIsNotAcceptedByHandoffPutOrAuthenticateLiveSession`
+
+Blocked by: S2, S3, S4, and ruling R4.
+
+## Edges
+
+| Ticket | Blocked by | Blocks |
+|---|---|---|
+| S1 | none | S2, S4, S5, S6, S7 |
+| S2 | S1 | S3, S4, S10 |
+| S3 | S2, S4 | S6, S10 |
+| S4 | S1, S2 | S3 |
+| S5 | S1 | S8 |
+| S6 | S1, S3, ruling R2 | S7 |
+| S7 | S1, S6 | none |
+| S8 | S5 | none |
+| S9 | none | none |
+| S10 | S2, S3, S4, ruling R4 | none |
+
+No cycle: S4 renders a generic condition, so S3 depends on S4 and not the
+other way.
+
+## Plan check (chair, before the PR)
+
+Every ticket names its red tests. Each test reaches only code in its own
+ticket or in a ticket listed under "Blocked by":
+- S3's HEALTH tests use S4's generic condition, and S4 is listed.
+- S4's `token-file-replaced` uses S2's fingerprint, and S2 is listed.
+- S6's restore-in-place test uses S3's restore, and S3 is listed.
+- S7's legacy sweep uses S6's legacy record, and S6 is listed.
+- S10's crash tests use S2's `needsRepair` and S3's pass, both listed.
+- `TestNoPlaintextTokenInTheStoreEventsOrLogAfterARemint` (the R1 test)
+  sits in S10, the only ticket that mints after launch. S1's
+  `TestSecretPathsAreRecordedInTheCreateWrite` covers the launch write.
+
+## Rulings the plan needs
+
+R1 (the reading of "no plaintext token at rest"), R2 (seats running today),
+R3 (#1628), R4 (recovery path). See section 13 of the design.

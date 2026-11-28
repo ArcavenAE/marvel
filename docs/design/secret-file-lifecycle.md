@@ -1,0 +1,224 @@
+# The secret file lifecycle: token and password files that outlive their seat's temp dir
+
+- **Status:** design, not built. Four rulings are open (section 13). The
+  build goes to a marvel builder, red tests first, per the plan in
+  `secret-file-lifecycle-plan.md`.
+- **Author:** the arcaven team's architect seat, from a four-seat design
+  party (security and credential custody, runtime substrate, SRE,
+  distributed systems) that closed at round 3 of 6.
+- **Checked at:** marvel `origin/main` 6bcedac2. Every line cite below is at
+  that commit.
+- **Issue:** #1626. **Near-term fix:** #1628.
+
+A marvel seat older than about three days can lose its heartbeat and its bus
+reconnect without anyone noticing. marvel writes each seat's token file and
+bus password file once, at launch, under the per-user temp dir, which macOS
+cleans of old files. Nothing rewrites them, and a missing file is reported as
+"its producer is not sending MARVEL_HEARTBEAT_TOKEN". On mokuzai about 1,100
+`heartbeat.refused` an hour went unnoticed (I-871).
+
+This design moves the files out of the temp dir, gives each launch its own
+file, repairs a missing or damaged file from the daemon without a relaunch,
+and names the condition where an operator looks.
+
+## 1. Today (marvel origin/main 6bcedac2)
+
+- Dir: `$TMPDIR/marvel-tokens-<layout tag>`, 0700, owner and mode checked;
+  `MARVEL_TOKEN_DIR` overrides; a per-pid dir when the home does not resolve
+  (`internal/session/manager.go:320-324`, `:643-659`).
+- Name: `<sha256(workspace/name)[:16] as hex>.token` and `.pass`
+  (`manager.go:204-219`). Every incarnation of a key shares the path.
+- Writers: launch only (`manager.go:1821`, `:2411`, `:1878-1885`). Remover:
+  session drop, at a recomputed path (`manager.go:306-317`, `:2541`).
+- The daemon keeps the token hash in bolt and the plaintext only in memory
+  (`internal/api/types.go:540-565`); after a restart it cannot rewrite the
+  same token.
+- Producers re-read the file on every beat (`api.HeartbeatTokenFrom`,
+  `cmd/marvel/ctxforward.go:486`) and the director shim re-reads the password
+  file on every connect. A missing token file reads as no token.
+- No adapter opts out of file delivery, so every real seat is by file.
+- macOS dirhelper cleans files older than 3 days in the per-user temp dir.
+  On kinu a resident dirhelper has not run its daily pass since boot, so the
+  purge there is deferred, not prevented: 11 of 26 live token files are past
+  3 days.
+
+## 2. The reading of "no plaintext token at rest"
+
+Director's ruling stands with one reading, which this design asks to have
+confirmed (decision R1): the plaintext token never rests in anything the
+daemon can read back after a restart (bolt, the layout's durable state,
+logs, RPC). It rests in exactly one delivery file per seat, mode 0600,
+owned by the seat's user, which the daemon writes and never opens for
+reading. The `types.go` comment that says "nowhere else" predates file
+delivery and is corrected.
+
+Both artifacts are issuance under ADR-009: the token's only audience is the
+marvel daemon, and the bus password's only audience is marvel's own broker,
+whose passwords marvel already keeps in `state/nats`.
+
+## 3. Where the files live
+
+A dir under `<layout home>/run/`, created 0700 with today's owner and mode
+refusal. Its name must differ from `run/seat-secrets`, which already exists
+for the FIFO hand-over and has a different lifecycle; both come from one
+`paths.Layout` function. A `MARVEL_TOKEN_DIR` override that points back under
+the temp dir raises an event at start. One path on macOS and
+Linux. No temp dir, and no per-pid fallback for secrets: no file is better
+than a file the next daemon cannot find. `MARVEL_TOKEN_DIR` keeps working as
+an override.
+
+On macOS the dir is excluded from Time Machine at creation with the sticky
+`tmutil addexclusion` (no root); a failure is an event, not a launch refusal.
+
+## 4. Names and records
+
+Each launch gets its own file. The session record carries:
+
+- `TokenPath` and `PassPath`: random 128-bit hex names from crypto/rand,
+  decided at `Create` and written in the same store write as the hash,
+  before the pane starts; never re-derived (vote V1, 4 of 4);
+- `BusUser`: the bus user the seat was launched with;
+- `TokenFileHash` and `TokenFileStat`, `PassFileHash` and `PassFileStat`:
+  the hash written and an `lstat` fingerprint of dev, inode, size, mode,
+  uid, mtime and ctime, taken after the rename (vote V2, 3 of 4; ctime is
+  the only field that catches `cp -p` onto the live file);
+- `PrevHash`, `PrevUntil`: the grace slot (section 6), only with S10.
+
+Every writer and remover uses the recorded path and nothing else. Before any
+write or delete the daemon checks that the path is inside its own secrets
+dir, matches the name pattern, and is not a link.
+
+An orphan from an earlier daemon keeps reading its own old file, which the
+sweep removes, so it presents no token while the current seat's file is
+present: the `token-file-present` cause, which is the orphan signal after
+this change.
+
+## 5. Writers
+
+- **Launch.** Writes to the recorded path, then `lstat`s it and commits the
+  written hash and fingerprint. A pass skips a record whose written hash is
+  unset, and one per-session writer lock covers launch and repair.
+- **Adopt and every reconcile pass (2 s).** `lstat` the recorded token and
+  password paths. Repair when the file is missing, the written hash differs
+  from the current hash, or the fingerprint changed. Never on a refusal.
+- **Restore without a mint (S3).** The password file is rewritten with the
+  password of the recorded `BusUser`. The token file is rewritten only while
+  this daemon still holds the token in memory, which covers the seats it
+  launched. After a daemon restart the token cannot be restored this way,
+  and the condition stays in HEALTH; the operator's recovery is a re-cast
+  (I-852) unless ruling R4 adopts S10.
+- **Token repair by re-mint (S10, only if R4 adopts it)**, in this order:
+  1. mint a new token;
+  2. commit `HeartbeatTokenHash`, `PrevHash` and `PrevUntil` to bolt, and on
+     a failed commit restore the in-memory record and write nothing;
+  3. write a temp file in the same dir, fsync, rename over the path, fsync
+     the dir;
+  4. `lstat` and commit the written hash and fingerprint.
+  A crash at any point converges at the next pass, at the cost of at most
+  one extra re-mint.
+- **Rate cap** per session (for example one a minute, a few an hour); at the
+  cap the repair stops and the condition shows as `remint-capped`.
+- **Every repair is an event** with the session, the cause, and the old and
+  new hash prefixes; never the token.
+- **Remove** at the recorded paths on session delete. **Sweep at daemon
+  start**, under the bolt lock: only pattern names in the layout's own
+  secrets dir that no record names, plus recorded legacy paths whose session
+  is gone; one event per file. Never `$TMPDIR/marvel-tokens-*` wholesale.
+
+## 6. The grace slot (S10 only)
+
+After a repair re-mint, the previous hash admits `heartbeat` and `bus.beat`
+for a short fixed time (about 30 s, daemon clock), so a beat read before the
+rename is not refused as an orphan. It is never accepted by `handoff.put` or
+`AuthenticateLiveSession`. One slot: a second repair replaces it. A beat
+admitted on it is counted as `prev-token`. An expired `PrevUntil` is cleared
+at start. A revoke (a reap, an operator rotation, a suspected leak) sets no
+grace and clears an open one.
+
+## 7. Missing, stale and damaged files: what shows
+
+- The pass emits `secret.file.missing` (onset), the repair event, and a
+  clear. Onset and clear are never throttled; repeats keep today's throttle.
+- On a no-token refusal for a by-file seat the daemon `lstat`s the recorded
+  path and names the cause: `token-file-missing`, `token-dir-missing`,
+  `token-file-replaced`, or `token-file-present`. A wrong-token refusal stays
+  `stale-token`. The message names the file, never the token.
+- The session record carries `RefusedSince`, `RefusedCause` and
+  `RefusedCount`, set on the first refusal and cleared on the first admitted
+  beat. The HEALTH cell shows them on every healthcheck type, for example
+  `alive (refused: token-file-missing)`, `(repair capped)`,
+  `(repair failed: <class>)`, `(legacy-path)`.
+- `marvel describe session` shows `secret repairs: N, last <time> <cause>`;
+  daemon.status carries refusal and repair counts per cause.
+- Who is told, by what channel, and at what threshold is the alerting
+  track's. These are its inputs. None gates a merge or a launch.
+
+## 8. Recovering a running seat
+
+Producers re-read on every beat, so a restore reaches a running seat within
+one pass (2 s) and needs no relaunch, for the seats this daemon launched.
+After a daemon restart the token half needs S10 (ruling R4); until then the
+operator re-casts. The password half also depends on the shim still
+retrying: it stops about 2 minutes into a bus outage (I-870 finding), which
+is the reconnect track's. One exception sits in director: a
+director shim that started while its token file was unreadable turns
+bus.beat off for its life (`director cmd/director-mcp/busbeat.go:90-110`).
+That is a separate director ticket; until it lands, "no relaunch" is false
+for such a shim.
+
+## 9. Seats running today
+
+They hold key-derived paths, under the temp dir or, after #1628, under the
+new dir, and no recorded path. On its first adopt the upgraded daemon
+records the legacy path only if `lstat` shows a regular 0600 file owned by
+this user, and marks the record `legacy-path`, or `legacy-path-unknown`
+when no legacy class matches. The path guard accepts the layout's own legacy
+dirs only for a marked record. What it does next is ruling R2. A relaunch
+moves the seat to the new layout.
+
+## 10. Exposure
+
+- kinu: token files only (no bus section in kinu's marvel config, so no
+  password files). The purge is deferred by a resident dirhelper. Same-user
+  exposure is unchanged: any process as the operator can read every seat's
+  file (aae-orc-ww33y).
+- mokuzai: the purge is the cause. dirhelper relaunches
+  nightly; 100% of refusals are no-token, starting in hour 03 CST.
+- corporate: deferred like kinu (56 token files past 72 h) and, unlike
+  kinu, 28 password files, so one dirhelper relaunch takes both halves.
+
+## 11. Release note
+
+No downgrade past S1 without relaunching seats: an older daemon ignores the
+recorded paths and removes at a recomputed one. A user sandbox profile that denies the real home and allows the pass file in
+the other order worked while the file sat under the temp dir and breaks once
+it moves into the home. marvel's own example profile allows it last and
+keeps working.
+
+## 12. Out of scope
+
+`marvel stop` arguments, shim reconnect, the dev-channels prompt, FOR-filter
+pending, and alerting in general.
+
+## 13. Rulings needed
+
+Each recommendation is valid until 2026-12-05 and is re-checked then by the
+architect seat. Nothing here takes effect on silence.
+
+- **R1, the reading of "no plaintext token at rest"** (section 2). Options:
+  confirm; amend; or rule out any token file, which removes file delivery.
+  Recommendation: confirm, 4 of 4.
+- **R2, seats launched before the move** (section 9). (a) Mark them
+  `legacy-path` and restore their files in place, the token by re-mint if
+  R4 adopts it. (c) Mark them, show it in HEALTH, restore the password file
+  in place, and recommend a re-cast. Split 2 to 2. Recommendation: (c),
+  since it needs no re-mint and legacy seats end at their next relaunch.
+- **R3, #1628.** (b) Land it as the stopgap, with its password restore using
+  the launched bus user, then build S1 on top; 3 of 4. (a) Stop it, since
+  its key-derived names become a second legacy class; 1 of 4.
+  Recommendation: (b).
+- **R4, recovery without a relaunch.** Re-casting a fresh seat is the
+  operator's chosen recovery for now. (a) Ask now whether to build the
+  re-mint (S10). (c) Ship S1 to S4 first, then ask once S4's counts show
+  losses on the new layout. Split 2 to 2; both keep re-cast as the default
+  until the ruling. Recommendation: (c).
