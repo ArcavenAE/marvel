@@ -583,9 +583,13 @@ func legacyTempTokenDir() string {
 	return filepath.Join(os.TempDir(), "marvel-tokens-"+layout.Tag())
 }
 
-// preRecordTokenDir is where #1628 wrote key-derived files, <home>/t, for a
-// record with no recorded path (the interim legacy class, S6 aae-orc-fe6d4).
+// preRecordTokenDir is where #1628 wrote key-derived files for a record with no
+// recorded path (the interim legacy class, S6 aae-orc-fe6d4): the
+// MARVEL_TOKEN_DIR override when it was set, else <home>/t.
 func preRecordTokenDir() string {
+	if dir := os.Getenv("MARVEL_TOKEN_DIR"); dir != "" {
+		return dir
+	}
 	layout, err := paths.Default()
 	if err != nil {
 		return ""
