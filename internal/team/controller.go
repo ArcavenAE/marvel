@@ -613,6 +613,9 @@ func (c *Controller) reconcileOnceLocked() []string {
 	// session's file is written only on a change.
 	if c.sessMgr != nil {
 		c.sessMgr.ReprojectFileBacked()
+		// A seat's token and bus password files are written back when a
+		// sweep or a purge took them, so its next call is not refused.
+		c.sessMgr.RestoreSecretFiles()
 	}
 
 	// Reset the per-tick automatic-shift budget before the team loop so the

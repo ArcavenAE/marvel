@@ -114,6 +114,10 @@ type Manager struct {
 	StreamDir string
 	// TokenDir holds the per-session heartbeat token files.
 	TokenDir string
+	// LegacyTokenDir is where seats launched before the secret files moved
+	// under the marvel home hold theirs, so deleting a session also removes
+	// the files that seat was started with. Empty skips it.
+	LegacyTokenDir string
 	// ProjectionDir holds the per-session projected policy settings files
 	// (finding-024's contract half). Defaults to <marvel home>/p. A seat
 	// launched under an older default keeps the path it was started with,
@@ -214,8 +218,12 @@ func (m *Manager) passFilePath(key string) string {
 }
 
 func (m *Manager) secretFilePath(key, ext string) string {
+	return secretFileIn(m.TokenDir, key, ext)
+}
+
+func secretFileIn(dir, key, ext string) string {
 	sum := sha256.Sum256([]byte(key))
-	return filepath.Join(m.TokenDir, hex.EncodeToString(sum[:16])+ext)
+	return filepath.Join(dir, hex.EncodeToString(sum[:16])+ext)
 }
 
 // writeTokenFile writes the session's token for a by-file launch: the
@@ -242,10 +250,11 @@ func (m *Manager) writeSecretFile(path, value string) (string, error) {
 	if err := os.MkdirAll(m.TokenDir, 0o700); err != nil {
 		return "", fmt.Errorf("create token dir: %w", err)
 	}
-	// The default directory sits under the shared temp directory, where
-	// another account could have made it first. Unlike a harness home there
-	// is no safe fallback location for a secret, so a directory that is not a
-	// private directory of this user is refused (compare harnessHomeBase).
+	// The directory is configurable (MARVEL_TOKEN_DIR), and a shared one such
+	// as the temp directory is where another account could have made it first.
+	// Unlike a harness home there is no safe fallback location for a secret,
+	// so a directory that is not a private directory of this user is refused
+	// (compare harnessHomeBase).
 	fi, err := os.Lstat(m.TokenDir)
 	if err != nil {
 		return "", fmt.Errorf("stat token dir: %w", err)
@@ -303,24 +312,90 @@ func (m *Manager) passwordByFile(sess *api.Session, env map[string]string) {
 	}
 }
 
-// removeTokenFile removes the session's token file and its password file.
-// Best effort: a missing file is not an error.
+// removeTokenFile removes the session's token file and its password file, from
+// the current directory and from the legacy one a seat launched before the move
+// still holds. Best effort: a missing file is not an error.
 func (m *Manager) removeTokenFile(key string) {
-	if m.TokenDir == "" {
-		return
+	var paths []string
+	for _, dir := range []string{m.TokenDir, m.LegacyTokenDir} {
+		if dir != "" {
+			paths = append(paths, secretFileIn(dir, key, ".token"), secretFileIn(dir, key, ".pass"))
+		}
 	}
-	for _, p := range []string{m.tokenFilePath(key), m.passFilePath(key)} {
+	for _, p := range paths {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			log.Printf("warning: remove secret file for %s: %v", key, err)
 		}
 	}
 }
 
+// RestoreSecretFiles rewrites the token and bus password files of live
+// sessions whose files are missing, and returns how many it wrote. A file that
+// is there is left alone. The password comes from the bus manager, which holds
+// it. The token comes back only for a session whose plaintext this daemon still
+// holds: the store keeps its hash and no more, so a seat adopted after a daemon
+// restart has no token to write, and none is made up (types.go, HeartbeatToken).
+// No secret value is logged.
+func (m *Manager) RestoreSecretFiles() int {
+	n := 0
+	for _, sess := range m.store.ListSessions() {
+		n += m.restoreSecretFilesFor(sess)
+	}
+	return n
+}
+
+func (m *Manager) restoreSecretFilesFor(sess api.Session) int {
+	if m.TokenDir == "" || !sess.State.CountsAsAlive() {
+		return 0
+	}
+	n := 0
+	if sess.HeartbeatToken != "" && m.byFile(&sess) && secretFileMissing(m.tokenFilePath(sess.Key())) {
+		if _, err := m.writeTokenFile(&sess); err != nil {
+			log.Printf("session %s: restore token file: %v", sess.Key(), err)
+		} else {
+			n++
+			log.Printf("session %s: restored its missing token file", sess.Key())
+		}
+	}
+	// The password is looked up by the user the seat launched as. Credential
+	// names the current user, which can be the per-role user once the broker has
+	// confirmed it, while the seat logged in as the team user. A seat with no
+	// recorded user, or a bus that cannot look a user up, gets no password.
+	if lookup, ok := m.Bus.(BusPasswordLookup); ok && sess.BusUser != "" && secretFileMissing(m.passFilePath(sess.Key())) {
+		if pass, found := lookup.PasswordFor(sess.BusUser); found {
+			if _, err := m.writePassFile(&sess, pass); err != nil {
+				log.Printf("session %s: restore bus password file: %v", sess.Key(), err)
+			} else {
+				n++
+				log.Printf("session %s: restored its missing bus password file", sess.Key())
+			}
+		}
+	}
+	return n
+}
+
+// secretFileMissing reports whether nothing is at path. Any other stat error
+// reads as present, so a file that cannot be examined is not overwritten.
+func secretFileMissing(path string) bool {
+	_, err := os.Lstat(path)
+	return os.IsNotExist(err)
+}
+
+// defaultTokenDir is the marvel home's secrets directory. Unlike the other seat
+// directories it has no temp-directory fallback: a secret file under the shared
+// temp directory is what macOS purges, so a home that cannot be resolved gives
+// no directory, and a launch then carries no token or password file and says
+// so, as it does for any directory it cannot use.
 func defaultTokenDir() string {
 	if dir := os.Getenv("MARVEL_TOKEN_DIR"); dir != "" {
 		return dir
 	}
-	return daemonTempDir("marvel-tokens")
+	layout, err := paths.Default()
+	if err != nil {
+		log.Printf("secret files: no marvel home to keep them in: %v", err)
+		return ""
+	}
+	return layout.SecretsDir()
 }
 
 // NewManager creates a session manager with the default runtime adapter registry.
@@ -336,6 +411,7 @@ func NewManager(store *api.Store, driver TmuxDriver) *Manager {
 		adapters:          runtime.NewRegistry(),
 		StreamDir:         defaultStreamDir(),
 		TokenDir:          defaultTokenDir(),
+		LegacyTokenDir:    daemonTempDir("marvel-tokens"),
 		ProjectionDir:     defaultProjectionDir(),
 		BackendOverlayDir: defaultBackendOverlayDir(),
 		instances:         make(map[string]*runtime.TmuxInstance),
@@ -820,6 +896,9 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 			if sessKey, ok := recordedByPane[p.ID]; ok {
 				adopted++
 				m.recordPanePID(sessKey, p.PID)
+				if rec, gerr := m.store.GetSession(sessKey); gerr == nil {
+					m.restoreSecretFilesFor(rec)
+				}
 				log.Printf("%s[%s]: adopted pane %s (session %s)", verb, actor, p.ID, sessKey)
 				events.Emit(m.Events, events.Event{
 					Kind:      events.KindReconcileAdopted,
@@ -1235,6 +1314,9 @@ func commitLaunchRecord(live, sess *api.Session, paneID string, pid int) {
 	// What marvel named this launch, kept so the binding survives a
 	// daemon restart. Empty when the runtime has no id pin.
 	live.HarnessSessionID = sess.HarnessSessionID
+	// The broker user the launch logged in as, so a missing password file is
+	// restored for that user and not for the one Credential names later.
+	live.BusUser = sess.BusUser
 	// Where this session's harness state lives, kept so the binding
 	// survives a daemon restart. Empty when the runtime shares the
 	// operator's own home.
@@ -1886,6 +1968,11 @@ func (m *Manager) planLaunch(sess *api.Session) launchPlan {
 				lctx.BusPassword = ""
 			} else {
 				lctx.BusPasswordFile = path
+				// Recorded only once the file exists, so a password that was
+				// not filed at launch is not written later for no reader.
+				if path != "" {
+					sess.BusUser = user
+				}
 			}
 		}
 	}
@@ -2899,6 +2986,12 @@ type BusEnv interface {
 	// GlobalRole is the global role the stored role holds on this cluster,
 	// "" for none: config.ResolvedGlobalRole with the cluster's admitted set.
 	GlobalRole(role api.Role) string
+}
+
+// BusPasswordLookup is what a bus offers to restore a seat's password file: the
+// password of a named broker user, which is the user the seat launched as.
+type BusPasswordLookup interface {
+	PasswordFor(user string) (string, bool)
 }
 
 // ErrPlacementRefused is wrapped by the error a refused spawn returns, so a
