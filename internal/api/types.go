@@ -579,6 +579,14 @@ type Session struct {
 	// means the record predates them.
 	TokenPath string `toml:"-"`
 	PassPath  string `toml:"-"`
+	// TokenFileHash and PassFileHash are the hash of what a launch wrote, and
+	// TokenFileStat and PassFileStat the lstat fingerprint taken after the
+	// rename. The daemon compares records against records and never opens a
+	// secret file. Red stub: hidden from JSON until the green declares them.
+	TokenFileHash string   `json:"-" toml:"-"`
+	TokenFileStat FileStat `json:"-" toml:"-"`
+	PassFileHash  string   `json:"-" toml:"-"`
+	PassFileStat  FileStat `json:"-" toml:"-"`
 	// BackendRedirection is the spawn-time verdict on whether this session
 	// reaches the model vendor's direct API or has been redirected off it
 	// (Bedrock, Vertex, a proxy — finding-016 axis 4). The window resolver

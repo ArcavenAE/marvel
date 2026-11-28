@@ -1,0 +1,309 @@
+package session
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/arcavenae/marvel/internal/api"
+)
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+// lstatPrint is the fingerprint of the file as it is on disk now.
+func lstatPrint(t *testing.T, path string) api.FileStat {
+	t.Helper()
+	fi, err := os.Lstat(path)
+	if err != nil {
+		t.Fatalf("lstat %s: %v", path, err)
+	}
+	fp, ok := api.FingerprintOf(fi)
+	if !ok {
+		t.Fatalf("no stat record for %s", path)
+	}
+	return fp
+}
+
+// launched runs the launch write for a seat and commits its record the way
+// Create does, returning the committed record and the two file paths.
+func launched(t *testing.T, mgr *Manager) (live api.Session, tokenPath, passPath string) {
+	t.Helper()
+	sess := seat("plain", "claude")
+	plan := mgr.planLaunch(sess)
+	tokenPath, passPath = plan.env[api.HeartbeatTokenFileEnv], plan.env[busPassFileEnv]
+	if tokenPath == "" || passPath == "" {
+		t.Fatalf("launch wrote token file %q and password file %q, want both", tokenPath, passPath)
+	}
+	commitLaunchRecord(&live, sess, "%1", 4242)
+	return live, tokenPath, passPath
+}
+
+func TestLaunchCommitsTheWrittenHashAndFingerprint(t *testing.T) {
+	mgr := busTokenManager(t)
+
+	live, tokenPath, passPath := launched(t, mgr)
+
+	if want := api.HashHeartbeatToken(testToken); live.TokenFileHash != want {
+		t.Errorf("TokenFileHash = %q, want the hash of the token written (%q)", live.TokenFileHash, want)
+	}
+	if want := sha256Hex(testBusPass); live.PassFileHash != want {
+		t.Errorf("PassFileHash = %q, want the hash of the password written (%q)", live.PassFileHash, want)
+	}
+	if got, want := live.TokenFileStat, lstatPrint(t, tokenPath); got != want {
+		t.Errorf("TokenFileStat = %+v, want the lstat of the file %+v", got, want)
+	}
+	if got, want := live.PassFileStat, lstatPrint(t, passPath); got != want {
+		t.Errorf("PassFileStat = %+v, want the lstat of the file %+v", got, want)
+	}
+}
+
+// Guard: #1628 records the launched bus user, and this must keep holding when
+// the broker has confirmed the per-role user.
+func TestLaunchRecordsTheBusUser(t *testing.T) {
+	confirmed := true
+	mgr := busTokenManager(t)
+	mgr.Bus = switchingBus{confirmed: &confirmed}
+
+	live, _, _ := launched(t, mgr)
+
+	if live.BusUser != "squad.plain" {
+		t.Errorf("BusUser = %q, want the user the launch logged in as (squad.plain)", live.BusUser)
+	}
+}
+
+// A rename changes the file's ctime, so a fingerprint taken before it would not
+// match the file a later pass sees.
+func TestTheFingerprintIsTakenAfterTheRename(t *testing.T) {
+	mgr := busTokenManager(t)
+
+	live, tokenPath, _ := launched(t, mgr)
+
+	final := lstatPrint(t, tokenPath)
+	if live.TokenFileStat.Ino != final.Ino || live.TokenFileStat.CtimeNs != final.CtimeNs {
+		t.Errorf("fingerprint inode %d ctime %d, file at the final path has inode %d ctime %d",
+			live.TokenFileStat.Ino, live.TokenFileStat.CtimeNs, final.Ino, final.CtimeNs)
+	}
+	if live.TokenFileStat.Size != int64(len(testToken)) {
+		t.Errorf("fingerprint size = %d, want %d (the token as written)", live.TokenFileStat.Size, len(testToken))
+	}
+}
+
+func goodRecord() (api.Session, api.FileStat) {
+	base := api.FileStat{Dev: 1, Ino: 100, Size: 10, Mode: 0o100600, UID: 501, MtimeNs: 5, CtimeNs: 7}
+	h := api.HashHeartbeatToken(testToken)
+	return api.Session{HeartbeatTokenHash: h, TokenFileHash: h, TokenFileStat: base, PassFileStat: base}, base
+}
+
+func TestNeedsRepairOnAMissingFile(t *testing.T) {
+	rec, _ := goodRecord()
+	if got := needsRepair(rec, tokenFile, nil); got != repairMissing {
+		t.Errorf("needsRepair(token, no file) = %q, want %q", got, repairMissing)
+	}
+	if got := needsRepair(rec, passFile, nil); got != repairMissing {
+		t.Errorf("needsRepair(password, no file) = %q, want %q", got, repairMissing)
+	}
+}
+
+func TestNeedsRepairOnAReplacedFile(t *testing.T) {
+	rec, cur := goodRecord()
+	cur.Ino++ // a new inode: the file was replaced
+	if got := needsRepair(rec, tokenFile, &cur); got != repairFingerprint {
+		t.Errorf("needsRepair(new inode) = %q, want %q", got, repairFingerprint)
+	}
+}
+
+func TestNeedsRepairOnATruncatedFile(t *testing.T) {
+	rec, cur := goodRecord()
+	cur.Size = 0
+	if got := needsRepair(rec, tokenFile, &cur); got != repairFingerprint {
+		t.Errorf("needsRepair(size) = %q, want %q", got, repairFingerprint)
+	}
+}
+
+// cp -p onto the live file keeps inode, size and mtime; ctime is the one field
+// it cannot keep.
+func TestNeedsRepairOnACopyOntoTheFile(t *testing.T) {
+	rec, cur := goodRecord()
+	cur.CtimeNs++
+	if got := needsRepair(rec, tokenFile, &cur); got != repairFingerprint {
+		t.Errorf("needsRepair(ctime only) = %q, want %q", got, repairFingerprint)
+	}
+}
+
+// The record's written hash against the record's current hash: no file is
+// opened, so the check cannot be given one.
+func TestNeedsRepairWhenTheWrittenHashIsNotTheCurrentHash(t *testing.T) {
+	rec, cur := goodRecord()
+	rec.HeartbeatTokenHash = api.HashHeartbeatToken("a token minted after the file was written")
+	if got := needsRepair(rec, tokenFile, &cur); got != repairHashChanged {
+		t.Errorf("needsRepair(hash differs) = %q, want %q", got, repairHashChanged)
+	}
+}
+
+// Guard: an unchanged file needs nothing.
+func TestNeedsRepairIsNoneForAnUnchangedFile(t *testing.T) {
+	rec, cur := goodRecord()
+	for _, f := range []secretFile{tokenFile, passFile} {
+		if got := needsRepair(rec, f, &cur); got != "" {
+			t.Errorf("needsRepair(unchanged, file %d) = %q, want none", f, got)
+		}
+	}
+}
+
+// A launch and a repair of one session write the same files, so one lock covers
+// both: a write of the session waits while the lock is held.
+func TestLaunchAndRepairOfOneSessionNeverInterleave(t *testing.T) {
+	mgr := busTokenManager(t)
+	sess := seat("plain", "claude")
+	held, release := make(chan struct{}), make(chan struct{})
+	go mgr.withSessionLock(sess.Key(), func() {
+		close(held)
+		<-release
+	})
+	<-held
+	done := make(chan struct{})
+	go func() {
+		_, _ = mgr.writeTokenFile(sess)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		t.Error("a write of the session completed while its writer lock was held")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the write did not complete after the lock was released")
+	}
+}
+
+// storedS1Record launches a seat with recorded paths, stores it as running, then
+// clears the written hash and fingerprint, which is what an S1-only build leaves.
+func storedS1Record(t *testing.T, mgr *Manager) (api.Session, string, string) {
+	t.Helper()
+	sess := secretFor(t, mgr.TokenDir)
+	sess.State = api.SessionRunning
+	sess.PaneID = "%1"
+	sess.HeartbeatTokenHash = api.HashHeartbeatToken(testToken)
+	mgr.planLaunch(sess)
+	if err := mgr.store.CreateSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	clear := func(s *api.Session) error {
+		s.TokenFileHash, s.PassFileHash = "", ""
+		s.TokenFileStat, s.PassFileStat = api.FileStat{}, api.FileStat{}
+		return nil
+	}
+	if err := mgr.store.UpdateSession(sess.Key(), clear); err != nil {
+		t.Fatal(err)
+	}
+	got, err := mgr.store.GetSession(sess.Key())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got, sess.TokenPath, sess.PassPath
+}
+
+func TestARunningRecordWithNoWrittenHashIsBackfilledNotSkipped(t *testing.T) {
+	mgr := busTokenManager(t)
+	rec, tokenPath, passPath := storedS1Record(t, mgr)
+
+	mgr.BackfillSecretFiles()
+
+	got, err := mgr.store.GetSession(rec.Key())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.TokenFileHash != got.HeartbeatTokenHash || got.TokenFileHash == "" {
+		t.Errorf("TokenFileHash = %q, want the record's current hash %q (copied, the file is not opened)", got.TokenFileHash, got.HeartbeatTokenHash)
+	}
+	if want := lstatPrint(t, tokenPath); got.TokenFileStat != want {
+		t.Errorf("TokenFileStat = %+v, want the lstat of the file %+v", got.TokenFileStat, want)
+	}
+	if want := lstatPrint(t, passPath); got.PassFileStat != want {
+		t.Errorf("PassFileStat = %+v, want the lstat of the file %+v", got.PassFileStat, want)
+	}
+}
+
+func TestAPassSkipsALaunchInFlight(t *testing.T) {
+	mgr := busTokenManager(t)
+	rec, _, _ := storedS1Record(t, mgr)
+	hashOf := func() string {
+		got, err := mgr.store.GetSession(rec.Key())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.TokenFileHash
+	}
+
+	// Its session lock is held: the pass moves on without waiting for it.
+	held, release := make(chan struct{}), make(chan struct{})
+	go mgr.withSessionLock(rec.Key(), func() {
+		close(held)
+		<-release
+	})
+	<-held
+	returned := make(chan struct{})
+	go func() {
+		mgr.BackfillSecretFiles()
+		close(returned)
+	}()
+	select {
+	case <-returned:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the pass waited on a session whose lock is held")
+	}
+	if h := hashOf(); h != "" {
+		t.Errorf("the pass backfilled a session whose lock was held: TokenFileHash = %q", h)
+	}
+	close(release)
+
+	// Its state is pending: still a launch in flight.
+	if err := mgr.store.UpdateSession(rec.Key(), func(s *api.Session) error {
+		s.State = api.SessionPending
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mgr.BackfillSecretFiles()
+	if h := hashOf(); h != "" {
+		t.Errorf("the pass backfilled a pending session: TokenFileHash = %q", h)
+	}
+
+	// Running, lock free: now it is backfilled.
+	if err := mgr.store.UpdateSession(rec.Key(), func(s *api.Session) error {
+		s.State = api.SessionRunning
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mgr.BackfillSecretFiles()
+	if h := hashOf(); h == "" {
+		t.Error("a running session with its lock free was not backfilled")
+	}
+}
+
+// Guard: the pass backfills and skips; the restore is S3's. A missing file is
+// not rewritten by this step.
+func TestTheBackfillPassDoesNotRestoreAMissingFile(t *testing.T) {
+	mgr := busTokenManager(t)
+	_, tokenPath, passPath := storedS1Record(t, mgr)
+	purge(t, tokenPath, passPath)
+
+	mgr.BackfillSecretFiles()
+
+	for _, p := range []string{tokenPath, passPath} {
+		if _, err := os.Stat(filepath.Clean(p)); !os.IsNotExist(err) {
+			t.Errorf("%s was rewritten by the backfill pass (stat err = %v)", p, err)
+		}
+	}
+}

@@ -540,6 +540,35 @@ func resolveExisting(p string) string {
 	}
 }
 
+// secretFile names which of a seat's two files is meant.
+type secretFile int
+
+const (
+	tokenFile secretFile = iota
+	passFile
+)
+
+// repairCause is why a file needs repair, "" for none.
+type repairCause string
+
+const (
+	repairMissing     repairCause = "missing"
+	repairHashChanged repairCause = "hash-changed"
+	repairFingerprint repairCause = "fingerprint-changed"
+)
+
+// needsRepair compares a record against the lstat of its file (nil for no
+// file) and never opens or hashes the file. Red stub: reports none.
+func needsRepair(rec api.Session, f secretFile, cur *api.FileStat) repairCause { return "" }
+
+// withSessionLock runs fn under the session's writer lock. Red stub: no lock.
+func (m *Manager) withSessionLock(_ string, fn func()) { fn() }
+
+// BackfillSecretFiles is the reconcile pass step: it fills the written hash and
+// fingerprint of a running record that has none and skips a launch in flight.
+// Red stub: does nothing.
+func (m *Manager) BackfillSecretFiles() int { return 0 }
+
 // CheckSecretDirs raises an event at start when the MARVEL_TOKEN_DIR override
 // points under the temp directory, which the OS purges.
 func (m *Manager) CheckSecretDirs() {
