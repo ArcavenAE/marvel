@@ -232,6 +232,37 @@ func TestARunningRecordWithNoWrittenHashIsBackfilledNotSkipped(t *testing.T) {
 	if want := lstatPrint(t, passPath); got.PassFileStat != want {
 		t.Errorf("PassFileStat = %+v, want the lstat of the file %+v", got.PassFileStat, want)
 	}
+	// Director ruling (a): the password's written hash is the hash of the bus
+	// password for the recorded BusUser, taken from the bus, not from the file.
+	if want := sha256Hex(testBusPass); got.PassFileHash != want {
+		t.Errorf("PassFileHash = %q, want the hash of the recorded user's password (%q)", got.PassFileHash, want)
+	}
+}
+
+// With no recorded BusUser the password's hash cannot be taken from the bus, so
+// it stays empty; the fingerprint is still taken.
+func TestTheBackfillLeavesThePassHashEmptyWithoutABusUser(t *testing.T) {
+	mgr := busTokenManager(t)
+	rec, _, passPath := storedS1Record(t, mgr)
+	if err := mgr.store.UpdateSession(rec.Key(), func(s *api.Session) error {
+		s.BusUser = ""
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	mgr.BackfillSecretFiles()
+
+	got, err := mgr.store.GetSession(rec.Key())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.PassFileStat != lstatPrint(t, passPath) {
+		t.Errorf("PassFileStat = %+v, want the fingerprint taken even without a bus user", got.PassFileStat)
+	}
+	if got.PassFileHash != "" {
+		t.Errorf("PassFileHash = %q with no recorded BusUser, want none", got.PassFileHash)
+	}
 }
 
 func TestAPassSkipsALaunchInFlight(t *testing.T) {
