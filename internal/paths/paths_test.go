@@ -369,7 +369,7 @@ func TestRegisterDirSitsBesideViewsUnderTheState(t *testing.T) {
 func TestSecretsDirIsUnderTheMarvelHome(t *testing.T) {
 	l := WithHome("/root/.marvel")
 
-	if got, want := l.SecretsDir(), "/root/.marvel/t"; got != want {
+	if got, want := l.SecretsDir(), "/root/.marvel/run/launch-secrets"; got != want {
 		t.Errorf("SecretsDir() = %q, want %q", got, want)
 	}
 }

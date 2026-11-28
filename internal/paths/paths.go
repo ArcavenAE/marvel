@@ -145,10 +145,11 @@ func (l Layout) StreamsDir() string { return filepath.Join(l.Home, "s") }
 func (l Layout) OverlaysDir() string { return filepath.Join(l.Home, "o") }
 
 // SecretsDir is the base for the per-seat secret files: the heartbeat token and
-// the bus password. It sits under the marvel home, which is private to this
-// user and which nothing sweeps, and not under the shared temp directory, which
-// macOS purges after three days.
-func (l Layout) SecretsDir() string { return filepath.Join(l.Home, "t") }
+// the bus password, one random name per launch. It sits under the marvel home,
+// which is private to this user and which nothing sweeps, and not under the
+// shared temp directory, which macOS purges after three days. Its name differs
+// from run/seat-secrets, the FIFO hand-over, which has another lifecycle.
+func (l Layout) SecretsDir() string { return filepath.Join(l.RunDir(), "launch-secrets") }
 
 // VersionsDir holds the version store: the prior build the direct install
 // channel keeps when it replaces one, and the record naming the active and

@@ -417,6 +417,9 @@ const (
 	// is the event that keeps "leave it alone" from being as silent as
 	// the kill it replaced.
 	KindReconcileLeft Kind = "reconcile.left"
+	// KindSecretDirInTemp records at start that the secret-file directory
+	// override points under the temp directory, which the OS purges.
+	KindSecretDirInTemp Kind = "secrets.dir-in-temp"
 	// KindCredentialPut records that a bus credential was pushed to this
 	// daemon, and KindCredentialDeleted that one was removed. The Message
 	// carries the credential name and the caller key fingerprint; the value
@@ -650,6 +653,7 @@ var allKinds = []Kind{
 	KindHeartbeatRefused,
 	KindHeartbeatUnbound,
 	KindReconcileLeft,
+	KindSecretDirInTemp,
 	KindCredentialPut,
 	KindCredentialDeleted,
 	KindCredentialRevealed,

@@ -546,9 +546,12 @@ type Session struct {
 	// bbolt through encoding/json, and ListSessions goes to every RPC
 	// client the same way, so a serialized plaintext token would be
 	// readable by exactly the sibling agents it is meant to separate. The
-	// plaintext therefore lives in this process's memory and in the
-	// spawned agent's environment, nowhere else. HeartbeatTokenHash is
-	// what persists.
+	// plaintext therefore never rests in anything the daemon can read back
+	// after a restart: not the store, the RPC or a log. It lives in this
+	// process's memory and in one delivery file per seat, mode 0600, which
+	// the daemon writes at the recorded TokenPath and never opens for
+	// reading (docs/design/secret-file-lifecycle.md section 2).
+	// HeartbeatTokenHash is what persists.
 	HeartbeatToken string `json:"-" toml:"-"`
 	// HeartbeatTokenHash is the SHA-256 of HeartbeatToken, hex-encoded.
 	// It persists and it travels on the wire, which is safe: a 256-bit
@@ -569,6 +572,13 @@ type Session struct {
 	// this name, because the user Credential names now can differ from the one
 	// the seat logged in as. Empty means the record predates this field.
 	BusUser string `toml:"-"`
+	// TokenPath and PassPath are where this launch's token and bus password
+	// files were written: random 128-bit hex names under the secrets directory,
+	// chosen at Create and stored in the same write as the hash. They are
+	// names, never contents, so they persist and describe shows them. Empty
+	// means the record predates them.
+	TokenPath string `toml:"-"`
+	PassPath  string `toml:"-"`
 	// BackendRedirection is the spawn-time verdict on whether this session
 	// reaches the model vendor's direct API or has been redirected off it
 	// (Bedrock, Vertex, a proxy — finding-016 axis 4). The window resolver

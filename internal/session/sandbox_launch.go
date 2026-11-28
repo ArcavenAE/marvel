@@ -667,7 +667,7 @@ func (m *Manager) busPassFile(path string) (string, error) {
 		return "", errors.New("is not set")
 	case !filepath.IsAbs(path) || filepath.Clean(path) != path:
 		return "", errors.New("is not an absolute, clean path")
-	case m.TokenDir == "":
+	case m.secretsDir() == "":
 		return "", errors.New("has no token directory to be inside")
 	}
 	info, err := os.Lstat(path)
@@ -678,7 +678,7 @@ func (m *Manager) busPassFile(path string) (string, error) {
 	if err != nil {
 		return "", errors.New("does not resolve")
 	}
-	tokens, err := filepath.EvalSymlinks(m.TokenDir)
+	tokens, err := filepath.EvalSymlinks(m.secretsDir())
 	if err != nil || !within(real, tokens) {
 		return "", errors.New("is not inside the token directory")
 	}

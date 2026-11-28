@@ -862,6 +862,7 @@ func (d *Daemon) adoptAndRun(ctx context.Context, socketPath, network string) er
 	// ordinary `marvel daemon` destroy another daemon's entire running
 	// fleet. Reversed 2026-08-07 per docs/design/daemon-isolation.md
 	// decision 5: err on accumulation, not destruction.
+	d.sessMgr.CheckSecretDirs()
 	reconcile, what := d.sessMgr.AdoptOrLeave, "AdoptOrLeave"
 	if d.reclaim {
 		reconcile, what = d.sessMgr.AdoptOrKill, "AdoptOrKill"
