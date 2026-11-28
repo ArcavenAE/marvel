@@ -272,3 +272,19 @@ func TestASeatWithNoRecordedBusUserGetsNoPasswordFile(t *testing.T) {
 		t.Errorf("a password file was written for a seat with no recorded user (stat err = %v)", err)
 	}
 }
+
+// The launch plan learns the broker user and the launch record keeps it. If the
+// copy to the stored record were dropped, every restore would fall back to no
+// password and the fix would stop applying to any seat.
+func TestTheLaunchRecordKeepsTheBusUserThePlanLaunchedAs(t *testing.T) {
+	mgr := busTokenManager(t)
+	sess := seat("plain", "claude")
+	mgr.planLaunch(sess)
+	var live api.Session
+
+	commitLaunchRecord(&live, sess, "%1", 4242)
+
+	if live.BusUser != "squad" {
+		t.Errorf("stored record BusUser = %q, want %q", live.BusUser, "squad")
+	}
+}
