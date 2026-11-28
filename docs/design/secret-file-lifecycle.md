@@ -16,7 +16,8 @@ reconnect without anyone noticing. marvel writes each seat's token file and
 bus password file once, at launch, under the per-user temp dir, which macOS
 cleans of old files. Nothing rewrites them, and a missing file is reported as
 "its producer is not sending MARVEL_HEARTBEAT_TOKEN". On mokuzai about 1,100
-`heartbeat.refused` an hour went unnoticed (I-871). It was the third episode
+`heartbeat.refused` an hour went unnoticed (I-871), from 03:35 to about 13:50
+local on 2026-11-28, which is the 11,150 refusal lines of that day. It was the third episode
 there: the first refusal on 2026-11-19, 11-22 and 11-28 came at 03:35:29 to
 03:35:36 local, within seconds of the temp-dir cleaner's daily run, and no
 other day in the retained logs has one.
@@ -37,8 +38,9 @@ and names the condition where an operator looks.
 - The daemon keeps the token hash in bolt and the plaintext only in memory
   (`internal/api/types.go:540-565`); after a restart it cannot rewrite the
   same token.
-- Producers re-read the file on every beat (`api.HeartbeatTokenFrom`,
-  `cmd/marvel/ctxforward.go:486`) and the director shim re-reads the password
+- Producers re-read the file on every beat: the read is
+  `api.HeartbeatTokenFrom` (`internal/api/heartbeat.go:42-52`), called per
+  beat through `api.NewHeartbeatRequest` (`cmd/marvel/ctxforward.go:486`), and the director shim re-reads the password
   file on every connect. A missing token file reads as no token.
 - No adapter opts out of file delivery, so every real seat is by file.
 - macOS dirhelper cleans files older than 3 days in the per-user temp dir.
@@ -72,7 +74,11 @@ than a file the next daemon cannot find. `MARVEL_TOKEN_DIR` keeps working as
 an override.
 
 On macOS the dir is excluded from Time Machine at creation with the sticky
-`tmutil addexclusion` (no root); a failure is an event, not a launch refusal.
+`tmutil addexclusion` (no root). A failure is an event, not a launch
+refusal, and it also shows as a HEALTH condition (`backup-exclusion failed`)
+on every seat with a file in the dir, and in daemon.status, until an
+exclusion succeeds. Section 2 allows exactly one at-rest copy, and a backup
+that holds the dir is a second one.
 
 ## 4. Names and records
 
@@ -100,11 +106,17 @@ this change.
 ## 5. Writers
 
 - **Launch.** Writes to the recorded path, then `lstat`s it and commits the
-  written hash and fingerprint. A pass skips a record whose written hash is
-  unset, and one per-session writer lock covers launch and repair.
+  written hash and fingerprint. One per-session writer lock covers launch and
+  every later write.
 - **Adopt and every reconcile pass (2 s).** `lstat` the recorded token and
-  password paths. Repair when the file is missing, the written hash differs
-  from the current hash, or the fingerprint changed. Never on a refusal.
+  password paths. A pass skips only a launch in flight (its session lock is
+  held, or its state is pending). A running record with no written hash,
+  which an S1-only build leaves, is backfilled from `lstat` on its first
+  pass and is not skipped. Repair when the file is missing, the fingerprint
+  changed, or the record's written hash (`TokenFileHash`) differs from its
+  current hash (`HeartbeatTokenHash`). That last test compares record
+  against record: the daemon never opens or hashes the file. Never repair on
+  a refusal.
 - **Restore without a mint (S3).** The password file is rewritten with the
   password of the recorded `BusUser`. The token file is rewritten only while
   this daemon still holds the token in memory, which covers the seats it
@@ -126,7 +138,9 @@ this change.
 - **Every repair is an event** with the session, the cause, and the old and
   new hash prefixes; never the token.
 - **Remove** at the recorded paths on session delete. **Sweep at daemon
-  start**, under the bolt lock: only pattern names in the layout's own
+  start**, under the bolt lock and under a flock on a lock file in the
+  secrets dir, which the sweep (S7) takes at start and holds for the
+  daemon's life; a dir it cannot lock is not swept. Only pattern names in the layout's own
   secrets dir that no record names, plus recorded legacy paths whose session
   is gone; one event per file. Never `$TMPDIR/marvel-tokens-*` wholesale.
 
@@ -167,7 +181,7 @@ defers; the operator re-casts. The password half also depends on the shim still
 retrying: it stops about 2 minutes into a bus outage (I-870 finding), which
 is the reconnect track's. One exception sits in director: a
 director shim that started while its token file was unreadable turns
-bus.beat off for its life (`director cmd/director-mcp/busbeat.go:90-110`).
+bus.beat off for its life (`director cmd/director-mcp/busbeat.go:90-110` at director main 5354503).
 That is a separate director ticket; until it lands, "no relaunch" is false
 for such a shim.
 
@@ -175,14 +189,16 @@ for such a shim.
 
 They hold key-derived paths, under the temp dir or, after #1628, under the
 new dir, and no recorded path. On its first adopt the upgraded daemon
-records the legacy path only if `lstat` shows a regular 0600 file owned by
-this user, and marks the record `legacy-path`, or `legacy-path-unknown`
-when no legacy class matches. The path guard accepts the layout's own legacy
+derives the legacy path for each known legacy class. A present file must
+check out (`lstat` shows a regular 0600 file owned by this user); a missing
+file is recorded when the layout's own 0700 legacy dir checks out. Either
+way the record is marked `legacy-path`; a present file that fails the check
+is not recorded, and a record no legacy class matches is marked
+`legacy-path-unknown`. The path guard accepts the layout's own legacy
 dirs only for a marked record. Per ruling R2 it shows `legacy-path` in
 HEALTH, restores the legacy password file in place with a confirmation step,
-and recommends a re-cast, corporate's seats first. The confirmation: the
-derived legacy path is also recorded when the file is gone but the layout's
-own 0700 legacy dir checks out; the restore is confirmed by the seat's next
+and recommends a re-cast, corporate's seats first. The confirmation step:
+the restore is confirmed by the seat's next
 admitted beat, and if none comes within a few passes the record is marked
 `legacy-path-unconfirmed` and the daemon stops writing there. A relaunch
 moves the seat to the new layout.
