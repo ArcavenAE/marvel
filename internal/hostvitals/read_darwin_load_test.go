@@ -4,6 +4,7 @@ package hostvitals
 
 import (
 	"encoding/binary"
+	"errors"
 	"testing"
 )
 
@@ -34,5 +35,31 @@ func TestParseLoadavgStructRefusesWhatIsNotAReading(t *testing.T) {
 		if _, _, _, ok := parseLoadavgStruct(in); ok {
 			t.Errorf("%s: ok = true, want false", name)
 		}
+	}
+}
+
+// Director ruled on I-876 that host CPU is a gap on darwin: the reader fills
+// the load averages where vm.loadavg answers and never sets CPUOK.
+func TestDarwinReaderSetsLoadAndNeverCPU(t *testing.T) {
+	var r Reading
+	readLoad(&r, func(name string, _ ...int) ([]byte, error) {
+		if name != "vm.loadavg" {
+			t.Errorf("sysctl asked for %q, want vm.loadavg", name)
+		}
+		return loadavgBytes(3072, 4608, 6144, 2048), nil
+	})
+	if !r.LoadOK || r.Load1 != 1.5 || r.Load5 != 2.25 || r.Load15 != 3 {
+		t.Errorf("reading = %+v, want the load averages 1.5 2.25 3", r)
+	}
+	if r.CPUOK || r.CPUBusyTicks != 0 || r.CPUTotalTicks != 0 {
+		t.Errorf("reading = %+v, want no CPU counters on darwin", r)
+	}
+}
+
+func TestDarwinReaderLeavesLoadAGapWhenTheSysctlFails(t *testing.T) {
+	var r Reading
+	readLoad(&r, func(string, ...int) ([]byte, error) { return nil, errors.New("no such oid") })
+	if r.LoadOK {
+		t.Errorf("reading = %+v, want LoadOK false", r)
 	}
 }

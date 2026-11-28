@@ -13,7 +13,14 @@
     "pressure_level": 7,
     "memory_free_pct": 7,
     "psi_ok": true,
-    "psi_some_avg10": 1.5
+    "psi_some_avg10": 1.5,
+    "load_ok": true,
+    "load1": 1.5,
+    "load5": 1.5,
+    "load15": 1.5,
+    "cpu_ok": true,
+    "cpu_busy_ticks": 7,
+    "cpu_total_ticks": 7
   },
   "thresholds": [
     {

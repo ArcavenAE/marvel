@@ -16,7 +16,7 @@ func TestHostVitalsCarriesTheLoadAverages(t *testing.T) {
 
 	snap := vitalsSnapshot(t, d.handleHostVitals())
 
-	if !snap.Reading.LoadOK || snap.Reading.Load1 != 1.5 || snap.Reading.Load15 != 3 {
+	if !snap.Reading.LoadOK || snap.Reading.Load1 != 1.5 || snap.Reading.Load5 != 2.25 || snap.Reading.Load15 != 3 {
 		t.Errorf("reading = %+v, want the sampled load averages", snap.Reading)
 	}
 	var found bool
