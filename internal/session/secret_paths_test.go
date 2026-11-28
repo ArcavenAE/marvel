@@ -253,3 +253,26 @@ func TestATokenDirOverrideUnderTMPDIRIsAnEvent(t *testing.T) {
 		t.Errorf("got %d %s events for an override under TMPDIR, want 1", len(got), events.KindSecretDirInTemp)
 	}
 }
+
+// A seat launched before recorded paths has none on its record. Until S6
+// (aae-orc-fe6d4) replaces it with the legacy-path class, such a record is
+// still restored at the path derived from its key, as #1628 does. This is a
+// guard: it passes on main and must keep passing.
+func TestARecordWithNoRecordedPathIsStillRestoredAtTheDerivedPath(t *testing.T) {
+	mgr := busTokenManager(t)
+	sess, tokenPath, passPath := liveSeat(t, mgr, true)
+	if err := mgr.store.UpdateSession(sess.Key(), func(s *api.Session) error {
+		s.TokenPath, s.PassPath = "", ""
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	purge(t, tokenPath, passPath)
+
+	if n := mgr.RestoreSecretFiles(); n != 2 {
+		t.Errorf("RestoreSecretFiles() = %d, want 2 files written for a record with no recorded path", n)
+	}
+
+	assertPrivateFile(t, tokenPath, testToken)
+	assertPrivateFile(t, passPath, testBusPass)
+}
