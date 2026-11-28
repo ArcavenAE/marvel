@@ -315,7 +315,8 @@ func (m *Manager) passwordByFile(sess *api.Session, env map[string]string) {
 // removeTokenFile removes the session's token file and its password file, from
 // the current directory and from the legacy one a seat launched before the move
 // still holds. Best effort: a missing file is not an error.
-func (m *Manager) removeTokenFile(key string) {
+func (m *Manager) removeTokenFile(sess api.Session) {
+	key := sess.Key()
 	var paths []string
 	for _, dir := range []string{m.TokenDir, m.LegacyTokenDir} {
 		if dir != "" {
@@ -328,6 +329,10 @@ func (m *Manager) removeTokenFile(key string) {
 		}
 	}
 }
+
+// CheckSecretDirs raises an event when the secret-file directory override
+// points under the temp directory. Red stub: does nothing yet.
+func (m *Manager) CheckSecretDirs() {}
 
 // RestoreSecretFiles rewrites the token and bus password files of live
 // sessions whose files are missing, and returns how many it wrote. A file that
@@ -2625,7 +2630,7 @@ func (m *Manager) dropSession(sess api.Session, message string) error {
 	// session). Best-effort; a missing file is not an error.
 	m.sweepBackendOverlay(sess)
 	m.teardownViews(key)
-	m.removeTokenFile(key)
+	m.removeTokenFile(sess)
 
 	log.Printf("session %s deleted", key)
 	events.Emit(m.Events, events.Event{

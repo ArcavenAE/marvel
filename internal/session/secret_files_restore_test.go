@@ -357,7 +357,7 @@ func TestRemovingASessionAlsoRemovesItsFilesFromTheLegacyDirectory(t *testing.T)
 		}
 	}
 
-	mgr.removeTokenFile(key)
+	mgr.removeTokenFile(api.Session{Workspace: "acme", Name: "squad-plain-g1-0"})
 
 	for _, p := range legacy {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {

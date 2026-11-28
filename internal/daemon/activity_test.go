@@ -161,3 +161,30 @@ func TestDescribeNoteIsNeverPersisted(t *testing.T) {
 		t.Errorf("the note reached bolt: %s", raw)
 	}
 }
+
+// describe session shows where the seat's secret files are, by path and never
+// by content, so an operator can find a missing one.
+func TestDescribeSessionShowsTheRecordedSecretPaths(t *testing.T) {
+	d := newHandlerDaemon(t)
+	sess := liveSession(t, d)
+	tokenPath := "/run/secrets/0123456789abcdef0123456789abcdef"
+	passPath := "/run/secrets/fedcba9876543210fedcba9876543210"
+	if err := d.store.UpdateSession(sess.Key(), func(live *api.Session) error {
+		live.TokenPath, live.PassPath = tokenPath, passPath
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := d.handleDescribe(mustMarshal(t, map[string]string{"resource_type": "session", "name": sess.Key()}))
+
+	if resp.Error != "" {
+		t.Fatalf("describe: %s", resp.Error)
+	}
+	out := string(resp.Result)
+	for _, want := range []string{`"TokenPath":"` + tokenPath + `"`, `"PassPath":"` + passPath + `"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("describe session lacks %s:\n%s", want, out)
+		}
+	}
+}

@@ -569,6 +569,12 @@ type Session struct {
 	// this name, because the user Credential names now can differ from the one
 	// the seat logged in as. Empty means the record predates this field.
 	BusUser string `toml:"-"`
+	// TokenPath and PassPath are where this launch's token and bus password
+	// files were written: random 128-bit hex names under the secrets directory,
+	// chosen at Create and stored in the same write as the hash. Red stub:
+	// hidden from JSON until the green commit declares them.
+	TokenPath string `json:"-" toml:"-"`
+	PassPath  string `json:"-" toml:"-"`
 	// BackendRedirection is the spawn-time verdict on whether this session
 	// reaches the model vendor's direct API or has been redirected off it
 	// (Bedrock, Vertex, a proxy — finding-016 axis 4). The window resolver
