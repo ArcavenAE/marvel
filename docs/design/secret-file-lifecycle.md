@@ -1,6 +1,7 @@
 # The secret file lifecycle: token and password files that outlive their seat's temp dir
 
-- **Status:** design, not built. Four rulings are open (section 13). The
+- **Status:** design, not built. The four rulings were made on 2026-11-28
+  (section 13). The
   build goes to a marvel builder, red tests first, per the plan in
   `secret-file-lifecycle-plan.md`.
 - **Author:** the arcaven team's architect seat, from a four-seat design
@@ -109,8 +110,9 @@ this change.
   this daemon still holds the token in memory, which covers the seats it
   launched. After a daemon restart the token cannot be restored this way,
   and the condition stays in HEALTH; the operator's recovery is a re-cast
-  (I-852) unless ruling R4 adopts S10.
-- **Token repair by re-mint (S10, only if R4 adopts it)**, in this order:
+  (I-852). Ruling R4 keeps it so until S4's counts show losses.
+- **Token repair by re-mint (S10, deferred by ruling R4; not filed as work)**,
+  in this order:
   1. mint a new token;
   2. commit `HeartbeatTokenHash`, `PrevHash` and `PrevUntil` to bolt, and on
      a failed commit restore the in-memory record and write nothing;
@@ -160,8 +162,8 @@ grace and clears an open one.
 
 Producers re-read on every beat, so a restore reaches a running seat within
 one pass (2 s) and needs no relaunch, for the seats this daemon launched.
-After a daemon restart the token half needs S10 (ruling R4); until then the
-operator re-casts. The password half also depends on the shim still
+After a daemon restart the token half would need S10, which ruling R4
+defers; the operator re-casts. The password half also depends on the shim still
 retrying: it stops about 2 minutes into a bus outage (I-870 finding), which
 is the reconnect track's. One exception sits in director: a
 director shim that started while its token file was unreadable turns
@@ -176,7 +178,13 @@ new dir, and no recorded path. On its first adopt the upgraded daemon
 records the legacy path only if `lstat` shows a regular 0600 file owned by
 this user, and marks the record `legacy-path`, or `legacy-path-unknown`
 when no legacy class matches. The path guard accepts the layout's own legacy
-dirs only for a marked record. What it does next is ruling R2. A relaunch
+dirs only for a marked record. Per ruling R2 it shows `legacy-path` in
+HEALTH, restores the legacy password file in place with a confirmation step,
+and recommends a re-cast, corporate's seats first. The confirmation: the
+derived legacy path is also recorded when the file is gone but the layout's
+own 0700 legacy dir checks out; the restore is confirmed by the seat's next
+admitted beat, and if none comes within a few passes the record is marked
+`legacy-path-unconfirmed` and the daemon stops writing there. A relaunch
 moves the seat to the new layout.
 
 ## 10. Exposure
@@ -203,25 +211,23 @@ keeps working.
 `marvel stop` arguments, shim reconnect, the dev-channels prompt, FOR-filter
 pending, and alerting in general.
 
-## 13. Rulings needed
+## 13. Rulings
 
-Each recommendation is valid until 2026-12-05 and is re-checked then by the
-architect seat. Nothing here takes effect on silence.
+The operator ruled on all four on 2026-11-28 (relayed by director), on the
+party's recommendations.
 
-- **R1, the reading of "no plaintext token at rest"** (section 2). Options:
-  confirm; amend; or rule out any token file, which removes file delivery.
-  Recommendation: confirm, 4 of 4.
-- **R2, seats launched before the move** (section 9). (a) Mark them
-  `legacy-path` and restore their files in place, the token by re-mint if
-  R4 adopts it. (c) Mark them, show it in HEALTH, restore the password file
-  in place, and recommend a re-cast. Split 2 to 2. Recommendation: (c),
-  since it needs no re-mint and legacy seats end at their next relaunch.
-- **R3, #1628.** (b) Land it as the stopgap, with its password restore using
-  the launched bus user, then build S1 on top; 3 of 4. (a) Stop it, since
-  its key-derived names become a second legacy class; 1 of 4.
-  Recommendation: (b).
-- **R4, recovery without a relaunch.** Re-casting a fresh seat is the
-  operator's chosen recovery for now. (a) Ask now whether to build the
-  re-mint (S10). (c) Ship S1 to S4 first, then ask once S4's counts show
-  losses on the new layout. Split 2 to 2; both keep re-cast as the default
-  until the ruling. Recommendation: (c).
+- **R1, the reading of "no plaintext token at rest"** (section 2): confirmed.
+  The plaintext token rests only in one 0600 delivery file per seat, which
+  the daemon writes and only `lstat`s. The party voted 4 of 4.
+- **R2, seats launched before the move** (section 9): option (c). Mark
+  `legacy-path` seats, show it in HEALTH, restore the password file in place
+  with Batten's confirmation step, and recommend a re-cast, corporate first.
+  The party split 2 to 2; dissent (option a, restore in place including the
+  token): Batten, Ezra.
+- **R3, #1628**: option (b). Land it as the stopgap. Its password restore
+  must use the launched bus user, or restore no password until `BusUser` is
+  recorded. The party voted 3 of 4; dissent (option a, stop it): Batten.
+- **R4, recovery without a relaunch**: option (c). Ship S1 to S4 first, and
+  bring S10 back to the operator once S4's `token-file-missing` counts show
+  losses. S10 is not filed as work yet; re-casting stays the recovery. The
+  party split 2 to 2; dissent (option a, ask now): Batten, Ezra.

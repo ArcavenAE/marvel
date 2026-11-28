@@ -9,7 +9,8 @@ passing. "Blocks" means the later ticket cannot be built or tested first.
 
 Order of work: #1628 lands first as the stopgap, per ruling R3,
 with its password-user fix. Then S1, S2, S4, S5, S7 and S8 can proceed; S3
-and S6 follow; S10 waits for ruling R4; S9 is in director and stands alone.
+and S6 follow; S10 is deferred by ruling R4 and not filed; S9 is in director
+and stands alone.
 
 ## S1. Record each launch's secret paths under the layout home
 
@@ -132,25 +133,33 @@ Red tests (internal/session):
 
 Blocked by: S1. Blocks: S8.
 
-## S6. Seats launched before S1 (per ruling R2)
+## S6. Seats launched before S1 (ruling R2, option c)
 
 On first adopt, for a running record with no recorded path: derive the
 legacy path for each known legacy class (the temp dir before #1628, and
 #1628's key-derived names in the new dir), record it when `lstat` shows a
 regular 0600 file owned by this user, and mark `legacy-path`; mark
 `legacy-path-unknown` when no class matches. The path guard accepts exactly
-the layout's own legacy dirs, only for a marked record. What follows is R2:
-show and recommend a re-cast (option c), or also restore in place (option
-a, with Batten's confirmation by the next admitted beat).
+the layout's own legacy dirs, only for a marked record. Per R2: show
+`legacy-path` in HEALTH, restore the legacy password file in place, and
+recommend a re-cast, corporate's seats first. The token is not restored in
+place. Batten's confirmation step: the derived path is also recorded when the
+file is gone but the layout's own 0700 legacy dir checks out; the restore is
+confirmed by the seat's next admitted beat, and if none comes within a few
+passes the record is marked `legacy-path-unconfirmed` and writing stops.
 
 Red tests (internal/session):
 - `TestAdoptRecordsALegacyPathOnlyWhenTheFileChecksOut`
 - `TestALegacySeatIsMarkedInHealth`
 - `TestALegacySeatWithNoMatchingPathIsMarkedUnknown`
 - `TestTheGuardAcceptsTheLegacyDirOnlyForAMarkedRecord`
-- `TestALegacyFileIsRestoredInPlace` (only if R2 rules option a)
+- `TestALegacyPassFileIsRestoredInPlaceForTheLaunchedUser`
+- `TestALegacyPathIsRecordedWhenTheFileIsGoneButTheLegacyDirChecksOut`
+- `TestAnUnconfirmedLegacyRestoreIsMarkedAndStops`
+- `TestALegacySeatShowsAReCastRecommendation`
+- Guard: `TestALegacyTokenFileIsNeverWrittenInPlace`
 
-Blocked by: S1, S3, and ruling R2. Blocks: S7.
+Blocked by: S1, S3. Blocks: S7.
 
 ## S7. The start sweep
 
@@ -184,7 +193,11 @@ Red test (director cmd/director-mcp):
 
 Stands alone. The design's recovery claim names it.
 
-## S10. Token repair by re-mint, with the grace slot (only if ruling R4 adopts it)
+## S10. Token repair by re-mint, with the grace slot (deferred by ruling R4; not filed)
+
+Ruling R4: bring S10 back to the operator once S4's `token-file-missing`
+counts show losses on the new layout. It is kept here so the work is ready
+if the operator adopts it; nobody files or builds it before then.
 
 Re-mint in the order of design section 5, the store rollback on a failed
 commit, the rate cap with a sticky `remint-capped` condition, the grace slot
@@ -205,7 +218,7 @@ Red tests (internal/session, internal/api, internal/daemon):
 - `TestNoPlaintextTokenInTheStoreEventsOrLogAfterARemint`
 - Guard: `TestPrevHashIsNotAcceptedByHandoffPutOrAuthenticateLiveSession`
 
-Blocked by: S2, S3, S4, and ruling R4.
+Blocked by: S2, S3, S4, and a new operator ruling (R4 deferred it).
 
 ## Edges
 
@@ -216,11 +229,11 @@ Blocked by: S2, S3, S4, and ruling R4.
 | S3 | S2, S4 | S6, S10 |
 | S4 | S1, S2 | S3 |
 | S5 | S1 | S8 |
-| S6 | S1, S3, ruling R2 | S7 |
+| S6 | S1, S3 | S7 |
 | S7 | S1, S6 | none |
 | S8 | S5 | none |
 | S9 | none | none |
-| S10 | S2, S3, S4, ruling R4 | none |
+| S10 (not filed) | S2, S3, S4, a new ruling | none |
 
 No cycle: S4 renders a generic condition, so S3 depends on S4 and not the
 other way.
@@ -238,7 +251,7 @@ ticket or in a ticket listed under "Blocked by":
   sits in S10, the only ticket that mints after launch. S1's
   `TestSecretPathsAreRecordedInTheCreateWrite` covers the launch write.
 
-## Rulings the plan needs
+## Rulings
 
-R1 (the reading of "no plaintext token at rest"), R2 (seats running today),
-R3 (#1628), R4 (recovery path). See section 13 of the design.
+Made on 2026-11-28: R1 confirmed; R2 option (c); R3 option (b); R4 option
+(c). See section 13 of the design.
