@@ -114,6 +114,10 @@ type Manager struct {
 	StreamDir string
 	// TokenDir holds the per-session heartbeat token files.
 	TokenDir string
+	// LegacyTokenDir is where seats launched before the secret files moved
+	// under the marvel home hold theirs, so deleting a session also removes
+	// the files that seat was started with. Empty skips it.
+	LegacyTokenDir string
 	// ProjectionDir holds the per-session projected policy settings files
 	// (finding-024's contract half). Defaults to <marvel home>/p. A seat
 	// launched under an older default keeps the path it was started with,
@@ -214,8 +218,12 @@ func (m *Manager) passFilePath(key string) string {
 }
 
 func (m *Manager) secretFilePath(key, ext string) string {
+	return secretFileIn(m.TokenDir, key, ext)
+}
+
+func secretFileIn(dir, key, ext string) string {
 	sum := sha256.Sum256([]byte(key))
-	return filepath.Join(m.TokenDir, hex.EncodeToString(sum[:16])+ext)
+	return filepath.Join(dir, hex.EncodeToString(sum[:16])+ext)
 }
 
 // writeTokenFile writes the session's token for a by-file launch: the
@@ -242,10 +250,11 @@ func (m *Manager) writeSecretFile(path, value string) (string, error) {
 	if err := os.MkdirAll(m.TokenDir, 0o700); err != nil {
 		return "", fmt.Errorf("create token dir: %w", err)
 	}
-	// The default directory sits under the shared temp directory, where
-	// another account could have made it first. Unlike a harness home there
-	// is no safe fallback location for a secret, so a directory that is not a
-	// private directory of this user is refused (compare harnessHomeBase).
+	// The directory is configurable (MARVEL_TOKEN_DIR), and a shared one such
+	// as the temp directory is where another account could have made it first.
+	// Unlike a harness home there is no safe fallback location for a secret,
+	// so a directory that is not a private directory of this user is refused
+	// (compare harnessHomeBase).
 	fi, err := os.Lstat(m.TokenDir)
 	if err != nil {
 		return "", fmt.Errorf("stat token dir: %w", err)
@@ -303,13 +312,17 @@ func (m *Manager) passwordByFile(sess *api.Session, env map[string]string) {
 	}
 }
 
-// removeTokenFile removes the session's token file and its password file.
-// Best effort: a missing file is not an error.
+// removeTokenFile removes the session's token file and its password file, from
+// the current directory and from the legacy one a seat launched before the move
+// still holds. Best effort: a missing file is not an error.
 func (m *Manager) removeTokenFile(key string) {
-	if m.TokenDir == "" {
-		return
+	var paths []string
+	for _, dir := range []string{m.TokenDir, m.LegacyTokenDir} {
+		if dir != "" {
+			paths = append(paths, secretFileIn(dir, key, ".token"), secretFileIn(dir, key, ".pass"))
+		}
 	}
-	for _, p := range []string{m.tokenFilePath(key), m.passFilePath(key)} {
+	for _, p := range paths {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			log.Printf("warning: remove secret file for %s: %v", key, err)
 		}
@@ -398,6 +411,7 @@ func NewManager(store *api.Store, driver TmuxDriver) *Manager {
 		adapters:          runtime.NewRegistry(),
 		StreamDir:         defaultStreamDir(),
 		TokenDir:          defaultTokenDir(),
+		LegacyTokenDir:    daemonTempDir("marvel-tokens"),
 		ProjectionDir:     defaultProjectionDir(),
 		BackendOverlayDir: defaultBackendOverlayDir(),
 		instances:         make(map[string]*runtime.TmuxInstance),
@@ -1945,7 +1959,6 @@ func (m *Manager) planLaunch(sess *api.Session) launchPlan {
 		lctx.GlobalRole = m.Bus.GlobalRole(*role)
 		if user, pass, ok := m.Bus.Credential(team.Name, sess.Role); ok {
 			lctx.BusUser, lctx.BusPassword = user, pass
-			sess.BusUser = user
 			// File the password before the launch is built, as the token is,
 			// so the environment adapters name (codex's env_vars) already
 			// carries the file variable. A password that cannot be filed is
@@ -1955,6 +1968,11 @@ func (m *Manager) planLaunch(sess *api.Session) launchPlan {
 				lctx.BusPassword = ""
 			} else {
 				lctx.BusPasswordFile = path
+				// Recorded only once the file exists, so a password that was
+				// not filed at launch is not written later for no reader.
+				if path != "" {
+					sess.BusUser = user
+				}
 			}
 		}
 	}

@@ -312,3 +312,56 @@ func TestAnUnresolvableMarvelHomeGivesNoTokenDirectoryAndNotTheTempDirectory(t *
 		t.Errorf("defaultTokenDir() = %q with an unresolvable home, want none", got)
 	}
 }
+
+// A password that could not be filed at launch is not recorded as the seat's,
+// so a later reconcile does not write a file no process reads.
+func TestAPasswordThatCouldNotBeFiledAtLaunchIsNotWrittenLater(t *testing.T) {
+	blocker := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	good := filepath.Join(t.TempDir(), "tokens")
+	mgr := busTokenManager(t)
+	mgr.TokenDir = filepath.Join(blocker, "tokens") // a directory cannot be made under a file
+	sess := seat("plain", "claude")
+	sess.State = api.SessionRunning
+	mgr.planLaunch(sess)
+	if sess.BusUser != "" {
+		t.Fatalf("BusUser = %q after a failed password write, want none", sess.BusUser)
+	}
+	if err := mgr.store.CreateSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	mgr.TokenDir = good
+
+	mgr.RestoreSecretFiles()
+
+	if _, err := os.Stat(mgr.passFilePath(sess.Key())); !os.IsNotExist(err) {
+		t.Errorf("a password file was written after the launch could not file one (stat err = %v)", err)
+	}
+}
+
+// A seat launched before the move holds its files under the old directory, and
+// deleting its session takes them with it.
+func TestRemovingASessionAlsoRemovesItsFilesFromTheLegacyDirectory(t *testing.T) {
+	mgr := busTokenManager(t)
+	mgr.LegacyTokenDir = filepath.Join(t.TempDir(), "legacy")
+	if err := os.MkdirAll(mgr.LegacyTokenDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	key := "acme/squad-plain-g1-0"
+	legacy := []string{secretFileIn(mgr.LegacyTokenDir, key, ".token"), secretFileIn(mgr.LegacyTokenDir, key, ".pass")}
+	for _, p := range legacy {
+		if err := os.WriteFile(p, []byte("old"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mgr.removeTokenFile(key)
+
+	for _, p := range legacy {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s survives the session (stat err = %v)", p, err)
+		}
+	}
+}

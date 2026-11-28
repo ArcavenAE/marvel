@@ -466,6 +466,14 @@ func TestManagerCredentialIsTeamNameAndMintedPassword(t *testing.T) {
 	if got, _ := m.TeamPassword("ops"); got != pw {
 		t.Error("Credential password differs from TeamPassword")
 	}
+	// A seat that launched as the team user is restored by name, whichever user
+	// Credential names later.
+	if got, ok := m.PasswordFor("ops"); !ok || got != pw {
+		t.Errorf("PasswordFor(ops) = %v, %v; want the team password", got != "", ok)
+	}
+	if _, ok := m.PasswordFor("nobody"); ok {
+		t.Error("PasswordFor named a password for a user that was never rendered")
+	}
 	if _, _, ok := m.Credential("nobody", "worker"); ok {
 		t.Error("credential for an unapplied team")
 	}
