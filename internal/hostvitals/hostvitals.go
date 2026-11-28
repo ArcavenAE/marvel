@@ -49,6 +49,23 @@ type Reading struct {
 	// is the share of the last 10 seconds in which some task stalled on memory.
 	PSIOK        bool    `json:"psi_ok"`
 	PSISomeAvg10 float64 `json:"psi_some_avg10"`
+
+	// Red commit: the fields are kept off the wire so the RPC golden holds;
+	// the green commit gives them their keys and regenerates it.
+
+	// LoadOK is true when the host reported its load averages: the number of
+	// runnable tasks averaged over the last 1, 5 and 15 minutes.
+	LoadOK bool    `json:"-"`
+	Load1  float64 `json:"-"`
+	Load5  float64 `json:"-"`
+	Load15 float64 `json:"-"`
+
+	// CPUOK is true when the host keeps cumulative CPU time counters.
+	// CPUBusyTicks and CPUTotalTicks only grow, in the host's own unit, and
+	// the snapshot shows the busy share between two samples.
+	CPUOK         bool   `json:"-"`
+	CPUBusyTicks  uint64 `json:"-"`
+	CPUTotalTicks uint64 `json:"-"`
 }
 
 // swapOver reports whether the reading is over the swap line. A reading with

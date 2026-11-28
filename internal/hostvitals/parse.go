@@ -93,3 +93,11 @@ func parseVmstatSwapIns(s string) (uint64, bool) {
 	}
 	return 0, false
 }
+
+// parseLoadavg reads /proc/loadavg and returns the 1, 5 and 15 minute load
+// averages. Stub for the red commit: it reads nothing.
+func parseLoadavg(s string) (l1, l5, l15 float64, ok bool) { return 0, 0, 0, true }
+
+// parseProcStatCPU reads the aggregate "cpu" line of /proc/stat and returns
+// the cumulative busy and total ticks. Stub for the red commit.
+func parseProcStatCPU(s string) (busy, total uint64, ok bool) { return 0, 0, true }

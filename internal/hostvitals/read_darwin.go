@@ -73,3 +73,8 @@ func parseSwapUsage(b []byte) (used, total uint64, ok bool) {
 	}
 	return used, total, true
 }
+
+// parseLoadavgStruct reads the loadavg struct that vm.loadavg returns: three
+// native-endian uint32 fixed-point averages, then the scale as an int64.
+// Stub for the red commit.
+func parseLoadavgStruct(b []byte) (l1, l5, l15 float64, ok bool) { return 0, 0, 0, true }
