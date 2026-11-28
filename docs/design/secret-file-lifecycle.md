@@ -15,7 +15,10 @@ reconnect without anyone noticing. marvel writes each seat's token file and
 bus password file once, at launch, under the per-user temp dir, which macOS
 cleans of old files. Nothing rewrites them, and a missing file is reported as
 "its producer is not sending MARVEL_HEARTBEAT_TOKEN". On mokuzai about 1,100
-`heartbeat.refused` an hour went unnoticed (I-871).
+`heartbeat.refused` an hour went unnoticed (I-871). It was the third episode
+there: the first refusal on 2026-11-19, 11-22 and 11-28 came at 03:35:29 to
+03:35:36 local, within seconds of the temp-dir cleaner's daily run, and no
+other day in the retained logs has one.
 
 This design moves the files out of the temp dir, gives each launch its own
 file, repairs a missing or damaged file from the daemon without a relaunch,
