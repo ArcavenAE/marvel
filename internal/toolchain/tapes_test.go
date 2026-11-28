@@ -394,6 +394,31 @@ func runPublishStep(t *testing.T, appears string) (code int, out, calls string) 
 	return code, out, string(data)
 }
 
+// checkPublishTakesTheRenderedMedia holds the two jobs together: publish runs
+// on its own runner, so the media it uploads is only what it downloads from the
+// artifacts render kept, into the directory its upload reads.
+func checkPublishTakesTheRenderedMedia(t *testing.T, render, publish tapesJob) {
+	t.Helper()
+	up := stepIndex(render, usesAction("actions/upload-artifact@"))
+	down := stepIndex(publish, usesAction("actions/download-artifact@"))
+	send := stepIndex(publish, runsText("gh release upload"))
+	if up < 0 || down < 0 || down > send {
+		t.Errorf("publish must download render's media before it uploads it: render upload step %d, publish download step %d, release upload step %d", up, down, send)
+		return
+	}
+	name, _ := render.Steps[up].With["name"].(string)
+	if !strings.Contains(name, "${{ matrix.tape }}") {
+		t.Errorf("render's artifact name %q must differ per tape, or the matrix jobs collide", name)
+	}
+	with := publish.Steps[down].With
+	if want := strings.Replace(name, "${{ matrix.tape }}", "*", 1); with["pattern"] != want {
+		t.Errorf("publish downloads artifacts matching %v, and render names them %q, so want %q", with["pattern"], name, want)
+	}
+	if with["path"] != "media" || with["merge-multiple"] != true {
+		t.Errorf("publish must put every artifact's files straight into media: path %v, merge-multiple %v", with["path"], with["merge-multiple"])
+	}
+}
+
 // A tag push starts this workflow and the release workflow together, so the
 // release may not exist yet when the media is ready.
 func TestTapesPublishWaitsForTheReleaseThenUploadsTheMedia(t *testing.T) {
@@ -406,6 +431,7 @@ func TestTapesPublishWaitsForTheReleaseThenUploadsTheMedia(t *testing.T) {
 	if publish.Needs != "render" {
 		t.Errorf("publish needs %v, want render", publish.Needs)
 	}
+	checkPublishTakesTheRenderedMedia(t, tapesJobNamed(t, w, "render"), publish)
 	code, out, calls := runPublishStep(t, "3")
 	if code != 0 {
 		t.Fatalf("publish failed with %d after the release appeared:\n%s\ncalls:\n%s", code, out, calls)
