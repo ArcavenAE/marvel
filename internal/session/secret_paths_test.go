@@ -111,8 +111,8 @@ func TestSecretsDirIsUnderTheLayoutHomeNotTMPDIR(t *testing.T) {
 	if got != layout.SecretsDir() {
 		t.Fatalf("defaultTokenDir() = %q, want the layout's secrets dir %q", got, layout.SecretsDir())
 	}
-	if filepath.Dir(got) != layout.RunDir() {
-		t.Errorf("secrets dir %q is not a direct child of %q", got, layout.RunDir())
+	if want := filepath.Join(layout.RunDir(), "launch-secrets"); got != want {
+		t.Errorf("secrets dir = %q, want %q", got, want)
 	}
 	if filepath.Base(got) == "seat-secrets" {
 		t.Error("the secrets dir is run/seat-secrets, which belongs to the seat FIFO hand-over")
@@ -210,12 +210,13 @@ func TestASymlinkedSecretsDirIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	mgr := busTokenManager(t)
+	mgr.TokenDir = layout.SecretsDir() // so the link is the only thing wrong with the path
 	sess := secretFor(t, layout.SecretsDir())
 
 	_, err := mgr.writeTokenFile(sess)
 
-	if err == nil {
-		t.Error("writeTokenFile wrote through a secrets dir that is a symlink")
+	if err == nil || !strings.Contains(err.Error(), "link") {
+		t.Errorf("writeTokenFile = %v, want a refusal that names the link", err)
 	}
 	if entries, _ := os.ReadDir(target); len(entries) != 0 {
 		t.Errorf("the link target holds %d entries after the write", len(entries))

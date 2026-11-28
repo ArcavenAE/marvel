@@ -171,6 +171,7 @@ func TestDescribeSessionShowsTheRecordedSecretPaths(t *testing.T) {
 	passPath := "/run/secrets/fedcba9876543210fedcba9876543210"
 	if err := d.store.UpdateSession(sess.Key(), func(live *api.Session) error {
 		live.TokenPath, live.PassPath = tokenPath, passPath
+		live.HeartbeatToken = "plaintext-token-value"
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -186,5 +187,8 @@ func TestDescribeSessionShowsTheRecordedSecretPaths(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("describe session lacks %s:\n%s", want, out)
 		}
+	}
+	if strings.Contains(out, "plaintext-token-value") {
+		t.Errorf("describe session carries the plaintext token:\n%s", out)
 	}
 }
