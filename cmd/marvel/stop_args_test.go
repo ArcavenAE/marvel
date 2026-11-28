@@ -28,6 +28,7 @@ func TestStopRefusesPositionalArgumentsWithoutContactingTheDaemon(t *testing.T) 
 		{"ops/i867-read", "--teardown"},
 		{"--keep-bus", "ops/i867-read"},
 		{"one", "two"},
+		{"ops/i867-read", "--cluster", "mokuzai"},
 	} {
 		socket, requests := auditFakeDaemon(t, func(daemonrpc.Request) daemonrpc.Response {
 			return daemonrpc.Response{}
