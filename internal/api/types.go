@@ -563,6 +563,12 @@ type Session struct {
 	// Empty means the record predates this field, which is the one case
 	// AuthenticateHeartbeat admits unbound. See its comment.
 	HeartbeatTokenHash string `toml:"-"`
+	// BusUser is the broker user the seat launched as: the team user, or the
+	// per-role user once the broker had accepted it. It is a name, never a
+	// secret. Restoring a missing bus password file looks the password up by
+	// this name, because the user Credential names now can differ from the one
+	// the seat logged in as. Empty means the record predates this field.
+	BusUser string `toml:"-"`
 	// BackendRedirection is the spawn-time verdict on whether this session
 	// reaches the model vendor's direct API or has been redirected off it
 	// (Bedrock, Vertex, a proxy — finding-016 axis 4). The window resolver

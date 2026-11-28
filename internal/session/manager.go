@@ -344,8 +344,12 @@ func (m *Manager) restoreSecretFilesFor(sess api.Session) int {
 			log.Printf("session %s: restored its missing token file", sess.Key())
 		}
 	}
-	if m.Bus != nil && secretFileMissing(m.passFilePath(sess.Key())) {
-		if _, pass, ok := m.Bus.Credential(sess.Team, sess.Role); ok {
+	// The password is looked up by the user the seat launched as. Credential
+	// names the current user, which can be the per-role user once the broker has
+	// confirmed it, while the seat logged in as the team user. A seat with no
+	// recorded user, or a bus that cannot look a user up, gets no password.
+	if lookup, ok := m.Bus.(BusPasswordLookup); ok && sess.BusUser != "" && secretFileMissing(m.passFilePath(sess.Key())) {
+		if pass, found := lookup.PasswordFor(sess.BusUser); found {
 			if _, err := m.writePassFile(&sess, pass); err != nil {
 				log.Printf("session %s: restore bus password file: %v", sess.Key(), err)
 			} else {
@@ -1286,6 +1290,9 @@ func commitLaunchRecord(live, sess *api.Session, paneID string, pid int) {
 	// What marvel named this launch, kept so the binding survives a
 	// daemon restart. Empty when the runtime has no id pin.
 	live.HarnessSessionID = sess.HarnessSessionID
+	// The broker user the launch logged in as, so a missing password file is
+	// restored for that user and not for the one Credential names later.
+	live.BusUser = sess.BusUser
 	// Where this session's harness state lives, kept so the binding
 	// survives a daemon restart. Empty when the runtime shares the
 	// operator's own home.
@@ -1928,6 +1935,7 @@ func (m *Manager) planLaunch(sess *api.Session) launchPlan {
 		lctx.GlobalRole = m.Bus.GlobalRole(*role)
 		if user, pass, ok := m.Bus.Credential(team.Name, sess.Role); ok {
 			lctx.BusUser, lctx.BusPassword = user, pass
+			sess.BusUser = user
 			// File the password before the launch is built, as the token is,
 			// so the environment adapters name (codex's env_vars) already
 			// carries the file variable. A password that cannot be filed is
@@ -2950,6 +2958,12 @@ type BusEnv interface {
 	// GlobalRole is the global role the stored role holds on this cluster,
 	// "" for none: config.ResolvedGlobalRole with the cluster's admitted set.
 	GlobalRole(role api.Role) string
+}
+
+// BusPasswordLookup is what a bus offers to restore a seat's password file: the
+// password of a named broker user, which is the user the seat launched as.
+type BusPasswordLookup interface {
+	PasswordFor(user string) (string, bool)
 }
 
 // ErrPlacementRefused is wrapped by the error a refused spawn returns, so a

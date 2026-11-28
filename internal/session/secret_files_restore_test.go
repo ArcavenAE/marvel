@@ -205,3 +205,70 @@ type adoptDriver struct {
 func (adoptDriver) ListSessions() ([]string, error) { return []string{"marvel-acme"}, nil }
 
 func (d adoptDriver) ListPanes(string) ([]tmux.PaneInfo, error) { return d.panes, nil }
+
+// switchingBus names the team user until the role user is confirmed, then the
+// role user, as bus.Manager.Credential does; PasswordFor answers for either.
+type switchingBus struct {
+	admittedBus
+	confirmed *bool
+}
+
+func (b switchingBus) Credential(team, role string) (string, string, bool) {
+	if *b.confirmed {
+		return team + "." + role, "role-pw", true
+	}
+	return team, "team-pw", true
+}
+
+func (switchingBus) PasswordFor(user string) (string, bool) {
+	switch user {
+	case "squad":
+		return "team-pw", true
+	case "squad.plain":
+		return "role-pw", true
+	}
+	return "", false
+}
+
+// The shim logged in as the team user. Once the broker confirms the role user,
+// Credential names that user, and a restore that used it would hand the seat a
+// password the broker does not accept for the user the seat presents.
+func TestASeatLaunchedAsTheTeamUserGetsTheTeamPasswordBackAfterTheRoleUserIsConfirmed(t *testing.T) {
+	confirmed := false
+	mgr := busTokenManager(t)
+	mgr.Bus = switchingBus{confirmed: &confirmed}
+	sess, tokenPath, passPath := liveSeat(t, mgr, true)
+	purge(t, tokenPath, passPath)
+	confirmed = true
+
+	mgr.RestoreSecretFiles()
+
+	assertPrivateFile(t, passPath, "team-pw")
+	got, err := mgr.store.GetSession(sess.Key())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.BusUser != "squad" {
+		t.Errorf("recorded bus user = %q, want the team user the seat launched as", got.BusUser)
+	}
+}
+
+// A record from before the launched user was kept cannot say which password
+// the seat holds, so none is written.
+func TestASeatWithNoRecordedBusUserGetsNoPasswordFile(t *testing.T) {
+	mgr := busTokenManager(t)
+	sess, tokenPath, passPath := liveSeat(t, mgr, true)
+	if err := mgr.store.UpdateSession(sess.Key(), func(s *api.Session) error {
+		s.BusUser = ""
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	purge(t, tokenPath, passPath)
+
+	mgr.RestoreSecretFiles()
+
+	if _, err := os.Stat(passPath); !os.IsNotExist(err) {
+		t.Errorf("a password file was written for a seat with no recorded user (stat err = %v)", err)
+	}
+}

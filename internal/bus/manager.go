@@ -359,6 +359,16 @@ func (m *Manager) TeamPassword(team string) (string, bool) {
 	return pw, ok
 }
 
+// PasswordFor returns the password minted for the named broker user, if it has
+// been rendered. A seat that launched as one user is restored with that user's
+// password, whichever user Credential would name now.
+func (m *Manager) PasswordFor(user string) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	pw, ok := m.passwords[user]
+	return pw, ok
+}
+
 // Regenerate renders both files and, when anything changed, asks the broker to
 // reload. It is the path for a change a running broker can pick up on SIGHUP:
 // applied teams, and the leaf connect/disconnect toggle, whose seed already
