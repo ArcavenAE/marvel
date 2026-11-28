@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -55,6 +56,10 @@ func privateDir(t *testing.T) string {
 	return dir
 }
 
+// testHexName is the test's own statement of the name pattern, so loosening the
+// production pattern fails here and is not read back from it.
+var testHexName = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
 func TestSecretPathsAreRecordedInTheCreateWrite(t *testing.T) {
 	mgr := busTokenManager(t)
 
@@ -68,7 +73,7 @@ func TestSecretPathsAreRecordedInTheCreateWrite(t *testing.T) {
 		if filepath.Dir(p) != mgr.TokenDir {
 			t.Errorf("%s = %q, want a file directly under %q", name, p, mgr.TokenDir)
 		}
-		if !hexName.MatchString(filepath.Base(p)) {
+		if !testHexName.MatchString(filepath.Base(p)) {
 			t.Errorf("%s = %q, want a 32 hex digit name", name, p)
 		}
 	}
@@ -272,4 +277,34 @@ func TestARecordWithNoRecordedPathIsStillRestoredAtTheDerivedPath(t *testing.T) 
 
 	assertPrivateFile(t, tokenPath, testToken)
 	assertPrivateFile(t, passPath, testBusPass)
+}
+
+// With MARVEL_TOKEN_DIR set, #1628 kept a seat's files in that directory. A
+// record with no recorded path (the interim legacy class, S6 aae-orc-fe6d4)
+// is restored and removed there, not in <home>/t.
+func TestARecordWithNoRecordedPathUsesTheOverrideDirWhenSet(t *testing.T) {
+	override := privateDir(t)
+	t.Setenv(paths.HomeEnv, shortHome(t))
+	t.Setenv("MARVEL_TOKEN_DIR", override)
+	if got := preRecordTokenDir(); got != override {
+		t.Fatalf("preRecordTokenDir() = %q, want the MARVEL_TOKEN_DIR override %q", got, override)
+	}
+	mgr := busTokenManager(t)
+	mgr.TokenDir = override
+	mgr.PreRecordDir = preRecordTokenDir()
+	sess, tokenPath, passPath := liveSeat(t, mgr, true)
+	purge(t, tokenPath, passPath)
+
+	if n := mgr.RestoreSecretFiles(); n != 2 {
+		t.Errorf("RestoreSecretFiles() = %d, want 2", n)
+	}
+	assertPrivateFile(t, tokenPath, testToken)
+	assertPrivateFile(t, passPath, testBusPass)
+	mgr.removeTokenFile(*sess)
+
+	for _, p := range []string{tokenPath, passPath} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s survives the session (stat err = %v)", p, err)
+		}
+	}
 }
