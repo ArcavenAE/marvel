@@ -186,6 +186,69 @@ func TestLaunchAndRepairOfOneSessionNeverInterleave(t *testing.T) {
 	}
 }
 
+// The lock is per session and covers both files: another session's write is not
+// held up by it, and the password write of the same session is. A single global
+// lock, or a lock taken only inside writeTokenFile, fails one of these.
+func TestTheWriterLockIsPerSessionAndCoversBothFiles(t *testing.T) {
+	mgr := busTokenManager(t)
+	sess := seat("plain", "claude")
+	other := seat("filed", "filed")
+	held, release := make(chan struct{}), make(chan struct{})
+	go mgr.withSessionLock(sess.Key(), func() {
+		close(held)
+		<-release
+	})
+	<-held
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+
+	otherDone := make(chan struct{})
+	go func() {
+		_, _ = mgr.writeTokenFile(other)
+		close(otherDone)
+	}()
+	select {
+	case <-otherDone:
+	case <-time.After(2 * time.Second):
+		t.Error("a write for a different session waited on this session's lock")
+	}
+
+	passDone := make(chan struct{})
+	go func() {
+		_, _ = mgr.writePassFile(sess, testBusPass)
+		close(passDone)
+	}()
+	select {
+	case <-passDone:
+		t.Error("the password write of the session completed while its writer lock was held")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-passDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the password write did not complete after the lock was released")
+	}
+}
+
+// Guard: a record made by an S1-only build has no fingerprint and no written
+// hash. Before the backfill gives it both, needsRepair has nothing to compare and
+// must not call the file changed.
+func TestNeedsRepairIsNotFingerprintChangedForARecordWithNoFingerprintYet(t *testing.T) {
+	cur := api.FileStat{Dev: 1, Ino: 100, Size: 10, Mode: 0o100600, UID: 501, MtimeNs: 5, CtimeNs: 7}
+	rec := api.Session{HeartbeatTokenHash: api.HashHeartbeatToken(testToken)}
+	for _, f := range []secretFile{tokenFile, passFile} {
+		if got := needsRepair(rec, f, &cur); got != "" {
+			t.Errorf("needsRepair(no fingerprint yet, file %d) = %q, want none", f, got)
+		}
+	}
+}
+
 // storedS1Record launches a seat with recorded paths, stores it as running, then
 // clears the written hash and fingerprint, which is what an S1-only build leaves.
 func storedS1Record(t *testing.T, mgr *Manager) (api.Session, string, string) {
