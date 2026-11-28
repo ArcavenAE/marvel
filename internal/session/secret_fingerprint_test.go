@@ -340,11 +340,14 @@ func TestAPassSkipsALaunchInFlight(t *testing.T) {
 	}
 
 	// Its session lock is held: the pass moves on without waiting for it.
-	held, release := make(chan struct{}), make(chan struct{})
-	go mgr.withSessionLock(rec.Key(), func() {
-		close(held)
-		<-release
-	})
+	held, release, holderDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		mgr.withSessionLock(rec.Key(), func() {
+			close(held)
+			<-release
+		})
+		close(holderDone)
+	}()
 	<-held
 	returned := make(chan struct{})
 	go func() {
@@ -360,6 +363,7 @@ func TestAPassSkipsALaunchInFlight(t *testing.T) {
 		t.Errorf("the pass backfilled a session whose lock was held: TokenFileHash = %q", h)
 	}
 	close(release)
+	<-holderDone // the holder has unlocked, so the lock really is free from here on
 
 	// Its state is pending: still a launch in flight.
 	if err := mgr.store.UpdateSession(rec.Key(), func(s *api.Session) error {

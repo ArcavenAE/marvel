@@ -653,6 +653,7 @@ func (m *Manager) tryWithSessionLock(key string, fn func()) bool {
 // bits from crypto/rand (bus.NewPassword, internal/bus/render.go:253-259), so an
 // unsalted hash at rest reveals nothing the broker's own files do not.
 func hashSecret(v string) string {
+	// bus.NewPassword is 32 bytes from crypto/rand (internal/bus/render.go:253-259), a machine secret, not a user password; a fast hash is correct here; I-872 ruling (a)
 	sum := sha256.Sum256([]byte(v))
 	return hex.EncodeToString(sum[:])
 }
