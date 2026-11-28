@@ -3219,6 +3219,15 @@ the acts that destroy that.`,
 		Example: `  marvel stop              # detach, agents keep running
   marvel stop --keep-bus   # detach and leave a managed nats-server up for the next daemon
   marvel stop --teardown   # end every agent, then stop`,
+		// A positional argument reads as "stop this session", and the
+		// daemon would take it as "stop yourself". Refuse it before any
+		// dial and point at the verb that stops one session.
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return nil
+			}
+			return fmt.Errorf("marvel stop takes no arguments, and stops the whole daemon (got %q); to stop one session use: marvel delete session <workspace/name>", strings.Join(args, " "))
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			params, _ := json.Marshal(map[string]bool{"teardown": teardown, "keep_bus": keepBus})
 			resp, err := send(daemonrpc.Request{Method: "stop", Params: params})
