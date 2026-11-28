@@ -497,8 +497,8 @@ func TestNewPasswordIs256RandomBits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("password is not URL-safe base64: %v", err)
 	}
-	if len(raw) < 16 {
-		t.Errorf("password carries %d bytes, want at least 16 (128 bits); it has 32", len(raw))
+	if len(raw) != 32 {
+		t.Errorf("password carries %d bytes, want 32 (256 bits)", len(raw))
 	}
 	if a == b {
 		t.Error("two minted passwords are equal")

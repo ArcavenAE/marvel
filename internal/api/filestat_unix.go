@@ -15,10 +15,10 @@ func FingerprintOf(fi os.FileInfo) (FileStat, bool) {
 		return FileStat{}, false
 	}
 	return FileStat{
-		Dev:     uint64(st.Dev), //nolint:unconvert // the width differs by platform
-		Ino:     uint64(st.Ino), //nolint:unconvert
+		Dev:     uint64(st.Dev), //nolint:unconvert // Dev is int32 on darwin and uint64 on linux
+		Ino:     uint64(st.Ino), //nolint:unconvert // Ino is uint64 on darwin and linux, but other unix targets differ
 		Size:    st.Size,
-		Mode:    uint32(st.Mode), //nolint:unconvert
+		Mode:    uint32(st.Mode), //nolint:unconvert // Mode is uint16 on darwin and uint32 on linux
 		UID:     st.Uid,
 		MtimeNs: fi.ModTime().UnixNano(),
 		CtimeNs: ctimeNs(st),

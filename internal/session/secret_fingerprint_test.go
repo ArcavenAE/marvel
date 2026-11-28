@@ -338,3 +338,27 @@ func TestTheBackfillPassDoesNotRestoreAMissingFile(t *testing.T) {
 		}
 	}
 }
+
+// noLookupBus is a bus that offers credentials but no lookup by user name.
+type noLookupBus struct{ admittedBus }
+
+func (b noLookupBus) PasswordFor() {} // shadows the embedded method, so the lookup interface is not met
+
+func TestTheBackfillLeavesThePassHashEmptyWhenTheBusOffersNoLookup(t *testing.T) {
+	mgr := busTokenManager(t)
+	rec, _, passPath := storedS1Record(t, mgr)
+	mgr.Bus = noLookupBus{}
+
+	mgr.BackfillSecretFiles()
+
+	got, err := mgr.store.GetSession(rec.Key())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.PassFileStat != lstatPrint(t, passPath) {
+		t.Errorf("PassFileStat = %+v, want the fingerprint taken without a lookup", got.PassFileStat)
+	}
+	if got.PassFileHash != "" {
+		t.Errorf("PassFileHash = %q from a bus with no lookup, want none", got.PassFileHash)
+	}
+}
