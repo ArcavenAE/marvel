@@ -558,8 +558,12 @@ const (
 )
 
 // needsRepair compares a record against the lstat of its file (nil for no
-// file) and never opens or hashes the file. Red stub: reports none.
-func needsRepair(rec api.Session, f secretFile, cur *api.FileStat) repairCause { return "" }
+// file) and never opens or hashes the file. curPassHash is the pass's current
+// hash of the bus password for the recorded BusUser, from memory, or "" when
+// none could be taken. Red stub: reports none.
+func needsRepair(rec api.Session, f secretFile, cur *api.FileStat, curPassHash string) repairCause {
+	return ""
+}
 
 // withSessionLock runs fn under the session's writer lock. Red stub: no lock.
 func (m *Manager) withSessionLock(_ string, fn func()) { fn() }

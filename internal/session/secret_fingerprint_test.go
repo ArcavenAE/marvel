@@ -102,10 +102,10 @@ func goodRecord() (api.Session, api.FileStat) {
 
 func TestNeedsRepairOnAMissingFile(t *testing.T) {
 	rec, _ := goodRecord()
-	if got := needsRepair(rec, tokenFile, nil); got != repairMissing {
+	if got := needsRepair(rec, tokenFile, nil, ""); got != repairMissing {
 		t.Errorf("needsRepair(token, no file) = %q, want %q", got, repairMissing)
 	}
-	if got := needsRepair(rec, passFile, nil); got != repairMissing {
+	if got := needsRepair(rec, passFile, nil, ""); got != repairMissing {
 		t.Errorf("needsRepair(password, no file) = %q, want %q", got, repairMissing)
 	}
 }
@@ -113,7 +113,7 @@ func TestNeedsRepairOnAMissingFile(t *testing.T) {
 func TestNeedsRepairOnAReplacedFile(t *testing.T) {
 	rec, cur := goodRecord()
 	cur.Ino++ // a new inode: the file was replaced
-	if got := needsRepair(rec, tokenFile, &cur); got != repairFingerprint {
+	if got := needsRepair(rec, tokenFile, &cur, ""); got != repairFingerprint {
 		t.Errorf("needsRepair(new inode) = %q, want %q", got, repairFingerprint)
 	}
 }
@@ -121,7 +121,7 @@ func TestNeedsRepairOnAReplacedFile(t *testing.T) {
 func TestNeedsRepairOnATruncatedFile(t *testing.T) {
 	rec, cur := goodRecord()
 	cur.Size = 0
-	if got := needsRepair(rec, tokenFile, &cur); got != repairFingerprint {
+	if got := needsRepair(rec, tokenFile, &cur, ""); got != repairFingerprint {
 		t.Errorf("needsRepair(size) = %q, want %q", got, repairFingerprint)
 	}
 }
@@ -131,7 +131,7 @@ func TestNeedsRepairOnATruncatedFile(t *testing.T) {
 func TestNeedsRepairOnACopyOntoTheFile(t *testing.T) {
 	rec, cur := goodRecord()
 	cur.CtimeNs++
-	if got := needsRepair(rec, tokenFile, &cur); got != repairFingerprint {
+	if got := needsRepair(rec, tokenFile, &cur, ""); got != repairFingerprint {
 		t.Errorf("needsRepair(ctime only) = %q, want %q", got, repairFingerprint)
 	}
 }
@@ -141,7 +141,7 @@ func TestNeedsRepairOnACopyOntoTheFile(t *testing.T) {
 func TestNeedsRepairWhenTheWrittenHashIsNotTheCurrentHash(t *testing.T) {
 	rec, cur := goodRecord()
 	rec.HeartbeatTokenHash = api.HashHeartbeatToken("a token minted after the file was written")
-	if got := needsRepair(rec, tokenFile, &cur); got != repairHashChanged {
+	if got := needsRepair(rec, tokenFile, &cur, ""); got != repairHashChanged {
 		t.Errorf("needsRepair(hash differs) = %q, want %q", got, repairHashChanged)
 	}
 }
@@ -150,7 +150,7 @@ func TestNeedsRepairWhenTheWrittenHashIsNotTheCurrentHash(t *testing.T) {
 func TestNeedsRepairIsNoneForAnUnchangedFile(t *testing.T) {
 	rec, cur := goodRecord()
 	for _, f := range []secretFile{tokenFile, passFile} {
-		if got := needsRepair(rec, f, &cur); got != "" {
+		if got := needsRepair(rec, f, &cur, ""); got != "" {
 			t.Errorf("needsRepair(unchanged, file %d) = %q, want none", f, got)
 		}
 	}
@@ -243,7 +243,7 @@ func TestNeedsRepairIsNotFingerprintChangedForARecordWithNoFingerprintYet(t *tes
 	cur := api.FileStat{Dev: 1, Ino: 100, Size: 10, Mode: 0o100600, UID: 501, MtimeNs: 5, CtimeNs: 7}
 	rec := api.Session{HeartbeatTokenHash: api.HashHeartbeatToken(testToken)}
 	for _, f := range []secretFile{tokenFile, passFile} {
-		if got := needsRepair(rec, f, &cur); got != "" {
+		if got := needsRepair(rec, f, &cur, ""); got != "" {
 			t.Errorf("needsRepair(no fingerprint yet, file %d) = %q, want none", f, got)
 		}
 	}
@@ -423,5 +423,42 @@ func TestTheBackfillLeavesThePassHashEmptyWhenTheBusOffersNoLookup(t *testing.T)
 	}
 	if got.PassFileHash != "" {
 		t.Errorf("PassFileHash = %q from a bus with no lookup, want none", got.PassFileHash)
+	}
+}
+
+// Director ruling A1 (i): the pass supplies sha256 of the bus password for the
+// recorded BusUser, from memory, as the current password hash, and needsRepair
+// compares it with the written PassFileHash. After a rotation they differ.
+func TestNeedsRepairOnAPasswordFileAfterARotation(t *testing.T) {
+	rec, cur := goodRecord()
+	rec.PassFileHash = sha256Hex("the password before the rotation")
+
+	got := needsRepair(rec, passFile, &cur, sha256Hex("the password after the rotation"))
+
+	if got != repairHashChanged {
+		t.Errorf("needsRepair(password, rotated) = %q, want %q", got, repairHashChanged)
+	}
+}
+
+// Guard: with no recorded BusUser or no lookup the pass supplies no current
+// hash, so there is no hash-changed; with no written hash yet (a record before
+// the backfill) there is nothing to compare either; and an unrotated password
+// is not changed.
+func TestNeedsRepairHasNoPasswordHashChangedWithoutBothHashes(t *testing.T) {
+	rec, cur := goodRecord()
+	rec.PassFileHash = sha256Hex(testBusPass)
+
+	cases := map[string]struct {
+		rec     api.Session
+		current string
+	}{
+		"no current hash supplied":      {rec, ""},
+		"unrotated password":            {rec, sha256Hex(testBusPass)},
+		"no written hash on the record": {func() api.Session { r := rec; r.PassFileHash = ""; return r }(), sha256Hex(testBusPass)},
+	}
+	for name, c := range cases {
+		if got := needsRepair(c.rec, passFile, &cur, c.current); got != "" {
+			t.Errorf("%s: needsRepair = %q, want none", name, got)
+		}
 	}
 }
