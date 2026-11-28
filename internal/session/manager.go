@@ -4,6 +4,7 @@ package session
 
 import (
 	"context"
+	crand "crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -118,6 +120,11 @@ type Manager struct {
 	// under the marvel home hold theirs, so deleting a session also removes
 	// the files that seat was started with. Empty skips it.
 	LegacyTokenDir string
+	// PreRecordDir is where a record with no recorded path holds its files:
+	// the key-derived names #1628 wrote under <home>/t. This is an interim
+	// legacy class that S6 (aae-orc-fe6d4) replaces with a marked
+	// legacy-path state. Empty means the same directory as TokenDir.
+	PreRecordDir string
 	// ProjectionDir holds the per-session projected policy settings files
 	// (finding-024's contract half). Defaults to <marvel home>/p. A seat
 	// launched under an older default keeps the path it was started with,
@@ -205,20 +212,28 @@ func (m *Manager) byFile(sess *api.Session) bool {
 	return !ok || c.DeliversTokenByFile()
 }
 
-// tokenFilePath names the session's token file under TokenDir. The name is a
-// digest of the key, so two keys cannot collapse to one file and the key's own
-// characters never reach the filesystem.
+// tokenFilePath names the key-derived token file of a record with no recorded
+// path, under PreRecordDir (or TokenDir). The name is a digest of the key, so
+// two keys cannot collapse to one file and the key's own characters never reach
+// the filesystem. A record with a recorded path never uses it.
 func (m *Manager) tokenFilePath(key string) string {
 	return m.secretFilePath(key, ".token")
 }
 
-// passFilePath names the session's bus password file beside its token file.
+// passFilePath is tokenFilePath for the bus password file.
 func (m *Manager) passFilePath(key string) string {
 	return m.secretFilePath(key, ".pass")
 }
 
 func (m *Manager) secretFilePath(key, ext string) string {
-	return secretFileIn(m.TokenDir, key, ext)
+	dir := m.PreRecordDir
+	if dir == "" {
+		dir = m.TokenDir
+	}
+	if dir == "" {
+		return ""
+	}
+	return secretFileIn(dir, key, ext)
 }
 
 func secretFileIn(dir, key, ext string) string {
@@ -226,43 +241,143 @@ func secretFileIn(dir, key, ext string) string {
 	return filepath.Join(dir, hex.EncodeToString(sum[:16])+ext)
 }
 
+// hexName is the pattern of a recorded secret file name: 128 random bits as 32
+// lowercase hex digits.
+var hexName = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// newSecretName returns a random 128-bit name from crypto/rand.
+func newSecretName() (string, error) {
+	var b [16]byte
+	if _, err := crand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+// recordSecretPaths picks this launch's token and password file names and puts
+// them on the record, so the same write that stores the hash stores where the
+// files will be. With no secrets directory there are no paths to record.
+func (m *Manager) recordSecretPaths(sess *api.Session) error {
+	if m.TokenDir == "" {
+		return nil
+	}
+	tok, err := newSecretName()
+	if err != nil {
+		return fmt.Errorf("name the token file: %w", err)
+	}
+	pass, err := newSecretName()
+	if err != nil {
+		return fmt.Errorf("name the password file: %w", err)
+	}
+	sess.TokenPath = filepath.Join(m.TokenDir, tok)
+	sess.PassPath = filepath.Join(m.TokenDir, pass)
+	return nil
+}
+
+// tokenPathOf is where the session's token file is: its recorded path, and
+// recorded true, or for a record with none the key-derived path of the interim
+// legacy class (S6, aae-orc-fe6d4, replaces it).
+func (m *Manager) tokenPathOf(sess *api.Session) (path string, recorded bool) {
+	if sess.TokenPath != "" {
+		return sess.TokenPath, true
+	}
+	return m.tokenFilePath(sess.Key()), false
+}
+
+// passPathOf is tokenPathOf for the bus password file.
+func (m *Manager) passPathOf(sess *api.Session) (path string, recorded bool) {
+	if sess.PassPath != "" {
+		return sess.PassPath, true
+	}
+	return m.passFilePath(sess.Key()), false
+}
+
+// secretsDir is the directory recorded secret files must be in: the configured
+// one (MARVEL_TOKEN_DIR, or the layout's), and the layout's own when none is
+// configured. Empty when there is no home to resolve.
+func (m *Manager) secretsDir() string {
+	if m.TokenDir != "" {
+		return m.TokenDir
+	}
+	if l, err := paths.Default(); err == nil {
+		return l.SecretsDir()
+	}
+	return ""
+}
+
+// checkSecretPath is the guard for every write and delete of a recorded secret
+// file: an absolute, clean path that is a direct child of the secrets
+// directory, named by the pattern, with neither the directory nor an existing
+// file at the path a link.
+func (m *Manager) checkSecretPath(path string) error {
+	dir := m.secretsDir()
+	switch {
+	case dir == "":
+		return errors.New("no secrets directory")
+	case !filepath.IsAbs(path) || filepath.Clean(path) != path:
+		return fmt.Errorf("secret path %q is not an absolute, clean path", path)
+	case filepath.Dir(path) != filepath.Clean(dir):
+		return fmt.Errorf("secret path %q is outside the secrets directory %s", path, dir)
+	case !hexName.MatchString(filepath.Base(path)):
+		return fmt.Errorf("secret path %q does not match the name pattern", path)
+	}
+	if fi, err := os.Lstat(dir); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("secrets directory %s is a link", dir)
+	}
+	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
+		return fmt.Errorf("secret path %q is not a regular file (a link, for one)", path)
+	}
+	return nil
+}
+
 // writeTokenFile writes the session's token for a by-file launch: the
 // directory at mode 0700, the file at 0600, replaced by rename so a reader
 // never sees half a token. A session with no token has no file and no error.
 func (m *Manager) writeTokenFile(sess *api.Session) (string, error) {
-	return m.writeSecretFile(m.tokenFilePath(sess.Key()), sess.HeartbeatToken)
+	path, recorded := m.tokenPathOf(sess)
+	return m.writeSecretFile(path, recorded, sess.HeartbeatToken)
 }
 
 // writePassFile is writeTokenFile for the team's bus password.
 func (m *Manager) writePassFile(sess *api.Session, password string) (string, error) {
-	return m.writeSecretFile(m.passFilePath(sess.Key()), password)
+	path, recorded := m.passPathOf(sess)
+	return m.writeSecretFile(path, recorded, password)
 }
 
-// writeSecretFile places value at path under the private token directory. An
-// empty value has no file and no error.
-func (m *Manager) writeSecretFile(path, value string) (string, error) {
+// writeSecretFile places value at path, in a private directory. A recorded
+// path passes the guard first. An empty value has no file and no error.
+func (m *Manager) writeSecretFile(path string, recorded bool, value string) (string, error) {
 	if value == "" {
 		return "", nil
 	}
-	if m.TokenDir == "" {
+	if path == "" {
 		return "", errors.New("no token directory")
 	}
-	if err := os.MkdirAll(m.TokenDir, 0o700); err != nil {
+	if recorded {
+		if err := m.checkSecretPath(path); err != nil {
+			return "", err
+		}
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("create token dir: %w", err)
 	}
 	// The directory is configurable (MARVEL_TOKEN_DIR), and a shared one such
 	// as the temp directory is where another account could have made it first.
 	// Unlike a harness home there is no safe fallback location for a secret,
-	// so a directory that is not a private directory of this user is refused
-	// (compare harnessHomeBase).
-	fi, err := os.Lstat(m.TokenDir)
+	// so a directory that is a link, or not a private directory of this user,
+	// is refused (compare harnessHomeBase).
+	fi, err := os.Lstat(dir)
 	if err != nil {
 		return "", fmt.Errorf("stat token dir: %w", err)
 	}
-	if !fi.IsDir() || fi.Mode().Perm() != 0o700 || !ownedByMe(fi) {
-		return "", fmt.Errorf("token dir %s is not a private directory of this user (mode %v)", m.TokenDir, fi.Mode())
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("secrets directory %s is a link", dir)
 	}
-	tmp, err := os.CreateTemp(m.TokenDir, ".secret-*")
+	if !fi.IsDir() || fi.Mode().Perm() != 0o700 || !ownedByMe(fi) {
+		return "", fmt.Errorf("token dir %s is not a private directory of this user (mode %v)", dir, fi.Mode())
+	}
+	tmp, err := os.CreateTemp(dir, ".secret-*")
 	if err != nil {
 		return "", fmt.Errorf("create token file: %w", err)
 	}
@@ -312,27 +427,43 @@ func (m *Manager) passwordByFile(sess *api.Session, env map[string]string) {
 	}
 }
 
-// removeTokenFile removes the session's token file and its password file, from
-// the current directory and from the legacy one a seat launched before the move
-// still holds. Best effort: a missing file is not an error.
+// removeTokenFile removes the session's token file and its password file. A
+// record with recorded paths loses exactly those, each through the guard. A
+// record with none is the interim legacy class (S6, aae-orc-fe6d4): its
+// key-derived files go, from the directory it was launched with and from the
+// older temp-directory one. Best effort: a missing file is not an error.
 func (m *Manager) removeTokenFile(sess api.Session) {
 	key := sess.Key()
-	var paths []string
-	for _, dir := range []string{m.TokenDir, m.LegacyTokenDir} {
-		if dir != "" {
-			paths = append(paths, secretFileIn(dir, key, ".token"), secretFileIn(dir, key, ".pass"))
+	if sess.TokenPath != "" || sess.PassPath != "" {
+		for _, p := range []string{sess.TokenPath, sess.PassPath} {
+			if p == "" {
+				continue
+			}
+			if err := m.checkSecretPath(p); err != nil {
+				log.Printf("warning: not removing secret file for %s: %v", key, err)
+				continue
+			}
+			m.removeFile(key, p)
 		}
+		return
 	}
-	for _, p := range paths {
-		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-			log.Printf("warning: remove secret file for %s: %v", key, err)
-		}
+	var derived []string
+	if p := m.tokenFilePath(key); p != "" {
+		derived = append(derived, p, m.passFilePath(key))
+	}
+	if m.LegacyTokenDir != "" {
+		derived = append(derived, secretFileIn(m.LegacyTokenDir, key, ".token"), secretFileIn(m.LegacyTokenDir, key, ".pass"))
+	}
+	for _, p := range derived {
+		m.removeFile(key, p)
 	}
 }
 
-// CheckSecretDirs raises an event when the secret-file directory override
-// points under the temp directory. Red stub: does nothing yet.
-func (m *Manager) CheckSecretDirs() {}
+func (m *Manager) removeFile(key, p string) {
+	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+		log.Printf("warning: remove secret file for %s: %v", key, err)
+	}
+}
 
 // RestoreSecretFiles rewrites the token and bus password files of live
 // sessions whose files are missing, and returns how many it wrote. A file that
@@ -340,6 +471,8 @@ func (m *Manager) CheckSecretDirs() {}
 // it. The token comes back only for a session whose plaintext this daemon still
 // holds: the store keeps its hash and no more, so a seat adopted after a daemon
 // restart has no token to write, and none is made up (types.go, HeartbeatToken).
+// A file goes where the record says; a record with no recorded path is the
+// interim legacy class and keeps its key-derived path (S6, aae-orc-fe6d4).
 // No secret value is logged.
 func (m *Manager) RestoreSecretFiles() int {
 	n := 0
@@ -350,11 +483,12 @@ func (m *Manager) RestoreSecretFiles() int {
 }
 
 func (m *Manager) restoreSecretFilesFor(sess api.Session) int {
-	if m.TokenDir == "" || !sess.State.CountsAsAlive() {
+	if !sess.State.CountsAsAlive() {
 		return 0
 	}
 	n := 0
-	if sess.HeartbeatToken != "" && m.byFile(&sess) && secretFileMissing(m.tokenFilePath(sess.Key())) {
+	tokenPath, _ := m.tokenPathOf(&sess)
+	if tokenPath != "" && sess.HeartbeatToken != "" && m.byFile(&sess) && secretFileMissing(tokenPath) {
 		if _, err := m.writeTokenFile(&sess); err != nil {
 			log.Printf("session %s: restore token file: %v", sess.Key(), err)
 		} else {
@@ -366,7 +500,8 @@ func (m *Manager) restoreSecretFilesFor(sess api.Session) int {
 	// names the current user, which can be the per-role user once the broker has
 	// confirmed it, while the seat logged in as the team user. A seat with no
 	// recorded user, or a bus that cannot look a user up, gets no password.
-	if lookup, ok := m.Bus.(BusPasswordLookup); ok && sess.BusUser != "" && secretFileMissing(m.passFilePath(sess.Key())) {
+	passPath, _ := m.passPathOf(&sess)
+	if lookup, ok := m.Bus.(BusPasswordLookup); ok && passPath != "" && sess.BusUser != "" && secretFileMissing(passPath) {
 		if pass, found := lookup.PasswordFor(sess.BusUser); found {
 			if _, err := m.writePassFile(&sess, pass); err != nil {
 				log.Printf("session %s: restore bus password file: %v", sess.Key(), err)
@@ -386,11 +521,45 @@ func secretFileMissing(path string) bool {
 	return os.IsNotExist(err)
 }
 
-// defaultTokenDir is the marvel home's secrets directory. Unlike the other seat
-// directories it has no temp-directory fallback: a secret file under the shared
-// temp directory is what macOS purges, so a home that cannot be resolved gives
-// no directory, and a launch then carries no token or password file and says
-// so, as it does for any directory it cannot use.
+// resolveExisting resolves symlinks in the longest existing prefix of p and
+// appends the rest, so a directory that is not made yet still compares against
+// a resolved temp directory (macOS /var is a link to /private/var).
+func resolveExisting(p string) string {
+	p = filepath.Clean(p)
+	rest := ""
+	for cur := p; ; {
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(r, rest)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
+	}
+}
+
+// CheckSecretDirs raises an event at start when the MARVEL_TOKEN_DIR override
+// points under the temp directory, which the OS purges.
+func (m *Manager) CheckSecretDirs() {
+	dir := os.Getenv("MARVEL_TOKEN_DIR")
+	if dir == "" {
+		return
+	}
+	tmp := os.TempDir()
+	if !within(resolveExisting(dir), resolveExisting(tmp)) {
+		return
+	}
+	log.Printf("secret files: MARVEL_TOKEN_DIR %s is under the temp directory %s, which the system purges", dir, tmp)
+	events.Emit(m.Events, events.Event{
+		Kind:     events.KindSecretDirInTemp,
+		Severity: events.SeverityWarning,
+		Actor:    m.actorID(),
+		Message:  fmt.Sprintf("MARVEL_TOKEN_DIR %s is under the temp directory %s, which the system purges; seat secret files there can vanish", dir, tmp),
+	})
+}
+
 func defaultTokenDir() string {
 	if dir := os.Getenv("MARVEL_TOKEN_DIR"); dir != "" {
 		return dir
@@ -401,6 +570,27 @@ func defaultTokenDir() string {
 		return ""
 	}
 	return layout.SecretsDir()
+}
+
+// legacyTempTokenDir is the temp-directory token directory seats launched
+// before #1628 hold their files in. With no resolvable home there is none:
+// secrets get no per-pid directory, which a later daemon could not find.
+func legacyTempTokenDir() string {
+	layout, err := paths.Default()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(os.TempDir(), "marvel-tokens-"+layout.Tag())
+}
+
+// preRecordTokenDir is where #1628 wrote key-derived files, <home>/t, for a
+// record with no recorded path (the interim legacy class, S6 aae-orc-fe6d4).
+func preRecordTokenDir() string {
+	layout, err := paths.Default()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(layout.Home, "t")
 }
 
 // NewManager creates a session manager with the default runtime adapter registry.
@@ -416,7 +606,8 @@ func NewManager(store *api.Store, driver TmuxDriver) *Manager {
 		adapters:          runtime.NewRegistry(),
 		StreamDir:         defaultStreamDir(),
 		TokenDir:          defaultTokenDir(),
-		LegacyTokenDir:    daemonTempDir("marvel-tokens"),
+		LegacyTokenDir:    legacyTempTokenDir(),
+		PreRecordDir:      preRecordTokenDir(),
 		ProjectionDir:     defaultProjectionDir(),
 		BackendOverlayDir: defaultBackendOverlayDir(),
 		instances:         make(map[string]*runtime.TmuxInstance),
@@ -1107,6 +1298,9 @@ func (m *Manager) Create(sess *api.Session) error {
 	}
 	sess.HeartbeatToken = token
 	sess.HeartbeatTokenHash = hash
+	if err := m.recordSecretPaths(sess); err != nil {
+		return fmt.Errorf("create session %s: %w", sess.Key(), err)
+	}
 
 	if err := m.store.CreateSession(sess); err != nil {
 		return fmt.Errorf("create session %s: %w", sess.Key(), err)

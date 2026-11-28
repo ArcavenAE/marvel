@@ -168,6 +168,8 @@
           "pane_gap": "pane_gap",
           "HeartbeatTokenHash": "HeartbeatTokenHash",
           "BusUser": "BusUser",
+          "TokenPath": "TokenPath",
+          "PassPath": "PassPath",
           "BackendRedirection": "BackendRedirection",
           "backend_intended": "backend_intended",
           "backend_resolved": "backend_resolved",

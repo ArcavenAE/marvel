@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 
@@ -13,9 +12,6 @@ import (
 	"github.com/arcavenae/marvel/internal/events"
 	"github.com/arcavenae/marvel/internal/paths"
 )
-
-// hexName is a random 128-bit name: 32 lowercase hex digits.
-var hexName = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 // refusingDriver is a tmux that cannot start a session. Create has written the
 // session record by then and returns the error, so the record can be read
