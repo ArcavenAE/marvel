@@ -35,6 +35,19 @@ func liveSeat(t *testing.T, mgr *Manager, plaintextToken bool) (sess *api.Sessio
 	return sess, tokenPath, passPath
 }
 
+// shortHome is a marvel home whose control socket path fits the unix limit. On
+// macOS t.TempDir sits under a long /var/folders path, which paths.Default
+// refuses, and the default directory then could not be tested at all.
+func shortHome(t *testing.T) string {
+	t.Helper()
+	home, err := os.MkdirTemp("/tmp", "mh")
+	if err != nil {
+		t.Fatalf("make a short home: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	return home
+}
+
 // purge is what the temp-directory sweep does to a seat's files.
 func purge(t *testing.T, paths ...string) {
 	t.Helper()
@@ -46,7 +59,7 @@ func purge(t *testing.T, paths ...string) {
 }
 
 func TestTheDefaultTokenDirectoryIsUnderTheMarvelHomeNotTheTempDirectory(t *testing.T) {
-	home := t.TempDir()
+	home := shortHome(t)
 	t.Setenv(paths.HomeEnv, home)
 	t.Setenv("MARVEL_TOKEN_DIR", "")
 	want := paths.WithHome(home).SecretsDir()
@@ -62,7 +75,7 @@ func TestTheDefaultTokenDirectoryIsUnderTheMarvelHomeNotTheTempDirectory(t *test
 }
 
 func TestSecretFilesInTheDefaultDirectoryArePrivateAndUnderTheMarvelHome(t *testing.T) {
-	home := t.TempDir()
+	home := shortHome(t)
 	t.Setenv(paths.HomeEnv, home)
 	t.Setenv("MARVEL_TOKEN_DIR", "")
 	mgr := busTokenManager(t)
@@ -286,5 +299,16 @@ func TestTheLaunchRecordKeepsTheBusUserThePlanLaunchedAs(t *testing.T) {
 
 	if live.BusUser != "squad" {
 		t.Errorf("stored record BusUser = %q, want %q", live.BusUser, "squad")
+	}
+}
+
+// With no marvel home to resolve there is no safe place for a secret file, and
+// the shared temp directory, which is purged, is the one place it must not go.
+func TestAnUnresolvableMarvelHomeGivesNoTokenDirectoryAndNotTheTempDirectory(t *testing.T) {
+	t.Setenv(paths.HomeEnv, "relative/home")
+	t.Setenv("MARVEL_TOKEN_DIR", "")
+
+	if got := defaultTokenDir(); got != "" {
+		t.Errorf("defaultTokenDir() = %q with an unresolvable home, want none", got)
 	}
 }

@@ -167,6 +167,7 @@
           "pane": "pane",
           "pane_gap": "pane_gap",
           "HeartbeatTokenHash": "HeartbeatTokenHash",
+          "BusUser": "BusUser",
           "BackendRedirection": "BackendRedirection",
           "backend_intended": "backend_intended",
           "backend_resolved": "backend_resolved",

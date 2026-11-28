@@ -368,11 +368,21 @@ func secretFileMissing(path string) bool {
 	return os.IsNotExist(err)
 }
 
+// defaultTokenDir is the marvel home's secrets directory. Unlike the other seat
+// directories it has no temp-directory fallback: a secret file under the shared
+// temp directory is what macOS purges, so a home that cannot be resolved gives
+// no directory, and a launch then carries no token or password file and says
+// so, as it does for any directory it cannot use.
 func defaultTokenDir() string {
 	if dir := os.Getenv("MARVEL_TOKEN_DIR"); dir != "" {
 		return dir
 	}
-	return seatDir("marvel-tokens", paths.Layout.SecretsDir)
+	layout, err := paths.Default()
+	if err != nil {
+		log.Printf("secret files: no marvel home to keep them in: %v", err)
+		return ""
+	}
+	return layout.SecretsDir()
 }
 
 // NewManager creates a session manager with the default runtime adapter registry.
