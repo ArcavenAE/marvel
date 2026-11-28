@@ -68,6 +68,11 @@ func TestSecretFilesInTheDefaultDirectoryArePrivateAndUnderTheMarvelHome(t *test
 	mgr := busTokenManager(t)
 	mgr.TokenDir = defaultTokenDir()
 	secrets := paths.WithHome(home).SecretsDir()
+	// Fail closed: with the default directory anywhere else, the launch below
+	// would write real secret files into the shared temp directory.
+	if secrets == "" || !strings.HasPrefix(mgr.TokenDir, home+string(os.PathSeparator)) {
+		t.Fatalf("default token directory %q is not under the test home %q; refusing to write secret files", mgr.TokenDir, home)
+	}
 
 	_, tokenPath, passPath := liveSeat(t, mgr, true)
 
