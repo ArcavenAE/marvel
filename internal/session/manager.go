@@ -317,15 +317,58 @@ func (m *Manager) removeTokenFile(key string) {
 }
 
 // RestoreSecretFiles rewrites the token and bus password files of live
-// sessions whose files are missing, and returns how many it wrote. Not yet
-// implemented.
-func (m *Manager) RestoreSecretFiles() int { return 0 }
+// sessions whose files are missing, and returns how many it wrote. A file that
+// is there is left alone. The password comes from the bus manager, which holds
+// it. The token comes back only for a session whose plaintext this daemon still
+// holds: the store keeps its hash and no more, so a seat adopted after a daemon
+// restart has no token to write, and none is made up (types.go, HeartbeatToken).
+// No secret value is logged.
+func (m *Manager) RestoreSecretFiles() int {
+	n := 0
+	for _, sess := range m.store.ListSessions() {
+		n += m.restoreSecretFilesFor(sess)
+	}
+	return n
+}
+
+func (m *Manager) restoreSecretFilesFor(sess api.Session) int {
+	if m.TokenDir == "" || !sess.State.CountsAsAlive() {
+		return 0
+	}
+	n := 0
+	if sess.HeartbeatToken != "" && m.byFile(&sess) && secretFileMissing(m.tokenFilePath(sess.Key())) {
+		if _, err := m.writeTokenFile(&sess); err != nil {
+			log.Printf("session %s: restore token file: %v", sess.Key(), err)
+		} else {
+			n++
+			log.Printf("session %s: restored its missing token file", sess.Key())
+		}
+	}
+	if m.Bus != nil && secretFileMissing(m.passFilePath(sess.Key())) {
+		if _, pass, ok := m.Bus.Credential(sess.Team, sess.Role); ok {
+			if _, err := m.writePassFile(&sess, pass); err != nil {
+				log.Printf("session %s: restore bus password file: %v", sess.Key(), err)
+			} else {
+				n++
+				log.Printf("session %s: restored its missing bus password file", sess.Key())
+			}
+		}
+	}
+	return n
+}
+
+// secretFileMissing reports whether nothing is at path. Any other stat error
+// reads as present, so a file that cannot be examined is not overwritten.
+func secretFileMissing(path string) bool {
+	_, err := os.Lstat(path)
+	return os.IsNotExist(err)
+}
 
 func defaultTokenDir() string {
 	if dir := os.Getenv("MARVEL_TOKEN_DIR"); dir != "" {
 		return dir
 	}
-	return daemonTempDir("marvel-tokens")
+	return seatDir("marvel-tokens", paths.Layout.SecretsDir)
 }
 
 // NewManager creates a session manager with the default runtime adapter registry.
@@ -825,6 +868,9 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 			if sessKey, ok := recordedByPane[p.ID]; ok {
 				adopted++
 				m.recordPanePID(sessKey, p.PID)
+				if rec, gerr := m.store.GetSession(sessKey); gerr == nil {
+					m.restoreSecretFilesFor(rec)
+				}
 				log.Printf("%s[%s]: adopted pane %s (session %s)", verb, actor, p.ID, sessKey)
 				events.Emit(m.Events, events.Event{
 					Kind:      events.KindReconcileAdopted,
