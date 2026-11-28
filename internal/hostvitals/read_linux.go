@@ -9,6 +9,7 @@ import "os"
 func Read() Reading {
 	r := readFrom("/proc/meminfo", "/proc/pressure/memory")
 	readExtras(&r, "/proc/meminfo", "/proc/vmstat")
+	readLoadCPU(&r, "/proc/loadavg", "/proc/stat")
 	return r
 }
 
@@ -36,4 +37,16 @@ func readFrom(meminfo, psi string) Reading {
 		r.PSISomeAvg10, r.PSIOK = parsePSISomeAvg10(string(b))
 	}
 	return r
+}
+
+// readLoadCPU adds the load averages (/proc/loadavg) and the cumulative CPU
+// counters (the aggregate line of /proc/stat). A file that is absent or does
+// not parse leaves its group zero.
+func readLoadCPU(r *Reading, loadavg, stat string) {
+	if b, err := os.ReadFile(loadavg); err == nil {
+		r.Load1, r.Load5, r.Load15, r.LoadOK = parseLoadavg(string(b))
+	}
+	if b, err := os.ReadFile(stat); err == nil {
+		r.CPUBusyTicks, r.CPUTotalTicks, r.CPUOK = parseProcStatCPU(string(b))
+	}
 }

@@ -49,6 +49,20 @@ type Reading struct {
 	// is the share of the last 10 seconds in which some task stalled on memory.
 	PSIOK        bool    `json:"psi_ok"`
 	PSISomeAvg10 float64 `json:"psi_some_avg10"`
+
+	// LoadOK is true when the host reported its load averages: the number of
+	// runnable tasks averaged over the last 1, 5 and 15 minutes.
+	LoadOK bool    `json:"load_ok"`
+	Load1  float64 `json:"load1,omitempty"`
+	Load5  float64 `json:"load5,omitempty"`
+	Load15 float64 `json:"load15,omitempty"`
+
+	// CPUOK is true when the host keeps cumulative CPU time counters.
+	// CPUBusyTicks and CPUTotalTicks only grow, in the host's own unit, and
+	// the snapshot shows the busy share between two samples.
+	CPUOK         bool   `json:"cpu_ok"`
+	CPUBusyTicks  uint64 `json:"cpu_busy_ticks,omitempty"`
+	CPUTotalTicks uint64 `json:"cpu_total_ticks,omitempty"`
 }
 
 // swapOver reports whether the reading is over the swap line. A reading with
@@ -87,6 +101,12 @@ type Sampler struct {
 	diskPaths func() []string
 	diskStat  DiskStat
 	disk      []diskLine
+
+	// The CPU busy share between the last two samples: cpuPct is meaningful
+	// only when haveCPU is true; prevCPU holds the last counters.
+	prevBusy, prevTotal uint64
+	prevCPUOK, haveCPU  bool
+	cpuPct              float64
 
 	// Swap-ins between the last two samples: haveIns is true once two samples
 	// carried the counter.
@@ -154,6 +174,12 @@ func (s *Sampler) SampleProcs(procs []Proc, ok bool) {
 		s.deltaIns = r.SwapIns - s.prevIns
 	}
 	s.prevIns, s.prevInsOK = r.SwapIns, r.SwapInsOK
+	s.haveCPU = false
+	if r.CPUOK && s.prevCPUOK && r.CPUBusyTicks >= s.prevBusy && r.CPUTotalTicks > s.prevTotal && r.CPUBusyTicks-s.prevBusy <= r.CPUTotalTicks-s.prevTotal {
+		s.haveCPU = true
+		s.cpuPct = float64(r.CPUBusyTicks-s.prevBusy) * 100 / float64(r.CPUTotalTicks-s.prevTotal)
+	}
+	s.prevBusy, s.prevTotal, s.prevCPUOK = r.CPUBusyTicks, r.CPUTotalTicks, r.CPUOK
 	s.disk = disk
 	s.seatCount, s.seatRSS = seats, seatRSS
 	s.latest, s.have = r, true
