@@ -39,6 +39,7 @@ import (
 	"github.com/arcavenae/marvel/internal/pidfile"
 	"github.com/arcavenae/marvel/internal/procargs"
 	"github.com/arcavenae/marvel/internal/procstat"
+	"github.com/arcavenae/marvel/internal/seatenv"
 	"github.com/arcavenae/marvel/internal/service"
 	"github.com/arcavenae/marvel/internal/session"
 	"github.com/arcavenae/marvel/internal/suspend"
@@ -157,6 +158,10 @@ type Daemon struct {
 	// revealAllowed is whether credential.reveal is answered: off until the
 	// cluster's allow_credential_reveal switch is read at start.
 	revealAllowed atomic.Bool
+
+	// attachAllowed is whether the mrvl:// listener serves a terminal: off
+	// until the cluster's allow_remote_attach switch is read at start.
+	attachAllowed atomic.Bool
 	// freezer stops and resumes recorded processes; nil means suspend.New().
 	freezer *suspend.Freezer
 	// suspendMu serializes suspend and resume. collectorFor builds the pid
@@ -415,7 +420,7 @@ func NewWithOptions(opts Options) (*Daemon, error) {
 	// Before anything is exec'd: a daemon started from a Claude Code session
 	// carries that session's messaging credential and identity, and reexec,
 	// services and tmux would otherwise pass them on (marvel#381).
-	scrubbed, serr := api.UnsetInheritedSessionEnv()
+	scrubbed, serr := seatenv.UnsetInheritedSessionEnv()
 	if serr != nil {
 		return nil, fmt.Errorf("scrub inherited session env: %w", serr)
 	}
@@ -486,6 +491,7 @@ func NewWithOptions(opts Options) (*Daemon, error) {
 	tm.UseProvisionalBudgets()
 	driver.SetTiming(tm)
 	teamCtrl.Timing = tm
+	store.SetTiming(tm)
 	// The migration committed before this point; announce what it stamped,
 	// once, so an operator can see which teams were pinned to the old
 	// directory and declare a root for them.
@@ -781,6 +787,7 @@ func (d *Daemon) Start(socketPath string) (err error) {
 	d.loadScheduleHistoryMax(socketPath)
 	d.loadHostVitals(socketPath)
 	d.loadCredentialReveal(socketPath)
+	d.loadRemoteAttach(socketPath)
 	d.loadAccountWarn(socketPath)
 	d.loadSeatEnv(socketPath)
 	d.loadLoginExpiry(socketPath)
@@ -1790,6 +1797,8 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 		teamKey := m.Workspace.Name + "/" + mt.Name
 		if err := d.store.UpdateTeam(teamKey, func(live *api.Team) error {
 			live.ConvergencePosture = api.PostureConverge
+			live.PostureSource = api.PostureSourceOperator
+			live.PostureSetAt = time.Now().UTC()
 			return nil
 		}); err != nil {
 			log.Printf("apply: set convergence posture for %s: %v", teamKey, err)
