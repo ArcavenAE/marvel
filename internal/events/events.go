@@ -413,6 +413,13 @@ const (
 	// a transition, and the throttled heartbeat.refused notice is not.
 	KindHeartbeatRefusalOnset Kind = "heartbeat.refusal-onset"
 	KindHeartbeatRefusalClear Kind = "heartbeat.refusal-clear"
+	// KindSecretFileMissing is the onset of a secret file that needs repair,
+	// KindSecretFileRestored the restore of it, and KindSecretFileClear the
+	// point where the written hash and fingerprint are committed again. None
+	// carries a secret.
+	KindSecretFileMissing  Kind = "secret.file.missing"
+	KindSecretFileRestored Kind = "secret.file.restored"
+	KindSecretFileClear    Kind = "secret.file.clear"
 	// KindReconcileLeft records that a daemon found marvel-* tmux state
 	// it does not own and left it running, which is the default posture
 	// ratified 2026-08-07.
@@ -660,6 +667,9 @@ var allKinds = []Kind{
 	KindHeartbeatUnbound,
 	KindHeartbeatRefusalOnset,
 	KindHeartbeatRefusalClear,
+	KindSecretFileMissing,
+	KindSecretFileRestored,
+	KindSecretFileClear,
 	KindReconcileLeft,
 	KindSecretDirInTemp,
 	KindCredentialPut,

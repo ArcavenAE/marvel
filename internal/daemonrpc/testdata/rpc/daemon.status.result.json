@@ -80,5 +80,8 @@
   },
   "refusals_total": {
     "k": 7
+  },
+  "secret_repairs": {
+    "k": 7
   }
 }

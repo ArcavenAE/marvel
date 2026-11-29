@@ -72,6 +72,10 @@ type DaemonStatus struct {
 	// sighting. Both are diagnostic only.
 	Refusals      map[string]int `json:"refusals,omitempty"`
 	RefusalsTotal map[string]int `json:"refusals_total,omitempty"`
+	// SecretRepairs counts the secret files this daemon has restored since it
+	// started, by the cause that needed the repair (missing, hash-changed,
+	// fingerprint-changed).
+	SecretRepairs map[string]int `json:"secret_repairs,omitempty"`
 }
 
 // classifyBind maps a bound address to its reach.
@@ -144,6 +148,9 @@ func (d *Daemon) handleDaemonStatus() daemonrpc.Response {
 	}
 	st.Refusals = d.refusedSeatsByCause()
 	st.RefusalsTotal = d.refusalTotalsSnapshot()
+	if d.sessMgr != nil {
+		st.SecretRepairs = d.sessMgr.SecretRepairTotals()
+	}
 	if ns := d.adoptingSince.Load(); ns != 0 {
 		since := time.Unix(0, ns).UTC()
 		st.AdoptingSince = &since
