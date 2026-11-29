@@ -23,8 +23,12 @@ import (
 // (docs/media/c3.txt, written by scripts/c3-transcript.sh) record a keepawake
 // session on a Mac: marvel runs /usr/bin/caffeinate as a session, and the tape
 // reads what pmset reports before a kill, after it, and while the cluster is
-// suspended. The transcript records whatever the run printed; nothing in these
-// tests decides what a page may claim from it. The tests hold the tape and the
+// suspended, then scales the role to 0 and reads pmset once more. The transcript
+// records whatever the run printed; nothing in these tests decides what a page
+// may claim from it, with one exception: the last pmset listing must hold no
+// caffeinate entry, because the page's "how to stop it" line names the scale
+// step and so claims the Mac can sleep after it (director's call 01M8MHPPC2).
+// TestC3TranscriptEndsWithNoCaffeinateEntry holds that one outcome. The tests hold the tape and the
 // transcript together, hold the manifest to the one marvel-demo carries, and
 // keep the recording from changing the host it runs on. They share no helper
 // with the E1 or M3 tests.
@@ -340,6 +344,12 @@ func TestC3TranscriptShowsTheKeepawakeSessionRunningBeforeTheKill(t *testing.T) 
 // holding an assertion cannot carry that line, and the tests fail until the run
 // shows it gone. The assertion listing is the only place a caffeinate entry
 // appears, since the script keeps those entries and counts the rest.
+//
+// An absence only means something if the listing ran, so the last block must
+// hold the listing's own header, and an earlier listing must hold "(caffeinate)"
+// to show the marker matches what the script keeps. A last block that is empty
+// or holds only an error line fails the first; a marker that never matches
+// fails the second.
 func TestC3TranscriptEndsWithNoCaffeinateEntry(t *testing.T) {
 	blocks := c3Blocks(readC3Transcript(t))
 	if len(blocks) != len(c3Beats) {
@@ -349,14 +359,38 @@ func TestC3TranscriptEndsWithNoCaffeinateEntry(t *testing.T) {
 	if want := c3Beats[len(c3Beats)-1].cmd; last.cmd != want {
 		t.Fatalf("the last block runs %q, want %q", last.cmd, want)
 	}
-	if prev := blocks[len(blocks)-2].cmd; prev != "marvel scale "+c3Team+" --role caffeinate --replicas 0" {
-		t.Errorf("the block before the last runs %q, want the scale of the role to 0", prev)
+	if prev, want := blocks[len(blocks)-2].cmd, c3Beats[len(c3Beats)-2].cmd; prev != want {
+		t.Errorf("the block before the last runs %q, want the scale of the role to 0, %q", prev, want)
+	}
+	const header = "Assertion status system-wide:"
+	if !c3BlockHolds(last, header) {
+		t.Fatalf("the last block holds no %q line, so it is not a pmset listing that ran:\n%s", header, strings.Join(last.out, "\n"))
+	}
+	// Positive control: the marker is found in a listing that shows the session.
+	seen := false
+	for _, b := range blocks[:len(blocks)-1] {
+		if b.cmd == last.cmd && c3BlockHolds(b, "(caffeinate)") {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatal("no earlier pmset listing holds \"(caffeinate)\", so its absence from the last one shows nothing")
 	}
 	for _, l := range last.out {
 		if strings.Contains(l, "(caffeinate)") {
 			t.Errorf("the last pmset listing still holds a caffeinate entry: %q", l)
 		}
 	}
+}
+
+// c3BlockHolds says whether any output line of the block contains want.
+func c3BlockHolds(b c3Block, want string) bool {
+	for _, l := range b.out {
+		if strings.Contains(l, want) {
+			return true
+		}
+	}
+	return false
 }
 
 // The manifest is the one marvel-demo carries, used as it is: workspace host,
@@ -421,8 +455,8 @@ func TestC3ManifestIsByteIdenticalToTheDemoFile(t *testing.T) {
 // words that would change the host, and cannot show that the recording changes
 // nothing. A script that holds none of these words passes it, and so does one
 // that builds the name pmset at run time; the drift job runs the script, and the
-// recording is read by a person before the page lands. It fails now only
-// because the tape and the script are absent.
+// recording is read by a person before the page lands. It fails now on the beat
+// count: the tape does not yet show the scale and the last pmset.
 //
 // pmset may only be asked for its assertions. Each command of a line is read on
 // its own (a line is split at ; && || | and the parentheses and backticks of a
