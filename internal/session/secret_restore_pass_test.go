@@ -378,3 +378,86 @@ func TestATokenNotHeldConditionDoesNotHideThePasswordFilesOnset(t *testing.T) {
 		t.Errorf("repair condition = %q, want token-not-held still set", rec.SecretRepairFailed)
 	}
 }
+
+// The onset is emitted once per condition, not once per failing pass: a seat
+// whose restore keeps failing says so once, and a clear and a new loss say it
+// again. A mutant that never remembers the open onset emits secret.file.missing
+// on every failing pass.
+func TestAFailingRestoreEmitsOneOnsetAndAFreshOneAfterTheClear(t *testing.T) {
+	mgr := busTokenManager(t)
+	_, tokenPath, _ := liveSeat(t, mgr, true)
+	dir := filepath.Dir(tokenPath)
+	purge(t, tokenPath)
+	if err := os.Chmod(dir, 0o755); err != nil { // not private: every write is refused
+		t.Fatal(err)
+	}
+
+	mgr.RestoreSecretFiles()
+	mgr.RestoreSecretFiles()
+	if got := secretEventKinds(mgr); len(got) != 1 || got[0] != events.Kind("secret.file.missing") {
+		t.Fatalf("two failing passes emitted %v, want exactly one secret.file.missing", got)
+	}
+
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mgr.RestoreSecretFiles()
+	want := []events.Kind{"secret.file.missing", "secret.file.restored", "secret.file.clear"}
+	if got := secretEventKinds(mgr); !sameKinds(got, want) {
+		t.Fatalf("after the directory is fixed the events are %v, want %v", got, want)
+	}
+
+	purge(t, tokenPath)
+	mgr.RestoreSecretFiles()
+	want = append(want, "secret.file.missing", "secret.file.restored", "secret.file.clear")
+	if got := secretEventKinds(mgr); !sameKinds(got, want) {
+		t.Errorf("after a new loss the events are %v, want %v: a new onset, then its restore and clear", got, want)
+	}
+}
+
+func sameKinds(a, b []events.Kind) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// A relaunch under the same session name gets new file paths. An onset left
+// open for the old incarnation's file must not hide the new one's.
+func TestARelaunchUnderTheSameNameDoesNotInheritAnOpenOnset(t *testing.T) {
+	mgr := busTokenManager(t)
+	sess, tokenPath, _ := liveSeat(t, mgr, true)
+	key := sess.Key()
+	dir := filepath.Dir(tokenPath)
+	purge(t, tokenPath)
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mgr.RestoreSecretFiles()
+	if got := secretEventKinds(mgr); len(got) != 1 {
+		t.Fatalf("first incarnation emitted %v, want one secret.file.missing", got)
+	}
+
+	updateStored(t, mgr, key, func(s *api.Session) {
+		s.TokenPath = filepath.Join(dir, strings.Repeat("ab", 16))
+		s.PassPath = filepath.Join(dir, strings.Repeat("cd", 16))
+		s.TokenFileHash, s.PassFileHash = "", ""
+		s.TokenFileStat, s.PassFileStat = api.FileStat{}, api.FileStat{}
+	})
+	mgr.RestoreSecretFiles()
+
+	missing := 0
+	for _, ev := range mgr.Events.(*events.Ring).Snapshot(events.Filter{Kind: events.Kind("secret.file.missing")}, 0) {
+		if strings.Contains(ev.Message, "token file") {
+			missing++
+		}
+	}
+	if missing < 2 {
+		t.Errorf("token secret.file.missing events = %d after a relaunch moved the paths, want a new token onset for the new file (2 in all)", missing)
+	}
+}
