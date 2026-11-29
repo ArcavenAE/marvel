@@ -1,12 +1,17 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/arcavenae/marvel/internal/shorttmp"
 )
 
 // The M3 tape (docs/media/m3.tape) and its committed transcript
@@ -19,13 +24,19 @@ import (
 // to what is true. They share no helper with E1, which stays as it is.
 
 const (
-	m3Prompt  = "list the open stories in ThreeDoors"
-	m3Key     = `default/run-[0-9]+`
-	m3Tmux    = `tmux -L marvel-[0-9a-f]+`
-	m3Pane    = `%[0-9]+`
-	m3Quoted  = `"[^"]+"`
-	m3Started = "[agent simulator] starting"
+	m3Prompt = "note to self, ThreeDoors is a scratch fixture"
+	m3Key    = `default/run-[0-9]+`
+	m3Tmux   = `tmux -L marvel-[0-9a-f]+`
+	m3Pane   = `%[0-9]+`
+	m3Quoted = `"[^"]+"`
+	// m3Title is the ruled title of the story (director's ruling). It is
+	// carried by the header of docs/media/m3.tape, which the page copies.
+	m3Title = "Read and type into a running agent's pane"
 )
+
+// m3Started matches the simulator's first line. The simulator adapter passes
+// --name <session>, so the name is the session's, not "simulator".
+var m3Started = regexp.MustCompile(`^\[agent [^\]]+\] starting\b`)
 
 // m3Beat is one command of the story: how the tape types it, and how the
 // transcript records it once the shell has filled in the key, server and pane.
@@ -105,25 +116,82 @@ func m3Blocks(transcript string) []m3Block {
 	return blocks
 }
 
-// m3Code is a file's lines without its comments, so a rule about what the tape
-// does does not fire on a comment that names the thing it avoids.
+// m3Code is a file's lines without its comments, whole-line and trailing, so a
+// rule about what the tape does neither fires on a comment that names the thing
+// it avoids nor is met by a comment that names the thing it wants. A trailing
+// comment starts at a "#" that follows white space outside quotes.
 func m3Code(text string) string {
 	var out []string
 	for _, line := range strings.Split(text, "\n") {
-		if !strings.HasPrefix(strings.TrimSpace(line), "#") {
-			out = append(out, line)
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
 		}
+		out = append(out, m3StripTrailingComment(line))
 	}
 	return strings.Join(out, "\n")
 }
 
-func m3HasLine(lines []string, want string) bool {
+func m3StripTrailingComment(line string) string {
+	var quote rune
+	for i, r := range line {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case r == '\'' || r == '"' || r == '`':
+			quote = r
+		case r == '#' && i > 0 && (line[i-1] == ' ' || line[i-1] == '\t'):
+			return strings.TrimRight(line[:i], " \t")
+		}
+	}
+	return line
+}
+
+// m3Exec is m3Code without the lines that only print text: an echo or printf
+// that names "env -i" is not an env -i.
+func m3Exec(text string) string {
+	var out []string
+	for _, line := range strings.Split(m3Code(text), "\n") {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "echo ") || strings.HasPrefix(t, "printf ") {
+			continue
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
+}
+
+// m3Typed reports whether a pane line shows the typed text: the line is the
+// text, or the text with a simulator tick written after it on the same line
+// (send-keys -l sends no Enter, so a tick can land behind it).
+func m3Typed(line, typed string) bool {
+	rest, ok := strings.CutPrefix(strings.TrimRight(line, " "), typed)
+	return ok && (rest == "" || strings.HasPrefix(rest, "[agent "))
+}
+
+func m3HasTyped(lines []string, typed string) bool {
 	for _, l := range lines {
-		if strings.TrimRight(l, " ") == want {
+		if m3Typed(l, typed) {
 			return true
 		}
 	}
 	return false
+}
+
+// m3OnlyAgentLines returns the lines of a capture that are neither blank, nor
+// the typed line, nor one the simulator printed itself ("[agent <name>] ...").
+// A reply from the agent would be one of these.
+func m3OnlyAgentLines(lines []string, typed string) []string {
+	var other []string
+	for _, l := range lines {
+		l = strings.TrimRight(l, " ")
+		if l == "" || strings.HasPrefix(l, "[agent ") || m3Typed(l, typed) {
+			continue
+		}
+		other = append(other, l)
+	}
+	return other
 }
 
 func TestM3TapeWritesOnlyIgnoredMedia(t *testing.T) {
@@ -177,7 +245,13 @@ func TestM3TranscriptShowsTheTapesCommandsInOrder(t *testing.T) {
 }
 
 func TestM3TranscriptIsPlainASCIIWithNoHostPath(t *testing.T) {
-	for i, line := range strings.Split(readM3File(t, "m3.txt"), "\n") {
+	transcript := readM3File(t, "m3.txt")
+	// An empty file has no byte that could fail the scan below, so the scan
+	// would pass it; the transcript must hold its commands first.
+	if got := len(m3Commands(transcript, true)); got != len(m3Beats) {
+		t.Fatalf("m3.txt holds %d marvel and tmux command lines, want the %d beats, so there is nothing to scan", got, len(m3Beats))
+	}
+	for i, line := range strings.Split(transcript, "\n") {
 		for _, r := range line {
 			if r > 0x7e || (r < 0x20 && r != '\t') {
 				t.Errorf("m3.txt line %d holds %U, which is not plain ASCII text", i+1, r)
@@ -201,7 +275,7 @@ func TestM3TranscriptShowsTheTypedLineAppearInThePane(t *testing.T) {
 	if len(blocks) != len(m3Beats) {
 		t.Fatalf("m3.txt has %d command blocks, want the %d beats", len(blocks), len(m3Beats))
 	}
-	if !m3HasLine(blocks[1].out, "") && len(blocks[1].out) == 0 {
+	if len(blocks[1].out) == 0 {
 		t.Error("the listing of the session names printed nothing")
 	}
 	runRow := false
@@ -214,13 +288,13 @@ func TestM3TranscriptShowsTheTypedLineAppearInThePane(t *testing.T) {
 		t.Errorf("the session listing has no run- row for the session just started: %q", blocks[1].out)
 	}
 	before, after := blocks[2].out, blocks[4].out
-	if !strings.HasPrefix(firstNonEmpty(before), m3Started) {
-		t.Errorf("the first capture should open with the simulator's start line %q, got %q", m3Started, firstNonEmpty(before))
+	if first := firstNonEmpty(before); !m3Started.MatchString(first) {
+		t.Errorf("the first capture should open with the simulator's start line (%s), got %q", m3Started, first)
 	}
-	if m3HasLine(before, m3Prompt) {
+	if m3HasTyped(before, m3Prompt) {
 		t.Errorf("the capture before the inject already holds %q", m3Prompt)
 	}
-	if !m3HasLine(after, m3Prompt) {
+	if !m3HasTyped(after, m3Prompt) {
 		t.Errorf("the capture after the inject does not hold the typed line %q:\n%s", m3Prompt, strings.Join(after, "\n"))
 	}
 	quoted := regexp.MustCompile(m3Quoted).FindString(blocks[6].cmd)
@@ -228,11 +302,34 @@ func TestM3TranscriptShowsTheTypedLineAppearInThePane(t *testing.T) {
 		t.Fatalf("the tmux send-keys command %q carries no quoted text", blocks[6].cmd)
 	}
 	typed := strings.Trim(quoted, `"`)
-	if m3HasLine(blocks[5].out, typed) {
+	if m3HasTyped(blocks[5].out, typed) {
 		t.Errorf("the tmux capture before send-keys already holds %q", typed)
 	}
-	if !m3HasLine(blocks[7].out, typed) {
-		t.Errorf("the tmux capture after send-keys does not hold %q:\n%s", typed, strings.Join(blocks[7].out, "\n"))
+	if !m3HasTyped(blocks[7].out, typed) {
+		t.Errorf("the tmux capture after send-keys does not hold %q (alone on its line, or with a simulator line after it):\n%s", typed, strings.Join(blocks[7].out, "\n"))
+	}
+}
+
+// The simulator never reads its input, so no capture may show anything but its
+// own lines and the typed text: a line from anything else would be a reply.
+func TestM3CapturesHoldOnlyTheSimulatorLinesAndTheTypedText(t *testing.T) {
+	blocks := m3Blocks(readM3File(t, "m3.txt"))
+	if len(blocks) != len(m3Beats) {
+		t.Fatalf("m3.txt has %d command blocks, want the %d beats", len(blocks), len(m3Beats))
+	}
+	typed := strings.Trim(regexp.MustCompile(m3Quoted).FindString(blocks[6].cmd), `"`)
+	if typed == "" {
+		t.Fatalf("the tmux send-keys command %q carries no quoted text", blocks[6].cmd)
+	}
+	// Each capture is read against the text typed before it: the marvel inject
+	// text for the first three, the send-keys text for the last two.
+	for i, text := range map[int]string{2: m3Prompt, 4: m3Prompt, 5: typed, 7: typed} {
+		if len(blocks[i].out) == 0 {
+			t.Errorf("the %q capture printed nothing", m3Beats[i].name)
+		}
+		for _, l := range m3OnlyAgentLines(blocks[i].out, text) {
+			t.Errorf("the %q capture holds %q, which is neither a simulator line nor the typed text; the agent does not answer", m3Beats[i].name, l)
+		}
 	}
 }
 
@@ -245,88 +342,253 @@ func firstNonEmpty(lines []string) string {
 	return ""
 }
 
-// The simulator never reads its input, so nothing in the tape may say the agent
-// answered, and the typed text is not a question the story expects a reply to.
-func TestM3TapeAndScriptClaimNoAnswer(t *testing.T) {
-	claims := regexp.MustCompile(`(?i)\b(answer|answers|answered|reply|replies|replied|respond|responds|responded|reacts?|understands?)\b`)
-	for _, name := range []string{"m3.tape", "m3-transcript.sh"} {
-		var text string
-		if name == "m3.tape" {
-			text = readM3File(t, name)
-		} else {
-			data, err := os.ReadFile(filepath.Join("..", "..", "scripts", name))
-			if err != nil {
-				t.Fatalf("scripts/%s cannot be read, and M3 needs it committed: %v", name, err)
-			}
-			text = string(data)
+// m3Claim matches wording that says the agent reacted to what was typed.
+var m3Claim = regexp.MustCompile(`(?i)\b(answer\w*|repl(?:y|ies|ied|ying)|respon\w*|react\w*|says?|said|understand\w*|understood|talks? back|writes? back|acknowledg\w*|picks? up|agent (?:reads|hears|lists|processes|handles))\b`)
+
+// m3Negated matches the end of the text before a claim word when the sentence
+// denies it ("does not answer", "never replies"), the one form the ruled
+// caveat needs.
+var m3Negated = regexp.MustCompile(`(?i)\b(?:does not|doesn't|do not|don't|never|cannot|can't|not|no)\s+(?:\w+\s+)?$`)
+
+// m3Claims returns the claims a line makes that its wording does not deny.
+func m3Claims(line string) []string {
+	var out []string
+	for _, loc := range m3Claim.FindAllStringIndex(line, -1) {
+		if !m3Negated.MatchString(line[:loc[0]]) {
+			out = append(out, line[loc[0]:loc[1]])
 		}
+	}
+	return out
+}
+
+func TestM3ClaimCheckRefusesAClaimAndAllowsTheDenial(t *testing.T) {
+	for _, c := range []struct {
+		line string
+		bad  bool
+	}{
+		{"the agent says hello", true},
+		{"the agent is answering", true},
+		{"it replies with the stories", true},
+		{"the agent writes back", true},
+		{"a response appears", true},
+		{"the agent reacted", true},
+		{"the agent lists the stories", true},
+		{"it acknowledges the line", true},
+		{"The demo agent is the marvel simulator, which does not read input, so the agent does not answer it", false},
+		{"the agent never replies", false},
+		{"[agent run-1] tick", false},
+		{"marvel capture reads the pane", false},
+	} {
+		if got := len(m3Claims(c.line)) > 0; got != c.bad {
+			t.Errorf("m3Claims(%q) reports a claim = %v, want %v", c.line, got, c.bad)
+		}
+	}
+}
+
+func readM3Script(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "scripts", "m3-transcript.sh"))
+	if err != nil {
+		t.Fatalf("scripts/m3-transcript.sh cannot be read, and M3 needs it committed: %v", err)
+	}
+	return string(data)
+}
+
+// The simulator never reads its input, so nothing in the tape, the script or
+// the transcript may say the agent reacted. The three files are read whole,
+// comments and printed lines included, and each must hold its story first so an
+// empty file cannot pass.
+func TestM3FilesClaimNoAnswer(t *testing.T) {
+	tape, script, transcript := readM3File(t, "m3.tape"), readM3Script(t), readM3File(t, "m3.txt")
+	if got := len(m3Commands(tape, false)); got != len(m3Beats) {
+		t.Fatalf("m3.tape shows %d marvel and tmux commands, want the %d beats, so there is nothing to scan", got, len(m3Beats))
+	}
+	if got := len(m3Commands(transcript, true)); got != len(m3Beats) {
+		t.Fatalf("m3.txt holds %d marvel and tmux command lines, want the %d beats, so there is nothing to scan", got, len(m3Beats))
+	}
+	if !strings.Contains(m3Exec(script), "m3.txt") {
+		t.Fatal("scripts/m3-transcript.sh does not write m3.txt, so there is nothing to scan")
+	}
+	for name, text := range map[string]string{"m3.tape": tape, "m3-transcript.sh": script, "m3.txt": transcript} {
 		for i, line := range strings.Split(text, "\n") {
-			if claims.MatchString(line) {
-				t.Errorf("%s line %d claims the agent answered: %q", name, i+1, line)
+			if c := m3Claims(line); len(c) > 0 {
+				t.Errorf("%s line %d claims the agent reacted (%q): %q", name, i+1, c, line)
 			}
 		}
+	}
+}
+
+// The ruled title and caveat sit in the header of docs/media/m3.tape, which
+// the page copies. Director's ruling: the title is exactly m3Title, and one line
+// says the demo agent is the marvel simulator, which does not read input, so the
+// typed line shows in the pane and the agent does not answer it.
+func TestM3TapeHeaderCarriesTheRuledTitleAndTheSimulatorCaveat(t *testing.T) {
+	var header []string
+	for _, line := range strings.Split(readM3File(t, "m3.tape"), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "Output ") {
+			break
+		}
+		if text, ok := strings.CutPrefix(strings.TrimSpace(line), "#"); ok {
+			header = append(header, strings.TrimSpace(text))
+		}
+	}
+	title := false
+	for _, l := range header {
+		if strings.Contains(l, m3Title) {
+			title = true
+		}
+	}
+	if !title {
+		t.Errorf("the header of m3.tape (the comment lines before its first Output) does not hold the ruled title %q:\n%s", m3Title, strings.Join(header, "\n"))
+	}
+	caveat := regexp.MustCompile(`(?i)marvel simulator\b.*\bdoes not read (?:its )?input\b`)
+	found := false
+	for _, l := range header {
+		if caveat.MatchString(l) {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no one header line of m3.tape says the demo agent is the marvel simulator, which does not read input:\n%s", strings.Join(header, "\n"))
 	}
 }
 
 // ThreeDoors is a scratch directory the recording makes, never the checkout
 // under ~/work and never a clone fetched from inside the tape.
 func TestM3ThreeDoorsIsAScratchFixture(t *testing.T) {
-	script, err := os.ReadFile(filepath.Join("..", "..", "scripts", "m3-transcript.sh"))
-	if err != nil {
-		t.Fatalf("scripts/m3-transcript.sh cannot be read, and M3 needs it committed: %v", err)
-	}
 	tape := readM3File(t, "m3.tape")
-	for name, text := range map[string]string{"m3.tape": tape, "m3-transcript.sh": string(script)} {
+	for name, text := range map[string]string{"m3.tape": tape, "m3-transcript.sh": readM3Script(t)} {
 		code := m3Code(text)
 		for _, banned := range []string{"git clone", "git fetch", "curl ", "wget ", "http://", "https://", "/work/", "~/work", "$HOME/work", "gh repo"} {
 			if strings.Contains(code, banned) {
 				t.Errorf("%s holds %q, and ThreeDoors must be a fixture made in scratch, not fetched or the real checkout", name, banned)
 			}
 		}
-		if !regexp.MustCompile(`mkdir[^\n]*ThreeDoors`).MatchString(code) {
+		exec := m3Exec(text)
+		if !regexp.MustCompile(`mkdir[^\n]*ThreeDoors`).MatchString(exec) {
 			t.Errorf("%s does not make a ThreeDoors fixture directory", name)
 		}
-		if !regexp.MustCompile(`cd [^\n]*ThreeDoors`).MatchString(code) {
+		if !regexp.MustCompile(`cd [^\n]*ThreeDoors`).MatchString(exec) {
 			t.Errorf("%s does not work from the ThreeDoors fixture directory", name)
 		}
 	}
 }
 
-// The tape and the script reach no other daemon and no other tmux server, as
-// the E1 pair do.
-func TestM3RecordingStaysInScratch(t *testing.T) {
-	script, err := os.ReadFile(filepath.Join("..", "..", "scripts", "m3-transcript.sh"))
-	if err != nil {
-		t.Fatalf("scripts/m3-transcript.sh cannot be read, and M3 needs it committed: %v", err)
+// m3Hidden returns the commands a tape types while the recording is hidden.
+func m3Hidden(tape string) []string {
+	var out []string
+	hidden := false
+	for _, line := range strings.Split(tape, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "Hide":
+			hidden = true
+		case line == "Show":
+			hidden = false
+		case hidden && strings.HasPrefix(line, "Type "):
+			rest := strings.TrimSpace(strings.TrimPrefix(line, "Type "))
+			if rest == "" || !strings.ContainsRune("\"'`", rune(rest[0])) {
+				continue
+			}
+			if end := strings.LastIndexByte(rest, rest[0]); end > 0 && strings.Contains(rest[end+1:], "Enter") {
+				out = append(out, rest[1:end])
+			}
+		}
 	}
+	return out
+}
+
+// The tape and the script reach no other daemon and no other tmux server, as
+// the E1 pair do. Each safeguard is matched in its working form on a line that
+// runs, never on a comment or a printed line.
+func TestM3RecordingStaysInScratch(t *testing.T) {
 	info, err := os.Stat(filepath.Join("..", "..", "scripts", "m3-transcript.sh"))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("scripts/m3-transcript.sh cannot be read, and M3 needs it committed: %v", err)
 	}
 	if info.Mode()&0o111 == 0 {
 		t.Error("scripts/m3-transcript.sh is not executable, and the drift job runs it by name")
 	}
-	s := string(script)
-	for _, want := range []string{"env -i", "grep -q '^MARVEL_'", "--socket", "stop --teardown", "TMUX_TMPDIR", "set -euo pipefail"} {
-		if !strings.Contains(s, want) {
-			t.Errorf("scripts/m3-transcript.sh does not hold %q, which keeps the run away from a live daemon", want)
+	exec := m3Exec(readM3Script(t))
+	for name, re := range map[string]string{
+		"set -euo pipefail":           `(?m)^set -euo pipefail$`,
+		"the MARVEL_ guard":           `(?m)^\s*if env \| grep -q '\^MARVEL_'; then\s*$`,
+		"env -i":                      `(?m)\benv -i\b`,
+		"an explicit --socket":        `(?m)--socket\b`,
+		"a scratch TMUX_TMPDIR":       `(?m)\bTMUX_TMPDIR=`,
+		"a teardown of what it began": `(?m)\bstop --teardown\b`,
+	} {
+		if !regexp.MustCompile(re).MatchString(exec) {
+			t.Errorf("scripts/m3-transcript.sh has no line that runs %s (%s), which keeps the run away from a live daemon", name, re)
 		}
 	}
 	tape := readM3File(t, "m3.tape")
-	for _, want := range []string{`grep -q '^MARVEL_'`, `HOME="$(mktemp`, `TMUX_TMPDIR="$(mktemp`, "marvel stop --teardown"} {
-		if !strings.Contains(tape, want) {
-			t.Errorf("m3.tape does not hold %q, which keeps the recording away from a live daemon", want)
+	hidden := strings.Join(m3Hidden(tape), "\n")
+	for name, re := range map[string]string{
+		"the MARVEL_ guard":       `(?m)^if env \| grep -q '\^MARVEL_'; then .*\bexit 1; fi$`,
+		"a scratch HOME":          `(?m)^export .*\bHOME="\$\(mktemp -d [^)]+\)"`,
+		"a scratch TMUX_TMPDIR":   `(?m)^export .*\bTMUX_TMPDIR="\$\(mktemp -d [^)]+\)"`,
+		"the scratch server name": `(?m)^.*\bmarvel config tmux-server\b`,
+		"the teardown":            `(?m)^marvel stop --teardown$`,
+	} {
+		if !regexp.MustCompile(re).MatchString(hidden) {
+			t.Errorf("m3.tape types no hidden line for %s (%s), which keeps the recording away from a live daemon:\n%s", name, re, hidden)
 		}
 	}
 	// The tmux commands name the scratch server marvel config reports, never the
 	// default socket of whoever records.
-	for _, cmd := range m3Commands(tape, false) {
+	shown := m3Commands(tape, false)
+	if len(shown) == 0 {
+		t.Fatal("m3.tape shows no marvel or tmux command")
+	}
+	for _, cmd := range shown {
 		if strings.HasPrefix(cmd, "tmux ") && !strings.HasPrefix(cmd, `tmux -L $srv `) {
 			t.Errorf("m3.tape shows %q, and every tmux command must name the scratch server with -L $srv", cmd)
 		}
 	}
-	if !strings.Contains(tape, "marvel config tmux-server") {
-		t.Error("m3.tape never reads the scratch tmux server name with marvel config tmux-server")
+}
+
+// The guard is run, not only read: a copy of the script in a layout with no
+// build, started with one MARVEL_ variable set, stops at the guard and names the
+// variable family; the same copy without it stops at something else. The copy
+// has no bin/, so a script that got past its guard would die before it started
+// anything.
+func TestM3ScriptRefusesAHostWithAMarvelVariable(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not on PATH")
+	}
+	root := shorttmp.Dir(t)
+	for _, d := range []string{"scripts", "h"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := filepath.Join(root, "scripts", "m3-transcript.sh")
+	if err := os.WriteFile(script, []byte(readM3Script(t)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(extra ...string) (string, int) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, bash, script)
+		cmd.Env = append([]string{"HOME=" + filepath.Join(root, "h"), "TMPDIR=" + root, "PATH=/usr/bin:/bin"}, extra...)
+		out, err := cmd.CombinedOutput()
+		code := 0
+		if ee, ok := err.(*exec.ExitError); ok {
+			code = ee.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		return string(out), code
+	}
+	out, code := run("MARVEL_X=1")
+	if code == 0 || !strings.Contains(out, "MARVEL_") {
+		t.Errorf("with MARVEL_X=1 the script exited %d and printed %q, want a nonzero exit and a refusal that names MARVEL_", code, out)
+	}
+	out, code = run()
+	if code == 0 || strings.Contains(out, "MARVEL_") {
+		t.Errorf("with no MARVEL_ variable the script exited %d and printed %q, want a nonzero exit (no build here) that does not name MARVEL_", code, out)
 	}
 }
 
