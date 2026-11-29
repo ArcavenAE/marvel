@@ -4,8 +4,9 @@
 #   vhs docs/media/c3.tape
 # It starts a real daemon and one real /usr/bin/caffeinate session from
 # examples/keepawake.toml, and reads what pmset reports about power assertions
-# before a kill, after it, and while the cluster is suspended. pmset is only ever
-# asked for its assertions. The tape stops before starting anything if a MARVEL_
+# before a kill, after it, and while the cluster is suspended, then scales the
+# role to 0 and reads pmset once more. pmset is only ever asked for its
+# assertions. The tape stops before starting anything if a MARVEL_
 # variable is set, and uses a fresh HOME and tmux directory, so it cannot reach
 # another daemon.
 #
@@ -85,6 +86,20 @@ Sleep 4s
 
 # Beat 10: the listing after the resume.
 Type "marvel get sessions" Enter
+Sleep 5s
+
+# Beat 11: let the Mac sleep. A killed session is restarted and a suspended one
+# keeps its assertions, so the role is scaled to 0.
+Type "marvel scale host/keepawake --role caffeinate --replicas 0" Enter
+Sleep 2s
+Hide
+Type `for i in $(seq 100); do marvel get sessions --columns name 2>/dev/null | grep -q keepawake-caffeinate || break; sleep 0.3; done` Enter
+Sleep 3s
+Type "clear" Enter
+Show
+
+# Beat 12: what pmset reports after the scale to 0.
+Type "pmset -g assertions" Enter
 Sleep 5s
 
 # Teardown, not shown.

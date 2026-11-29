@@ -58,6 +58,7 @@ clean_env=(env -i
 daemon_pid=""
 tmux_server=""
 key="host/keepawake-caffeinate-g1-0"
+team="host/keepawake"
 out="$scratch/c3.txt"
 
 # m runs marvel in the scratch directory, against the scratch socket.
@@ -174,16 +175,16 @@ done
   /usr/bin/pmset -g assertions 2>&1 | redact
   echo
 
-  echo "# end the session"
+  echo "# end the session by hand (the role restarts it)"
   beat marvel kill "$key"
   sleep 6
   echo
 
-  echo "# sessions after the session ended"
+  echo "# sessions after ending the session"
   beat marvel get sessions
   echo
 
-  echo "# assertions after the session ended"
+  echo "# assertions after ending the session"
   show pmset -g assertions
   /usr/bin/pmset -g assertions 2>&1 | redact
   echo
@@ -204,11 +205,29 @@ done
 
   echo "# sessions after the resume"
   beat marvel get sessions
+  echo
+
+  # The role restarts a killed session and suspend leaves it holding its
+  # assertions, so what lets the Mac sleep is no session at all: scale the role
+  # to 0, wait for the session to go, then read pmset once more.
+  echo "# let the Mac sleep: scale the role to 0"
+  beat marvel scale "$team" --role caffeinate --replicas 0
+  end=$((SECONDS + 60))
+  while m get sessions --columns name | grep -q 'keepawake-caffeinate'; do
+    ((SECONDS < end)) || die "the keepawake session was still listed 60s after the scale to 0"
+    sleep 1
+  done
+  sleep 3
+  echo
+
+  echo "# assertions after the scale to 0"
+  show pmset -g assertions
+  /usr/bin/pmset -g assertions 2>&1 | redact
 } >"$out"
 
 # Checks before anything is committed: the story must have run as told, and the
 # file must carry nothing from the recording host.
-[[ $(grep -c -E '^\$ [a-z]+ ' "$out") -eq 10 ]] || die "the transcript does not hold the 10 commands"
+[[ $(grep -c -E '^\$ [a-z]+ ' "$out") -eq 12 ]] || die "the transcript does not hold the 12 commands"
 awk '/^\$ marvel get sessions/ { n++ } n == 1 && /keepawake-caffeinate-g1-0/ && / running / { ok = 1 } END { exit !ok }' "$out" ||
   die "the first listing does not show the keepawake session running"
 if grep -q -E '/(Users|home|private|var/folders|tmp|Library)/' "$out"; then
