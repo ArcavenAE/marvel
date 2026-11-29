@@ -599,6 +599,15 @@ type Session struct {
 	RefusedSince time.Time `json:"refused_since,omitzero" toml:"-"`
 	RefusedCause string    `json:"refused_cause,omitempty" toml:"-"`
 	RefusedCount int       `json:"refused_count,omitempty" toml:"-"`
+	// SecretRepairs, SecretRepairLast and SecretRepairCause record the restores
+	// of this seat's token and password files: how many, when the last one
+	// was written and what it repaired. SecretRepairFailed is the class of a
+	// restore that could not be written, kept until a restore succeeds. Status
+	// only, never a secret.
+	SecretRepairs      int       `json:"secret_repairs,omitempty" toml:"-"`
+	SecretRepairLast   time.Time `json:"secret_repair_last,omitzero" toml:"-"`
+	SecretRepairCause  string    `json:"secret_repair_cause,omitempty" toml:"-"`
+	SecretRepairFailed string    `json:"secret_repair_failed,omitempty" toml:"-"`
 	// BackendRedirection is the spawn-time verdict on whether this session
 	// reaches the model vendor's direct API or has been redirected off it
 	// (Bedrock, Vertex, a proxy — finding-016 axis 4). The window resolver

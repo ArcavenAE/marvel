@@ -72,6 +72,10 @@ type DaemonStatus struct {
 	// sighting. Both are diagnostic only.
 	Refusals      map[string]int `json:"refusals,omitempty"`
 	RefusalsTotal map[string]int `json:"refusals_total,omitempty"`
+	// SecretRepairs counts the secret files this daemon has restored since it
+	// started, by the cause that needed the repair (missing, hash-changed,
+	// fingerprint-changed).
+	SecretRepairs map[string]int `json:"secret_repairs,omitempty"`
 }
 
 // classifyBind maps a bound address to its reach.
