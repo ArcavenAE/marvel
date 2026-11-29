@@ -131,6 +131,7 @@ func (d *Daemon) recordAccountLimits(req api.AccountLimitsRequest, now time.Time
 		d.noteRefusedAccountReport(req, err)
 		return daemonrpc.Response{Error: fmt.Sprintf("account.limits: %v", err)}
 	}
+	d.clearRefusal(sess.Key())
 	key := api.AccountKeyOf(sess)
 	var stored bool
 	if req.ObservedAt.IsZero() {
@@ -197,6 +198,9 @@ func (d *Daemon) noteRefusedAccountReport(req api.AccountLimitsRequest, err erro
 		cause, msg = "account-unbound", "account.limits refused: the session record carries no token, so the reading cannot be bound to it; restart it"
 	case errors.Is(err, api.ErrHeartbeatUnauthorized) && req.SessionToken == "":
 		cause, msg = "account-no-token", "account.limits refused: no token presented while the session carries one, so its producer is not sending MARVEL_HEARTBEAT_TOKEN"
+		if named, path := d.noteNoTokenRefusal(req.Session, time.Now()); named != "" {
+			cause, msg = named, msg+"; "+refusalDetail(named, path)
+		}
 	case errors.Is(err, api.ErrHeartbeatUnauthorized):
 		cause, msg = "account-stale-token", "account.limits refused: the token does not match the session named; see 'marvel orphans'"
 	default:

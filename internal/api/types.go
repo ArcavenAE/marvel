@@ -594,10 +594,9 @@ type Session struct {
 	// when the refusals began, the cause lstat of the recorded path named, and
 	// how many refusals there have been, throttled notices included. All three
 	// clear together on the next accepted beat. Status only, never a secret.
-	// RED STUB: json:"-" until the green commit gives them their wire keys.
-	RefusedSince time.Time `json:"-" toml:"-"`
-	RefusedCause string    `json:"-" toml:"-"`
-	RefusedCount int       `json:"-" toml:"-"`
+	RefusedSince time.Time `json:"refused_since,omitzero" toml:"-"`
+	RefusedCause string    `json:"refused_cause,omitempty" toml:"-"`
+	RefusedCount int       `json:"refused_count,omitempty" toml:"-"`
 	// BackendRedirection is the spawn-time verdict on whether this session
 	// reaches the model vendor's direct API or has been redirected off it
 	// (Bedrock, Vertex, a proxy — finding-016 axis 4). The window resolver

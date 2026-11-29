@@ -10,6 +10,7 @@ import (
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/events"
+	"github.com/arcavenae/marvel/internal/session"
 )
 
 // I-872 S4: a no-token refusal for a by-file seat names its cause, from an
@@ -22,6 +23,8 @@ func refusalDaemon() *Daemon {
 		store:   api.NewStore(),
 		events:  events.NewRing(events.DefaultCapacity),
 		orphans: newOrphanRegistry(),
+		// A zero manager has no bus, which is all handleDaemonStatus asks of it.
+		sessMgr: &session.Manager{},
 	}
 }
 
@@ -112,6 +115,18 @@ func TestANoTokenRefusalForAMissingFileNamesTheFile(t *testing.T) {
 	}
 	if !strings.Contains(refusals[0].Message, "token-file-missing") || !strings.Contains(refusals[0].Message, path) {
 		t.Errorf("refusal notice %q does not name the cause and the file %s", refusals[0].Message, path)
+	}
+	// The message names the file and never the token (design section 7).
+	sess := storedSession(t, d, key)
+	for _, secret := range []string{sess.HeartbeatToken, sess.HeartbeatTokenHash} {
+		if secret == "" {
+			t.Fatal("the seat has no token or hash to check the message against")
+		}
+		for _, ev := range d.events.Snapshot(events.Filter{}, 0) {
+			if strings.Contains(ev.Message, secret) {
+				t.Errorf("event %s carries the token or its hash: %q", ev.Kind, ev.Message)
+			}
+		}
 	}
 }
 
@@ -244,7 +259,7 @@ func TestRefusalOnsetAndClearEventsAreNotThrottled(t *testing.T) {
 }
 
 func TestDaemonStatusCountsRefusalsByCause(t *testing.T) {
-	d := newHandlerDaemon(t)
+	d := refusalDaemon()
 	dir := t.TempDir()
 	a, _ := fileSeat(t, d, "agent-0", filepath.Join(dir, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))
 	b, _ := fileSeat(t, d, "agent-1", filepath.Join(dir, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"))
@@ -286,5 +301,125 @@ func TestARefusedBeatAloneTriggersNoRepair(t *testing.T) {
 	}
 	if got.HeartbeatTokenHash != before.HeartbeatTokenHash {
 		t.Error("the token hash changed after a refused beat: a token was minted")
+	}
+}
+
+func refusalStatusOf(t *testing.T, d *Daemon) DaemonStatus {
+	t.Helper()
+	resp := d.handleDaemonStatus()
+	if resp.Error != "" {
+		t.Fatalf("daemon.status: %s", resp.Error)
+	}
+	var st DaemonStatus
+	if err := json.Unmarshal(resp.Result, &st); err != nil {
+		t.Fatalf("unmarshal daemon.status: %v", err)
+	}
+	return st
+}
+
+// The gauge is the seats refused now; the total is the refusals themselves, by
+// cause, since the daemon started.
+func TestDaemonStatusKeepsTheGaugeAndTheCumulativeCount(t *testing.T) {
+	d := refusalDaemon()
+	path := filepath.Join(t.TempDir(), "0123456789abcdef0123456789abcdef")
+	key, token := fileSeat(t, d, "agent-0", path)
+
+	refusedBeat(t, d, key)
+	refusedBeat(t, d, key)
+
+	st := refusalStatusOf(t, d)
+	if st.Refusals["token-file-missing"] != 1 {
+		t.Errorf("Refusals = %v, want the one refused seat counted once", st.Refusals)
+	}
+	if st.RefusalsTotal["token-file-missing"] != 2 {
+		t.Errorf("RefusalsTotal = %v, want the two refusals counted", st.RefusalsTotal)
+	}
+
+	// An accepted beat clears the seat from the gauge; the total keeps what happened.
+	d.handleHeartbeat(mustMarshal(t, heartbeatParams{SessionKey: key, SessionToken: token, ContextPercent: 10}))
+	st = refusalStatusOf(t, d)
+	if len(st.Refusals) != 0 {
+		t.Errorf("Refusals after the seat recovered = %v, want none", st.Refusals)
+	}
+	if st.RefusalsTotal["token-file-missing"] != 2 {
+		t.Errorf("RefusalsTotal after recovery = %v, want it to keep the 2", st.RefusalsTotal)
+	}
+}
+
+// A wrong token is an orphan, not a missing file: the notice keeps its
+// stale-token cause and the sighting, on both paths, and the refusal record is
+// left alone (design section 7, "A wrong-token refusal stays stale-token").
+func TestAWrongTokenRefusalStaysStaleToken(t *testing.T) {
+	d := refusalDaemon()
+	path := filepath.Join(t.TempDir(), "0123456789abcdef0123456789abcdef")
+	key, _ := fileSeat(t, d, "agent-0", path)
+	_, peerToken := fileSeat(t, d, "agent-1", filepath.Join(t.TempDir(), "peer"))
+
+	resp := d.handleHeartbeat(mustMarshal(t, heartbeatParams{SessionKey: key, SessionToken: peerToken, ContextPercent: 10}))
+	if resp.Error == "" {
+		t.Fatal("a heartbeat with a peer's token was accepted")
+	}
+	req := api.AccountLimitsRequest{Session: key, SessionToken: peerToken, Windows: []api.AccountWindow{{Name: "seven_day", UsedPercent: new(float64)}}}
+	if resp := d.recordAccountLimits(req, time.Now().UTC()); resp.Error == "" {
+		t.Fatal("an account.limits report with a peer's token was accepted")
+	}
+
+	got := storedSession(t, d, key)
+	if got.RefusedCause != "" || got.RefusedCount != 0 || !got.RefusedSince.IsZero() {
+		t.Errorf("a wrong-token refusal touched the record: cause %q count %d since %v", got.RefusedCause, got.RefusedCount, got.RefusedSince)
+	}
+	notices := ofKind(d, events.KindHeartbeatRefused)
+	if len(notices) != 2 {
+		t.Fatalf("heartbeat.refused events = %d, want 2 (one per path)", len(notices))
+	}
+	for _, ev := range notices {
+		if strings.Contains(ev.Message, "token-file-") {
+			t.Errorf("a wrong-token notice names a file cause: %q", ev.Message)
+		}
+	}
+	if recs := d.orphanRecords(); len(recs) != 1 || recs[0].SessionKey != key {
+		t.Errorf("orphan records = %+v, want the stale-token sighting for %s", recs, key)
+	}
+	if n := len(ofKind(d, events.KindHeartbeatRefusalOnset)); n != 0 {
+		t.Errorf("onset events = %d, want none for a wrong token", n)
+	}
+}
+
+// A record with no recorded token path is not a by-file seat: the generic
+// no-token refusal stands, with no cause, no sighting and no record.
+func TestANoTokenRefusalForARecordWithNoTokenPathStaysGeneric(t *testing.T) {
+	d := refusalDaemon()
+	key, _ := fileSeat(t, d, "agent-0", "")
+
+	refusedBeat(t, d, key)
+
+	got := storedSession(t, d, key)
+	if got.RefusedCause != "" || got.RefusedCount != 0 {
+		t.Errorf("cause %q count %d, want the record left alone", got.RefusedCause, got.RefusedCount)
+	}
+	notices := ofKind(d, events.KindHeartbeatRefused)
+	if len(notices) != 1 || !strings.Contains(notices[0].Message, "presented no token") || strings.Contains(notices[0].Message, "token-") {
+		t.Errorf("notices = %+v, want the one generic no-token message", notices)
+	}
+	if recs := d.orphanRecords(); len(recs) != 0 {
+		t.Errorf("orphan records = %+v, want none: a no-token refusal with no path is a producer fault", recs)
+	}
+	if n := len(ofKind(d, events.KindHeartbeatRefusalOnset)); n != 0 {
+		t.Errorf("onset events = %d, want none", n)
+	}
+}
+
+// With no fingerprint on record there is nothing to compare, so a file that is
+// there reads as present and is not called replaced.
+func TestAFileWithNoRecordedFingerprintReadsAsPresent(t *testing.T) {
+	d := refusalDaemon()
+	path := filepath.Join(t.TempDir(), "0123456789abcdef0123456789abcdef")
+	writeTestFile(t, path)
+	key, _ := fileSeat(t, d, "agent-0", path)
+
+	refusedBeat(t, d, key)
+
+	if got := storedSession(t, d, key).RefusedCause; got != "token-file-present" {
+		t.Errorf("RefusedCause = %q, want token-file-present", got)
 	}
 }

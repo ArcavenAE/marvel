@@ -61,8 +61,11 @@ type DaemonStatus struct {
 	Timings *timing.Report `json:"timings,omitempty"`
 	// Refusals counts the seats now refused for presenting no token, by cause
 	// (token-file-missing, token-dir-missing, token-file-replaced,
-	// token-file-present). RED STUB: json:"-" until the green commit.
-	Refusals map[string]int `json:"-"`
+	// token-file-present): a gauge, which falls when a seat's next beat is
+	// accepted. RefusalsTotal counts the refusals themselves by cause since this
+	// daemon started, throttled notices included. Both are diagnostic only.
+	Refusals      map[string]int `json:"refusals,omitempty"`
+	RefusalsTotal map[string]int `json:"refusals_total,omitempty"`
 }
 
 // classifyBind maps a bound address to its reach.
@@ -133,6 +136,8 @@ func (d *Daemon) handleDaemonStatus() daemonrpc.Response {
 	if b, ok := d.busStatus(); ok {
 		st.Bus = &b
 	}
+	st.Refusals = d.refusedSeatsByCause()
+	st.RefusalsTotal = d.refusalTotalsSnapshot()
 	if ns := d.adoptingSince.Load(); ns != 0 {
 		since := time.Unix(0, ns).UTC()
 		st.AdoptingSince = &since

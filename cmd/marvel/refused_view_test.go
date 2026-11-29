@@ -63,3 +63,23 @@ func TestTheDefaultSessionsViewNotesRefusedSeats(t *testing.T) {
 		}
 	}
 }
+
+// The refusal suffix sits beside the other advisories and does not displace
+// them, and an unhealthy seat reads it too.
+func TestTheHealthCellShowsRefusalBesideStalledAndForUnhealthy(t *testing.T) {
+	stalled := refusedSeat("agent-0", api.HealthHealthy, "token-file-missing")
+	stalled.ActivityState = api.ActivityStalled
+	if got := column(t, renderSessionTable([]api.Session{stalled}), "HEALTH"); got != "healthy (stalled) (refused: token-file-missing)" {
+		t.Errorf("HEALTH = %q, want both advisories", got)
+	}
+	unhealthy := refusedSeat("agent-1", api.HealthUnhealthy, "token-dir-missing")
+	if got := column(t, renderSessionTable([]api.Session{unhealthy}), "HEALTH"); got != "unhealthy (refused: token-dir-missing)" {
+		t.Errorf("HEALTH = %q, want the suffix on an unhealthy seat", got)
+	}
+	// A seat that is not running keeps no suffix: its last refusal is not news.
+	gone := refusedSeat("agent-2", api.HealthUnhealthy, "token-file-missing")
+	gone.State = api.SessionFailed
+	if got := column(t, renderSessionTable([]api.Session{gone}), "HEALTH"); strings.Contains(got, "refused") {
+		t.Errorf("HEALTH = %q for a failed seat, want no refusal suffix", got)
+	}
+}

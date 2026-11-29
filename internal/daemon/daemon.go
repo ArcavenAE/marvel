@@ -255,6 +255,10 @@ type Daemon struct {
 	// swallowed when it next speaks.
 	hbAuthMu sync.Mutex
 	hbAuth   map[string]*heartbeatAuthNotice
+	// refusalMu guards refusalTotals, the count of no-token refusals by cause
+	// since this daemon started (refusal.go). Lazily made, so a zero Daemon works.
+	refusalMu     sync.Mutex
+	refusalTotals map[string]int
 
 	// orphans accumulates stale-token heartbeat refusals into queryable
 	// inventory: the positive, self-announcing orphan signal (aae-orc-m4of,
@@ -2267,6 +2271,7 @@ func (d *Daemon) handleHeartbeat(params json.RawMessage) daemonrpc.Response {
 		d.emitHeartbeatAuth(events.KindHeartbeatUnbound, p.SessionKey,
 			"admitted unbound: session record carries no token, restart it to bind its heartbeat")
 	}
+	d.clearRefusal(p.SessionKey)
 
 	return respond(map[string]string{"status": "ok"})
 }
@@ -2290,6 +2295,7 @@ func (d *Daemon) handleBusBeat(params json.RawMessage) daemonrpc.Response {
 		d.emitHeartbeatAuth(events.KindHeartbeatUnbound, p.SessionKey,
 			"admitted unbound: session record carries no token, restart it to bind its heartbeat")
 	}
+	d.clearRefusal(p.SessionKey)
 	return respond(map[string]string{"status": "ok"})
 }
 
@@ -2309,6 +2315,13 @@ func (d *Daemon) noteHeartbeatRefusal(err error, sessionKey, sessionToken string
 	// daemon, which nothing reaps (aae-orc-k58k).
 	cause, msg := "no-token", "refused: this heartbeat presented no token while the session "+
 		"carries one, so its producer is not sending MARVEL_HEARTBEAT_TOKEN"
+	if sessionToken == "" {
+		// A seat that launched by file gets its cause named from the recorded
+		// path (S4). The notice stays throttled; the record counts every one.
+		if named, path := d.noteNoTokenRefusal(sessionKey, time.Now()); named != "" {
+			cause, msg = named, msg+"; "+refusalDetail(named, path)
+		}
+	}
 	if sessionToken != "" {
 		cause, msg = "stale-token", "refused: token does not match the session claimed; an "+
 			"orphaned agent from an earlier daemon is still heartbeating for this key. "+
