@@ -350,3 +350,31 @@ func TestRestoreSkipsASessionWhoseWriterLockIsHeld(t *testing.T) {
 		t.Errorf("the token file was written while the writer lock was held (stat err = %v)", err)
 	}
 }
+
+// A seat that holds token-not-held after a restart still reports the onset of a
+// password file repair: the standing condition is about the token file only.
+func TestATokenNotHeldConditionDoesNotHideThePasswordFilesOnset(t *testing.T) {
+	mgr := busTokenManager(t)
+	sess, tokenPath, passPath := liveSeat(t, mgr, false) // only the token's hash is held
+	purge(t, tokenPath)
+	updateStored(t, mgr, sess.Key(), func(s *api.Session) { s.SecretRepairFailed = "token-not-held" })
+	purge(t, passPath)
+
+	if n := mgr.RestoreSecretFiles(); n != 1 {
+		t.Fatalf("RestoreSecretFiles() = %d, want 1: the password file", n)
+	}
+
+	want := []events.Kind{events.KindSecretFileMissing, events.KindSecretFileRestored, events.KindSecretFileClear}
+	got := secretEventKinds(mgr)
+	if len(got) != len(want) {
+		t.Fatalf("secret.file events = %v, want %v: the onset of the password repair was hidden by the token's standing condition", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("secret.file events = %v, want %v", got, want)
+		}
+	}
+	if rec := storedOf(t, mgr, sess.Key()); rec.SecretRepairFailed != "token-not-held" {
+		t.Errorf("repair condition = %q, want token-not-held still set", rec.SecretRepairFailed)
+	}
+}
