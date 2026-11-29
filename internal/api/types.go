@@ -593,7 +593,9 @@ type Session struct {
 	// heartbeat or account.limits report was refused for presenting no token:
 	// when the refusals began, the cause lstat of the recorded path named, and
 	// how many refusals there have been, throttled notices included. All three
-	// clear together on the next accepted beat. Status only, never a secret.
+	// clear together on the next accepted beat. A token-file-present refusal
+	// never sets them: it records the orphan sighting and the cumulative total
+	// only. Status only, never a secret.
 	RefusedSince time.Time `json:"refused_since,omitzero" toml:"-"`
 	RefusedCause string    `json:"refused_cause,omitempty" toml:"-"`
 	RefusedCount int       `json:"refused_count,omitempty" toml:"-"`
