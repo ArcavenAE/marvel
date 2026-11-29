@@ -214,7 +214,16 @@ done
   beat marvel scale "$team" --role caffeinate --replicas 0
   end=$((SECONDS + 60))
   while m get sessions --columns name | grep -q 'keepawake-caffeinate'; do
-    ((SECONDS < end)) || die "the keepawake session was still listed 60s after the scale to 0"
+    if ((SECONDS >= end)); then
+      # A diagnostic for the log only; none of it reaches the transcript.
+      echo "c3-transcript: sessions at the give-up (all columns):" >&2
+      m get sessions -o json >&2 || true
+      echo "c3-transcript: last 200 events:" >&2
+      m events -n 200 >&2 || true
+      echo "c3-transcript: last 200 daemon log lines:" >&2
+      m daemon logs -n 200 >&2 || true
+      die "the keepawake session was still listed 60s after the scale to 0"
+    fi
     sleep 1
   done
   sleep 3
