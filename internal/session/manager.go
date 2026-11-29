@@ -123,6 +123,15 @@ type Manager struct {
 	LegacyTokenDir string
 	// sessionLocks holds each session's writer lock, by session key.
 	sessionLocks sync.Map
+	// repairMu guards repairTotals, the restores of secret files since this
+	// manager started by the cause that needed them, and passHashes, the
+	// derived hash of each bus user's password as last seen (secret_repair.go).
+	repairMu     sync.Mutex
+	repairTotals map[string]int
+	passHashes   map[string]passHashEntry
+	// secretHasher derives the hash the pass compares a password file's record
+	// with. Nil is hashSecret; a test replaces it to count calls.
+	secretHasher func(string) string
 	// PreRecordDir is where a record with no recorded path holds its files:
 	// the key-derived names #1628 wrote under <home>/t. This is an interim
 	// legacy class that S6 (aae-orc-fe6d4) replaces with a marked
@@ -488,57 +497,6 @@ func (m *Manager) removeFile(key, p string) {
 	}
 }
 
-// RestoreSecretFiles rewrites the token and bus password files of live
-// sessions whose files are missing, and returns how many it wrote. A file that
-// is there is left alone. The password comes from the bus manager, which holds
-// it. The token comes back only for a session whose plaintext this daemon still
-// holds: the store keeps its hash and no more, so a seat adopted after a daemon
-// restart has no token to write, and none is made up (types.go, HeartbeatToken).
-// A file goes where the record says; a record with no recorded path is the
-// interim legacy class and keeps its key-derived path (S6, aae-orc-fe6d4).
-// No secret value is logged.
-func (m *Manager) RestoreSecretFiles() int {
-	n := 0
-	for _, sess := range m.store.ListSessions() {
-		n += m.restoreSecretFilesFor(sess)
-	}
-	return n
-}
-
-func (m *Manager) restoreSecretFilesFor(sess api.Session) int {
-	if !sess.State.CountsAsAlive() {
-		return 0
-	}
-	n := 0
-	tokenPath, _ := m.tokenPathOf(&sess)
-	if tokenPath != "" && sess.HeartbeatToken != "" && m.byFile(&sess) && secretFileMissing(tokenPath) {
-		if _, err := m.writeTokenFile(&sess); err != nil {
-			log.Printf("session %s: restore token file: %v", sess.Key(), err)
-		} else {
-			m.commitWritten(&sess, true, false)
-			n++
-			log.Printf("session %s: restored its missing token file", sess.Key())
-		}
-	}
-	// The password is looked up by the user the seat launched as. Credential
-	// names the current user, which can be the per-role user once the broker has
-	// confirmed it, while the seat logged in as the team user. A seat with no
-	// recorded user, or a bus that cannot look a user up, gets no password.
-	passPath, _ := m.passPathOf(&sess)
-	if lookup, ok := m.Bus.(BusPasswordLookup); ok && passPath != "" && sess.BusUser != "" && secretFileMissing(passPath) {
-		if pass, found := lookup.PasswordFor(sess.BusUser); found {
-			if _, err := m.writePassFile(&sess, pass); err != nil {
-				log.Printf("session %s: restore bus password file: %v", sess.Key(), err)
-			} else {
-				m.commitWritten(&sess, false, true)
-				n++
-				log.Printf("session %s: restored its missing bus password file", sess.Key())
-			}
-		}
-	}
-	return n
-}
-
 // commitWritten stores the written hash and fingerprint a later write left on a
 // copy of the record, so the stored record describes the file now on disk. It
 // copies only the pair that was written (token, password, or both), because the
@@ -567,13 +525,6 @@ func (m *Manager) commitWritten(sess *api.Session, token, pass bool) {
 // password files, which is what makes them the same incarnation of a seat.
 func samePaths(a, b *api.Session) bool {
 	return a.TokenPath == b.TokenPath && a.PassPath == b.PassPath
-}
-
-// secretFileMissing reports whether nothing is at path. Any other stat error
-// reads as present, so a file that cannot be examined is not overwritten.
-func secretFileMissing(path string) bool {
-	_, err := os.Lstat(path)
-	return os.IsNotExist(err)
 }
 
 // resolveExisting resolves symlinks in the longest existing prefix of p and
@@ -743,7 +694,7 @@ func (m *Manager) backfillOne(sess api.Session) bool {
 			passFP = fp
 			if lookup, ok := m.Bus.(BusPasswordLookup); ok && sess.BusUser != "" {
 				if pass, found := lookup.PasswordFor(sess.BusUser); found {
-					passHash = hashSecret(pass)
+					passHash = m.passHashFor(sess.BusUser, pass)
 				}
 			}
 		}

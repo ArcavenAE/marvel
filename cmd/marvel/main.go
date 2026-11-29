@@ -1851,6 +1851,9 @@ func describeCmd() *cobra.Command {
 				if result, err = withTokenSource(result); err != nil {
 					return err
 				}
+				if result, err = withSecretRepairs(result); err != nil {
+					return err
+				}
 			}
 
 			// Pretty print JSON.
@@ -3828,6 +3831,12 @@ func newSessionRow(s api.Session, homes serviceHomes) sessionRow {
 	// their own conditions. Running sessions only, like the advisory above.
 	if s.State == api.SessionRunning && s.RefusedCause != "" {
 		health += " (refused: " + s.RefusedCause + ")"
+	}
+	// A secret file the daemon could not restore stays here until a restore
+	// succeeds (token-not-held after a restart, write-failed). Same rule as
+	// the refusal suffix: every healthcheck type, running sessions only.
+	if s.State == api.SessionRunning && s.SecretRepairFailed != "" {
+		health += " (repair failed: " + s.SecretRepairFailed + ")"
 	}
 	// The harness-state watchdog's verdict (docs/design/harness-state-
 	// watchdog-p1.md section 5): only a high-confidence logged-out shows

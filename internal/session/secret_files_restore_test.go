@@ -172,19 +172,16 @@ func TestRestoringSecretFilesNeverLogsASecretValue(t *testing.T) {
 	}
 }
 
-func TestAFileThatIsStillThereIsLeftAlone(t *testing.T) {
+func TestAFileThatMatchesItsRecordIsLeftAlone(t *testing.T) {
 	mgr := busTokenManager(t)
 	_, tokenPath, passPath := liveSeat(t, mgr, true)
-	if err := os.WriteFile(passPath, []byte("rotated"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
 	if n := mgr.RestoreSecretFiles(); n != 0 {
-		t.Errorf("RestoreSecretFiles() = %d with nothing missing, want 0", n)
+		t.Errorf("RestoreSecretFiles() = %d with nothing to repair, want 0", n)
 	}
 
 	assertPrivateFile(t, tokenPath, testToken)
-	assertPrivateFile(t, passPath, "rotated")
+	assertPrivateFile(t, passPath, testBusPass)
 }
 
 func TestAFinishedSessionGetsNoSecretFilesBack(t *testing.T) {

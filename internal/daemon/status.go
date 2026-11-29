@@ -148,6 +148,9 @@ func (d *Daemon) handleDaemonStatus() daemonrpc.Response {
 	}
 	st.Refusals = d.refusedSeatsByCause()
 	st.RefusalsTotal = d.refusalTotalsSnapshot()
+	if d.sessMgr != nil {
+		st.SecretRepairs = d.sessMgr.SecretRepairTotals()
+	}
 	if ns := d.adoptingSince.Load(); ns != 0 {
 		since := time.Unix(0, ns).UTC()
 		st.AdoptingSince = &since
