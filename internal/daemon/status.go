@@ -59,6 +59,10 @@ type DaemonStatus struct {
 	// plus the missed-tick counter (I-451). Absent from a daemon older than this
 	// field.
 	Timings *timing.Report `json:"timings,omitempty"`
+	// Refusals counts the seats now refused for presenting no token, by cause
+	// (token-file-missing, token-dir-missing, token-file-replaced,
+	// token-file-present). RED STUB: json:"-" until the green commit.
+	Refusals map[string]int `json:"-"`
 }
 
 // classifyBind maps a bound address to its reach.

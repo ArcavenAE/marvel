@@ -407,6 +407,12 @@ const (
 	// severity: the exemption drains as those sessions end, and an
 	// accepted gap nobody can see is not an accepted gap.
 	KindHeartbeatUnbound Kind = "heartbeat.unbound"
+	// KindHeartbeatRefusalOnset records that a by-file seat's refusals began,
+	// with the cause the recorded path showed. KindHeartbeatRefusalClear
+	// records the first accepted beat after them. Neither is throttled: each is
+	// a transition, and the throttled heartbeat.refused notice is not.
+	KindHeartbeatRefusalOnset Kind = "heartbeat.refusal-onset"
+	KindHeartbeatRefusalClear Kind = "heartbeat.refusal-clear"
 	// KindReconcileLeft records that a daemon found marvel-* tmux state
 	// it does not own and left it running, which is the default posture
 	// ratified 2026-08-07.
@@ -652,6 +658,8 @@ var allKinds = []Kind{
 	KindReconcileKilled,
 	KindHeartbeatRefused,
 	KindHeartbeatUnbound,
+	KindHeartbeatRefusalOnset,
+	KindHeartbeatRefusalClear,
 	KindReconcileLeft,
 	KindSecretDirInTemp,
 	KindCredentialPut,
