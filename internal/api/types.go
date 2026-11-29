@@ -579,6 +579,16 @@ type Session struct {
 	// means the record predates them.
 	TokenPath string `toml:"-"`
 	PassPath  string `toml:"-"`
+	// TokenFileHash and PassFileHash are the hash of what a launch wrote, and
+	// TokenFileStat and PassFileStat the lstat fingerprint taken after the
+	// rename. The daemon compares records against records and never opens a
+	// secret file. Hashes and fingerprints, never contents, so they persist and
+	// describe shows them. Empty or zero means the record predates them or the
+	// backfill has not reached it.
+	TokenFileHash string   `toml:"-"`
+	TokenFileStat FileStat `toml:"-"`
+	PassFileHash  string   `toml:"-"`
+	PassFileStat  FileStat `toml:"-"`
 	// BackendRedirection is the spawn-time verdict on whether this session
 	// reaches the model vendor's direct API or has been redirected off it
 	// (Bedrock, Vertex, a proxy — finding-016 axis 4). The window resolver

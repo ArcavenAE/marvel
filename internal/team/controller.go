@@ -615,6 +615,7 @@ func (c *Controller) reconcileOnceLocked() []string {
 		c.sessMgr.ReprojectFileBacked()
 		// A seat's token and bus password files are written back when a
 		// sweep or a purge took them, so its next call is not refused.
+		c.sessMgr.BackfillSecretFiles()
 		c.sessMgr.RestoreSecretFiles()
 	}
 

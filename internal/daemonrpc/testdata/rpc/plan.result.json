@@ -170,6 +170,26 @@
           "BusUser": "BusUser",
           "TokenPath": "TokenPath",
           "PassPath": "PassPath",
+          "TokenFileHash": "TokenFileHash",
+          "TokenFileStat": {
+            "Dev": 7,
+            "Ino": 7,
+            "Size": 7,
+            "Mode": 7,
+            "UID": 7,
+            "MtimeNs": 7,
+            "CtimeNs": 7
+          },
+          "PassFileHash": "PassFileHash",
+          "PassFileStat": {
+            "Dev": 7,
+            "Ino": 7,
+            "Size": 7,
+            "Mode": 7,
+            "UID": 7,
+            "MtimeNs": 7,
+            "CtimeNs": 7
+          },
           "BackendRedirection": "BackendRedirection",
           "backend_intended": "backend_intended",
           "backend_resolved": "backend_resolved",

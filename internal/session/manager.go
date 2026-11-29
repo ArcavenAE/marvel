@@ -4,6 +4,7 @@ package session
 
 import (
 	"context"
+	"crypto/pbkdf2"
 	crand "crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -120,6 +121,8 @@ type Manager struct {
 	// under the marvel home hold theirs, so deleting a session also removes
 	// the files that seat was started with. Empty skips it.
 	LegacyTokenDir string
+	// sessionLocks holds each session's writer lock, by session key.
+	sessionLocks sync.Map
 	// PreRecordDir is where a record with no recorded path holds its files:
 	// the key-derived names #1628 wrote under <home>/t. This is an interim
 	// legacy class that S6 (aae-orc-fe6d4) replaces with a marked
@@ -333,15 +336,35 @@ func (m *Manager) checkSecretPath(path string) error {
 // writeTokenFile writes the session's token for a by-file launch: the
 // directory at mode 0700, the file at 0600, replaced by rename so a reader
 // never sees half a token. A session with no token has no file and no error.
+// The write, and the hash and fingerprint it leaves on sess (taken by lstat once
+// the rename is done), happen under the session's writer lock.
 func (m *Manager) writeTokenFile(sess *api.Session) (string, error) {
 	path, recorded := m.tokenPathOf(sess)
-	return m.writeSecretFile(path, recorded, sess.HeartbeatToken)
+	var out string
+	var err error
+	m.withSessionLock(sess.Key(), func() {
+		out, err = m.writeSecretFile(path, recorded, sess.HeartbeatToken)
+		if err == nil && out != "" {
+			sess.TokenFileHash = api.HashHeartbeatToken(sess.HeartbeatToken)
+			sess.TokenFileStat = fingerprintOfFile(out)
+		}
+	})
+	return out, err
 }
 
 // writePassFile is writeTokenFile for the team's bus password.
 func (m *Manager) writePassFile(sess *api.Session, password string) (string, error) {
 	path, recorded := m.passPathOf(sess)
-	return m.writeSecretFile(path, recorded, password)
+	var out string
+	var err error
+	m.withSessionLock(sess.Key(), func() {
+		out, err = m.writeSecretFile(path, recorded, password)
+		if err == nil && out != "" {
+			sess.PassFileHash = hashSecret(password)
+			sess.PassFileStat = fingerprintOfFile(out)
+		}
+	})
+	return out, err
 }
 
 // writeSecretFile places value at path, in a private directory. A recorded
@@ -492,6 +515,7 @@ func (m *Manager) restoreSecretFilesFor(sess api.Session) int {
 		if _, err := m.writeTokenFile(&sess); err != nil {
 			log.Printf("session %s: restore token file: %v", sess.Key(), err)
 		} else {
+			m.commitWritten(&sess, true, false)
 			n++
 			log.Printf("session %s: restored its missing token file", sess.Key())
 		}
@@ -506,12 +530,43 @@ func (m *Manager) restoreSecretFilesFor(sess api.Session) int {
 			if _, err := m.writePassFile(&sess, pass); err != nil {
 				log.Printf("session %s: restore bus password file: %v", sess.Key(), err)
 			} else {
+				m.commitWritten(&sess, false, true)
 				n++
 				log.Printf("session %s: restored its missing bus password file", sess.Key())
 			}
 		}
 	}
 	return n
+}
+
+// commitWritten stores the written hash and fingerprint a later write left on a
+// copy of the record, so the stored record describes the file now on disk. It
+// copies only the pair that was written (token, password, or both), because the
+// copy can be stale for the other file, and only when the live record still
+// names the same two files: a relaunch under the same key gets new paths, and a
+// late restore for the old incarnation must not stamp its hash on the new one.
+func (m *Manager) commitWritten(sess *api.Session, token, pass bool) {
+	err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
+		if !samePaths(live, sess) {
+			return api.ErrUnchanged
+		}
+		if token {
+			live.TokenFileHash, live.TokenFileStat = sess.TokenFileHash, sess.TokenFileStat
+		}
+		if pass {
+			live.PassFileHash, live.PassFileStat = sess.PassFileHash, sess.PassFileStat
+		}
+		return nil
+	})
+	if err != nil {
+		log.Printf("session %s: record the written secret file: %v", sess.Key(), err)
+	}
+}
+
+// samePaths reports whether two copies of a record name the same token and
+// password files, which is what makes them the same incarnation of a seat.
+func samePaths(a, b *api.Session) bool {
+	return a.TokenPath == b.TokenPath && a.PassPath == b.PassPath
 }
 
 // secretFileMissing reports whether nothing is at path. Any other stat error
@@ -538,6 +593,183 @@ func resolveExisting(p string) string {
 		rest = filepath.Join(filepath.Base(cur), rest)
 		cur = parent
 	}
+}
+
+// secretFile names which of a seat's two files is meant.
+type secretFile int
+
+const (
+	tokenFile secretFile = iota
+	passFile
+)
+
+// repairCause is why a file needs repair, "" for none.
+type repairCause string
+
+const (
+	repairMissing     repairCause = "missing"
+	repairHashChanged repairCause = "hash-changed"
+	repairFingerprint repairCause = "fingerprint-changed"
+)
+
+// needsRepair compares a record against the lstat of its file (nil for no
+// file) and never opens or hashes the file. For the token the written hash is
+// compared with the record's current hash; for the password, with curPassHash,
+// the pass's hash of the bus password for the recorded BusUser from memory,
+// "" when none could be taken. An empty hash on either side, or a zero
+// fingerprint, means nothing to compare.
+func needsRepair(rec api.Session, f secretFile, cur *api.FileStat, curPassHash string) repairCause {
+	if cur == nil {
+		return repairMissing
+	}
+	var written, current string
+	var stat api.FileStat
+	switch f {
+	case tokenFile:
+		written, current, stat = rec.TokenFileHash, rec.HeartbeatTokenHash, rec.TokenFileStat
+	case passFile:
+		written, current, stat = rec.PassFileHash, curPassHash, rec.PassFileStat
+	}
+	if written != "" && current != "" && written != current {
+		return repairHashChanged
+	}
+	if !stat.IsZero() && stat != *cur {
+		return repairFingerprint
+	}
+	return ""
+}
+
+// sessionLock returns the session's writer lock, made on first use.
+func (m *Manager) sessionLock(key string) *sync.Mutex {
+	l, _ := m.sessionLocks.LoadOrStore(key, new(sync.Mutex))
+	return l.(*sync.Mutex)
+}
+
+// withSessionLock runs fn under the session's writer lock, which covers the
+// launch writes and every later write of that session's secret files. It is not
+// reentrant: fn must not take the lock again.
+func (m *Manager) withSessionLock(key string, fn func()) {
+	l := m.sessionLock(key)
+	l.Lock()
+	defer l.Unlock()
+	fn()
+}
+
+// tryWithSessionLock is withSessionLock for a pass that must not wait: it runs
+// fn and reports true, or reports false when the lock is held.
+func (m *Manager) tryWithSessionLock(key string, fn func()) bool {
+	l := m.sessionLock(key)
+	if !l.TryLock() {
+		return false
+	}
+	defer l.Unlock()
+	fn()
+	return true
+}
+
+// Parameters of hashSecret. They are fixed so a value stored by one daemon run
+// compares with the value another run computes; changing either one changes
+// every stored PassFileHash, so a change is a migration. The salt is at least
+// 16 bytes and the key 32, the floor of FIPS 140-3 for crypto/pbkdf2.
+const (
+	secretHashSalt       = "marvel/session/secret-file-hash/v1"
+	secretHashIterations = 100_000
+	secretHashKeyLen     = 32
+)
+
+// hashSecret is the hex PBKDF2-HMAC-SHA256 of a secret value, with the fixed
+// salt and iteration count above. A fixed salt is acceptable here because the
+// input is a bus password from bus.NewPassword: 256 bits from crypto/rand
+// (internal/bus/render.go:253-259), a machine secret that no one chose, so a
+// precomputed table has nothing to cover. The derivation replaces a bare sha256
+// that CodeQL alert 38 (go/weak-sensitive-data-hashing) flagged, cleared in code
+// by director's order of 2026-11-29.
+//
+// It never returns "": an empty value reads as "no written hash" and would turn
+// the hash-changed check off without a sound. A failure of the derivation is
+// a programming error (the constants above are valid), so it panics.
+func hashSecret(v string) string {
+	key, err := pbkdf2.Key(sha256.New, v, []byte(secretHashSalt), secretHashIterations, secretHashKeyLen)
+	if err != nil {
+		panic(fmt.Sprintf("session: derive secret hash: %v", err))
+	}
+	return hex.EncodeToString(key)
+}
+
+// fingerprintOfFile is the lstat fingerprint of the file at path, taken after
+// it is in place. Zero when it cannot be taken.
+func fingerprintOfFile(path string) api.FileStat {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return api.FileStat{}
+	}
+	fp, _ := api.FingerprintOf(fi)
+	return fp
+}
+
+// BackfillSecretFiles is the reconcile pass step for the written hash and
+// fingerprint. A running record with recorded paths and no written hash, which an
+// S1-only build leaves, is filled from lstat and from the record's own hashes: the
+// token's written hash is HeartbeatTokenHash, the password's is the hash of the
+// bus password for the recorded BusUser when the bus offers the lookup. It
+// skips a launch in flight (state pending, or its session lock held), opens no
+// file, restores no file and mints nothing. It returns how many records it filled.
+func (m *Manager) BackfillSecretFiles() int {
+	n := 0
+	for _, sess := range m.store.ListSessions() {
+		if !sess.State.CountsAsAlive() || sess.State == api.SessionPending {
+			continue
+		}
+		key := sess.Key()
+		m.tryWithSessionLock(key, func() {
+			if m.backfillOne(sess) {
+				n++
+			}
+		})
+	}
+	return n
+}
+
+func (m *Manager) backfillOne(sess api.Session) bool {
+	var tokenFP, passFP api.FileStat
+	var tokenHash, passHash string
+	if sess.TokenPath != "" && sess.TokenFileHash == "" && sess.HeartbeatTokenHash != "" {
+		if fp := fingerprintOfFile(sess.TokenPath); !fp.IsZero() {
+			tokenFP, tokenHash = fp, sess.HeartbeatTokenHash
+		}
+	}
+	if sess.PassPath != "" && sess.PassFileStat.IsZero() {
+		if fp := fingerprintOfFile(sess.PassPath); !fp.IsZero() {
+			passFP = fp
+			if lookup, ok := m.Bus.(BusPasswordLookup); ok && sess.BusUser != "" {
+				if pass, found := lookup.PasswordFor(sess.BusUser); found {
+					passHash = hashSecret(pass)
+				}
+			}
+		}
+	}
+	if tokenFP.IsZero() && passFP.IsZero() {
+		return false
+	}
+	stamped := false
+	err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
+		if !samePaths(live, &sess) {
+			return api.ErrUnchanged // the store reads this as no change and returns nil
+		}
+		stamped = true
+		if !tokenFP.IsZero() && live.TokenFileHash == "" {
+			live.TokenFileHash, live.TokenFileStat = tokenHash, tokenFP
+		}
+		if !passFP.IsZero() && live.PassFileStat.IsZero() {
+			live.PassFileHash, live.PassFileStat = passHash, passFP
+		}
+		return nil
+	})
+	if err != nil {
+		log.Printf("session %s: backfill secret file records: %v", sess.Key(), err)
+		return false
+	}
+	return stamped
 }
 
 // CheckSecretDirs raises an event at start when the MARVEL_TOKEN_DIR override
@@ -1520,6 +1752,10 @@ func commitLaunchRecord(live, sess *api.Session, paneID string, pid int) {
 	// The broker user the launch logged in as, so a missing password file is
 	// restored for that user and not for the one Credential names later.
 	live.BusUser = sess.BusUser
+	// What the launch wrote and how the files looked afterwards, so a later
+	// pass compares records and never opens a file.
+	live.TokenFileHash, live.TokenFileStat = sess.TokenFileHash, sess.TokenFileStat
+	live.PassFileHash, live.PassFileStat = sess.PassFileHash, sess.PassFileStat
 	// Where this session's harness state lives, kept so the binding
 	// survives a daemon restart. Empty when the runtime shares the
 	// operator's own home.
@@ -2829,6 +3065,7 @@ func (m *Manager) dropSession(sess api.Session, message string) error {
 	m.sweepBackendOverlay(sess)
 	m.teardownViews(key)
 	m.removeTokenFile(sess)
+	m.sessionLocks.Delete(key)
 
 	log.Printf("session %s deleted", key)
 	events.Emit(m.Events, events.Event{
