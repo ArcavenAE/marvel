@@ -80,12 +80,12 @@ daemon_alive() {
 # counted and left out, as is the kernel section. An absolute path of two or more
 # parts in what is kept is written as <path>.
 redact() {
-  awk '
+  awk -v owner=caffeinate '
     /^Listed by owning process:/ { print; listing = 1; next }
     /^Kernel Assertions:/ { listing = 0; kernel = 1; next }
     kernel { next }
     !listing { print; next }
-    /^   pid [0-9]+\(/ { keep = ($0 ~ /^   pid [0-9]+\(caffeinate\)/); if (!keep) others++ }
+    $1 == "pid" { keep = (index($2, "(" owner ")") > 0); if (!keep) others++ }
     keep { print }
     END { if (others > 0) printf "   (%d assertions held by other processes are not shown)\n", others }
   ' | sed -E 's#(^|[[:space:]=(])(/[A-Za-z0-9._@+-]+){2,}#\1<path>#g'
