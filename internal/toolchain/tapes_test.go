@@ -462,3 +462,16 @@ func TestTapesPublishGivesUpWhenNoReleaseAppears(t *testing.T) {
 		t.Errorf("the failure must name the tag it waited for:\n%s", out)
 	}
 }
+
+// The M3 tape (read and type into a running agent's pane) is rendered and
+// compared beside E1, so the matrix of both jobs names it.
+func TestTapesRenderTheM3Tape(t *testing.T) {
+	t.Parallel()
+	w, _ := loadTapes(t)
+	for _, job := range []string{"render", "drift"} {
+		got := tapesJobNamed(t, w, job).Strategy.Matrix.Tape
+		if !slices.Contains(got, "m3") || !slices.Contains(got, "e1") {
+			t.Errorf("the %s job covers tapes %v, want both e1 and m3", job, got)
+		}
+	}
+}
