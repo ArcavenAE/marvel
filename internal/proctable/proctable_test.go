@@ -140,13 +140,18 @@ func TestArgsLinesHoldsPidAndArguments(t *testing.T) {
 }
 
 func TestArgsLinesKeepsOnlyWhatMatchAccepts(t *testing.T) {
-	startSleep(t, "32")
+	pid := startSleep(t, "32")
 	out, err := ArgsLines(context.Background(), func(comm string) bool { return comm == "no-such-program" })
 	if err != nil {
 		t.Fatalf("ArgsLines: %v", err)
 	}
 	if strings.TrimSpace(string(out)) != "" {
 		t.Errorf("ArgsLines kept lines no process matched: %q", out)
+	}
+	// The same list holds the child when the matcher accepts it.
+	out, err = ArgsLines(context.Background(), func(comm string) bool { return comm == "sleep" })
+	if err != nil || !strings.Contains(string(out), strconv.Itoa(pid)+" ") {
+		t.Errorf("ArgsLines with an accepting matcher = %q, %v; want a line for pid %d", out, err, pid)
 	}
 }
 

@@ -38,6 +38,10 @@ func TestForegroundOfIgnoresOtherTerminalsAndNoForeground(t *testing.T) {
 	if got := foregroundOf(procs, ttyA); got != "" {
 		t.Errorf("foregroundOf = %q, want empty when no process of the terminal is in its foreground group", got)
 	}
+	// The same list answers for the terminal that does have a foreground group.
+	if got := foregroundOf(procs, ttyB); got != "other" {
+		t.Errorf("foregroundOf(other terminal) = %q, want other", got)
+	}
 }
 
 func TestForegroundOfDropsALoginShellDash(t *testing.T) {
