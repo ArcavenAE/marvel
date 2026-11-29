@@ -81,8 +81,8 @@ func TestListNamesTheExecutableAndItsGroup(t *testing.T) {
 	if p.Ppid != os.Getpid() {
 		t.Errorf("the child's parent = %d, want %d", p.Ppid, os.Getpid())
 	}
-	if p.Pgid <= 0 {
-		t.Errorf("Pgid = %d, want a process group", p.Pgid)
+	if want, err := syscall.Getpgid(pid); err != nil || p.Pgid != want {
+		t.Errorf("Pgid = %d, want %d (syscall.Getpgid: %v)", p.Pgid, want, err)
 	}
 }
 
