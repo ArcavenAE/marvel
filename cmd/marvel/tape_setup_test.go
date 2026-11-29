@@ -192,6 +192,29 @@ func TestTapeSetupRefusesAHostThatCouldReachAnotherDaemon(t *testing.T) {
 	}
 }
 
+// marvel attach reads TMUX and opens a window on the server it names, and
+// TMUX_TMPDIR does not redirect that, so a tape recorded from a shell inside
+// tmux could open a window on the operator's own server. The setup refuses while
+// TMUX or TMUX_PANE is set, and still accepts the TMUX_TMPDIR the harness sets.
+func TestTapeSetupRefusesAHostInsideTmux(t *testing.T) {
+	for _, v := range []string{"TMUX=/x/tmux-501/default,123,0", "TMUX_PANE=%0"} {
+		t.Run(strings.SplitN(v, "=", 2)[0], func(t *testing.T) {
+			r := newTapeRepo(t, true)
+			out, status := r.run(t, []string{v}, "echo setup-returned")
+			if status == 0 || strings.Contains(out, "setup-returned") {
+				t.Errorf("with %s set the setup returned 0 and the shell went on:\n%s", v, out)
+			}
+			name := strings.SplitN(v, "=", 2)[0]
+			if !strings.Contains(out, name+" ") {
+				t.Errorf("the refusal does not name %s as a whole variable:\n%s", name, out)
+			}
+			if got := r.logText(t); strings.Contains(got, "daemon") {
+				t.Errorf("a daemon was started with %s set:\n%s", v, got)
+			}
+		})
+	}
+}
+
 func TestTapeSetupNamesAMissingBuild(t *testing.T) {
 	r := newTapeRepo(t, false)
 	out, status := r.run(t, nil, "echo setup-returned")
