@@ -146,6 +146,7 @@ func (m *Manager) restoreOne(key string) int {
 		}
 		cause := needsRepair(rec, tgt.file, cur, passHash)
 		if cause == "" {
+			m.closeOnset(rec, tgt.name)
 			continue
 		}
 		if tgt.file == passFile && !havePass {
@@ -221,7 +222,8 @@ func (m *Manager) restoreFile(rec *api.Session, f secretFile, value string) erro
 
 // commitRepair stores the written hash and fingerprint of a restored file and
 // counts the repair on the record, when the live record still names the same
-// two files. It also clears a condition an earlier failed pass left.
+// two files. It leaves the seat's repair condition alone; setRepairFailed
+// clears or sets it after the loop.
 func (m *Manager) commitRepair(rec *api.Session, f secretFile, cause repairCause) {
 	err := m.store.UpdateSession(rec.Key(), func(live *api.Session) error {
 		if !samePaths(live, rec) {
@@ -268,19 +270,43 @@ func (m *Manager) setRepairFailed(key string, rec *api.Session, class, detail st
 	}
 }
 
-// noteOnset emits secret.file.missing the first time a file needs repair, which
-// is when no condition is on the record from an earlier pass.
+// noteOnset emits secret.file.missing the first time a file needs repair. A
+// standing condition suppresses it only for the file it covers: token-not-held
+// is about the token file, and an onset already emitted for this seat and file
+// and not yet cleared stands for the write-failed case, whose record does not
+// name its file.
 func (m *Manager) noteOnset(rec api.Session, name string, cause repairCause) {
-	if rec.SecretRepairFailed != "" {
+	if rec.SecretRepairFailed == repairTokenNotHeld && name == "token" {
+		return
+	}
+	k := rec.Key() + "|" + name
+	m.repairMu.Lock()
+	open := m.onsetOpen[k]
+	if !open {
+		if m.onsetOpen == nil {
+			m.onsetOpen = make(map[string]bool)
+		}
+		m.onsetOpen[k] = true
+	}
+	m.repairMu.Unlock()
+	if open {
 		return
 	}
 	events.Emit(m.Events, m.repairEvent(rec, events.KindSecretFileMissing, events.SeverityWarning,
 		fmt.Sprintf("the %s file needs repair (%s)", name, cause)))
 }
 
+// closeOnset forgets the open onset of one file, once it matches its record.
+func (m *Manager) closeOnset(rec api.Session, name string) {
+	m.repairMu.Lock()
+	delete(m.onsetOpen, rec.Key()+"|"+name)
+	m.repairMu.Unlock()
+}
+
 // emitClear is the clear of a repair that was written: the hash and
 // fingerprint are committed again.
 func (m *Manager) emitClear(rec api.Session, name string) {
+	m.closeOnset(rec, name)
 	events.Emit(m.Events, m.repairEvent(rec, events.KindSecretFileClear, events.SeverityInfo,
 		fmt.Sprintf("the %s file matches its record again", name)))
 }
