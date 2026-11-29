@@ -129,9 +129,9 @@ type Manager struct {
 	repairMu     sync.Mutex
 	repairTotals map[string]int
 	passHashes   map[string]passHashEntry
-	// onsetOpen holds the seat and file pairs whose onset event has been
-	// emitted and not yet cleared, so a standing condition on one file never
-	// hides the onset of another.
+	// onsetOpen holds the file paths whose onset event has been emitted and
+	// not yet cleared, so a standing condition on one file never hides the
+	// onset of another, and a relaunch's new paths start their own.
 	onsetOpen map[string]bool
 	// secretHasher derives the hash the pass compares a password file's record
 	// with. Nil is hashSecret; a test replaces it to count calls.
