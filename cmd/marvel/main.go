@@ -3822,6 +3822,13 @@ func newSessionRow(s api.Session, homes serviceHomes) sessionRow {
 	if s.State == api.SessionRunning && s.ActivityState == api.ActivityStalled {
 		health += " (stalled)"
 	}
+	// A seat whose beats and reports are refused for presenting no token reads
+	// "(refused: <cause>)" on every healthcheck type: the daemon names the cause
+	// from the recorded token file, and S3, S6 and S10 reuse this suffix for
+	// their own conditions. Running sessions only, like the advisory above.
+	if s.State == api.SessionRunning && s.RefusedCause != "" {
+		health += " (refused: " + s.RefusedCause + ")"
+	}
 	// The harness-state watchdog's verdict (docs/design/harness-state-
 	// watchdog-p1.md section 5): only a high-confidence logged-out shows
 	// here; a low-confidence match is in describe. Advisory, no new column.
@@ -4201,10 +4208,42 @@ func renderSessionsPartsShown(sessions []api.Session, cols []sessionColumn, head
 	if wantsComposer(cols) {
 		b.WriteString(composerGapLines(sessions, &tally))
 	}
+	b.WriteString(refusedSeatsLine(sessions))
 	b.WriteString(tally.line())
 	// The totals follow the columns the fit drew, which on the default view
 	// include opt-in columns the operator never listed (design section 2.1).
 	return header, res.table, b.String(), res.cols
+}
+
+// refusedSeatsLine is the one line the default sessions view prints when any
+// running seat is refused for presenting no token: how many, and how many per
+// cause. It is empty when none is, so a healthy fleet's view is unchanged.
+func refusedSeatsLine(sessions []api.Session) string {
+	byCause := map[string]int{}
+	n := 0
+	for _, s := range sessions {
+		if s.State == api.SessionRunning && s.RefusedCause != "" {
+			byCause[s.RefusedCause]++
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	causes := make([]string, 0, len(byCause))
+	for c := range byCause {
+		causes = append(causes, c)
+	}
+	sort.Strings(causes)
+	parts := make([]string, len(causes))
+	for i, c := range causes {
+		parts[i] = fmt.Sprintf("%s %d", c, byCause[c])
+	}
+	noun := "seats"
+	if n == 1 {
+		noun = "seat"
+	}
+	return fmt.Sprintf("REFUSED %d %s: %s\n", n, noun, strings.Join(parts, ", "))
 }
 
 // composerGapLines names each seat whose COMPOSER cell is unknown for a reason
