@@ -45,9 +45,11 @@ func classifyNoToken(sess api.Session) string {
 		}
 		return causeTokenFileMissing
 	default:
-		// An error that is not "no such file" (a permission refusal, say) says
-		// nothing about the file, so it is not named as missing.
-		return causeTokenFilePresent
+		// An error that is not "no such file" (a permission refusal, a path
+		// component that is not a directory) says nothing about the file, so it
+		// is left unclassified: the generic refusal stands, with no cause and no
+		// orphan sighting.
+		return ""
 	}
 }
 

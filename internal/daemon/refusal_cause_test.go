@@ -423,3 +423,32 @@ func TestAFileWithNoRecordedFingerprintReadsAsPresent(t *testing.T) {
 		t.Errorf("RefusedCause = %q, want token-file-present", got)
 	}
 }
+
+// An lstat error that is not "no such file" says nothing about the file. Here a
+// path component is a file, so lstat fails with ENOTDIR: the refusal stays
+// generic, with no cause, no sighting and no record, and it is not called
+// present.
+func TestAnLstatErrorOtherThanNotExistLeavesTheRefusalGeneric(t *testing.T) {
+	d := refusalDaemon()
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "blocker")
+	writeTestFile(t, blocker)
+	key, _ := fileSeat(t, d, "agent-0", filepath.Join(blocker, "0123456789abcdef0123456789abcdef"))
+
+	refusedBeat(t, d, key)
+
+	got := storedSession(t, d, key)
+	if got.RefusedCause != "" || got.RefusedCount != 0 {
+		t.Errorf("cause %q count %d, want the record left alone for an unreadable path", got.RefusedCause, got.RefusedCount)
+	}
+	notices := ofKind(d, events.KindHeartbeatRefused)
+	if len(notices) != 1 || strings.Contains(notices[0].Message, "token-file-") || !strings.Contains(notices[0].Message, "presented no token") {
+		t.Errorf("notices = %+v, want the one generic no-token message", notices)
+	}
+	if recs := d.orphanRecords(); len(recs) != 0 {
+		t.Errorf("orphan records = %+v, want none", recs)
+	}
+	if st := refusalStatusOf(t, d); len(st.RefusalsTotal) != 0 {
+		t.Errorf("RefusalsTotal = %v, want none for an unclassified refusal", st.RefusalsTotal)
+	}
+}

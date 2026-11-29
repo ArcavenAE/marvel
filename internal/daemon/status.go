@@ -62,7 +62,9 @@ type DaemonStatus struct {
 	// Refusals counts the seats now refused for presenting no token, by cause
 	// (token-file-missing, token-dir-missing, token-file-replaced,
 	// token-file-present): a gauge, which falls when a seat's next beat is
-	// accepted. RefusalsTotal counts the refusals themselves by cause since this
+	// accepted. It counts every seat that counts as alive, pending and
+	// crashloop-backoff included, while the HEALTH suffix and the REFUSED line
+	// of the sessions view count running seats only. RefusalsTotal counts the refusals themselves by cause since this
 	// daemon started, throttled notices included. Both are diagnostic only.
 	Refusals      map[string]int `json:"refusals,omitempty"`
 	RefusalsTotal map[string]int `json:"refusals_total,omitempty"`
