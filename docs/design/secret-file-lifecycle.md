@@ -168,6 +168,10 @@ grace and clears an open one.
   sighting and counts in the cumulative total, and it does not set the seat's
   `RefusedSince`, `RefusedCause` or `RefusedCount`, so it fires no onset and
   the seat's own record does not flap on alternate beats.
+  A seat whose producers disagree, one refused and one admitted, sets and
+  clears on alternate beats; that is the signal that one producer is not
+  reading the seat's file, and RefusalsTotal beside the onset count shows its
+  rate.
 - The session record carries `RefusedSince`, `RefusedCause` and
   `RefusedCount`, set on the first refusal and cleared on the first admitted
   beat. The HEALTH cell shows them on every healthcheck type, for example
