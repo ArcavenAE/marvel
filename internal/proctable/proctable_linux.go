@@ -125,7 +125,7 @@ func argsLines(ctx context.Context, match func(comm string) bool) ([]byte, error
 		if p.UID != uid || !match(p.Comm) {
 			continue
 		}
-		args, err := procargs.Read(p.Pid)
+		args, err := readArgsSettled(ctx, p.Pid, procargs.Read, processGone, settleGap)
 		if err != nil {
 			// A process that exits between the table read and this read is
 			// skipped. One still in the table that cannot be read is unknown,

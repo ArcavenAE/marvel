@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"strconv"
-	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -71,7 +70,7 @@ func argsLines(ctx context.Context, match func(comm string) bool) ([]byte, error
 		if p.UID != uid || !match(p.Comm) {
 			continue
 		}
-		args, err := readArgsSettled(ctx, p.Pid)
+		args, err := readArgsSettled(ctx, p.Pid, procargs.Read, processGone, settleGap)
 		if err != nil {
 			if processGone(p.Pid) {
 				continue
@@ -91,30 +90,6 @@ func argsLines(ctx context.Context, match func(comm string) bool) ([]byte, error
 		b.WriteByte('\n')
 	}
 	return b.Bytes(), nil
-}
-
-// readArgsSettled reads a process's arguments, trying a few times while the
-// process is still coming or going: one that has just forked, or has exited and
-// not yet been reaped, has no readable argument list for a few milliseconds.
-func readArgsSettled(ctx context.Context, pid int) ([]string, error) {
-	var (
-		args []string
-		err  error
-	)
-	for i := 0; i < 5; i++ {
-		if args, err = procargs.Read(pid); err == nil {
-			return args, nil
-		}
-		if processGone(pid) {
-			return nil, err
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-	return nil, err
 }
 
 // processGone says the kernel no longer has pid, or holds it only as an exited
