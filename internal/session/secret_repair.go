@@ -158,11 +158,13 @@ func (m *Manager) restoreOne(key string) int {
 			continue
 		}
 		m.noteOnset(rec, tgt.name, path, cause)
-		value := rec.HeartbeatToken
+		var err error
 		if tgt.file == passFile {
-			value = pass
+			err = m.restorePassFile(&rec, pass)
+		} else {
+			err = m.restoreTokenFile(&rec, rec.HeartbeatToken)
 		}
-		if err := m.restoreFile(&rec, tgt.file, value); err != nil {
+		if err != nil {
 			failed, detail = repairWriteFailed, fmt.Sprintf("%s file: %v", tgt.name, err)
 			continue
 		}
@@ -201,22 +203,41 @@ func lstatFingerprint(path string) (cur *api.FileStat, examined bool) {
 	}
 }
 
-// restoreFile writes one file under the writer lock the pass already holds and
-// leaves the written hash and fingerprint on rec.
-func (m *Manager) restoreFile(rec *api.Session, f secretFile, value string) error {
+// writeRestored writes one file under the writer lock the pass already holds
+// and returns the path it wrote. It does not hash: the token and the password
+// reach their own hash only through restoreTokenFile and restorePassFile, so
+// the two values never share a variable.
+func (m *Manager) writeRestored(rec *api.Session, f secretFile, value string) (string, error) {
 	path, recorded := m.pathOf(rec, f)
 	out, err := m.writeSecretFile(path, recorded, value)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if out == "" {
-		return fmt.Errorf("nothing written")
+		return "", fmt.Errorf("nothing written")
 	}
-	if f == tokenFile {
-		rec.TokenFileHash, rec.TokenFileStat = api.HashHeartbeatToken(value), fingerprintOfFile(out)
-	} else {
-		rec.PassFileHash, rec.PassFileStat = m.passHashFor(rec.BusUser, value), fingerprintOfFile(out)
+	return out, nil
+}
+
+// restoreTokenFile rewrites the token file and leaves the written hash and
+// fingerprint on rec.
+func (m *Manager) restoreTokenFile(rec *api.Session, token string) error {
+	out, err := m.writeRestored(rec, tokenFile, token)
+	if err != nil {
+		return err
 	}
+	rec.TokenFileHash, rec.TokenFileStat = api.HashHeartbeatToken(token), fingerprintOfFile(out)
+	return nil
+}
+
+// restorePassFile rewrites the bus password file and leaves the written hash
+// and fingerprint on rec.
+func (m *Manager) restorePassFile(rec *api.Session, pass string) error {
+	out, err := m.writeRestored(rec, passFile, pass)
+	if err != nil {
+		return err
+	}
+	rec.PassFileHash, rec.PassFileStat = m.passHashFor(rec.BusUser, pass), fingerprintOfFile(out)
 	return nil
 }
 
