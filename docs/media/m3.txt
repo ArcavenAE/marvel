@@ -1,0 +1,40 @@
+# run
+$ marvel run marvel-simulator
+session/default/run-1795952895756 created
+
+# list
+$ marvel get sessions --columns name
+AGENT NAME
+run-1795952895756
+
+# capture
+$ marvel capture default/run-1795952895756
+[agent simulator] starting | workspace=default team=default role= tick=3000ms
+[agent simulator] context: 0.4% | tick 1 | 2026-11-29T11:48:19Z
+
+# inject
+$ marvel inject default/run-1795952895756 "note to self, ThreeDoors is a scratch fixture" --enter
+injected 45 bytes and Enter into default/run-1795952895756 (socket <scratch-socket>)
+
+$ marvel capture default/run-1795952895756
+[agent simulator] starting | workspace=default team=default role= tick=3000ms
+[agent simulator] context: 0.4% | tick 1 | 2026-11-29T11:48:19Z
+note to self, ThreeDoors is a scratch fixture
+[agent simulator] context: 1.8% | tick 2 | 2026-11-29T11:48:22Z
+
+# tmux
+$ tmux -L marvel-9afa59ef capture-pane -p -t %1
+[agent simulator] starting | workspace=default team=default role= tick=3000ms
+[agent simulator] context: 0.4% | tick 1 | 2026-11-29T11:48:19Z
+note to self, ThreeDoors is a scratch fixture
+[agent simulator] context: 1.8% | tick 2 | 2026-11-29T11:48:22Z
+[agent simulator] context: 2.5% | tick 3 | 2026-11-29T11:48:25Z
+
+$ tmux -L marvel-9afa59ef send-keys -t %1 -l "typed straight into the pane"
+$ tmux -L marvel-9afa59ef capture-pane -p -t %1
+[agent simulator] starting | workspace=default team=default role= tick=3000ms
+[agent simulator] context: 0.4% | tick 1 | 2026-11-29T11:48:19Z
+note to self, ThreeDoors is a scratch fixture
+[agent simulator] context: 1.8% | tick 2 | 2026-11-29T11:48:22Z
+[agent simulator] context: 2.5% | tick 3 | 2026-11-29T11:48:25Z
+typed straight into the pane
