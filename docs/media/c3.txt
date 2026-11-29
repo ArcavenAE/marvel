@@ -9,7 +9,7 @@ host       keepawake  caffeinate  1    keepawake-caffeinate-g1-0  running  unkno
 
 # assertions, session up
 $ pmset -g assertions
-2026-11-29 21:49:52 +0000 
+2026-11-29 23:11:07 +0000 
 Assertion status system-wide:
    BackgroundTask                 0
    PreventDiskIdle                1
@@ -22,10 +22,10 @@ Assertion status system-wide:
    PreventUserIdleSystemSleep     1
    NetworkClientActive            1
 Listed by owning process:
-   pid 2909(caffeinate): [0x000000a700018118] 00:00:03 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
+   pid 3338(caffeinate): [0x000000c80001810f] 00:00:03 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
 	Details: caffeinate asserting forever
 	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
-   pid 2909(caffeinate): [0x000000a700078119] 00:00:03 PreventSystemSleep named: "caffeinate command-line tool"  
+   pid 3338(caffeinate): [0x000000c800078110] 00:00:03 PreventSystemSleep named: "caffeinate command-line tool"  
 	Details: caffeinate asserting forever
 	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
    (9 assertions held by other processes are not shown)
@@ -41,7 +41,7 @@ host       keepawake  caffeinate  1    keepawake-caffeinate-g1-0  running  unkno
 
 # assertions after ending the session
 $ pmset -g assertions
-2026-11-29 21:49:58 +0000 
+2026-11-29 23:11:13 +0000 
 Assertion status system-wide:
    BackgroundTask                 0
    PreventDiskIdle                1
@@ -54,10 +54,10 @@ Assertion status system-wide:
    PreventUserIdleSystemSleep     1
    NetworkClientActive            1
 Listed by owning process:
-   pid 3038(caffeinate): [0x000000ab0001811a] 00:00:05 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
+   pid 3497(caffeinate): [0x000000cc00018114] 00:00:05 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
 	Details: caffeinate asserting forever
 	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
-   pid 3038(caffeinate): [0x000000ab0007811b] 00:00:05 PreventSystemSleep named: "caffeinate command-line tool"  
+   pid 3497(caffeinate): [0x000000cc00078115] 00:00:05 PreventSystemSleep named: "caffeinate command-line tool"  
 	Details: caffeinate asserting forever
 	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
    (9 assertions held by other processes are not shown)
@@ -68,7 +68,7 @@ cluster: suspended (2 seat processes frozen)
 
 # assertions while suspended
 $ pmset -g assertions
-2026-11-29 21:49:58 +0000 
+2026-11-29 23:11:14 +0000 
 Assertion status system-wide:
    BackgroundTask                 0
    PreventDiskIdle                1
@@ -81,10 +81,10 @@ Assertion status system-wide:
    PreventUserIdleSystemSleep     1
    NetworkClientActive            1
 Listed by owning process:
-   pid 3038(caffeinate): [0x000000ab0001811a] 00:00:06 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
+   pid 3497(caffeinate): [0x000000cc00018114] 00:00:06 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
 	Details: caffeinate asserting forever
 	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
-   pid 3038(caffeinate): [0x000000ab0007811b] 00:00:06 PreventSystemSleep named: "caffeinate command-line tool"  
+   pid 3497(caffeinate): [0x000000cc00078115] 00:00:06 PreventSystemSleep named: "caffeinate command-line tool"  
 	Details: caffeinate asserting forever
 	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
    (9 assertions held by other processes are not shown)
@@ -104,7 +104,7 @@ team/host/keepawake role/caffeinate scaled to 0 replicas (socket <scratch-socket
 
 # assertions after the scale to 0
 $ pmset -g assertions
-2026-11-29 21:55:07 +0000 
+2026-11-29 23:16:23 +0000 
 Assertion status system-wide:
    BackgroundTask                 0
    PreventDiskIdle                1
