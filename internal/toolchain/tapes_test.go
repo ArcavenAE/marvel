@@ -453,8 +453,13 @@ func TestTapesPublishWaitsForTheReleaseThenUploadsTheMedia(t *testing.T) {
 	if publish.If != publishIf {
 		t.Errorf("publish runs if %q, want %q, so a dispatch with no tag publishes nothing", publish.If, publishIf)
 	}
-	if publish.Needs != "render" {
-		t.Errorf("publish needs %v, want render", publish.Needs)
+	// publish waits for render, alone or in a list with the macOS render job.
+	holdsRender := publish.Needs == "render"
+	if list, ok := publish.Needs.([]any); ok {
+		holdsRender = slices.Contains(list, any("render"))
+	}
+	if !holdsRender {
+		t.Errorf("publish needs %v, want it to hold render", publish.Needs)
 	}
 	checkPublishTakesTheRenderedMedia(t, tapesJobNamed(t, w, "render"), publish)
 	code, out, calls := runPublishStep(t, "3")
