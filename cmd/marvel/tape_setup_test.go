@@ -382,7 +382,18 @@ func TestTapeSetupLeavesTheHostHomeUntouched(t *testing.T) {
 	if status != 0 {
 		t.Fatalf("setup or teardown failed with status %d:\n%s", status, out)
 	}
-	entries, err := os.ReadDir(filepath.Join(r.root, "realhome"))
+	// A script that does nothing leaves the host's HOME empty too, so the
+	// setup must first be shown to have run: a daemon was started with a HOME
+	// that is under the scratch root and is not the host's.
+	hostHome := filepath.Join(r.root, "realhome")
+	started := regexp.MustCompile(`(?m)^marvel daemon\b.* HOME=(\S+) `).FindStringSubmatch(r.logText(t))
+	if started == nil {
+		t.Fatalf("no `marvel daemon` call in the stub log, so no setup ran and the host's HOME was never at risk:\n%s", r.logText(t))
+	}
+	if h := started[1]; h == hostHome || strings.HasPrefix(h, hostHome+"/") || !strings.HasPrefix(h, r.root+"/") {
+		t.Fatalf("the daemon was started with HOME=%s, want a scratch directory under %s that is not the host's %s", h, r.root, hostHome)
+	}
+	entries, err := os.ReadDir(hostHome)
 	if err != nil {
 		t.Fatal(err)
 	}
