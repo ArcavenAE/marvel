@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Fresh-host setup shared by the tapes that need a running marvel (M1, E2, M2,
 # M6): source it from a tape's hidden setup, from the repository root, after
-# `just build`:
+# `just build`. End the shell when it fails: VHS types the tape's next commands
+# whatever the status, and a failed setup can leave the shell pointing at the
+# caller's own daemon.
 #
-#   Type `source scripts/tape-setup.sh` Enter
+#   Type `source scripts/tape-setup.sh || exit 1` Enter
 #
 # It leaves the shell with a scratch HOME, a scratch TMUX_TMPDIR, bin/ first on
 # PATH, and a marvel daemon that answers `marvel get sessions`. The tape's own
@@ -15,7 +17,9 @@
 #
 # It never reaches anyone's real daemon or tmux server:
 #   - it refuses to run while any MARVEL_, DIRECTOR_ or NATS_ variable is set,
-#     since each one points marvel at a live daemon or bus;
+#     since each one points marvel at a live daemon or bus, or while TMUX or
+#     TMUX_PANE is set, since marvel attach opens a window on the tmux server
+#     TMUX names and TMUX_TMPDIR does not redirect that;
 #   - the daemon, the tmux server and every marvel command run under a HOME and
 #     TMUX_TMPDIR made fresh under TAPE_SCRATCH_PARENT (default /tmp);
 #   - the daemon gets an explicit --socket, checked to lie under that HOME;
@@ -60,9 +64,9 @@ _tape_end_daemon() {
 
 tape_setup() {
   local held name
-  held=$(env | grep -E '^(MARVEL_|DIRECTOR_|NATS_)' | cut -d= -f1 | tr '\n' ' ')
+  held=$(env | grep -E '^((MARVEL_|DIRECTOR_|NATS_).*|TMUX|TMUX_PANE)=' | cut -d= -f1 | tr '\n' ' ')
   if [[ -n "$held" ]]; then
-    echo "tape-setup: unset these variables first, each can point marvel at a live daemon or bus: $held" >&2
+    echo "tape-setup: unset these variables first, each can point marvel at a live daemon, bus or tmux server: $held" >&2
     return 1
   fi
   for name in marvel marvel-simulator; do
