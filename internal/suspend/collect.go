@@ -3,11 +3,11 @@ package suspend
 import (
 	"errors"
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
 
 	"github.com/arcavenae/marvel/internal/childproof"
+	"github.com/arcavenae/marvel/internal/proctable"
 )
 
 // Row is one line of a process-table snapshot.
@@ -231,11 +231,15 @@ func ParseTable(out string) ([]Row, error) {
 	return rows, nil
 }
 
-// PSTable reads the process table with ps.
+// PSTable reads the process table from the kernel, with no ps.
 func PSTable() ([]Row, error) {
-	out, err := exec.Command("ps", "-axo", "pid=,ppid=").Output()
+	procs, err := proctable.List()
 	if err != nil {
-		return nil, fmt.Errorf("ps: %w", err)
+		return nil, err
 	}
-	return ParseTable(string(out))
+	rows := make([]Row, 0, len(procs))
+	for _, p := range procs {
+		rows = append(rows, Row{Pid: p.Pid, Ppid: p.Ppid})
+	}
+	return rows, nil
 }

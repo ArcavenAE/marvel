@@ -1,6 +1,7 @@
 package tmuxtest
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arcavenae/marvel/internal/proctable"
 	"github.com/arcavenae/marvel/internal/requiretool"
 )
 
@@ -40,7 +42,7 @@ func startServer(t *testing.T, name string) {
 // tell a stopped server from an orphaned one.
 func serverProcess(t *testing.T, name string) bool {
 	t.Helper()
-	out, err := exec.Command("ps", "-axo", "args=").Output()
+	out, err := proctable.ArgsLines(context.Background(), func(comm string) bool { return strings.HasPrefix(comm, "tmux") })
 	if err != nil {
 		t.Fatal(err)
 	}
