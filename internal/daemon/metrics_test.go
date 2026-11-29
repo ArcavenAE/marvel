@@ -1,12 +1,34 @@
 package daemon
 
 import (
+	"errors"
 	"os"
 	"testing"
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/procstat"
 )
+
+// psReadable says whether the sampler can read CPU and RSS here. On darwin the
+// kernel table has neither, so the read needs ps; where ps cannot run the
+// sampler reports ErrUnsupported and a session stays unmeasured (CPU and RSS
+// read as "-"), never as zero.
+func psReadable() bool {
+	_, err := procstat.NewSampler().Sample([]int{os.Getpid()})
+	return !errors.Is(err, procstat.ErrUnsupported)
+}
+
+// wantUnmeasured fails unless the stored session was never given a reading.
+func wantUnmeasured(t *testing.T, d *Daemon, key string) {
+	t.Helper()
+	got, err := d.store.GetSession(key)
+	if err != nil {
+		t.Fatalf("get session: %v", err)
+	}
+	if !got.MetricsAt.IsZero() || got.RSSBytes != 0 || got.CPUPercent != 0 {
+		t.Errorf("%s was measured (at %v, %.1f%% CPU, %d bytes) with no process table reader for CPU and RSS; it must stay unmeasured", key, got.MetricsAt, got.CPUPercent, got.RSSBytes)
+	}
+}
 
 // The sampler pass is driven directly rather than through Start so the
 // test does not wait out a tick. Its own pid stands in for a session's
@@ -44,6 +66,10 @@ func TestSampleMetricsOnce(t *testing.T) {
 
 	d.SampleMetricsOnce(procstat.NewSampler())
 
+	if !psReadable() {
+		wantUnmeasured(t, d, "metrics-ws/agent-0")
+		return
+	}
 	got, err := d.store.GetSession("metrics-ws/agent-0")
 	if err != nil {
 		t.Fatalf("get session: %v", err)
@@ -93,6 +119,10 @@ func TestSampleMetricsOnceDeadPID(t *testing.T) {
 
 	d.SampleMetricsOnce(procstat.NewSampler())
 
+	if !psReadable() {
+		wantUnmeasured(t, d, "metrics-ws/ghost")
+		return
+	}
 	got, err := d.store.GetSession("metrics-ws/ghost")
 	if err != nil {
 		t.Fatalf("get session: %v", err)
@@ -132,6 +162,15 @@ func TestMetricsPassIsHeldWhileSuspendedAndReseedsAfter(t *testing.T) {
 		return !got.MetricsAt.IsZero()
 	}
 
+	if !psReadable() {
+		sampler := procstat.NewSampler()
+		var held metricsHold
+		for i := 0; i < 3; i++ {
+			d.metricsPass(sampler, &held)
+		}
+		wantUnmeasured(t, d, s.Key())
+		return
+	}
 	sampler := procstat.NewSampler()
 	var held metricsHold
 	d.suspendHeld.Store(true)

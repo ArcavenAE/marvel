@@ -4,7 +4,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,9 +19,6 @@ import (
 func skipIfNoTmux(t *testing.T) {
 	t.Helper()
 	requiretool.Path(t, "tmux")
-	if why := psProblem(func() error { return exec.Command("ps", "-p", strconv.Itoa(os.Getpid())).Run() }); why != "" {
-		t.Skip(why)
-	}
 }
 
 func setup(t *testing.T) (*api.Store, *session.Manager, *Controller, func()) {
