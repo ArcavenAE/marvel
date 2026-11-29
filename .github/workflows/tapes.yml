@@ -1,0 +1,158 @@
+# Renders the committed VHS tapes and publishes the media, so rendered media
+# stays out of git. Each run also writes every tape's transcript again and puts
+# its difference from the committed copy in the run summary. A difference is
+# reported and does not fail the run.
+#
+# Pushing a v* tag renders and adds the media to that tag's release, which the
+# Release workflow creates. By hand (Actions, "Tapes", Run workflow), give a tag
+# to add the media to that release, or no tag to render only and take the media
+# from the run's artifacts. A run that publishes must start from main or a v*
+# tag, the refs the release environment allows.
+#
+# A new tape goes in both matrix lists below, with its committed transcript and
+# a scripts/<tape>-transcript.sh that writes it.
+name: Tapes
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to add the media to. Leave empty to render only.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    name: Render tapes
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        tape: [e1]
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Build marvel and the simulator
+        run: |
+          set -euo pipefail
+          go build -o bin/marvel ./cmd/marvel
+          go build -o bin/marvel-simulator ./cmd/simulator
+
+      - name: Render the tape
+        uses: charmbracelet/vhs-action@f6d7db07a432fcd3b06772628d36a57f96d95dcf # v2.1.1
+        with:
+          path: docs/media/${{ matrix.tape }}.tape
+          # An exact release, so the renderer changes only by a commit.
+          version: v0.12.1
+
+      - name: Keep the media
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tape-${{ matrix.tape }}
+          path: |
+            out/${{ matrix.tape }}.mp4
+            out/${{ matrix.tape }}.gif
+          if-no-files-found: error
+
+  drift:
+    name: Report transcript drift
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        tape: [e1]
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Build marvel and the simulator
+        run: |
+          set -euo pipefail
+          go build -o bin/marvel ./cmd/marvel
+          go build -o bin/marvel-simulator ./cmd/simulator
+
+      - name: Write the transcript and compare it with the committed copy
+        # The script writes over the committed file, so that is copied aside
+        # first. A script that cannot write a transcript fails the step; a
+        # transcript that differs does not.
+        env:
+          TAPE: ${{ matrix.tape }}
+        run: |
+          set -euo pipefail
+          cp "docs/media/${TAPE}.txt" "${RUNNER_TEMP}/${TAPE}.txt"
+          "scripts/${TAPE}-transcript.sh"
+          scripts/tape-drift.sh "${RUNNER_TEMP}/${TAPE}.txt" "docs/media/${TAPE}.txt" >>"${GITHUB_STEP_SUMMARY}"
+
+  publish:
+    name: Publish media to the release
+    needs: render
+    if: github.event_name == 'push' || inputs.tag != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    environment: release
+    permissions:
+      # Adds the media to an existing release. This job checks out nothing.
+      contents: write
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+
+      - name: Download the media
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tape-*
+          path: media
+          merge-multiple: true
+
+      - name: Add the media to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          WAIT_SECONDS: "1800"
+          POLL_SECONDS: "30"
+        run: |
+          set -euo pipefail
+          # A tag push starts this workflow beside the Release workflow, which
+          # creates the release, so wait for it. This job never creates one.
+          end=$((SECONDS + WAIT_SECONDS))
+          until gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null; do
+            if ((SECONDS >= end)); then
+              echo "::error::no release ${TAG} after ${WAIT_SECONDS}s; the media is in this run's artifacts" >&2
+              exit 1
+            fi
+            sleep "${POLL_SECONDS}"
+          done
+          gh release upload "${TAG}" media/*.mp4 media/*.gif --repo "${GITHUB_REPOSITORY}" --clobber
