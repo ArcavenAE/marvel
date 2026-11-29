@@ -136,6 +136,15 @@ func TestTapesRenderEveryTapeThatHasATranscript(t *testing.T) {
 		}
 		want = append(want, name)
 	}
+	// A macOS tape's transcript comes from the hosted macOS run and is committed
+	// after it, so while docs/media/<tape>.txt is absent the macOS jobs are still
+	// held to that tape, and the reason is logged.
+	for _, name := range macosTapes {
+		if !slices.Contains(wantMac, name) {
+			t.Logf("docs/media/%s.txt is absent: it is committed after the hosted macOS run writes it; the macOS jobs are still held to tape %s", name, name)
+			wantMac = append(wantMac, name)
+		}
+	}
 	slices.Sort(want)
 	slices.Sort(wantMac)
 	renderMac := tapesJobNamed(t, w, "render-macos").Strategy.Matrix.Tape
