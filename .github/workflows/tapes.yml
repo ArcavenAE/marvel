@@ -10,7 +10,9 @@
 # tag, the refs the release environment allows.
 #
 # A new tape goes in both matrix lists below, with its committed transcript and
-# a scripts/<tape>-transcript.sh that writes it.
+# a scripts/<tape>-transcript.sh that writes it. A tape that records a Mac-only
+# tool (C3 reads pmset and runs caffeinate) goes in the two macOS lists instead,
+# render-macos and drift-macos, and stays out of the ubuntu lists.
 name: Tapes
 
 on:
@@ -114,9 +116,137 @@ jobs:
           "scripts/${TAPE}-transcript.sh"
           scripts/tape-drift.sh "${RUNNER_TEMP}/${TAPE}.txt" "docs/media/${TAPE}.txt" >>"${GITHUB_STEP_SUMMARY}"
 
+  render-macos:
+    name: Render tapes (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        tape: [c3]
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+          allowed-endpoints: >
+            ocsp2.apple.com.edgesuite.net:443
+            h3.apis.apple.map.fastly.net:443
+            setup.icloud.com:443
+            help.v.aaplimg.com:443
+            stocks-data-service.v.aaplimg.com:443
+            ocsp.edge.digicert.com:443
+            xp.apple.com:443
+            north-america-mask.wrr.me.apple-dns.net:443
+            mask-api.fe2.apple-dns.net:443
+            blob-productionresultssa2ingw9fq.trafficmanager.net:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Install tmux
+        # The macOS runner image does not bring tmux, and marvel cannot run the
+        # caffeinate session without it (ci.yml installs it the same way).
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          set -euo pipefail
+          brew install tmux
+          tmux -V
+
+      - name: Build marvel
+        run: |
+          set -euo pipefail
+          go build -o bin/marvel ./cmd/marvel
+
+      - name: Render the tape
+        uses: charmbracelet/vhs-action@f6d7db07a432fcd3b06772628d36a57f96d95dcf # v2.1.1
+        with:
+          path: docs/media/${{ matrix.tape }}.tape
+          # An exact release, so the renderer changes only by a commit. Whether
+          # the action installs vhs on a macOS runner is settled by the first run;
+          # a pinned brew install of vhs is the fallback.
+          version: v0.12.1
+
+      - name: Keep the media
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tape-${{ matrix.tape }}
+          path: |
+            out/${{ matrix.tape }}.mp4
+            out/${{ matrix.tape }}.gif
+          if-no-files-found: error
+
+  drift-macos:
+    name: Report transcript drift (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        tape: [c3]
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+          allowed-endpoints: >
+            ocsp2.apple.com.edgesuite.net:443
+            h3.apis.apple.map.fastly.net:443
+            setup.icloud.com:443
+            help.v.aaplimg.com:443
+            stocks-data-service.v.aaplimg.com:443
+            ocsp.edge.digicert.com:443
+            xp.apple.com:443
+            north-america-mask.wrr.me.apple-dns.net:443
+            mask-api.fe2.apple-dns.net:443
+            blob-productionresultssa2ingw9fq.trafficmanager.net:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Install tmux
+        # The macOS runner image does not bring tmux, and marvel cannot run the
+        # caffeinate session without it (ci.yml installs it the same way).
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          set -euo pipefail
+          brew install tmux
+          tmux -V
+
+      - name: Build marvel
+        run: |
+          set -euo pipefail
+          go build -o bin/marvel ./cmd/marvel
+
+      - name: Write the transcript and compare it with the committed copy
+        # The script writes over the committed file, so that is copied aside
+        # first. A script that cannot write a transcript fails the step; a
+        # transcript that differs does not.
+        env:
+          TAPE: ${{ matrix.tape }}
+        run: |
+          set -euo pipefail
+          cp "docs/media/${TAPE}.txt" "${RUNNER_TEMP}/${TAPE}.txt"
+          "scripts/${TAPE}-transcript.sh"
+          scripts/tape-drift.sh "${RUNNER_TEMP}/${TAPE}.txt" "docs/media/${TAPE}.txt" >>"${GITHUB_STEP_SUMMARY}"
+
   publish:
     name: Publish media to the release
-    needs: render
+    needs: [render, render-macos]
     if: github.event_name == 'push' || inputs.tag != ''
     runs-on: ubuntu-26.04
     timeout-minutes: 45
