@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"path"
@@ -346,12 +348,40 @@ func TestC3ManifestIsTheDemoKeepawakeAsIs(t *testing.T) {
 	}
 }
 
-// The recording reads the host's power assertions and changes nothing on it:
-// pmset is only ever asked for its assertions, nothing runs under sudo, the tape
-// and script never run caffeinate themselves (marvel does), and no process is
-// stopped by name, since other caffeinate processes on a Mac belong to someone
-// else.
-func TestC3RecordingChangesNothingOnTheHost(t *testing.T) {
+// "As is" means byte for byte: examples/keepawake.toml is a copy of
+// manifests/keepawake.toml in ArcavenAE/marvel-demo at commit
+// e2757a1ddfe34cfdc04077fd5c415bda8a866edd, header caveats included (no
+// Maintenance Sleep, no closed lid on battery). The field checks above name what
+// the story relies on; this pin refuses any added field, healthcheck, script or
+// edited comment. The hash is of that file's raw bytes, read with `gh api`.
+const c3ManifestSHA256 = "b581e38bd11420b8749a068b7d31fbaa559b69559439e72bcbabea10e1fce04b"
+
+func TestC3ManifestIsByteIdenticalToTheDemoFile(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(c3Manifest)))
+	if err != nil {
+		t.Fatalf("%s cannot be read, and C3 applies it as it is: %v", c3Manifest, err)
+	}
+	sum := sha256.Sum256(data)
+	if got := hex.EncodeToString(sum[:]); got != c3ManifestSHA256 {
+		t.Errorf("%s has sha256 %s, want %s, the bytes of marvel-demo manifests/keepawake.toml at e2757a1d", c3Manifest, got, c3ManifestSHA256)
+	}
+}
+
+// A source guard, outside the RED count: it reads the tape and the script for
+// words that would change the host, and cannot show that the recording changes
+// nothing. A script that holds none of these words passes it, and so does one
+// that reaches pmset through a variable or a function; the drift job runs the
+// script, and the recording is read by a person before the page lands. It fails
+// now only because the tape and the script are absent.
+//
+// pmset may only be asked for its assertions. Each command of a line is read on
+// its own (a line is split at ; && || | and the parentheses and backticks of a
+// substitution), so `pmset -g assertions; pmset -a sleep 0` cannot pass as one
+// allowed command. Nothing runs under sudo, the tape and script never run
+// caffeinate themselves (marvel does), and no process is stopped by name or
+// forced (kill -9, -KILL, -SIGKILL, -s KILL, --signal KILL), since other
+// caffeinate processes on a Mac belong to someone else.
+func TestC3RecordingChangesNothingOnTheHostSourceGuard(t *testing.T) {
 	tape, script := readC3File(t, "c3.tape"), readC3Script(t)
 	if got := len(c3Commands(tape, false)); got != len(c3Beats) {
 		t.Fatalf("c3.tape shows %d marvel and pmset commands, want the %d beats, so there is nothing to scan", got, len(c3Beats))
@@ -359,11 +389,10 @@ func TestC3RecordingChangesNothingOnTheHost(t *testing.T) {
 	if !strings.Contains(c3Code(script), "c3.txt") {
 		t.Fatal("scripts/c3-transcript.sh does not write c3.txt, so there is nothing to scan")
 	}
-	pm := regexp.MustCompile(`\bpmset\b[^\n]*`)
 	banned := map[string]*regexp.Regexp{
 		"sudo":                 regexp.MustCompile(`\bsudo\b`),
 		"a stop by name":       regexp.MustCompile(`\b(pkill|killall|pgrep)\b`),
-		"a forced kill":        regexp.MustCompile(`\bkill\s+-(9|KILL)\b`),
+		"a forced kill":        regexp.MustCompile(`\bkill\s+(?:-s\s+(?:9|KILL|SIGKILL)|-(?:9|KILL|SIGKILL)|--signal[= ](?:9|KILL|SIGKILL))\b`),
 		"a caffeinate command": regexp.MustCompile(`(^|[\s;&|(])(/usr/bin/)?caffeinate(\s|$)`),
 		"launchctl":            regexp.MustCompile(`\blaunchctl\b`),
 		"a defaults write":     regexp.MustCompile(`\bdefaults\s+write\b`),
@@ -375,11 +404,76 @@ func TestC3RecordingChangesNothingOnTheHost(t *testing.T) {
 				t.Errorf("%s holds %s: %q", name, what, re.FindString(code))
 			}
 		}
-		for _, m := range pm.FindAllString(code, -1) {
-			m = strings.TrimRight(strings.TrimSpace(m), "`\"' ")
-			if !strings.HasPrefix(m, "pmset -g assertions") {
+		for _, m := range c3PmsetCommands(code) {
+			if !c3AllowedPmset(m) {
 				t.Errorf("%s runs %q; pmset may only be asked for its assertions (pmset -g assertions)", name, m)
 			}
+		}
+	}
+}
+
+// c3Separators splits a line into the commands it chains or nests.
+var c3Separators = regexp.MustCompile("[;|&()`]+")
+
+// c3PmsetCommands returns every command in the code that mentions pmset, from
+// the word to the end of that command.
+func c3PmsetCommands(code string) []string {
+	var out []string
+	for _, line := range strings.Split(code, "\n") {
+		for _, part := range c3Separators.Split(line, -1) {
+			if i := regexp.MustCompile(`\bpmset\b`).FindStringIndex(part); i != nil {
+				out = append(out, strings.TrimSpace(part[i[0]:]))
+			}
+		}
+	}
+	return out
+}
+
+// c3AllowedPmset reports whether a pmset command is "pmset -g assertions",
+// with at most a closing quote or a Type line's Enter after it, and
+// redirections such as 2>&1 (which the splitter has cut at the &).
+func c3AllowedPmset(cmd string) bool {
+	cmd = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(cmd), "Enter"))
+	cmd = strings.Trim(cmd, "\"'` ")
+	fields := strings.Fields(cmd)
+	if len(fields) < 3 || fields[0] != "pmset" || fields[1] != "-g" || fields[2] != "assertions" {
+		return false
+	}
+	redirect := regexp.MustCompile(`^\d*[<>]\S*$`)
+	for _, f := range fields[3:] {
+		if !redirect.MatchString(f) {
+			return false
+		}
+	}
+	return true
+}
+
+func TestC3PmsetGuardReadsEveryCommandOfALine(t *testing.T) {
+	for _, c := range []struct {
+		line string
+		ok   bool
+	}{
+		{`Type "pmset -g assertions" Enter`, true},
+		{`pmset -g assertions >"$out" 2>&1`, true},
+		{`pmset -g assertions | sed 's/x/y/'`, true},
+		{`Type "pmset -g assertions; pmset -a sleep 0" Enter`, false},
+		{`pmset -g assertions && pmset -a sleep 0`, false},
+		{`echo $(pmset -a sleep 0)`, false},
+		{`pmset -g`, false},
+		{`pmset -a sleep 0`, false},
+	} {
+		ok := true
+		for _, m := range c3PmsetCommands(c.line) {
+			ok = ok && c3AllowedPmset(m)
+		}
+		if ok != c.ok {
+			t.Errorf("the guard reads %q as allowed = %v, want %v", c.line, ok, c.ok)
+		}
+	}
+	forced := regexp.MustCompile(`\bkill\s+(?:-s\s+(?:9|KILL|SIGKILL)|-(?:9|KILL|SIGKILL)|--signal[= ](?:9|KILL|SIGKILL))\b`)
+	for _, line := range []string{"kill -9 1", "kill -KILL 1", "kill -SIGKILL 1", "kill -s KILL 1", "kill -s 9 1", "kill --signal=KILL 1"} {
+		if !forced.MatchString(line) {
+			t.Errorf("the forced-kill pattern misses %q", line)
 		}
 	}
 }
