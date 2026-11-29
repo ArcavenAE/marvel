@@ -112,7 +112,7 @@ func (d *Daemon) SampleMetricsOnce(sampler *procstat.Sampler) {
 	if err != nil {
 		d.metricsWarn.Do(func() {
 			if errors.Is(err, procstat.ErrUnsupported) {
-				log.Printf("process metrics unavailable on this platform; CPU and RSS will read as -")
+				log.Printf("process metrics unavailable on this host; CPU and RSS will read as -")
 				return
 			}
 			log.Printf("process metrics: %v (further failures suppressed)", err)

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arcavenae/marvel/internal/proctable"
 	"github.com/arcavenae/marvel/internal/requiretool"
 )
 
@@ -47,8 +48,15 @@ func TestSweepNamesGivesUpOnAStoppedServer(t *testing.T) {
 	}
 	stopped := false
 	for i := 0; i < 100 && !stopped; i++ {
-		st, _ := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
-		stopped = strings.Contains(string(st), "T")
+		procs, err := proctable.List()
+		if err != nil {
+			t.Fatalf("read the process table: %v", err)
+		}
+		for _, p := range procs {
+			if p.Pid == pid {
+				stopped = p.Stopped
+			}
+		}
 		if !stopped {
 			time.Sleep(20 * time.Millisecond)
 		}
