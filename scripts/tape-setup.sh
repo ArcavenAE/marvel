@@ -27,7 +27,7 @@
 
 if [[ -z "${BASH_VERSION:-}" ]]; then
   echo "tape-setup: source this file from bash" >&2
-  return 1 2>/dev/null || exit 1
+  return 1
 fi
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   echo "tape-setup: source this file (source scripts/tape-setup.sh); running it would set up a shell that ends with it" >&2
