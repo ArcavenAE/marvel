@@ -5,6 +5,7 @@ package proctable
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -70,17 +71,26 @@ func parseStat(data string) (Proc, error) {
 	}
 	ints := make([]int, 6)
 	for i := 1; i < 6; i++ {
+		if i == 4 {
+			continue
+		}
 		n, err := strconv.Atoi(f[i])
 		if err != nil {
 			return Proc{}, fmt.Errorf("proctable: stat field %d: %w", i+3, err)
 		}
 		ints[i] = n
 	}
+	// tty_nr is printed as a signed 32-bit int; parse it at that width and
+	// reinterpret the bits, so the conversion below cannot truncate.
+	tty, err := strconv.ParseInt(f[4], 10, 32)
+	if err != nil {
+		return Proc{}, fmt.Errorf("proctable: stat field 7: %w", err)
+	}
 	return Proc{
 		Ppid:    ints[1],
 		Pgid:    ints[2],
 		Tpgid:   ints[5],
-		Tty:     decodeTTYNr(uint64(uint32(ints[4]))),
+		Tty:     decodeTTYNr(uint64(uint32(tty))),
 		Comm:    data[open+1 : end],
 		Stopped: f[0] == "T",
 	}, nil
@@ -115,9 +125,17 @@ func argsLines(ctx context.Context, match func(comm string) bool) ([]byte, error
 		if p.UID != uid || !match(p.Comm) {
 			continue
 		}
-		// A process that exits between the table read and this read is skipped.
 		args, err := procargs.Read(p.Pid)
-		if err != nil || len(args) == 0 {
+		if err != nil {
+			// A process that exits between the table read and this read is
+			// skipped. One still in the table that cannot be read is unknown,
+			// not gone, so the caller must not read it as absent.
+			if processGone(p.Pid) {
+				continue
+			}
+			return nil, fmt.Errorf("proctable: arguments of pid %d: %w", p.Pid, err)
+		}
+		if len(args) == 0 {
 			continue
 		}
 		b.WriteString(strconv.Itoa(p.Pid))
@@ -128,6 +146,22 @@ func argsLines(ctx context.Context, match func(comm string) bool) ([]byte, error
 		b.WriteByte('\n')
 	}
 	return b.Bytes(), nil
+}
+
+// processGone says the kernel no longer has pid, or holds it only as an exited
+// process not yet reaped.
+func processGone(pid int) bool {
+	raw, err := os.ReadFile(procRoot + "/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ESRCH)
+	}
+	data := string(raw)
+	end := strings.LastIndex(data, ")")
+	if end < 0 {
+		return false
+	}
+	f := strings.Fields(data[end+1:])
+	return len(f) > 0 && (f[0] == "Z" || f[0] == "X")
 }
 
 func ttyOf(path string) (uint64, error) {
