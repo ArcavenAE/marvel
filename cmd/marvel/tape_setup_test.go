@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arcavenae/marvel/internal/procargs"
 	"github.com/arcavenae/marvel/internal/shorttmp"
 )
 
@@ -293,7 +294,7 @@ tape_teardown
 
 // endedByPid waits up to window for pid to end, and says whether it did. When
 // it did not, the process is ended here so a failing run leaves nothing behind,
-// but only after ps confirms it is the stub daemon this test started (a reused
+// but only after its arguments confirm it is the stub daemon this test started (a reused
 // pid would be some other process).
 func endedByPid(t *testing.T, r tapeRepo, pid int, window time.Duration) bool {
 	t.Helper()
@@ -303,8 +304,9 @@ func endedByPid(t *testing.T, r tapeRepo, pid int, window time.Duration) bool {
 	if !pidAlive(pid) {
 		return true
 	}
-	cmd, _ := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
-	if strings.Contains(string(cmd), r.root) {
+	// Read from the kernel, not with ps, which a sandbox can refuse.
+	args, _ := procargs.Read(pid)
+	if strings.Contains(strings.Join(args, " "), r.root) {
 		_ = exec.Command("kill", "-TERM", strconv.Itoa(pid)).Run()
 	}
 	return false
