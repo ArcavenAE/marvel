@@ -514,7 +514,7 @@ func (m *Manager) restoreSecretFilesFor(sess api.Session) int {
 		if _, err := m.writeTokenFile(&sess); err != nil {
 			log.Printf("session %s: restore token file: %v", sess.Key(), err)
 		} else {
-			m.commitWritten(&sess)
+			m.commitWritten(&sess, true, false)
 			n++
 			log.Printf("session %s: restored its missing token file", sess.Key())
 		}
@@ -529,7 +529,7 @@ func (m *Manager) restoreSecretFilesFor(sess api.Session) int {
 			if _, err := m.writePassFile(&sess, pass); err != nil {
 				log.Printf("session %s: restore bus password file: %v", sess.Key(), err)
 			} else {
-				m.commitWritten(&sess)
+				m.commitWritten(&sess, false, true)
 				n++
 				log.Printf("session %s: restored its missing bus password file", sess.Key())
 			}
@@ -538,17 +538,34 @@ func (m *Manager) restoreSecretFilesFor(sess api.Session) int {
 	return n
 }
 
-// commitWritten stores the written hashes and fingerprints a later write left on
-// a copy of the record, so the stored record describes the file now on disk.
-func (m *Manager) commitWritten(sess *api.Session) {
+// commitWritten stores the written hash and fingerprint a later write left on a
+// copy of the record, so the stored record describes the file now on disk. It
+// copies only the pair that was written (token, password, or both), because the
+// copy can be stale for the other file, and only when the live record still
+// names the same two files: a relaunch under the same key gets new paths, and a
+// late restore for the old incarnation must not stamp its hash on the new one.
+func (m *Manager) commitWritten(sess *api.Session, token, pass bool) {
 	err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
-		live.TokenFileHash, live.TokenFileStat = sess.TokenFileHash, sess.TokenFileStat
-		live.PassFileHash, live.PassFileStat = sess.PassFileHash, sess.PassFileStat
+		if !samePaths(live, sess) {
+			return api.ErrUnchanged
+		}
+		if token {
+			live.TokenFileHash, live.TokenFileStat = sess.TokenFileHash, sess.TokenFileStat
+		}
+		if pass {
+			live.PassFileHash, live.PassFileStat = sess.PassFileHash, sess.PassFileStat
+		}
 		return nil
 	})
 	if err != nil {
 		log.Printf("session %s: record the written secret file: %v", sess.Key(), err)
 	}
+}
+
+// samePaths reports whether two copies of a record name the same token and
+// password files, which is what makes them the same incarnation of a seat.
+func samePaths(a, b *api.Session) bool {
+	return a.TokenPath == b.TokenPath && a.PassPath == b.PassPath
 }
 
 // secretFileMissing reports whether nothing is at path. Any other stat error
@@ -683,13 +700,11 @@ func (m *Manager) BackfillSecretFiles() int {
 			continue
 		}
 		key := sess.Key()
-		if m.tryWithSessionLock(key, func() {
+		m.tryWithSessionLock(key, func() {
 			if m.backfillOne(sess) {
 				n++
 			}
-		}) {
-			continue
-		}
+		})
 	}
 	return n
 }
@@ -715,7 +730,12 @@ func (m *Manager) backfillOne(sess api.Session) bool {
 	if tokenFP.IsZero() && passFP.IsZero() {
 		return false
 	}
+	stamped := false
 	err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
+		if !samePaths(live, &sess) {
+			return api.ErrUnchanged // the store reads this as no change and returns nil
+		}
+		stamped = true
 		if !tokenFP.IsZero() && live.TokenFileHash == "" {
 			live.TokenFileHash, live.TokenFileStat = tokenHash, tokenFP
 		}
@@ -728,7 +748,7 @@ func (m *Manager) backfillOne(sess api.Session) bool {
 		log.Printf("session %s: backfill secret file records: %v", sess.Key(), err)
 		return false
 	}
-	return true
+	return stamped
 }
 
 // CheckSecretDirs raises an event at start when the MARVEL_TOKEN_DIR override
