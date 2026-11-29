@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -23,7 +24,9 @@ const tapeSetupScript = "tape-setup.sh"
 
 // stubMarvel stands in for bin/marvel. It logs every call with the HOME it was
 // given. `daemon` answers after a moment, unless the run sets STUB_NEVER_UP, and
-// ends when `stop --teardown` is called or after a minute.
+// ends when `stop --teardown` is called or after STUB_LIFE seconds (a minute by
+// default). With STUB_IGNORE_STOP set, `stop --teardown` is logged and does
+// nothing, so only a signal to the daemon's pid can end it early.
 const stubMarvel = `#!/usr/bin/env bash
 log="$(dirname "$0")/../stub.log"
 echo "marvel $* HOME=$HOME TMUX_TMPDIR=${TMUX_TMPDIR:-} PID=$$" >>"$log"
@@ -31,12 +34,19 @@ case "$1 $2" in
 daemon\ *|daemon)
   mkdir -p "$HOME/.marvel/run"
   [[ -n "${STUB_NEVER_UP:-}" ]] || { sleep 0.3; touch "$HOME/.marvel/up"; }
-  end=$((SECONDS + 60))
+  end=$((SECONDS + ${STUB_LIFE:-60}))
   while [[ ! -e "$HOME/.marvel/stopped" ]] && ((SECONDS < end)); do sleep 0.1; done
   ;;
 "get sessions") [[ -e "$HOME/.marvel/up" ]] ;;
-"stop --teardown") touch "$HOME/.marvel/stopped" ;;
+"stop --teardown") [[ -n "${STUB_IGNORE_STOP:-}" ]] || touch "$HOME/.marvel/stopped" ;;
 esac
+`
+
+// stubTmux stands in for tmux. It logs the call and the TMUX_TMPDIR it saw to
+// the same log as the stub marvel, and does nothing else, so no test reaches a
+// real tmux server.
+const stubTmux = `#!/bin/sh
+echo "tmux $* TMUX_TMPDIR=${TMUX_TMPDIR:-}" >>"$(dirname "$0")/../stub.log"
 `
 
 type tapeRepo struct {
@@ -44,13 +54,18 @@ type tapeRepo struct {
 	log  string
 }
 
+// hostTmux is the TMUX_TMPDIR the stand-in host carries into the setup. It is
+// a scratch directory, so a script that never sets its own would still not
+// reach /tmp/tmux-<uid>, and a test can tell the two apart.
+func (r tapeRepo) hostTmux() string { return filepath.Join(r.root, "hosttmux") }
+
 // newTapeRepo copies scripts/tape-setup.sh into a scratch layout with stub
 // binaries. The script is read from the real tree, so a missing script reads as
 // a missing file in the layout, not as a test error.
 func newTapeRepo(t *testing.T, withMarvel bool) tapeRepo {
 	t.Helper()
 	root := shorttmp.Dir(t)
-	for _, d := range []string{"scripts", "bin"} {
+	for _, d := range []string{"scripts", "bin", "toolbin", "hosttmux"} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -68,6 +83,19 @@ func newTapeRepo(t *testing.T, withMarvel bool) tapeRepo {
 	if err := os.WriteFile(filepath.Join(root, "bin", "marvel-simulator"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The only tools on PATH beyond the system directories: a bash link and a
+	// stub tmux. The directory holding the host's bash is never added, since on
+	// a Homebrew host it also holds the real marvel and tmux.
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not on PATH")
+	}
+	if err := os.Symlink(bash, filepath.Join(root, "toolbin", "bash")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "toolbin", "tmux"), []byte(stubTmux), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	return tapeRepo{root: root, log: filepath.Join(root, "stub.log")}
 }
 
@@ -75,10 +103,7 @@ func newTapeRepo(t *testing.T, withMarvel bool) tapeRepo {
 // then runs body in the same shell. It returns the output and the exit status.
 func (r tapeRepo) run(t *testing.T, extra []string, body string) (string, int) {
 	t.Helper()
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skip("bash is not on PATH")
-	}
+	bash := filepath.Join(r.root, "toolbin", "bash")
 	realHome := filepath.Join(r.root, "realhome")
 	if err := os.MkdirAll(realHome, 0o755); err != nil {
 		t.Fatal(err)
@@ -87,12 +112,14 @@ func (r tapeRepo) run(t *testing.T, extra []string, body string) (string, int) {
 	cmd := exec.Command(bash, "-c", script)
 	cmd.Env = append([]string{
 		"HOME=" + realHome,
-		"PATH=/usr/bin:/bin:/usr/sbin:/sbin:" + filepath.Dir(bash),
+		"PATH=" + filepath.Join(r.root, "toolbin") + ":/usr/bin:/bin:/usr/sbin:/sbin",
+		"TMUX_TMPDIR=" + r.hostTmux(),
 		"TAPE_SCRATCH_PARENT=" + r.root,
 		"TAPE_SETUP_WAIT=3",
 	}, extra...)
 	done := make(chan struct{})
 	var out []byte
+	var err error
 	go func() {
 		out, err = cmd.CombinedOutput()
 		close(done)
@@ -109,6 +136,14 @@ func (r tapeRepo) run(t *testing.T, extra []string, body string) (string, int) {
 		status = ee.ExitCode()
 	} else if err != nil {
 		t.Fatal(err)
+	}
+	for _, line := range strings.Split(r.logText(t), "\n") {
+		if !strings.HasPrefix(line, "tmux ") {
+			continue
+		}
+		if _, dir, _ := strings.Cut(line, "TMUX_TMPDIR="); !strings.HasPrefix(dir, r.root+"/") {
+			t.Errorf("tmux ran with a TMUX_TMPDIR outside the scratch root: %s", line)
+		}
 	}
 	return string(out), status
 }
@@ -199,13 +234,16 @@ tape_teardown
 	if !strings.HasPrefix(home, r.root+"/") {
 		t.Errorf("HOME %q is not under TAPE_SCRATCH_PARENT %q", home, r.root)
 	}
-	if tmux == "" || !strings.HasPrefix(tmux, r.root+"/") || tmux == home {
-		t.Errorf("TMUX_TMPDIR is %q, want its own scratch directory under %q", tmux, r.root)
+	if tmux == "" || !strings.HasPrefix(tmux, r.root+"/") || tmux == home || tmux == r.hostTmux() {
+		t.Errorf("TMUX_TMPDIR is %q, want its own scratch directory under %q, not the host's %q", tmux, r.root, r.hostTmux())
+	}
+	log := r.logText(t)
+	if want := logPID(log, "marvel daemon"); want == 0 || field("pid") != strconv.Itoa(want) {
+		t.Errorf("TAPE_DAEMON_PID is %q, want the pid %d the daemon logged:\n%s", field("pid"), want, log)
 	}
 	if got, want := field("path0"), filepath.Join(r.root, "bin"); got != want {
 		t.Errorf("PATH starts with %q, want %q", got, want)
 	}
-	log := r.logText(t)
 	if !strings.Contains(log, "marvel daemon") || !strings.Contains(log, "HOME="+home+" ") {
 		t.Errorf("the daemon was not started with the scratch HOME %q:\n%s", home, log)
 	}
@@ -230,11 +268,32 @@ tape_teardown
 	}
 }
 
+// endedByPid waits up to window for pid to end, and says whether it did. When
+// it did not, the process is ended here so a failing run leaves nothing behind,
+// but only after ps confirms it is the stub daemon this test started (a reused
+// pid would be some other process).
+func endedByPid(t *testing.T, r tapeRepo, pid int, window time.Duration) bool {
+	t.Helper()
+	for end := time.Now().Add(window); pidAlive(pid) && time.Now().Before(end); {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !pidAlive(pid) {
+		return true
+	}
+	cmd, _ := exec.Command("ps", "-o", "command=", "-p", strconv.Itoa(pid)).Output()
+	if strings.Contains(string(cmd), r.root) {
+		_ = exec.Command("kill", "-TERM", strconv.Itoa(pid)).Run()
+	}
+	return false
+}
+
 // A daemon that never answers fails the setup within the wait, says so, and is
-// ended by its pid: nothing is left running.
+// ended by its pid: nothing is left running. The stub ignores stop --teardown
+// and lives for 40 seconds, so only a signal to the pid can end it inside the
+// 5 second window, and a script that asks marvel to stop leaves it up.
 func TestTapeSetupEndsAnUnansweringDaemonByPid(t *testing.T) {
 	r := newTapeRepo(t, true)
-	out, status := r.run(t, []string{"STUB_NEVER_UP=1"}, "echo setup-returned")
+	out, status := r.run(t, []string{"STUB_NEVER_UP=1", "STUB_IGNORE_STOP=1", "STUB_LIFE=40"}, "echo setup-returned")
 	if status == 0 || strings.Contains(out, "setup-returned") {
 		t.Errorf("the setup returned 0 for a daemon that never answered:\n%s", out)
 	}
@@ -245,12 +304,8 @@ func TestTapeSetupEndsAnUnansweringDaemonByPid(t *testing.T) {
 	if pid == 0 {
 		t.Fatalf("no daemon pid in the stub log:\n%s", r.logText(t))
 	}
-	for end := time.Now().Add(5 * time.Second); pidAlive(pid) && time.Now().Before(end); {
-		time.Sleep(100 * time.Millisecond)
-	}
-	if pidAlive(pid) {
-		_ = exec.Command("kill", "-TERM", strconv.Itoa(pid)).Run()
-		t.Errorf("the daemon (pid %d) was still running after the setup failed", pid)
+	if !endedByPid(t, r, pid, 5*time.Second) {
+		t.Errorf("the daemon (pid %d) was still running 5s after the setup failed, and the stub ignores stop --teardown, so nothing ended it by pid", pid)
 	}
 }
 
@@ -260,33 +315,110 @@ func TestTapeTeardownStopsTheDaemonItStarted(t *testing.T) {
 	r := newTapeRepo(t, true)
 	out, status := r.run(t, nil, `
 pid=$TAPE_DAEMON_PID
+[[ $pid =~ ^[0-9]+$ ]] || echo "no-pid"
+echo "pid=$pid"
 tape_teardown
 if kill -0 "$pid" 2>/dev/null; then echo "daemon-still-up"; fi
 `)
 	if status != 0 {
 		t.Fatalf("setup or teardown failed with status %d:\n%s", status, out)
 	}
+	if strings.Contains(out, "no-pid") {
+		t.Errorf("TAPE_DAEMON_PID was not a number after the setup:\n%s", out)
+	}
+	log := r.logText(t)
+	want := logPID(log, "marvel daemon")
+	if want == 0 || !strings.Contains(out, "pid="+strconv.Itoa(want)+"\n") {
+		t.Errorf("TAPE_DAEMON_PID is not the pid %d the daemon logged:\n%s", want, out)
+	}
 	if strings.Contains(out, "daemon-still-up") {
 		t.Errorf("the daemon was still running after tape_teardown:\n%s", out)
 	}
+	if !strings.Contains(log, "marvel stop --teardown") {
+		t.Errorf("tape_teardown did not call `marvel stop --teardown`:\n%s", log)
+	}
+}
+
+// When the daemon ignores stop --teardown, tape_teardown ends it by pid and
+// returns well before the daemon's own 40 second life runs out.
+func TestTapeTeardownEndsADaemonThatIgnoresStopByPid(t *testing.T) {
+	r := newTapeRepo(t, true)
+	out, status := r.run(t, []string{"STUB_IGNORE_STOP=1", "STUB_LIFE=40"}, `
+pid=$TAPE_DAEMON_PID
+start=$SECONDS
+tape_teardown
+echo "elapsed=$((SECONDS - start))"
+if kill -0 "$pid" 2>/dev/null; then echo "daemon-still-up"; fi
+`)
+	if status != 0 {
+		t.Fatalf("setup or teardown failed with status %d:\n%s", status, out)
+	}
+	if strings.Contains(out, "daemon-still-up") {
+		t.Errorf("the daemon was still running after tape_teardown, and it ignores stop --teardown:\n%s", out)
+	}
+	elapsed := -1
+	for _, line := range strings.Split(out, "\n") {
+		if v, ok := strings.CutPrefix(line, "elapsed="); ok {
+			elapsed, _ = strconv.Atoi(v)
+		}
+	}
+	if elapsed < 0 || elapsed > 25 {
+		t.Errorf("tape_teardown took %ds (want it under 25s, well before the daemon's own 40s life):\n%s", elapsed, out)
+	}
 	if !strings.Contains(r.logText(t), "marvel stop --teardown") {
-		t.Errorf("tape_teardown did not call `marvel stop --teardown`:\n%s", r.logText(t))
+		t.Errorf("tape_teardown did not try `marvel stop --teardown` first:\n%s", r.logText(t))
+	}
+}
+
+// A setup and a teardown leave the stand-in host's HOME as it was: nothing is
+// written under it, so the real ~/.marvel of whoever runs a tape is untouched.
+func TestTapeSetupLeavesTheHostHomeUntouched(t *testing.T) {
+	r := newTapeRepo(t, true)
+	out, status := r.run(t, nil, "tape_teardown")
+	if status != 0 {
+		t.Fatalf("setup or teardown failed with status %d:\n%s", status, out)
+	}
+	entries, err := os.ReadDir(filepath.Join(r.root, "realhome"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Errorf("the host's HOME holds %q after the setup, want it empty", names)
+	}
+	if got := r.logText(t); strings.Contains(got, "HOME="+filepath.Join(r.root, "realhome")) {
+		t.Errorf("a marvel call saw the host's HOME:\n%s", got)
 	}
 }
 
 // The script stops what it started by pid, never by process name, and installs
 // nothing: the fleet bars npm, pip and uv, and a pattern kill can reach another
-// seat's daemon.
+// seat's daemon. This is a guard over the source and a script that holds none
+// of these words passes it, so it does not count toward the Red Gate; the
+// behavior is held by the tests above.
 func TestTapeSetupScriptStopsByPidAndInstallsNothing(t *testing.T) {
 	src, err := os.ReadFile(filepath.Join("..", "..", "scripts", tapeSetupScript))
 	if err != nil {
 		t.Fatalf("scripts/%s cannot be read: %v", tapeSetupScript, err)
 	}
+	words := regexp.MustCompile(`(^|[^A-Za-z0-9_-])(pkill|killall|pgrep|npm|pip3?|uv|uvx|brew)([^A-Za-z0-9_-]|$)`)
+	marvelHome := []string{"~/.marvel", "${HOME}/.marvel", "$HOME/.marvel/run/marvel.sock", "/Users/", "/home/"}
 	for _, line := range strings.Split(string(src), "\n") {
-		code, _, _ := strings.Cut(line, "#")
-		for _, banned := range []string{"pkill", "killall", "pgrep", "npm ", "pip ", "pip3", "uv ", "uvx", "brew ", "~/.marvel", "$HOME/.marvel/run/marvel.sock"} {
-			if strings.Contains(code, banned) && !strings.Contains(code, "$scratch") {
-				t.Errorf("scripts/%s uses %q: %s", tapeSetupScript, banned, strings.TrimSpace(line))
+		code := line
+		// A comment starts at a # that opens the line or follows a blank, so
+		// ${#x} and $# stay in the code that is read.
+		if loc := regexp.MustCompile(`(^|[ \t])#`).FindStringIndex(code); loc != nil {
+			code = code[:loc[0]]
+		}
+		if m := words.FindStringSubmatch(code); m != nil {
+			t.Errorf("scripts/%s uses %q: %s", tapeSetupScript, m[2], strings.TrimSpace(line))
+		}
+		for _, banned := range marvelHome {
+			if strings.Contains(code, banned) {
+				t.Errorf("scripts/%s names %q, a path the real marvel home can live under: %s", tapeSetupScript, banned, strings.TrimSpace(line))
 			}
 		}
 	}
