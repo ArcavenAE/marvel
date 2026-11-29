@@ -24,6 +24,11 @@ func readArgsSettled(ctx context.Context, pid int, read func(int) ([]string, err
 		err  error
 	)
 	for i := 0; i < settleTries; i++ {
+		// Check first: with a gap of 0 both select cases below can be ready,
+		// and the choice between them is random.
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, cerr
+		}
 		if args, err = read(pid); err == nil {
 			return args, nil
 		}
