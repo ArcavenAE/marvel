@@ -182,6 +182,9 @@
       "MtimeNs": 7,
       "CtimeNs": 7
     },
+    "refused_since": "2026-01-02T03:04:05Z",
+    "refused_cause": "refused_cause",
+    "refused_count": 7,
     "BackendRedirection": "BackendRedirection",
     "backend_intended": "backend_intended",
     "backend_resolved": "backend_resolved",

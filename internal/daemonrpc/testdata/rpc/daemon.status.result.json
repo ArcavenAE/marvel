@@ -74,5 +74,11 @@
     "counters": {
       "k": 7
     }
+  },
+  "refusals": {
+    "k": 7
+  },
+  "refusals_total": {
+    "k": 7
   }
 }
