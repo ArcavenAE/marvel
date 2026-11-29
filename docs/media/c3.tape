@@ -29,6 +29,7 @@ Set WindowBar Colorful
 Hide
 Type `if env | grep -q '^MARVEL_'; then echo "unset every MARVEL_ variable first"; exit 1; fi` Enter
 Type `export PS1='$ ' PATH="$PWD/bin:$PATH" HOME="$(mktemp -d /tmp/c3h.XXXXXX)" TMUX_TMPDIR="$(mktemp -d /tmp/c3t.XXXXXX)"` Enter
+Type `export PATH="$PWD/docs/media/c3-bin:$PATH"` Enter
 Type `marvel daemon >/dev/null 2>&1 &` Enter
 Type `for i in $(seq 100); do marvel get sessions >/dev/null 2>&1 && break; sleep 0.3; done` Enter
 Type "clear" Enter
@@ -95,8 +96,9 @@ Sleep 5s
 Type "marvel scale host/keepawake --role caffeinate --replicas 0" Enter
 Sleep 2s
 Hide
-Type `for i in $(seq 1600); do marvel get sessions --columns name 2>/dev/null | grep -q keepawake-caffeinate || break; sleep 0.3; done` Enter
-Sleep 3s
+Type `for i in $(seq 1600); do marvel get sessions --columns name 2>/dev/null | grep -q keepawake-caffeinate || break; sleep 0.3; done; printf 'ret%s\n' ired` Enter
+Wait+Screen@10m /retired/
+Sleep 1s
 Type "clear" Enter
 Show
 
