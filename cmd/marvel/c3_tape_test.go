@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -692,5 +693,181 @@ func TestC3ScriptRefusesAHostWithAMarvelVariable(t *testing.T) {
 	out, code = run()
 	if code == 0 || strings.Contains(out, "MARVEL_") {
 		t.Errorf("with no MARVEL_ variable the script exited %d and printed %q, want a nonzero exit (no build here) that does not name MARVEL_", code, out)
+	}
+}
+
+// The transcript keeps only caffeinate's pmset entries, and the video is the
+// release media, so it must show the same listing. The tape types a bare
+// "pmset -g assertions" (TestC3TapeShowsTheBeatsInOrder), so the filter sits in
+// front of it: one hidden export puts docs/media/c3-bin first on PATH, and that
+// directory's pmset is a file whose bytes are fixed here, so the test compares
+// bytes and does not try to read shell.
+
+// c3ExportLine is the one Type line that puts the wrapper directory first on PATH.
+const c3ExportLine = "Type `export PATH=\"$PWD/docs/media/c3-bin:$PATH\"` Enter"
+
+// c3WrapperHeader opens the wrapper; the script's redact block follows it byte
+// for byte, then one blank line and c3WrapperPipe.
+const c3WrapperHeader = "#!/bin/bash\n" +
+	"# The C3 tape puts this directory first on PATH, so the pmset it types prints\n" +
+	"# what the transcript keeps. redact below is the transcript script's own.\n" +
+	"set -euo pipefail\n\n"
+
+const c3WrapperPipe = "/usr/bin/pmset -g assertions 2>&1 | redact\n"
+
+// c3ResetWords are what no Type line may hold once the wrapper directory is on
+// PATH: each can put another pmset first or start a shell without the PATH.
+var c3ResetWords = []string{"PATH=", "unset", "exec", "env ", "hash -r"}
+
+// c3WrapperWant returns the bytes docs/media/c3-bin/pmset must hold, built from
+// the script's redact block.
+func c3WrapperWant(script string) (string, error) {
+	lines := strings.Split(script, "\n")
+	start, defs := -1, 0
+	for i, l := range lines {
+		if l == "redact() {" {
+			defs++
+			if start < 0 {
+				start = i
+			}
+		}
+	}
+	if defs != 1 {
+		return "", errors.New("scripts/c3-transcript.sh holds a number of redact definitions other than one, so there is no one filter to copy")
+	}
+	for i := start; i < len(lines); i++ {
+		if lines[i] == "}" {
+			return c3WrapperHeader + strings.Join(lines[start:i+1], "\n") + "\n\n" + c3WrapperPipe, nil
+		}
+	}
+	return "", errors.New("the redact definition in scripts/c3-transcript.sh has no closing brace line")
+}
+
+// c3TypeLine reports whether a tape line types text, in either VHS form.
+func c3TypeLine(line string) bool {
+	return strings.HasPrefix(line, "Type ") || strings.HasPrefix(line, "Type@")
+}
+
+// c3ExportProblems reads a tape's Type lines, raw, and returns what keeps the
+// wrapper directory from being first on PATH for every pmset it shows.
+func c3ExportProblems(tape string) []string {
+	var out []string
+	hidden, exported, early := false, false, false
+	exports := 0
+	for _, raw := range strings.Split(tape, "\n") {
+		line := strings.TrimSpace(raw)
+		switch {
+		case line == "Hide":
+			hidden = true
+			continue
+		case line == "Show":
+			hidden = false
+			continue
+		case !c3TypeLine(line):
+			continue
+		}
+		if line == c3ExportLine {
+			exports++
+			exported = true
+			continue
+		}
+		if !exported {
+			if !hidden && !early {
+				early = true
+				out = append(out, "it shows "+line+" before the export that puts docs/media/c3-bin first on PATH, so a pmset shown from here on is not filtered")
+			}
+		} else {
+			for _, w := range c3ResetWords {
+				if strings.Contains(line, w) {
+					out = append(out, "it types "+line+" after the export, and the text "+strconv.Quote(w)+" can put another pmset ahead of the wrapper")
+				}
+			}
+		}
+		if c3PmsetWord.MatchString(line) && line != `Type "pmset -g assertions" Enter` {
+			out = append(out, "it types "+line+"; a pmset typed other than as the bare Type \"pmset -g assertions\" skips the wrapper on PATH")
+		}
+	}
+	if exports != 1 {
+		out = append(out, "it holds "+strconv.Itoa(exports)+" Type lines equal to "+c3ExportLine+", want exactly 1, so the video shows the unfiltered pmset listing")
+	}
+	return out
+}
+
+func TestC3TapeShowsPmsetOnlyThroughTheTranscriptFilter(t *testing.T) {
+	for _, p := range c3ExportProblems(readC3File(t, "c3.tape")) {
+		t.Errorf("c3.tape: %s", p)
+	}
+	want, err := c3WrapperWant(readC3Script(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapperPath := filepath.Join("..", "..", "docs", "media", "c3-bin", "pmset")
+	info, err := os.Stat(wrapperPath)
+	if err != nil {
+		t.Fatalf("docs/media/c3-bin/pmset cannot be read, so the video's pmset is not filtered: %v", err)
+	}
+	if info.Mode()&0o111 == 0 {
+		t.Errorf("docs/media/c3-bin/pmset is not an executable file (mode %v), so PATH skips it", info.Mode())
+	}
+	got, err := os.ReadFile(wrapperPath)
+	if err != nil {
+		t.Fatalf("docs/media/c3-bin/pmset cannot be read, so the video's pmset is not filtered: %v", err)
+	}
+	if string(got) != want {
+		t.Errorf("docs/media/c3-bin/pmset is not the header, the transcript script's redact block and the one pmset line, byte for byte, so the video filter may differ from the transcript's:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// A guard self-test, outside the RED count: each way past the two checks above
+// is refused, and the real shape is accepted.
+func TestC3PmsetFilterGuardReadsWhatItClaims(t *testing.T) {
+	script := "#!/bin/bash\nredact() {\n  awk '1'\n}\n"
+	want, err := c3WrapperWant(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const block = "redact() {\n  awk '1'\n}\n"
+	for name, got := range map[string]string{
+		"an extra definition":   c3WrapperHeader + block + "redact() { cat; }\n\n" + c3WrapperPipe,
+		"an echo line":          c3WrapperHeader + block + "\necho x; /usr/bin/pmset -g assertions\n" + c3WrapperPipe,
+		"an extra stage":        c3WrapperHeader + block + "\n/usr/bin/pmset -g assertions 2>&1 | redact | cat\n",
+		"a changed redact":      c3WrapperHeader + "redact() {\n  awk '2'\n}\n\n" + c3WrapperPipe,
+		"a pipe into cat":       c3WrapperHeader + block + "\n/usr/bin/pmset -g assertions 2>&1 | cat\n",
+		"a missing final lines": c3WrapperHeader + block,
+	} {
+		if got == want {
+			t.Errorf("%s equals the wanted wrapper bytes", name)
+		}
+	}
+	if _, err := c3WrapperWant("redact() {\n}\nredact() {\n}\n"); err == nil {
+		t.Error("a script with two redact definitions gives wanted bytes")
+	}
+
+	const open = "Hide\nType `export PS1='$ ' PATH=\"$PWD/bin:$PATH\"` Enter\n"
+	const mid = c3ExportLine + "\n"
+	const shown = "Show\nType \"pmset -g assertions\" Enter\n"
+	if got := c3ExportProblems(open + mid + shown); len(got) != 0 {
+		t.Errorf("a tape with the one export and a bare pmset has problems: %q", got)
+	}
+	for name, tape := range map[string]string{
+		"no export":                      open + shown,
+		"a shown line before the export": "Type \"marvel get sessions\" Enter\n" + open + mid + shown,
+		"a shown Type@ before it":        "Type@10ms \"marvel get sessions\" Enter\n" + open + mid + shown,
+		"a later export":                 open + mid + mid + shown,
+		"a same-line reset":              open + "Type `export PATH=\"$PWD/docs/media/c3-bin:$PATH\"; export PATH=/usr/bin:/bin` Enter\n" + shown,
+		"a later reset":                  open + mid + "Type `PATH=/usr/bin:/bin` Enter\n" + shown,
+		"a later reset with Type@":       open + mid + "Type@5ms `PATH=/usr/bin:/bin` Enter\n" + shown,
+		"an unset":                       open + mid + "Type `unset PATH` Enter\n" + shown,
+		"an exec":                        open + mid + "Type `exec bash` Enter\n" + shown,
+		"env -i":                         open + mid + "Type `env -i bash` Enter\n" + shown,
+		"env with a dash":                open + mid + "Type `env - bash` Enter\n" + shown,
+		"env with a long flag":           open + mid + "Type `env --ignore-environment bash` Enter\n" + shown,
+		"hash -r":                        open + mid + "Type `hash -r` Enter\n" + shown,
+		"pmset by path":                  open + mid + "Show\nType \"/usr/bin/pmset -g assertions\" Enter\n",
+		"pmset by Type@":                 open + mid + "Show\nType@10ms \"pmset -g assertions\" Enter\n",
+	} {
+		if len(c3ExportProblems(tape)) == 0 {
+			t.Errorf("%s passes the export checks", name)
+		}
 	}
 }
