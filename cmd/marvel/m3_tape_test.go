@@ -38,6 +38,11 @@ const (
 // --name <session>, so the name is the session's, not "simulator".
 var m3Started = regexp.MustCompile(`^\[agent [^\]]+\] starting\b`)
 
+// m3SimLine matches a line the simulator prints itself, by the verbs it prints
+// (cmd/simulator/main.go and internal/simulator/engine.go). A line that only
+// wears the "[agent <name>]" prefix, such as a reply, does not match.
+var m3SimLine = regexp.MustCompile(`^\[agent [^\]]+\] (?:starting \||context: |compression complete: |context pressure |heartbeat error: |shutting down$|loaded script: |lua error: )`)
+
 // m3Beat is one command of the story: how the tape types it, and how the
 // transcript records it once the shell has filled in the key, server and pane.
 type m3Beat struct {
@@ -163,11 +168,11 @@ func m3Exec(text string) string {
 }
 
 // m3Typed reports whether a pane line shows the typed text: the line is the
-// text, or the text with a simulator tick written after it on the same line
+// text, or the text with a line the simulator printed written after it on the same line
 // (send-keys -l sends no Enter, so a tick can land behind it).
 func m3Typed(line, typed string) bool {
 	rest, ok := strings.CutPrefix(strings.TrimRight(line, " "), typed)
-	return ok && (rest == "" || strings.HasPrefix(rest, "[agent "))
+	return ok && (rest == "" || m3SimLine.MatchString(rest))
 }
 
 func m3HasTyped(lines []string, typed string) bool {
@@ -180,14 +185,20 @@ func m3HasTyped(lines []string, typed string) bool {
 }
 
 // m3OnlyAgentLines returns the lines of a capture that are neither blank, nor
-// the typed line, nor one the simulator printed itself ("[agent <name>] ...").
-// A reply from the agent would be one of these.
-func m3OnlyAgentLines(lines []string, typed string) []string {
+// one of the typed lines, nor one the simulator printed itself. A reply from the
+// agent would be one of these.
+func m3OnlyAgentLines(lines []string, typed ...string) []string {
 	var other []string
+lines:
 	for _, l := range lines {
 		l = strings.TrimRight(l, " ")
-		if l == "" || strings.HasPrefix(l, "[agent ") || m3Typed(l, typed) {
+		if l == "" || m3SimLine.MatchString(l) {
 			continue
+		}
+		for _, text := range typed {
+			if m3Typed(l, text) {
+				continue lines
+			}
 		}
 		other = append(other, l)
 	}
@@ -321,13 +332,15 @@ func TestM3CapturesHoldOnlyTheSimulatorLinesAndTheTypedText(t *testing.T) {
 	if typed == "" {
 		t.Fatalf("the tmux send-keys command %q carries no quoted text", blocks[6].cmd)
 	}
-	// Each capture is read against the text typed before it: the marvel inject
-	// text for the first three, the send-keys text for the last two.
-	for i, text := range map[int]string{2: m3Prompt, 4: m3Prompt, 5: typed, 7: typed} {
+	// Every capture reads the one pane. The marvel captures (blocks 2 and 4) are
+	// read against the inject text, which the first lacks and the second holds.
+	// The tmux captures (blocks 5 and 7) come after the inject, so they hold the
+	// inject text too, and block 7 also holds the send-keys text.
+	for i, texts := range map[int][]string{2: {m3Prompt}, 4: {m3Prompt}, 5: {m3Prompt, typed}, 7: {m3Prompt, typed}} {
 		if len(blocks[i].out) == 0 {
 			t.Errorf("the %q capture printed nothing", m3Beats[i].name)
 		}
-		for _, l := range m3OnlyAgentLines(blocks[i].out, text) {
+		for _, l := range m3OnlyAgentLines(blocks[i].out, texts...) {
 			t.Errorf("the %q capture holds %q, which is neither a simulator line nor the typed text; the agent does not answer", m3Beats[i].name, l)
 		}
 	}
@@ -347,8 +360,11 @@ var m3Claim = regexp.MustCompile(`(?i)\b(answer\w*|repl(?:y|ies|ied|ying)|respon
 
 // m3Negated matches the end of the text before a claim word when the sentence
 // denies it ("does not answer", "never replies"), the one form the ruled
-// caveat needs.
-var m3Negated = regexp.MustCompile(`(?i)\b(?:does not|doesn't|do not|don't|never|cannot|can't|not|no)\s+(?:\w+\s+)?$`)
+// caveat needs. The negator must stand directly before the claim word: a word
+// between them ("not only answers", "never stops replying", "never fails
+// responding", "no sooner says") or a negator of its own ("can't not respond")
+// leaves the claim standing.
+var m3Negated = regexp.MustCompile(`(?i)\b(?:does not|doesn't|do not|don't|never|cannot|can't)\s+$`)
 
 // m3Claims returns the claims a line makes that its wording does not deny.
 func m3Claims(line string) []string {
@@ -361,6 +377,10 @@ func m3Claims(line string) []string {
 	return out
 }
 
+// A helper test, outside the RED count: it checks the wording checker above,
+// reads no m3 file, and so passes at a Red Gate. The behavior tests are the
+// ones that must all be red. It pins the checker that TestM3FilesClaimNoAnswer
+// relies on, including the negation tricks a reviewer found.
 func TestM3ClaimCheckRefusesAClaimAndAllowsTheDenial(t *testing.T) {
 	for _, c := range []struct {
 		line string
@@ -376,6 +396,15 @@ func TestM3ClaimCheckRefusesAClaimAndAllowsTheDenial(t *testing.T) {
 		{"it acknowledges the line", true},
 		{"The demo agent is the marvel simulator, which does not read input, so the agent does not answer it", false},
 		{"the agent never replies", false},
+		{"the agent does not respond", false},
+		{"the agent does not fail to answer", true},
+		{"the agent does not only answer", true},
+		{"it not only answers", true},
+		{"the agent never stops replying", true},
+		{"the agent never fails responding", true},
+		{"the agent can't not respond", true},
+		{"the agent no sooner says hello", true},
+		{"the agent is not answering", true},
 		{"[agent run-1] tick", false},
 		{"marvel capture reads the pane", false},
 	} {
@@ -434,12 +463,12 @@ func TestM3TapeHeaderCarriesTheRuledTitleAndTheSimulatorCaveat(t *testing.T) {
 	}
 	title := false
 	for _, l := range header {
-		if strings.Contains(l, m3Title) {
+		if l == m3Title {
 			title = true
 		}
 	}
 	if !title {
-		t.Errorf("the header of m3.tape (the comment lines before its first Output) does not hold the ruled title %q:\n%s", m3Title, strings.Join(header, "\n"))
+		t.Errorf("the header of m3.tape (the comment lines before its first Output) has no line that is exactly the ruled title %q:\n%s", m3Title, strings.Join(header, "\n"))
 	}
 	caveat := regexp.MustCompile(`(?i)marvel simulator\b.*\bdoes not read (?:its )?input\b`)
 	found := false
@@ -511,12 +540,8 @@ func TestM3RecordingStaysInScratch(t *testing.T) {
 	}
 	exec := m3Exec(readM3Script(t))
 	for name, re := range map[string]string{
-		"set -euo pipefail":           `(?m)^set -euo pipefail$`,
-		"the MARVEL_ guard":           `(?m)^\s*if env \| grep -q '\^MARVEL_'; then\s*$`,
-		"env -i":                      `(?m)\benv -i\b`,
-		"an explicit --socket":        `(?m)--socket\b`,
-		"a scratch TMUX_TMPDIR":       `(?m)\bTMUX_TMPDIR=`,
-		"a teardown of what it began": `(?m)\bstop --teardown\b`,
+		"set -euo pipefail": `(?m)^set -euo pipefail$`,
+		"the MARVEL_ guard": `(?m)^\s*if env \| grep -q '\^MARVEL_'; then\s*$`,
 	} {
 		if !regexp.MustCompile(re).MatchString(exec) {
 			t.Errorf("scripts/m3-transcript.sh has no line that runs %s (%s), which keeps the run away from a live daemon", name, re)
@@ -544,6 +569,26 @@ func TestM3RecordingStaysInScratch(t *testing.T) {
 	for _, cmd := range shown {
 		if strings.HasPrefix(cmd, "tmux ") && !strings.HasPrefix(cmd, `tmux -L $srv `) {
 			t.Errorf("m3.tape shows %q, and every tmux command must name the scratch server with -L $srv", cmd)
+		}
+	}
+}
+
+// A source guard, outside the RED count: it reads the script for four
+// safeguards a run needs and cannot show that they work, since a heredoc body
+// that starts a line with one of them would pass. It fails now only because the
+// script is absent. TestM3ScriptRefusesAHostWithAMarvelVariable holds the
+// MARVEL_ guard by running it, and the drift job runs the script for the rest.
+// A comment, a printed line or a line that starts with ":" never counts.
+func TestM3ScriptSourceGuards(t *testing.T) {
+	exec := m3Exec(readM3Script(t))
+	for name, re := range map[string]string{
+		"env -i":                      `(?m)^\s*(?:exec\s+|\w+=\()?env -i(?:\s|$)`,
+		"an explicit --socket":        `(?m)^\s*[^:\s#][^\n]*\s--socket[ =]\S`,
+		"a scratch TMUX_TMPDIR":       `(?m)^\s*(?:export\s+)?(?:\w+=\()?"?TMUX_TMPDIR=\S`,
+		"a teardown of what it began": `(?m)^\s*[^:\s#][^\n]*\bstop --teardown\b`,
+	} {
+		if !regexp.MustCompile(re).MatchString(exec) {
+			t.Errorf("scripts/m3-transcript.sh has no line that runs %s (%s), which keeps the run away from a live daemon", name, re)
 		}
 	}
 }
