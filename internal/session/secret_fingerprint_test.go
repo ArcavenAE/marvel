@@ -52,7 +52,7 @@ func TestLaunchCommitsTheWrittenHashAndFingerprint(t *testing.T) {
 	if want := api.HashHeartbeatToken(testToken); live.TokenFileHash != want {
 		t.Errorf("TokenFileHash = %q, want the hash of the token written (%q)", live.TokenFileHash, want)
 	}
-	if want := sha256Hex(testBusPass); live.PassFileHash != want {
+	if want := hashSecret(testBusPass); live.PassFileHash != want {
 		t.Errorf("PassFileHash = %q, want the hash of the password written (%q)", live.PassFileHash, want)
 	}
 	if got, want := live.TokenFileStat, lstatPrint(t, tokenPath); got != want {
@@ -297,7 +297,7 @@ func TestARunningRecordWithNoWrittenHashIsBackfilledNotSkipped(t *testing.T) {
 	}
 	// Director ruling (a): the password's written hash is the hash of the bus
 	// password for the recorded BusUser, taken from the bus, not from the file.
-	if want := sha256Hex(testBusPass); got.PassFileHash != want {
+	if want := hashSecret(testBusPass); got.PassFileHash != want {
 		t.Errorf("PassFileHash = %q, want the hash of the recorded user's password (%q)", got.PassFileHash, want)
 	}
 }
@@ -430,14 +430,14 @@ func TestTheBackfillLeavesThePassHashEmptyWhenTheBusOffersNoLookup(t *testing.T)
 	}
 }
 
-// Director ruling A1 (i): the pass supplies sha256 of the bus password for the
+// Director ruling A1 (i): the pass supplies the hashSecret value of the bus password for the
 // recorded BusUser, from memory, as the current password hash, and needsRepair
 // compares it with the written PassFileHash. After a rotation they differ.
 func TestNeedsRepairOnAPasswordFileAfterARotation(t *testing.T) {
 	rec, cur := goodRecord()
-	rec.PassFileHash = sha256Hex("the password before the rotation")
+	rec.PassFileHash = hashSecret("the password before the rotation")
 
-	got := needsRepair(rec, passFile, &cur, sha256Hex("the password after the rotation"))
+	got := needsRepair(rec, passFile, &cur, hashSecret("the password after the rotation"))
 
 	if got != repairHashChanged {
 		t.Errorf("needsRepair(password, rotated) = %q, want %q", got, repairHashChanged)
@@ -450,15 +450,15 @@ func TestNeedsRepairOnAPasswordFileAfterARotation(t *testing.T) {
 // is not changed.
 func TestNeedsRepairHasNoPasswordHashChangedWithoutBothHashes(t *testing.T) {
 	rec, cur := goodRecord()
-	rec.PassFileHash = sha256Hex(testBusPass)
+	rec.PassFileHash = hashSecret(testBusPass)
 
 	cases := map[string]struct {
 		rec     api.Session
 		current string
 	}{
 		"no current hash supplied":      {rec, ""},
-		"unrotated password":            {rec, sha256Hex(testBusPass)},
-		"no written hash on the record": {func() api.Session { r := rec; r.PassFileHash = ""; return r }(), sha256Hex(testBusPass)},
+		"unrotated password":            {rec, hashSecret(testBusPass)},
+		"no written hash on the record": {func() api.Session { r := rec; r.PassFileHash = ""; return r }(), hashSecret(testBusPass)},
 	}
 	for name, c := range cases {
 		if got := needsRepair(c.rec, passFile, &cur, c.current); got != "" {

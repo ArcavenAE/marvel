@@ -1,6 +1,11 @@
 package session
 
-import "testing"
+import (
+	"crypto/pbkdf2"
+	"crypto/sha256"
+	"encoding/hex"
+	"testing"
+)
 
 // A launch stores a hash of the bus password so a later pass can tell whether
 // the file still holds what was written. That hash must not be the bare hex
@@ -26,5 +31,20 @@ func TestTheStoredPassFileHashIsNotThePlainSha256AndIsStable(t *testing.T) {
 	}
 	if hashSecret(testBusPass) == hashSecret(testBusPass+"x") {
 		t.Errorf("hashSecret gave one value for two different inputs")
+	}
+}
+
+// A known answer, computed here from the named constants, so a later change to
+// the salt, the iteration count or the key length shows as an edit to this test.
+func TestHashSecretIsPbkdf2OfTheNamedConstants(t *testing.T) {
+	key, err := pbkdf2.Key(sha256.New, "fixed input", []byte(secretHashSalt), secretHashIterations, secretHashKeyLen)
+	if err != nil {
+		t.Fatalf("pbkdf2.Key: %v", err)
+	}
+	if got, want := hashSecret("fixed input"), hex.EncodeToString(key); got != want {
+		t.Errorf("hashSecret(\"fixed input\") = %q, want %q", got, want)
+	}
+	if len(secretHashSalt) < 16 || secretHashKeyLen < 14 {
+		t.Errorf("salt %d bytes and key %d bytes, want at least 16 and 14 for FIPS 140-3", len(secretHashSalt), secretHashKeyLen)
 	}
 }

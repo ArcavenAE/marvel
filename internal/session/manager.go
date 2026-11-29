@@ -4,6 +4,7 @@ package session
 
 import (
 	"context"
+	"crypto/pbkdf2"
 	crand "crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -666,13 +667,33 @@ func (m *Manager) tryWithSessionLock(key string, fn func()) bool {
 	return true
 }
 
-// hashSecret is the hex sha256 of a secret value. Bus passwords are 256 random
-// bits from crypto/rand (bus.NewPassword, internal/bus/render.go:253-259), so an
-// unsalted hash at rest reveals nothing the broker's own files do not.
+// Parameters of hashSecret. They are fixed so a value stored by one daemon run
+// compares with the value another run computes; changing either one changes
+// every stored PassFileHash, so a change is a migration. The salt is at least
+// 16 bytes and the key 32, the floor of FIPS 140-3 for crypto/pbkdf2.
+const (
+	secretHashSalt       = "marvel/session/secret-file-hash/v1"
+	secretHashIterations = 100_000
+	secretHashKeyLen     = 32
+)
+
+// hashSecret is the hex PBKDF2-HMAC-SHA256 of a secret value, with the fixed
+// salt and iteration count above. A fixed salt is acceptable here because the
+// input is a bus password from bus.NewPassword: 256 bits from crypto/rand
+// (internal/bus/render.go:253-259), a machine secret that no one chose, so a
+// precomputed table has nothing to cover. The derivation replaces a bare sha256
+// that CodeQL alert 38 (go/weak-sensitive-data-hashing) flagged, cleared in code
+// by director's order of 2026-11-29.
+//
+// It never returns "": an empty value reads as "no written hash" and would turn
+// the hash-changed check off without a sound. A failure of the derivation is
+// a programming error (the constants above are valid), so it panics.
 func hashSecret(v string) string {
-	// bus.NewPassword is 32 bytes from crypto/rand (internal/bus/render.go:253-259), a machine secret, not a user password; a fast hash is correct here; I-872 ruling (a)
-	sum := sha256.Sum256([]byte(v))
-	return hex.EncodeToString(sum[:])
+	key, err := pbkdf2.Key(sha256.New, v, []byte(secretHashSalt), secretHashIterations, secretHashKeyLen)
+	if err != nil {
+		panic(fmt.Sprintf("session: derive secret hash: %v", err))
+	}
+	return hex.EncodeToString(key)
 }
 
 // fingerprintOfFile is the lstat fingerprint of the file at path, taken after
