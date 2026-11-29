@@ -64,7 +64,9 @@ func refusalDetail(cause, path string) string {
 // returns the cause and the file path to add to the notice. It counts every
 // refusal, whether or not its notice is throttled, and it emits the onset event
 // the first time, which is not throttled. A token-file-present cause is an
-// orphan sighting too: the file is as written and the sender still sent none.
+// orphan sighting and a count in the total only, and leaves the seat's record
+// alone: the file is as written and the sender still sent none, so the sender
+// is likely an orphan and the live seat is fine.
 // It returns "" for a record with no recorded token path, which it leaves
 // untouched. Nothing here writes, restores or mints a file: that is S3.
 func (d *Daemon) noteNoTokenRefusal(sessionKey string, now time.Time) (cause, path string) {
@@ -75,6 +77,16 @@ func (d *Daemon) noteNoTokenRefusal(sessionKey string, now time.Time) (cause, pa
 	cause = classifyNoToken(sess)
 	if cause == "" {
 		return "", ""
+	}
+	d.countRefusal(cause)
+	if cause == causeTokenFilePresent {
+		// The file is as written and the sender presented none: the sender is
+		// most likely an orphan from an earlier incarnation while the live seat
+		// beats fine, so a record that set and cleared on every alternate beat
+		// would flap. It is an orphan sighting and a count in the total, and
+		// nothing on the seat's own record (director, 2026-11-29, I-872 S4).
+		d.orphans.observe(sessionKey, now)
+		return cause, sess.TokenPath
 	}
 	onset := false
 	_ = d.store.UpdateSession(sessionKey, func(live *api.Session) error {
@@ -92,10 +104,6 @@ func (d *Daemon) noteNoTokenRefusal(sessionKey string, now time.Time) (cause, pa
 		live.RefusedCount++
 		return nil
 	})
-	d.countRefusal(cause)
-	if cause == causeTokenFilePresent {
-		d.orphans.observe(sessionKey, now)
-	}
 	if onset {
 		d.emitRefusalTransition(sess, events.KindHeartbeatRefusalOnset, events.SeverityWarning,
 			fmt.Sprintf("no-token refusals began (%s)", refusalDetail(cause, sess.TokenPath)))

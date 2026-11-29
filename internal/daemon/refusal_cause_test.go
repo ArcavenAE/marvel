@@ -183,8 +183,16 @@ func TestTokenFilePresentIsRecordedAsAnOrphanSighting(t *testing.T) {
 
 	refusedBeat(t, d, key)
 
-	if got := storedSession(t, d, key).RefusedCause; got != "token-file-present" {
-		t.Errorf("RefusedCause = %q, want token-file-present (the file is as written, the sender still presented none)", got)
+	// The notice names the cause; the seat's own record is left alone, because
+	// the sender is likely an orphan and the live seat is fine (director, I-872 S4).
+	if got := storedSession(t, d, key); got.RefusedCause != "" || got.RefusedCount != 0 || !got.RefusedSince.IsZero() {
+		t.Errorf("a token-file-present refusal set the seat's record: cause %q count %d since %v, want it left alone", got.RefusedCause, got.RefusedCount, got.RefusedSince)
+	}
+	if notices := ofKind(d, events.KindHeartbeatRefused); len(notices) != 1 || !strings.Contains(notices[0].Message, "token-file-present") {
+		t.Errorf("notices = %+v, want one that names token-file-present", notices)
+	}
+	if n := len(ofKind(d, events.KindHeartbeatRefusalOnset)); n != 0 {
+		t.Errorf("onset events = %d, want none for token-file-present", n)
 	}
 	recs := d.orphanRecords()
 	if len(recs) != 1 || recs[0].SessionKey != key {
@@ -419,8 +427,44 @@ func TestAFileWithNoRecordedFingerprintReadsAsPresent(t *testing.T) {
 
 	refusedBeat(t, d, key)
 
-	if got := storedSession(t, d, key).RefusedCause; got != "token-file-present" {
-		t.Errorf("RefusedCause = %q, want token-file-present", got)
+	notices := ofKind(d, events.KindHeartbeatRefused)
+	if len(notices) != 1 || !strings.Contains(notices[0].Message, "token-file-present") {
+		t.Errorf("notices = %+v, want one that names token-file-present", notices)
+	}
+	if recs := d.orphanRecords(); len(recs) != 1 {
+		t.Errorf("orphan records = %+v, want the sighting a present file makes", recs)
+	}
+}
+
+// An orphan presenting no token beside a live seat whose file is intact must not
+// flap the seat's record: N alternating refused and accepted beats on one key
+// leave no onset and no clear, while the sightings and the total count all N.
+func TestAnOrphanBesideALiveSeatDoesNotFlapOnsetAndClear(t *testing.T) {
+	const n = 20
+	d := refusalDaemon()
+	path := filepath.Join(t.TempDir(), "0123456789abcdef0123456789abcdef")
+	writeTestFile(t, path)
+	key, token := fileSeat(t, d, "agent-0", path)
+
+	for range n {
+		refusedBeat(t, d, key)
+		if resp := d.handleHeartbeat(mustMarshal(t, heartbeatParams{SessionKey: key, SessionToken: token, ContextPercent: 10})); resp.Error != "" {
+			t.Fatalf("the live seat's beat was refused: %s", resp.Error)
+		}
+	}
+
+	if onset, clear := len(ofKind(d, events.KindHeartbeatRefusalOnset)), len(ofKind(d, events.KindHeartbeatRefusalClear)); onset != 0 || clear != 0 {
+		t.Errorf("onset events %d, clear events %d over %d alternating beats, want none of either", onset, clear, n)
+	}
+	recs := d.orphanRecords()
+	if len(recs) != 1 || recs[0].Count != n {
+		t.Errorf("orphan records = %+v, want one sighting counted %d times", recs, n)
+	}
+	if got := refusalStatusOf(t, d).RefusalsTotal["token-file-present"]; got != n {
+		t.Errorf("RefusalsTotal[token-file-present] = %d, want %d", got, n)
+	}
+	if got := refusalStatusOf(t, d).Refusals; len(got) != 0 {
+		t.Errorf("Refusals gauge = %v, want none: the seat itself is not refused", got)
 	}
 }
 

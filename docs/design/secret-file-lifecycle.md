@@ -162,6 +162,12 @@ grace and clears an open one.
   path and names the cause: `token-file-missing`, `token-dir-missing`,
   `token-file-replaced`, or `token-file-present`. A wrong-token refusal stays
   `stale-token`. The message names the file, never the token.
+  Amendment (director, 2026-11-29, I-872 S4): a `token-file-present` refusal
+  means the file is as written and the sender presented none, which is most
+  often an orphan beside a live seat that beats fine. It records the orphan
+  sighting and counts in the cumulative total, and it does not set the seat's
+  `RefusedSince`, `RefusedCause` or `RefusedCount`, so it fires no onset and
+  the seat's own record does not flap on alternate beats.
 - The session record carries `RefusedSince`, `RefusedCause` and
   `RefusedCount`, set on the first refusal and cleared on the first admitted
   beat. The HEALTH cell shows them on every healthcheck type, for example
