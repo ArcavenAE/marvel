@@ -209,10 +209,13 @@ done
 
   # The role restarts a killed session and suspend leaves it holding its
   # assertions, so what lets the Mac sleep is no session at all: scale the role
-  # to 0, wait for the session to go, then read pmset once more.
-  echo "# let the Mac sleep: scale the role to 0"
+  # to 0, wait for the session to go, then read pmset once more. marvel retires
+  # a seat it removes: it types a handoff notice into the pane and waits up to
+  # the default handoff window (5 minutes) before it ends the pane, and a
+  # caffeinate session cannot answer, so the wait is the window plus a settle.
+  echo "# let the Mac sleep: scale the role to 0 (marvel first gives the seat a handoff window, about five minutes)"
   beat marvel scale "$team" --role caffeinate --replicas 0
-  end=$((SECONDS + 60))
+  end=$((SECONDS + 480))
   while m get sessions --columns name | grep -q 'keepawake-caffeinate'; do
     if ((SECONDS >= end)); then
       # A diagnostic for the log only; none of it reaches the transcript.
@@ -222,7 +225,7 @@ done
       m events -n 200 >&2 || true
       echo "c3-transcript: last 200 daemon log lines:" >&2
       m daemon logs -n 200 >&2 || true
-      die "the keepawake session was still listed 60s after the scale to 0"
+      die "the keepawake session was still listed 480s after the scale to 0"
     fi
     sleep 1
   done

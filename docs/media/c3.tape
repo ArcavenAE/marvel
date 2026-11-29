@@ -89,11 +89,13 @@ Type "marvel get sessions" Enter
 Sleep 5s
 
 # Beat 11: let the Mac sleep. A killed session is restarted and a suspended one
-# keeps its assertions, so the role is scaled to 0.
+# keeps its assertions, so the role is scaled to 0. marvel first gives the seat a
+# handoff window of about five minutes, and a caffeinate session cannot answer
+# it, so the wait below is that window and the Mac can sleep after it.
 Type "marvel scale host/keepawake --role caffeinate --replicas 0" Enter
 Sleep 2s
 Hide
-Type `for i in $(seq 100); do marvel get sessions --columns name 2>/dev/null | grep -q keepawake-caffeinate || break; sleep 0.3; done` Enter
+Type `for i in $(seq 1600); do marvel get sessions --columns name 2>/dev/null | grep -q keepawake-caffeinate || break; sleep 0.3; done` Enter
 Sleep 3s
 Type "clear" Enter
 Show
