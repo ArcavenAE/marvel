@@ -24,7 +24,6 @@ func metricsSession(name string) *api.Session {
 // unmeasured and renders "-", and is never stored as zero.
 func TestMetricsPassWithNoPsLeavesTheSessionUnmeasured(t *testing.T) {
 	skipIfNoTmux(t)
-	t.Setenv("PATH", t.TempDir())
 	d, err := New()
 	if err != nil {
 		t.Fatalf("new daemon: %v", err)
@@ -33,6 +32,8 @@ func TestMetricsPassWithNoPsLeavesTheSessionUnmeasured(t *testing.T) {
 	if err := d.store.CreateSession(s); err != nil {
 		t.Fatal(err)
 	}
+	// After New, which looks up tmux: the pass itself needs no tool but ps.
+	t.Setenv("PATH", t.TempDir())
 	d.SampleMetricsOnce(procstat.NewSampler())
 	wantUnmeasured(t, d, s.Key())
 }

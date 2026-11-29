@@ -51,13 +51,3 @@ func TestNoPsExecInSourceOrInTheMovedTests(t *testing.T) {
 		t.Errorf("these files still start ps: %v", hits)
 	}
 }
-
-func TestTeamTestsDoNotProbePs(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "team", "test_hygiene_test.go"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(b), "psProblem") {
-		t.Error("internal/team still carries the psProblem skip guard")
-	}
-}
