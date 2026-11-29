@@ -702,6 +702,21 @@ func TestC3ScriptRefusesAHostWithAMarvelVariable(t *testing.T) {
 // front of it: one hidden export puts docs/media/c3-bin first on PATH, and that
 // directory's pmset is a file whose bytes are fixed here, so the test compares
 // bytes and does not try to read shell.
+//
+// Residuals, ruled by director (01M8MQAFTT) as not worth a longer static check;
+// the backstop is the reviewer reading the decoded frames before a tag publishes.
+// Each needs a tape author who writes the evasion on purpose:
+//   - a Type with no Enter just before the export joins it into one line, such as
+//     an echo of it, and the export is never run;
+//   - a second file in docs/media/c3-bin, such as an awk or sed, shadows what
+//     redact calls by name;
+//   - a pmset typed while hidden, before the export, leaves its listing on the
+//     screen when the recording resumes;
+//   - export -f of a function that redefines awk, sed or redact's inputs is
+//     imported by the wrapper's bash;
+//   - BASH_ENV, or a login shell (bash -l, which runs path_helper on macOS),
+//     changes the PATH or the functions the wrapper sees;
+//   - the VHS commands Source, Copy and Paste enter text this test never reads.
 
 // c3ExportLine is the one Type line that puts the wrapper directory first on PATH.
 const c3ExportLine = "Type `export PATH=\"$PWD/docs/media/c3-bin:$PATH\"` Enter"
