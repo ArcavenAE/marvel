@@ -31,6 +31,7 @@ import (
 
 const (
 	c3Key      = "host/keepawake-caffeinate-g1-0"
+	c3Team     = "host/keepawake"
 	c3Manifest = "examples/keepawake.toml"
 )
 
@@ -52,6 +53,8 @@ var c3Beats = []c3Beat{
 	{"assertions while suspended", "pmset -g assertions"},
 	{"resume", "marvel resume"},
 	{"sessions after the resume", "marvel get sessions"},
+	{"let the Mac sleep", "marvel scale " + c3Team + " --role caffeinate --replicas 0"},
+	{"assertions after the scale to zero", "pmset -g assertions"},
 }
 
 // c3Commands returns the marvel and pmset commands a tape shows (each Type of a
@@ -327,6 +330,32 @@ func TestC3TranscriptShowsTheKeepawakeSessionRunningBeforeTheKill(t *testing.T) 
 	}
 	if !found {
 		t.Errorf("the first listing has no row for keepawake-caffeinate-g1-0:\n%s", strings.Join(rows, "\n"))
+	}
+}
+
+// The story ends on the step that lets the Mac sleep: the last two commands
+// are the scale of the keepawake role to 0 and one more look at pmset, and that
+// last look holds no caffeinate entry. The page's "how to stop it" line names
+// the scale step only, so a transcript whose last block still shows caffeinate
+// holding an assertion cannot carry that line, and the tests fail until the run
+// shows it gone. The assertion listing is the only place a caffeinate entry
+// appears, since the script keeps those entries and counts the rest.
+func TestC3TranscriptEndsWithNoCaffeinateEntry(t *testing.T) {
+	blocks := c3Blocks(readC3Transcript(t))
+	if len(blocks) != len(c3Beats) {
+		t.Fatalf("c3.txt has %d command blocks, want the %d beats", len(blocks), len(c3Beats))
+	}
+	last := blocks[len(blocks)-1]
+	if want := c3Beats[len(c3Beats)-1].cmd; last.cmd != want {
+		t.Fatalf("the last block runs %q, want %q", last.cmd, want)
+	}
+	if prev := blocks[len(blocks)-2].cmd; prev != "marvel scale "+c3Team+" --role caffeinate --replicas 0" {
+		t.Errorf("the block before the last runs %q, want the scale of the role to 0", prev)
+	}
+	for _, l := range last.out {
+		if strings.Contains(l, "(caffeinate)") {
+			t.Errorf("the last pmset listing still holds a caffeinate entry: %q", l)
+		}
 	}
 }
 
