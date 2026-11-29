@@ -1,11 +1,6 @@
 package session
 
-import (
-	"crypto/pbkdf2"
-	"crypto/sha256"
-	"encoding/hex"
-	"testing"
-)
+import "testing"
 
 // A launch stores a hash of the bus password so a later pass can tell whether
 // the file still holds what was written. That hash must not be the bare hex
@@ -34,14 +29,16 @@ func TestTheStoredPassFileHashIsNotThePlainSha256AndIsStable(t *testing.T) {
 	}
 }
 
-// A known answer, computed here from the named constants, so a later change to
-// the salt, the iteration count or the key length shows as an edit to this test.
+// A known answer, as a literal. The want value was computed once, outside the
+// code under test, with
+//
+//	python3 -I -c 'import hashlib;print(hashlib.pbkdf2_hmac("sha256", b"fixed input", b"marvel/session/secret-file-hash/v1", 100000, 32).hex())'
+//
+// so a later change to the salt, the iteration count or the key length fails
+// here and shows as an edit to this literal.
 func TestHashSecretIsPbkdf2OfTheNamedConstants(t *testing.T) {
-	key, err := pbkdf2.Key(sha256.New, "fixed input", []byte(secretHashSalt), secretHashIterations, secretHashKeyLen)
-	if err != nil {
-		t.Fatalf("pbkdf2.Key: %v", err)
-	}
-	if got, want := hashSecret("fixed input"), hex.EncodeToString(key); got != want {
+	const want = "dcd4820f34664df5122c9e1ed09e958bfcc82bc02f4a6d84e40666a16c67288a"
+	if got := hashSecret("fixed input"); got != want {
 		t.Errorf("hashSecret(\"fixed input\") = %q, want %q", got, want)
 	}
 	if len(secretHashSalt) < 16 || secretHashKeyLen < 14 {
