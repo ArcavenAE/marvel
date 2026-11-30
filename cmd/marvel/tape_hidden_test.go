@@ -1,12 +1,14 @@
 package main
 
 import (
+	"flag"
 	"fmt"
 	"image"
 	"image/png"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -168,66 +170,86 @@ func TestHiddenSettleRegexMatchesOnlyAClearedScreen(t *testing.T) {
 // ffmpeg, which cuts the frames out of the mp4; this test reads the frames as
 // images. It reads ink, not text: a pixel clearly lighter than the terminal
 // background. Reading the text of a frame would need OCR, and a frame that
-// shows nothing but the prompt is the thing to prove. The terminal geometry is
-// the same in all three tapes (Width 1300, Height 900, FontSize 14, Padding 16,
-// Colorful window bar), measured on the run 46328936295 and c3 renders: the
-// window bar dots end at y=19, the first text row spans y=46 to 63 and the next
-// starts at y=66, and the prompt and its cursor end before x=48.
+// shows nothing but the prompt is the thing to prove. Row 1 is not checked: the
+// wait before every Show already proves it holds a bare prompt, and the tape
+// starts typing its first command there in the first frames.
+//
+// The terminal geometry is the same in all three tapes (the Set lines that
+// TestTapesPinTheFrameGeometry holds), measured on the run 46328936295 and c3
+// renders: the window bar dots end at y=19, the first text row spans y=46 to
+// 63 and the next starts at y=66.
+//
+// Residual: ink is the mean of R, G and B above 8-bit 80, over a background
+// near 23. Text in a dark colour (a dark blue is 79) would pass. The tapes set
+// no Theme, and the default theme's text is bright.
 const (
 	hiddenInkLuma     = 80 // 8-bit luma above which a pixel counts as ink; the background is about 23
 	hiddenBelowRowY   = 66 // everything from here down is below the first text row
-	hiddenFirstRowTop = 40 // the first text row, under the window bar
-	hiddenPromptEndX  = 60 // right of the prompt and its cursor, where a typed line would show
-	hiddenCheckFrames = 12 // frames checked below the first row, about half a second
+	hiddenCheckFrames = 12 // frames checked, about half a second
 )
 
-// hiddenFrameProblems reports ink where a clean first frame has none. Frame 0
-// is also checked on the first row right of the prompt; later frames are not,
-// since the tape starts typing its first command there.
-func hiddenFrameProblems(img image.Image, first bool) []string {
+// hiddenFrameProblems reports ink below the first text row, where a clean
+// first frame has none.
+func hiddenFrameProblems(img image.Image) []string {
 	b := img.Bounds()
-	ink := func(x, y int) bool {
-		r, g, bl, _ := img.At(x, y).RGBA()
-		return (r+g+bl)/3>>8 > hiddenInkLuma
-	}
-	var problems []string
 	below := 0
 	for y := b.Min.Y + hiddenBelowRowY; y < b.Max.Y; y++ {
 		for x := b.Min.X; x < b.Max.X; x++ {
-			if ink(x, y) {
+			r, g, bl, _ := img.At(x, y).RGBA()
+			if (r+g+bl)/3>>8 > hiddenInkLuma {
 				below++
 			}
 		}
 	}
-	if below > 0 {
-		problems = append(problems, fmt.Sprintf("%d ink pixels below the first text row", below))
+	if below == 0 {
+		return nil
 	}
-	if first {
-		row := 0
-		for y := b.Min.Y + hiddenFirstRowTop; y < b.Min.Y+hiddenBelowRowY; y++ {
-			for x := b.Min.X + hiddenPromptEndX; x < b.Max.X; x++ {
-				if ink(x, y) {
-					row++
-				}
-			}
-		}
-		if row > 0 {
-			problems = append(problems, fmt.Sprintf("%d ink pixels on the first text row right of the prompt", row))
-		}
-	}
-	return problems
+	return []string{fmt.Sprintf("%d ink pixels below the first text row", below)}
 }
 
-func readHiddenFrame(t *testing.T, path string) image.Image {
-	t.Helper()
+func readHiddenFrame(path string) (image.Image, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		t.Fatalf("open frame: %v", err)
+		return nil, fmt.Errorf("open frame: %w", err)
 	}
-	t.Cleanup(func() { _ = f.Close() })
+	defer func() { _ = f.Close() }()
 	img, err := png.Decode(f)
 	if err != nil {
-		t.Fatalf("decode frame %s: %v", path, err)
+		return nil, fmt.Errorf("decode frame %s: %w", path, err)
+	}
+	return img, nil
+}
+
+// hiddenDirProblems checks the first hiddenCheckFrames PNGs of dir, in name
+// order. The workflow names them zero-padded (frame-01.png and on), so the name
+// order is the frame order. A directory with fewer frames is an error.
+func hiddenDirProblems(dir string) ([]string, error) {
+	frames, err := filepath.Glob(filepath.Join(dir, "*.png"))
+	if err != nil {
+		return nil, fmt.Errorf("glob frames: %w", err)
+	}
+	if len(frames) < hiddenCheckFrames {
+		return nil, fmt.Errorf("%s holds %d frames, want at least %d", dir, len(frames), hiddenCheckFrames)
+	}
+	sort.Strings(frames)
+	var problems []string
+	for i, path := range frames[:hiddenCheckFrames] {
+		img, err := readHiddenFrame(path)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range hiddenFrameProblems(img) {
+			problems = append(problems, fmt.Sprintf("frame %d (%s): %s; a hidden setup line is on screen", i, filepath.Base(path), p))
+		}
+	}
+	return problems, nil
+}
+
+func mustReadHiddenFrame(t *testing.T, path string) image.Image {
+	t.Helper()
+	img, err := readHiddenFrame(path)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return img
 }
@@ -235,42 +257,94 @@ func readHiddenFrame(t *testing.T, path string) image.Image {
 // TestHiddenFrameCheckFlagsTheLeakedSetup runs the frame check on a real frame
 // of each kind: the first frame of the M3 render that leaked its setup (Tapes
 // run 46328936295, converted to grey to keep the file small), and the first
-// frame of a C3 render that shows the prompt alone.
+// frame of a C3 render that shows the prompt and the first typed letter only.
 func TestHiddenFrameCheckFlagsTheLeakedSetup(t *testing.T) {
-	leak := readHiddenFrame(t, filepath.Join("testdata", "tapes", "m3-first-frame-leak.png"))
-	clean := readHiddenFrame(t, filepath.Join("testdata", "tapes", "c3-first-frame-clean.png"))
+	leak := mustReadHiddenFrame(t, filepath.Join("testdata", "tapes", "m3-first-frame-leak.png"))
+	clean := mustReadHiddenFrame(t, filepath.Join("testdata", "tapes", "c3-first-frame-clean.png"))
 
-	if got := hiddenFrameProblems(leak, true); len(got) != 2 {
-		t.Errorf("the leaked M3 frame: want ink below the first row and on it, got %v", got)
+	if got := hiddenFrameProblems(leak); len(got) != 1 {
+		t.Errorf("the leaked M3 frame: want ink below the first row, got %v", got)
 	}
-	if got := hiddenFrameProblems(leak, false); len(got) != 1 {
-		t.Errorf("the leaked M3 frame, as a later frame: want ink below the first row, got %v", got)
-	}
-	if got := hiddenFrameProblems(clean, true); len(got) != 0 {
+	if got := hiddenFrameProblems(clean); len(got) != 0 {
 		t.Errorf("the clean C3 frame: want no problem, got %v", got)
 	}
 }
 
-// TestRenderedFirstFramesShowNoHiddenSetup is the check the Tapes workflow runs
-// after each render. TAPE_FRAMES_DIR holds the first frames of one render as
-// PNGs, in order, cut out with ffmpeg. Run by hand it skips; in the workflow the
-// variable is always set, and a directory with too few frames fails.
-func TestRenderedFirstFramesShowNoHiddenSetup(t *testing.T) {
-	dir := os.Getenv("TAPE_FRAMES_DIR")
-	if dir == "" {
-		t.Skip("TAPE_FRAMES_DIR is not set; the Tapes workflow sets it after each render")
-	}
-	frames, err := filepath.Glob(filepath.Join(dir, "*.png"))
-	if err != nil {
-		t.Fatalf("glob frames: %v", err)
-	}
-	if len(frames) < hiddenCheckFrames {
-		t.Fatalf("%s holds %d frames, want at least %d", dir, len(frames), hiddenCheckFrames)
-	}
-	for i, path := range frames[:hiddenCheckFrames] {
-		for _, p := range hiddenFrameProblems(readHiddenFrame(t, path), i == 0) {
-			t.Errorf("frame %d (%s): %s; a hidden setup line is on screen", i, filepath.Base(path), p)
+// TestHiddenDirCheckReadsADirectoryOfFrames runs the directory check the way
+// the workflow does, on twelve copies of each real frame under the workflow's
+// frame names, and on too few frames.
+func TestHiddenDirCheckReadsADirectoryOfFrames(t *testing.T) {
+	fill := func(t *testing.T, fixture string, n int) string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join("testdata", "tapes", fixture))
+		if err != nil {
+			t.Fatalf("read %s: %v", fixture, err)
 		}
+		dir := t.TempDir()
+		for i := range n {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("frame-%02d.png", i)), data, 0o600); err != nil {
+				t.Fatalf("write frame %d: %v", i, err)
+			}
+		}
+		return dir
+	}
+
+	got, err := hiddenDirProblems(fill(t, "m3-first-frame-leak.png", hiddenCheckFrames))
+	if err != nil || len(got) != hiddenCheckFrames {
+		t.Errorf("twelve leaked frames: want %d problems and no error, got %d problems, err %v", hiddenCheckFrames, len(got), err)
+	}
+	got, err = hiddenDirProblems(fill(t, "c3-first-frame-clean.png", hiddenCheckFrames))
+	if err != nil || len(got) != 0 {
+		t.Errorf("twelve clean frames: want no problem and no error, got %v, err %v", got, err)
+	}
+	if _, err = hiddenDirProblems(fill(t, "c3-first-frame-clean.png", hiddenCheckFrames-1)); err == nil {
+		t.Errorf("eleven frames: want an error, got none")
+	}
+}
+
+// hiddenFramesDir is a flag and not a variable because the package's TestMain
+// scrubs the environment down to a short list (internal/homeguard).
+var hiddenFramesDir = flag.String("tape-frames-dir", "", "directory of the first frames of a rendered tape, for TestRenderedFirstFramesShowNoHiddenSetup")
+
+// TestRenderedFirstFramesShowNoHiddenSetup is the check the Tapes workflow runs
+// after each render. -tape-frames-dir names a directory with the first frames
+// of one render as PNGs, cut out with ffmpeg and named frame-01.png and on. Run
+// by hand it skips; in the workflow the flag is always set, and a directory
+// with too few frames fails.
+func TestRenderedFirstFramesShowNoHiddenSetup(t *testing.T) {
+	dir := *hiddenFramesDir
+	if dir == "" {
+		t.Skip("-tape-frames-dir is not set; the Tapes workflow sets it after each render")
+	}
+	problems, err := hiddenDirProblems(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range problems {
+		t.Error(p)
+	}
+}
+
+// The frame check's pixel bands were measured on tapes that set these four
+// values and no Theme. A tape that changes one moves the first text row or the
+// text colour, and the bands must be measured again.
+func TestTapesPinTheFrameGeometry(t *testing.T) {
+	pinned := []string{"Set Width 1300", "Set Height 900", "Set FontSize 14", "Set Padding 16"}
+	for _, name := range hiddenTapes {
+		t.Run(name, func(t *testing.T) {
+			have := map[string]bool{}
+			for _, c := range hiddenCommands(readHiddenTape(t, name)) {
+				have[c.text] = true
+				if strings.HasPrefix(c.text, "Set Theme") {
+					t.Errorf("%s.tape line %d sets a Theme; measure the frame check's bands again, then update this test", name, c.line)
+				}
+			}
+			for _, want := range pinned {
+				if !have[want] {
+					t.Errorf("%s.tape has no %q; measure the frame check's bands again, then update this test", name, want)
+				}
+			}
+		})
 	}
 }
 
@@ -302,7 +376,7 @@ func TestTapesWorkflowChecksTheFirstFramesOfEveryRender(t *testing.T) {
 				t.Errorf("%s: the check step must sit between Render the tape and Keep the media (render %d, check %d, keep %d)", job, render, check, keep)
 			}
 			step := body[check:keep]
-			for _, want := range []string{"ffmpeg", "TAPE_FRAMES_DIR", "TestRenderedFirstFramesShowNoHiddenSetup", "out/${TAPE}.mp4"} {
+			for _, want := range []string{"ffmpeg", "-tape-frames-dir", "TestRenderedFirstFramesShowNoHiddenSetup", "out/${TAPE}.mp4", "frame-%02d.png"} {
 				if !strings.Contains(step, want) {
 					t.Errorf("%s: the check step does not mention %q", job, want)
 				}
