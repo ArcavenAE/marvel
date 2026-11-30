@@ -22,7 +22,8 @@ import (
 
 var (
 	daemonReadyMutating = regexp.MustCompile(`(?:\bm|\bmarvel|\bbeat) +(?:marvel +)?(?:work|run)\b`)
-	daemonReadyHeld     = regexp.MustCompile(`\bm reap\b`)
+	daemonReadyHeld     = regexp.MustCompile(`\bbounded +[0-9]+ +m reap\b`)
+	daemonReadyNegated  = regexp.MustCompile(`^\s*until\s+!`)
 )
 
 // daemonReadyProblems reads one script's code lines and returns what is wrong
@@ -64,7 +65,18 @@ func daemonReadyProblems(lines []string) []string {
 		out = append(out, "the wait is `"+strings.TrimSpace(cond)+"`; `get` is answered while the daemon is adopting, so the wait ends too early")
 	}
 	if !daemonReadyHeld.MatchString(cond) {
-		out = append(out, "the wait is `"+strings.TrimSpace(cond)+"`, which does not use a verb the daemon holds while adopting (`m reap`)")
+		out = append(out, "the wait is `"+strings.TrimSpace(cond)+"`, which is not `bounded <n> m reap`: the verb the daemon holds while adopting, with a bound on the call itself")
+	}
+	for _, flag := range []string{"--confirm", "--homes", "--empty-bases"} {
+		if strings.Contains(cond, flag) {
+			out = append(out, "the wait passes "+flag+", so it is not the list-only form of reap")
+		}
+	}
+	if strings.Contains(cond, "|") {
+		out = append(out, "the wait has a pipe, so the loop reads the last command's status and not reap's")
+	}
+	if daemonReadyNegated.MatchString(cond) {
+		out = append(out, "the wait is negated (`until !`), so it ends on the first refusal")
 	}
 	body := strings.Join(lines[loop:min(loop+6, first)], "\n")
 	if !strings.Contains(body, "SECONDS") || !strings.Contains(body, "die") {
@@ -113,6 +125,12 @@ func TestDaemonReadyReaderReadsWhatItClaims(t *testing.T) {
 		{"no wait", []string{good[0], good[7]}, true},
 		{"run first", []string{good[0], good[1], good[2], good[3], good[4], good[6], "beat run marvel-simulator"}, false},
 		{"no daemon start", []string{good[7]}, true},
+		{"reap with --confirm", []string{good[0], good[1], "until bounded 5 m reap --confirm >/dev/null 2>&1; do", good[3], good[4], good[5], good[6], good[7]}, true},
+		{"reap with --homes", []string{good[0], good[1], "until bounded 5 m reap --homes >/dev/null 2>&1; do", good[3], good[4], good[5], good[6], good[7]}, true},
+		{"reap with --empty-bases", []string{good[0], good[1], "until bounded 5 m reap --empty-bases >/dev/null 2>&1; do", good[3], good[4], good[5], good[6], good[7]}, true},
+		{"reap in a pipe", []string{good[0], good[1], "until bounded 5 m reap 2>&1 | grep -v starting; do", good[3], good[4], good[5], good[6], good[7]}, true},
+		{"reap with no bound on the call", []string{good[0], good[1], "until m reap >/dev/null 2>&1; do", good[3], good[4], good[5], good[6], good[7]}, true},
+		{"negated reap", []string{good[0], good[1], "until ! bounded 5 m reap >/dev/null 2>&1; do", good[3], good[4], good[5], good[6], good[7]}, true},
 	} {
 		if got := len(daemonReadyProblems(c.lines)) > 0; got != c.bad {
 			t.Errorf("%s: reports a problem = %v, want %v: %v", c.name, got, c.bad, daemonReadyProblems(c.lines))
