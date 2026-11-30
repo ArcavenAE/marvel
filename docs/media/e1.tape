@@ -27,6 +27,9 @@ Set WindowBar Colorful
 # screen (a lone prompt), so no hidden line reaches a frame. The Tapes workflow
 # checks the first frames of each render, and cmd/marvel/tape_hidden_test.go
 # holds the tapes to it.
+# The first Show also follows a hidden Sleep 500ms: the wait reads the terminal's
+# text buffer, and the canvases the frames come from can still be repainting
+# (cmd/marvel/tape_settle_test.go).
 # Setup, not shown: the guard, a scratch HOME, the daemon and the tour team.
 Hide
 Type `if env | grep -q '^MARVEL_'; then echo "unset every MARVEL_ variable first"; exit 1; fi` Enter
@@ -37,6 +40,7 @@ Type `marvel work examples/tour.toml` Enter
 Sleep 12s
 Type "clear" Enter
 Wait+Screen@2m /\A\$\n*\z/
+Sleep 500ms
 Show
 
 # Beat 1: every session, once.
