@@ -2,7 +2,7 @@
 
 - **Status:** idea (pre-hypothesis, no commitment). Operator, 2026-11-30.
 - **Subject:** marvel (what it offers to a team and which features that team needs). The roles and the screens a small team would use are OBJECTS from wardrobe and director. Filed in the marvel graph per the subject test.
-- **Related:** kos idea `cases-not-rules`; director idea `the-operator-steers-by-experiment`; wardrobe idea `judgment-seat`.
+- **Related:** kos idea `cases-not-rules`; director idea `the-operator-steers-by-experiment`; wardrobe idea `judgment-seat`; kos idea `the-cycle-is-an-account-not-a-generator`.
 
 The operator, verbatim: "this collaboration between AI and human is deeply flawed. But i believe two things: that there is merit to what we've done, even if critical parts are deeply flawed, and that something else, possibly several innovations are required".
 
