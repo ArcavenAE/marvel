@@ -32,7 +32,7 @@ Hide
 Type `if env | grep -q '^MARVEL_'; then echo "unset every MARVEL_ variable first"; exit 1; fi` Enter
 Type `export PS1='$ ' PATH="$PWD/bin:$PATH" HOME="$(mktemp -d /tmp/e1h.XXXXXX)" TMUX_TMPDIR="$(mktemp -d /tmp/e1t.XXXXXX)"` Enter
 Type `marvel daemon >/dev/null 2>&1 &` Enter
-Type `for i in $(seq 100); do marvel get sessions >/dev/null 2>&1 && break; sleep 0.3; done` Enter
+Type `ok=0; for i in $(seq 100); do if marvel reap >/dev/null 2>&1; then ok=1; break; fi; sleep 0.3; done; [[ $ok = 1 ]] || { echo "daemon never answered"; exit 1; }` Enter
 Type `marvel work examples/tour.toml` Enter
 Sleep 12s
 Type "clear" Enter
