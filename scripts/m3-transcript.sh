@@ -147,7 +147,7 @@ echo "m3-transcript: tmux server $tmux_server under $scratch/t" >&2
 daemon_pid=$!
 
 end=$((SECONDS + 30))
-until bounded 5 m get sessions >/dev/null 2>&1; do
+until bounded 5 m reap >/dev/null 2>&1; do
   daemon_alive || die "the daemon exited; see $scratch/daemon.out"
   ((SECONDS < end)) || die "the daemon was not up within 30s; see $scratch/daemon.out"
   sleep 0.3
