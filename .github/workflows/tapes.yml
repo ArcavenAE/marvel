@@ -66,6 +66,25 @@ jobs:
           # An exact release, so the renderer changes only by a commit.
           version: v0.12.1
 
+      - name: Check the first frames for hidden setup
+        # VHS does not wait for the shell, so setup typed between Hide and Show
+        # can still be on screen when recording starts. This cuts the first 12
+        # frames out of the render and fails on any ink below the prompt row.
+        # ffmpeg is the one vhs-action installed. Frames are zero-padded so the
+        # name order is the frame order.
+        env:
+          TAPE: ${{ matrix.tape }}
+        run: |
+          set -euo pipefail
+          frames="${RUNNER_TEMP}/frames-${TAPE}"
+          log="${RUNNER_TEMP}/frames-${TAPE}.log"
+          mkdir -p "${frames}"
+          ffmpeg -v error -i "out/${TAPE}.mp4" -frames:v 12 "${frames}/frame-%02d.png"
+          go test ./cmd/marvel -run '^TestRenderedFirstFramesShowNoHiddenSetup$' -count=1 -v -args -tape-frames-dir="${frames}" >"${log}" 2>&1 || { cat "${log}"; exit 1; }
+          cat "${log}"
+          # A skip exits 0, so the run must name a pass.
+          grep -q -- '--- PASS: TestRenderedFirstFramesShowNoHiddenSetup' "${log}"
+
       - name: Keep the media
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -173,6 +192,25 @@ jobs:
           # the action installs vhs on a macOS runner is settled by the first run;
           # a pinned brew install of vhs is the fallback.
           version: v0.12.1
+
+      - name: Check the first frames for hidden setup
+        # VHS does not wait for the shell, so setup typed between Hide and Show
+        # can still be on screen when recording starts. This cuts the first 12
+        # frames out of the render and fails on any ink below the prompt row.
+        # ffmpeg is the one vhs-action installed. Frames are zero-padded so the
+        # name order is the frame order.
+        env:
+          TAPE: ${{ matrix.tape }}
+        run: |
+          set -euo pipefail
+          frames="${RUNNER_TEMP}/frames-${TAPE}"
+          log="${RUNNER_TEMP}/frames-${TAPE}.log"
+          mkdir -p "${frames}"
+          ffmpeg -v error -i "out/${TAPE}.mp4" -frames:v 12 "${frames}/frame-%02d.png"
+          go test ./cmd/marvel -run '^TestRenderedFirstFramesShowNoHiddenSetup$' -count=1 -v -args -tape-frames-dir="${frames}" >"${log}" 2>&1 || { cat "${log}"; exit 1; }
+          cat "${log}"
+          # A skip exits 0, so the run must name a pass.
+          grep -q -- '--- PASS: TestRenderedFirstFramesShowNoHiddenSetup' "${log}"
 
       - name: Keep the media
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

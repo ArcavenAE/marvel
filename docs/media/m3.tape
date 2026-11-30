@@ -27,6 +27,11 @@ Set TypingSpeed 35ms
 Set Padding 16
 Set WindowBar Colorful
 
+# VHS does not wait for the shell, so the typed setup is still on screen when
+# Show starts recording. Every Show follows a clear and a wait for the cleared
+# screen (a lone prompt), so no hidden line reaches a frame. The Tapes workflow
+# checks the first frames of each render, and cmd/marvel/tape_hidden_test.go
+# holds the tapes to it.
 # Setup, not shown: the guard, a scratch HOME and tmux directory, the ThreeDoors
 # fixture, the daemon and one simulator session.
 Hide
@@ -36,6 +41,8 @@ Type `mkdir -p "$HOME/ThreeDoors" && cd "$HOME/ThreeDoors"` Enter
 Type `srv=$(marvel config tmux-server)` Enter
 Type `marvel daemon >/dev/null 2>&1 &` Enter
 Type `for i in $(seq 100); do marvel get sessions >/dev/null 2>&1 && break; sleep 0.3; done` Enter
+Type "clear" Enter
+Wait+Screen@2m /\A\$\n*\z/
 Show
 
 # Beat 1: launch one agent.
@@ -49,6 +56,7 @@ Hide
 Type `key=default/$(marvel get sessions --columns name | awk '/^run-/ {print $1; exit}')` Enter
 Type `pane=%$(marvel get sessions --columns name,desk | awk '/^run-/ {print $2; exit}')` Enter
 Type "clear" Enter
+Wait+Screen@2m /\A\$\n*\z/
 Show
 
 # Beat 3: read the pane.
@@ -64,6 +72,7 @@ Type "marvel capture $key" Enter
 Sleep 4s
 Hide
 Type "clear" Enter
+Wait+Screen@2m /\A\$\n*\z/
 Show
 
 # Beat 6: the same pane through tmux, then a line typed with send-keys.

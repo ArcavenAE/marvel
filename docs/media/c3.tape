@@ -25,6 +25,11 @@ Set TypingSpeed 35ms
 Set Padding 16
 Set WindowBar Colorful
 
+# VHS does not wait for the shell, so the typed setup is still on screen when
+# Show starts recording. Every Show follows a clear and a wait for the cleared
+# screen (a lone prompt), so no hidden line reaches a frame. The Tapes workflow
+# checks the first frames of each render, and cmd/marvel/tape_hidden_test.go
+# holds the tapes to it.
 # Setup, not shown: the guard, a scratch HOME and tmux directory, and the daemon.
 Hide
 Type `if env | grep -q '^MARVEL_'; then echo "unset every MARVEL_ variable first"; exit 1; fi` Enter
@@ -33,6 +38,7 @@ Type `export PATH="$PWD/docs/media/c3-bin:$PATH"` Enter
 Type `marvel daemon >/dev/null 2>&1 &` Enter
 Type `for i in $(seq 100); do marvel get sessions >/dev/null 2>&1 && break; sleep 0.3; done` Enter
 Type "clear" Enter
+Wait+Screen@2m /\A\$\n*\z/
 Show
 
 # Beat 1: apply the keepawake manifest.
@@ -42,6 +48,7 @@ Hide
 Type `for i in $(seq 100); do marvel get sessions --columns name,state 2>/dev/null | grep -q running && break; sleep 0.3; done` Enter
 Sleep 3s
 Type "clear" Enter
+Wait+Screen@2m /\A\$\n*\z/
 Show
 
 # Beat 2: the session is running.
@@ -53,6 +60,7 @@ Type "pmset -g assertions" Enter
 Sleep 5s
 Hide
 Type "clear" Enter
+Wait+Screen@2m /\A\$\n*\z/
 Show
 
 # Beat 4: kill the session; marvel restarts it.
@@ -68,6 +76,7 @@ Type "pmset -g assertions" Enter
 Sleep 5s
 Hide
 Type "clear" Enter
+Wait+Screen@2m /\A\$\n*\z/
 Show
 
 # Beat 7: suspend the cluster.
@@ -79,6 +88,7 @@ Type "pmset -g assertions" Enter
 Sleep 5s
 Hide
 Type "clear" Enter
+Wait+Screen@2m /\A\$\n*\z/
 Show
 
 # Beat 9: resume.
@@ -100,6 +110,7 @@ Type `for i in $(seq 1600); do marvel get sessions --columns name 2>/dev/null | 
 Wait+Screen@10m /retired/
 Sleep 1s
 Type "clear" Enter
+Wait+Screen@2m /\A\$\n*\z/
 Show
 
 # Beat 12: what pmset reports after the scale to 0.
