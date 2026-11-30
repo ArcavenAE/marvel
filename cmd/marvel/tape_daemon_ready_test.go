@@ -27,6 +27,11 @@ var (
 	tapeReadyMutating    = regexp.MustCompile(`\bmarvel +(?:work|run)\b`)
 	tapeReadyReap        = regexp.MustCompile(`\bmarvel reap\b`)
 	tapeReadyExit        = regexp.MustCompile(`\bexit\b`)
+	tapeReadyDone        = regexp.MustCompile(`\bdone\b`)
+	// reap is the loop's tested command: `do marvel reap ... && break` or
+	// `if marvel reap ...; then`. An echo of the words, or a reap after the loop,
+	// does not wait for anything.
+	tapeReadyTested = regexp.MustCompile(`(?:\bdo +|\bif +)marvel reap\b[^;]*(?:&& *break|; *then)`)
 )
 
 // tapeReadyProblems reads one tape's commands and returns what is wrong with
@@ -82,7 +87,17 @@ func tapeReadyProblems(cmds []hiddenCmd) []string {
 			out = append(out, at("the wait passes "+flag+", so it is not the list-only form of reap"))
 		}
 	}
-	if !tapeReadyExit.MatchString(w.text) {
+	loop, after := w.text, ""
+	if loc := tapeReadyDone.FindStringIndex(w.text); loc != nil {
+		loop, after = w.text[:loc[0]], w.text[loc[1]:]
+	}
+	if !tapeReadyTested.MatchString(loop) {
+		out = append(out, at("`marvel reap` is not the command the loop tests (`do marvel reap ... && break` or `if marvel reap ...; then`), so the loop does not wait on it"))
+	}
+	if tapeReadyExit.MatchString(loop) {
+		out = append(out, at("the shell ends inside the loop, on the first refusal while the daemon is still adopting; the exit belongs after `done`"))
+	}
+	if !tapeReadyExit.MatchString(after) {
 		out = append(out, at("the wait does not end the shell when the daemon never answers, so it falls through to the first verb after the last try"))
 	}
 	return out
@@ -112,6 +127,9 @@ func TestTapeDaemonReadyReaderReadsWhatItClaims(t *testing.T) {
 		{"reap with --confirm", mk(daemon, strings.Replace(good, "marvel reap", "marvel reap --confirm", 1), verb), true},
 		{"reap with --homes", mk(daemon, strings.Replace(good, "marvel reap", "marvel reap --homes", 1), verb), true},
 		{"reap with --empty-bases", mk(daemon, strings.Replace(good, "marvel reap", "marvel reap --empty-bases", 1), verb), true},
+		{"echo only", mk(daemon, "Type `for i in $(seq 100); do echo marvel reap; sleep 0.3; done; echo exit` Enter", verb), true},
+		{"exit inside the loop", mk(daemon, "Type `for i in $(seq 100); do marvel reap >/dev/null 2>&1 && break || exit 1; sleep 0.3; done` Enter", verb), true},
+		{"reap after the loop", mk(daemon, "Type `for i in $(seq 100); do marvel status && break; sleep 0.3; done; marvel reap || exit 1` Enter", verb), true},
 		{"no wait", mk(daemon, verb), true},
 		{"no daemon start", mk(good, verb), true},
 		{"no verb", mk(daemon, good), true},
