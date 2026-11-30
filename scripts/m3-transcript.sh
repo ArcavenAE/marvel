@@ -34,7 +34,7 @@ die() {
   exit 1
 }
 
-if env | grep -q '^MARVEL_'; then
+if env | grep '^MARVEL_' >/dev/null; then
   die "unset every MARVEL_ variable first: a recording must not reach another daemon"
 fi
 
@@ -147,7 +147,7 @@ echo "m3-transcript: tmux server $tmux_server under $scratch/t" >&2
 daemon_pid=$!
 
 end=$((SECONDS + 30))
-until bounded 5 m get sessions >/dev/null 2>&1; do
+until bounded 5 m reap >/dev/null 2>&1; do
   daemon_alive || die "the daemon exited; see $scratch/daemon.out"
   ((SECONDS < end)) || die "the daemon was not up within 30s; see $scratch/daemon.out"
   sleep 0.3
@@ -187,7 +187,7 @@ typed='typed straight into the pane'
   [[ -n "$name" ]] || die "no run- session in the listing"
   key="default/$name"
   state=$(bounded 10 m get sessions --columns name,state)
-  printf '%s\n' "$state" | grep -E -q "^$name +running\$" || die "$name does not read running: $state"
+  printf '%s\n' "$state" | grep -E "^$name +running\$" >/dev/null || die "$name does not read running: $state"
   echo
 
   echo "# capture"

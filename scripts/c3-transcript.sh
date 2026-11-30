@@ -28,7 +28,7 @@ die() {
   exit 1
 }
 
-if env | grep -q '^MARVEL_'; then
+if env | grep '^MARVEL_' >/dev/null; then
   die "unset every MARVEL_ variable first: a recording must not reach another daemon"
 fi
 
@@ -64,6 +64,35 @@ out="$scratch/c3.txt"
 # m runs marvel in the scratch directory, against the scratch socket.
 m() {
   (cd "$scratch/w" && exec "${clean_env[@]}" "$scratch/bin/marvel" --socket "$sock" "$@")
+}
+
+# mb is m without the subshell, for bounded alone: run in the background, the
+# shell that "&" forks is the one exec replaces, so the pid bounded ends is
+# marvel's own. Never call it in the foreground: its exec would replace the
+# script. (m keeps its parentheses because the script calls it in the foreground.)
+mb() {
+  cd "$scratch/w" && exec "${clean_env[@]}" "$scratch/bin/marvel" --socket "$sock" "$@"
+}
+
+# bounded runs a command for at most the given number of seconds and returns 124
+# if it had to end it. Give it mb: a command with a subshell around its exec would
+# leave marvel running when the TERM reached the subshell.
+bounded() {
+  local limit=$1 bounded_pid end
+  shift
+  "$@" &
+  bounded_pid=$!
+  end=$((SECONDS + limit))
+  while kill -0 "$bounded_pid" 2>/dev/null; do
+    if ((SECONDS >= end)); then
+      kill -TERM "$bounded_pid" 2>/dev/null || true
+      wait "$bounded_pid" 2>/dev/null || true
+      echo "c3-transcript: no answer within ${limit}s: $*" >&2
+      return 124
+    fi
+    sleep 0.2
+  done
+  wait "$bounded_pid"
 }
 
 # t runs tmux with the scratch tmux directory.
@@ -149,7 +178,7 @@ echo "c3-transcript: tmux server $tmux_server under $scratch/t" >&2
 daemon_pid=$!
 
 end=$((SECONDS + 30))
-until m get sessions >/dev/null 2>&1; do
+until bounded 5 mb reap >/dev/null 2>&1; do
   daemon_alive || die "the daemon exited; see $scratch/daemon.out"
   ((SECONDS < end)) || die "the daemon did not answer within 30s; see $scratch/daemon.out"
   sleep 0.3
@@ -216,7 +245,7 @@ done
   echo "# let the Mac sleep: scale the role to 0 (marvel first gives the seat a handoff window, about five minutes)"
   beat marvel scale "$team" --role caffeinate --replicas 0
   end=$((SECONDS + 480))
-  while m get sessions --columns name | grep -q 'keepawake-caffeinate'; do
+  while m get sessions --columns name | grep 'keepawake-caffeinate' >/dev/null; do
     if ((SECONDS >= end)); then
       # A diagnostic for the log only; none of it reaches the transcript.
       echo "c3-transcript: sessions at the give-up (all columns):" >&2

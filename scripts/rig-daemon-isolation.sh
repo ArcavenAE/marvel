@@ -227,7 +227,7 @@ else
   bad "B did not log a left-running line. Log: $(tail -5 "$HOME_B/d.log" 2>&1)"
 fi
 
-if HOME="$HOME_B" "$MARVEL" events 2>/dev/null | grep -q "reconcile.left"; then
+if HOME="$HOME_B" "$MARVEL" events 2>/dev/null | grep "reconcile.left" >/dev/null; then
   ok "reconcile.left present in B's event ring"
   HOME="$HOME_B" "$MARVEL" events 2>/dev/null | grep "reconcile.left" | head -2 | sed 's/^/      /'
 else
@@ -449,7 +449,7 @@ else
   ok "B logged no left-running line (nothing foreign was on its server)"
 fi
 
-if tmux -L default list-sessions 2>/dev/null | grep -q '^marvel-'; then
+if tmux -L default list-sessions 2>/dev/null | grep '^marvel-' >/dev/null; then
   bad "a marvel session landed on the shared default tmux server"
 else
   ok "the shared default tmux server carries no marvel sessions"
