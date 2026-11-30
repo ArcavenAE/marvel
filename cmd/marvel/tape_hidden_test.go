@@ -181,25 +181,78 @@ func TestHiddenSettleRegexMatchesOnlyAClearedScreen(t *testing.T) {
 //
 // Residual: ink is the mean of R, G and B above 8-bit 80, over a background
 // near 23. Text in a dark colour (a dark blue is 79) would pass. The tapes set
-// no Theme, and the default theme's text is bright.
+// no Theme, and the default theme's text is bright. A solid cell of the cursor's
+// size is skipped once per frame, so a leaked full-block glyph on its own would
+// pass; the leaks seen so far are lines of text.
 const (
 	hiddenInkLuma     = 80 // 8-bit luma above which a pixel counts as ink; the background is about 23
 	hiddenBelowRowY   = 66 // everything from here down is below the first text row
 	hiddenCheckFrames = 12 // frames checked, about half a second
+
+	// The first frame can hold the terminal cursor where it stood before the
+	// screen was cleared, for one frame, below the first row (Tapes run
+	// 46361122651, C3: 171 ink pixels, frames 02 to 12 clean). A block cursor is
+	// one terminal cell, and the cell size follows from the tapes' font settings,
+	// which TestTapesPinTheFrameGeometry holds (Set FontSize 14): 9 pixels wide
+	// and 19 tall, measured on that frame. Change the font size and these two
+	// numbers are measured again.
+	hiddenCursorW = 9
+	hiddenCursorH = 19
 )
 
 // hiddenFrameProblems reports ink below the first text row, where a clean
-// first frame has none.
+// first frame has none. One fully filled block of exactly one cell, the cursor,
+// is not counted. Text is never a solid cell, so a character, a cell that is
+// not full, a block of another size or a second block still counts.
 func hiddenFrameProblems(img image.Image) []string {
 	b := img.Bounds()
+	w, h := b.Dx(), b.Dy()-hiddenBelowRowY
+	if h <= 0 {
+		return nil
+	}
+	ink := make([]bool, w*h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			r, g, bl, _ := img.At(b.Min.X+x, b.Min.Y+hiddenBelowRowY+y).RGBA()
+			ink[y*w+x] = (r+g+bl)/3>>8 > hiddenInkLuma
+		}
+	}
 	below := 0
-	for y := b.Min.Y + hiddenBelowRowY; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			r, g, bl, _ := img.At(x, y).RGBA()
-			if (r+g+bl)/3>>8 > hiddenInkLuma {
-				below++
+	skipped := false
+	seen := make([]bool, len(ink))
+	for start := range ink {
+		if !ink[start] || seen[start] {
+			continue
+		}
+		// One connected piece of ink (eight neighbours), with its bounding box.
+		stack := []int{start}
+		seen[start] = true
+		size, x0, y0, x1, y1 := 0, w, h, -1, -1
+		for len(stack) > 0 {
+			p := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			px, py := p%w, p/w
+			size++
+			x0, y0, x1, y1 = min(x0, px), min(y0, py), max(x1, px), max(y1, py)
+			for dy := -1; dy <= 1; dy++ {
+				for dx := -1; dx <= 1; dx++ {
+					nx, ny := px+dx, py+dy
+					if nx < 0 || ny < 0 || nx >= w || ny >= h {
+						continue
+					}
+					if q := ny*w + nx; ink[q] && !seen[q] {
+						seen[q] = true
+						stack = append(stack, q)
+					}
+				}
 			}
 		}
+		cursor := x1-x0+1 == hiddenCursorW && y1-y0+1 == hiddenCursorH && size == hiddenCursorW*hiddenCursorH
+		if cursor && !skipped {
+			skipped = true
+			continue
+		}
+		below += size
 	}
 	if below == 0 {
 		return nil
