@@ -468,7 +468,8 @@ func TestC3ManifestIsByteIdenticalToTheDemoFile(t *testing.T) {
 // forced (kill -9, -n 9, -KILL, -SIGKILL, -s KILL in any case, --signal KILL).
 // Another user's caffeinate belongs to someone else, so a kill is refused unless
 // it is `marvel kill`, a `kill -0` check, or a plain or TERM or INT signal to the
-// daemon the script started, held in $daemon_pid.
+// daemon the script started, held in $daemon_pid, or to the one call the script's
+// bounded helper started, held in $bounded_pid.
 func TestC3RecordingChangesNothingOnTheHostSourceGuard(t *testing.T) {
 	tape, script := readC3File(t, "c3.tape"), readC3Script(t)
 	if got := len(c3Commands(tape, false)); got != len(c3Beats) {
@@ -494,7 +495,7 @@ var (
 	c3KillWord  = regexp.MustCompile(`\bkill\b`)
 	// A kill that is allowed: a liveness check, or a plain, TERM or INT signal to
 	// the daemon pid the script started.
-	c3KillOK = regexp.MustCompile(`^kill\s+(?:-0\s+\S+|(?:-(?:TERM|INT|15|2)\s+|-s\s+(?:TERM|INT)\s+)?"?\$\{?daemon_pid\}?"?)\s*(?:2>/dev/null)?$`)
+	c3KillOK = regexp.MustCompile(`^kill\s+(?:-0\s+\S+|(?:-(?:TERM|INT|15|2)\s+|-s\s+(?:TERM|INT)\s+)?"?\$\{?(?:daemon_pid|bounded_pid)\}?"?)\s*(?:2>/dev/null)?$`)
 	c3Caff   = regexp.MustCompile(`^(?:Type\s+["'` + "`" + `]?)?(?:/usr/bin/)?caffeinate\b`)
 	c3Other  = map[string]*regexp.Regexp{
 		"sudo":             regexp.MustCompile(`\bsudo\b`),
@@ -528,7 +529,7 @@ func c3HostViolations(code string) []string {
 			if i := c3KillWord.FindStringIndex(part); i != nil && !strings.HasSuffix(strings.TrimSpace(part[:i[0]]), "marvel") {
 				cmd := strings.TrimSpace(strings.Trim(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(part[i[0]:]), "Enter")), "\"'` "))
 				if !c3KillOK.MatchString(cmd) {
-					out = append(out, "runs a kill that is not marvel kill, kill -0 or a signal to $daemon_pid: "+cmd)
+					out = append(out, "runs a kill that is not marvel kill, kill -0 or a signal to $daemon_pid or $bounded_pid: "+cmd)
 				}
 			}
 		}
@@ -576,6 +577,8 @@ func TestC3PmsetGuardReadsEveryCommandOfALine(t *testing.T) {
 		{`kill -0 "$daemon_pid" 2>/dev/null`, true},
 		{`kill "$daemon_pid"`, true},
 		{`kill -TERM "$daemon_pid"`, true},
+		{`kill -TERM "$bounded_pid" 2>/dev/null`, true},
+		{`kill -9 "$bounded_pid"`, false},
 		{`echo started`, true},
 		{`Type "pmset -g assertions; pmset -a sleep 0" Enter`, false},
 		{`pmset -g assertions && pmset -a sleep 0`, false},
