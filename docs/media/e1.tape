@@ -22,6 +22,11 @@ Set TypingSpeed 35ms
 Set Padding 16
 Set WindowBar Colorful
 
+# VHS does not wait for the shell, so the typed setup is still on screen when
+# Show starts recording. Every Show follows a clear and a wait for the cleared
+# screen (a lone prompt), so no hidden line reaches a frame. The Tapes workflow
+# checks the first frames of each render, and cmd/marvel/tape_hidden_test.go
+# holds the tapes to it.
 # Setup, not shown: the guard, a scratch HOME, the daemon and the tour team.
 Hide
 Type `if env | grep -q '^MARVEL_'; then echo "unset every MARVEL_ variable first"; exit 1; fi` Enter
@@ -31,6 +36,7 @@ Type `for i in $(seq 100); do marvel get sessions >/dev/null 2>&1 && break; slee
 Type `marvel work examples/tour.toml` Enter
 Sleep 12s
 Type "clear" Enter
+Wait+Screen@2m /\A\$\n*\z/
 Show
 
 # Beat 1: every session, once.
@@ -38,6 +44,7 @@ Type "marvel get sessions" Enter
 Sleep 6s
 Hide
 Type "clear" Enter
+Wait+Screen@2m /\A\$\n*\z/
 Show
 
 # Beat 2: the same table, kept current.
@@ -47,6 +54,7 @@ Type "q"
 Sleep 1s
 Hide
 Type "clear" Enter
+Wait+Screen@2m /\A\$\n*\z/
 Show
 
 # Beat 3: launch one more agent.

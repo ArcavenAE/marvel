@@ -66,6 +66,19 @@ jobs:
           # An exact release, so the renderer changes only by a commit.
           version: v0.12.1
 
+      - name: Cut the first frames out of the render
+        # VHS does not wait for the shell, so setup typed between Hide and Show
+        # can still be on screen when recording starts. This cuts the first 12
+        # frames out of the mp4 with the ffmpeg vhs-action installed, so the
+        # next steps can keep them and check them. Frames are zero-padded so the
+        # name order is the frame order.
+        env:
+          TAPE: ${{ matrix.tape }}
+        run: |
+          set -euo pipefail
+          mkdir -p "out/frames-${TAPE}"
+          ffmpeg -v error -i "out/${TAPE}.mp4" -frames:v 12 "out/frames-${TAPE}/frame-%02d.png"
+
       - name: Keep the media
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -74,6 +87,27 @@ jobs:
             out/${{ matrix.tape }}.mp4
             out/${{ matrix.tape }}.gif
           if-no-files-found: error
+
+      - name: Keep the first frames
+        # Kept before the check, so a failing check leaves its frames to read.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frames-${{ matrix.tape }}
+          path: out/frames-${{ matrix.tape }}/
+          if-no-files-found: error
+
+      - name: Check the first frames for hidden setup
+        # Fails on any ink below the prompt row of the first 12 frames.
+        env:
+          TAPE: ${{ matrix.tape }}
+        run: |
+          set -euo pipefail
+          frames="out/frames-${TAPE}"
+          log="${RUNNER_TEMP}/frames-${TAPE}.log"
+          go test ./cmd/marvel -run '^TestRenderedFirstFramesShowNoHiddenSetup$' -count=1 -v -args -tape-frames-dir="${PWD}/${frames}" >"${log}" 2>&1 || { cat "${log}"; exit 1; }
+          cat "${log}"
+          # A skip exits 0, so the run must name a pass.
+          grep -q -- '--- PASS: TestRenderedFirstFramesShowNoHiddenSetup' "${log}"
 
   drift:
     name: Report transcript drift
@@ -174,6 +208,19 @@ jobs:
           # a pinned brew install of vhs is the fallback.
           version: v0.12.1
 
+      - name: Cut the first frames out of the render
+        # VHS does not wait for the shell, so setup typed between Hide and Show
+        # can still be on screen when recording starts. This cuts the first 12
+        # frames out of the mp4 with the ffmpeg vhs-action installed, so the
+        # next steps can keep them and check them. Frames are zero-padded so the
+        # name order is the frame order.
+        env:
+          TAPE: ${{ matrix.tape }}
+        run: |
+          set -euo pipefail
+          mkdir -p "out/frames-${TAPE}"
+          ffmpeg -v error -i "out/${TAPE}.mp4" -frames:v 12 "out/frames-${TAPE}/frame-%02d.png"
+
       - name: Keep the media
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -182,6 +229,27 @@ jobs:
             out/${{ matrix.tape }}.mp4
             out/${{ matrix.tape }}.gif
           if-no-files-found: error
+
+      - name: Keep the first frames
+        # Kept before the check, so a failing check leaves its frames to read.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frames-${{ matrix.tape }}
+          path: out/frames-${{ matrix.tape }}/
+          if-no-files-found: error
+
+      - name: Check the first frames for hidden setup
+        # Fails on any ink below the prompt row of the first 12 frames.
+        env:
+          TAPE: ${{ matrix.tape }}
+        run: |
+          set -euo pipefail
+          frames="out/frames-${TAPE}"
+          log="${RUNNER_TEMP}/frames-${TAPE}.log"
+          go test ./cmd/marvel -run '^TestRenderedFirstFramesShowNoHiddenSetup$' -count=1 -v -args -tape-frames-dir="${PWD}/${frames}" >"${log}" 2>&1 || { cat "${log}"; exit 1; }
+          cat "${log}"
+          # A skip exits 0, so the run must name a pass.
+          grep -q -- '--- PASS: TestRenderedFirstFramesShowNoHiddenSetup' "${log}"
 
   drift-macos:
     name: Report transcript drift (macOS)
