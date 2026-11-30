@@ -366,18 +366,37 @@ func TestTapesWorkflowChecksTheFirstFramesOfEveryRender(t *testing.T) {
 			if next := regexp.MustCompile(`\n  [a-z-]+:\n`).FindStringIndex(body[1:]); next != nil {
 				body = body[:next[0]+1]
 			}
-			render := strings.Index(body, "- name: Render the tape")
-			check := strings.Index(body, "- name: Check the first frames for hidden setup")
-			keep := strings.Index(body, "- name: Keep the media")
-			if check < 0 {
-				t.Fatalf("%s has no step named %q", job, "Check the first frames for hidden setup")
+			order := []string{
+				"- name: Render the tape",
+				"- name: Cut the first frames out of the render",
+				"- name: Keep the media",
+				"- name: Keep the first frames",
+				"- name: Check the first frames for hidden setup",
 			}
-			if render < 0 || keep < 0 || check <= render || keep <= check {
-				t.Errorf("%s: the check step must sit between Render the tape and Keep the media (render %d, check %d, keep %d)", job, render, check, keep)
+			at := make([]int, len(order))
+			for i, name := range order {
+				at[i] = strings.Index(body, name)
+				if at[i] < 0 {
+					t.Fatalf("%s has no step %q", job, name)
+				}
+				if i > 0 && at[i] <= at[i-1] {
+					t.Errorf("%s: step %q must come after %q, so a failing check keeps the media and the frames", job, name, order[i-1])
+				}
 			}
-			step := body[check:keep]
-			for _, want := range []string{"ffmpeg", "-tape-frames-dir", "TestRenderedFirstFramesShowNoHiddenSetup", "out/${TAPE}.mp4", "frame-%02d.png"} {
-				if !strings.Contains(step, want) {
+			stepText := func(i int) string {
+				end := len(body)
+				if i+1 < len(order) {
+					end = at[i+1]
+				}
+				return body[at[i]:end]
+			}
+			for _, want := range []string{"ffmpeg", "out/${TAPE}.mp4", "frame-%02d.png"} {
+				if !strings.Contains(stepText(1), want) {
+					t.Errorf("%s: the cut step does not mention %q", job, want)
+				}
+			}
+			for _, want := range []string{"-tape-frames-dir", "TestRenderedFirstFramesShowNoHiddenSetup"} {
+				if !strings.Contains(body[at[4]:], want) {
 					t.Errorf("%s: the check step does not mention %q", job, want)
 				}
 			}
