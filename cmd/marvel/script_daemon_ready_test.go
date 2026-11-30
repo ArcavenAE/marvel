@@ -22,7 +22,7 @@ import (
 
 var (
 	daemonReadyMutating = regexp.MustCompile(`(?:\bm|\bmarvel|\bbeat) +(?:marvel +)?(?:work|run)\b`)
-	daemonReadyHeld     = regexp.MustCompile(`\bbounded +[0-9]+ +m reap\b`)
+	daemonReadyHeld     = regexp.MustCompile(`\bbounded +[0-9]+ +mb? reap\b`)
 	daemonReadyNegated  = regexp.MustCompile(`^\s*until\s+!`)
 )
 
@@ -65,7 +65,7 @@ func daemonReadyProblems(lines []string) []string {
 		out = append(out, "the wait is `"+strings.TrimSpace(cond)+"`; `get` is answered while the daemon is adopting, so the wait ends too early")
 	}
 	if !daemonReadyHeld.MatchString(cond) {
-		out = append(out, "the wait is `"+strings.TrimSpace(cond)+"`, which is not `bounded <n> m reap`: the verb the daemon holds while adopting, with a bound on the call itself")
+		out = append(out, "the wait is `"+strings.TrimSpace(cond)+"`, which is not `bounded <n> m reap` (or `mb`, the helper C3 gives bounded): the verb the daemon holds while adopting, with a bound on the call itself")
 	}
 	for _, flag := range []string{"--confirm", "--homes", "--empty-bases"} {
 		if strings.Contains(cond, flag) {
@@ -120,6 +120,7 @@ func TestDaemonReadyReaderReadsWhatItClaims(t *testing.T) {
 		bad   bool
 	}{
 		{"reap wait", good, false},
+		{"reap wait under mb, the helper without a subshell", []string{good[0], good[1], "until bounded 5 mb reap >/dev/null 2>&1; do", good[3], good[4], good[5], good[6], good[7]}, false},
 		{"get sessions wait", []string{good[0], good[1], "until bounded 5 m get sessions >/dev/null 2>&1; do", good[3], good[4], good[5], good[6], good[7]}, true},
 		{"no bound", []string{good[0], good[2], good[5], good[6], good[7]}, true},
 		{"no wait", []string{good[0], good[7]}, true},

@@ -66,9 +66,17 @@ m() {
   (cd "$scratch/w" && exec "${clean_env[@]}" "$scratch/bin/marvel" --socket "$sock" "$@")
 }
 
+# mb is m without the subshell, for bounded alone: run in the background, the
+# shell that "&" forks is the one exec replaces, so the pid bounded ends is
+# marvel's own. Never call it in the foreground: its exec would replace the
+# script. (m keeps its parentheses because the script calls it in the foreground.)
+mb() {
+  cd "$scratch/w" && exec "${clean_env[@]}" "$scratch/bin/marvel" --socket "$sock" "$@"
+}
+
 # bounded runs a command for at most the given number of seconds and returns 124
-# if it had to end it. m runs marvel in a subshell that execs it, so the pid
-# bounded ends is marvel's own.
+# if it had to end it. Give it mb: a command with a subshell around its exec would
+# leave marvel running when the TERM reached the subshell.
 bounded() {
   local limit=$1 bounded_pid end
   shift
@@ -170,7 +178,7 @@ echo "c3-transcript: tmux server $tmux_server under $scratch/t" >&2
 daemon_pid=$!
 
 end=$((SECONDS + 30))
-until bounded 5 m reap >/dev/null 2>&1; do
+until bounded 5 mb reap >/dev/null 2>&1; do
   daemon_alive || die "the daemon exited; see $scratch/daemon.out"
   ((SECONDS < end)) || die "the daemon did not answer within 30s; see $scratch/daemon.out"
   sleep 0.3
