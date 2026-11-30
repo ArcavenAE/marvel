@@ -28,7 +28,7 @@ die() {
   exit 1
 }
 
-if env | grep -q '^MARVEL_'; then
+if env | grep '^MARVEL_' >/dev/null; then
   die "unset every MARVEL_ variable first: a recording must not reach another daemon"
 fi
 
@@ -216,7 +216,7 @@ done
   echo "# let the Mac sleep: scale the role to 0 (marvel first gives the seat a handoff window, about five minutes)"
   beat marvel scale "$team" --role caffeinate --replicas 0
   end=$((SECONDS + 480))
-  while m get sessions --columns name | grep -q 'keepawake-caffeinate'; do
+  while m get sessions --columns name | grep 'keepawake-caffeinate' >/dev/null; do
     if ((SECONDS >= end)); then
       # A diagnostic for the log only; none of it reaches the transcript.
       echo "c3-transcript: sessions at the give-up (all columns):" >&2

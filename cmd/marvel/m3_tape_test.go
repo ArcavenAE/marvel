@@ -541,7 +541,7 @@ func TestM3RecordingStaysInScratch(t *testing.T) {
 	exec := m3Exec(readM3Script(t))
 	for name, re := range map[string]string{
 		"set -euo pipefail": `(?m)^set -euo pipefail$`,
-		"the MARVEL_ guard": `(?m)^\s*if env \| grep -q '\^MARVEL_'; then\s*$`,
+		"the MARVEL_ guard": `(?m)^\s*if env \| grep '\^MARVEL_' >/dev/null; then\s*$`,
 	} {
 		if !regexp.MustCompile(re).MatchString(exec) {
 			t.Errorf("scripts/m3-transcript.sh has no line that runs %s (%s), which keeps the run away from a live daemon", name, re)

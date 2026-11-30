@@ -33,6 +33,13 @@ import (
 // pipefailQuietGrep matches a grep that is quiet (-q, a short-option cluster
 // holding q, --quiet or --silent) and sits at the end of a pipe, with the
 // command named bare or by path.
+// Residuals: forms the matcher does not read, none present in a pipefail script
+// today, and left out on purpose.
+//   - fgrep -q at the end of a pipe
+//   - a quiet grep behind an assignment or wrapper (LC_ALL=C grep -q, command grep -q, xargs grep -q, { grep -q; })
+//   - -e PATTERN placed before -q (grep -e x -q)
+//   - set -o errexit -o pipefail on one line
+//   - other early-exit readers (awk exit, head, grep -m1): outside this ruling's scope
 var pipefailQuietGrep = regexp.MustCompile(`\|&?\s*(?:\S*/)?e?grep\s+(?:-\S+\s+)*?(?:-[A-Za-z]*q[A-Za-z]*|--quiet|--silent)(?:\s|$)`)
 
 var pipefailSet = regexp.MustCompile(`^\s*set\s+(?:-\S+\s+)*-[A-Za-z]*o\s+pipefail\b|^\s*set\s+-[A-Za-z]*\s+pipefail\b`)
@@ -191,6 +198,28 @@ func TestTranscriptScriptsRefuseAMarvelVariableFirstInALargeEnvironment(t *testi
 		big = append(big, fmt.Sprintf("PAD_%04d=%s", i, pad))
 	}
 	const runs = 25
+	// The stimulus control: a fixed script with the old guard shape, in the same
+	// environment. If it never loses the race on this host, a pass below proves
+	// nothing, so the test skips instead of passing without a stimulus.
+	stim := filepath.Join(shorttmp.Dir(t), "stimulus.sh")
+	if err := os.WriteFile(stim, []byte("set -o pipefail\nif env | grep -q '^MARVEL_'; then echo refused; else echo skipped; fi\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lost := 0
+	for i := 0; i < 50; i++ {
+		cmd := exec.Command(bash, stim)
+		cmd.Env = append([]string{"MARVEL_X=1", "PATH=/usr/bin:/bin"}, big...)
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("the stimulus script failed: %v", err)
+		}
+		if strings.TrimSpace(string(out)) == "skipped" {
+			lost++
+		}
+	}
+	if lost == 0 {
+		t.Skip("this host does not reproduce the race: the old guard shape never lost it in 50 runs, so a pass here would prove nothing")
+	}
 	for _, name := range []string{"c3", "e1", "m3"} {
 		t.Run(name, func(t *testing.T) {
 			root := shorttmp.Dir(t)
