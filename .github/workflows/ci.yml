@@ -406,6 +406,9 @@ jobs:
     needs: build-binaries
     if: github.event_name == 'push' && vars.SIGNING_ENABLED == 'true'
     environment: release
+    # Four notarytool waits of at most 20m each (80m), plus 10m for setup,
+    # signing, stapling and uploads, which take under 3m when healthy.
+    timeout-minutes: 90
     runs-on: macos-latest
     steps:
       - name: Harden the runner (Audit all outbound calls)
@@ -518,7 +521,7 @@ jobs:
               --apple-id "$APPLE_NOTARIZATION_APPLE_ID" \
               --password "$APPLE_NOTARIZATION_PASSWORD" \
               --team-id "$APPLE_NOTARIZATION_TEAM_ID" \
-              --wait
+              --wait --timeout 20m
             xcrun stapler staple "$artifact"
             echo "Notarized: $artifact"
           done
