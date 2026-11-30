@@ -1,0 +1,18 @@
+#!/bin/bash
+# The C3 tape puts this directory first on PATH, so the pmset it types prints
+# what the transcript keeps. redact below is the transcript script's own.
+set -euo pipefail
+
+redact() {
+  awk -v owner=caffeinate '
+    /^Listed by owning process:/ { print; listing = 1; next }
+    /^Kernel Assertions:/ { listing = 0; kernel = 1; next }
+    kernel { next }
+    !listing { print; next }
+    $1 == "pid" { keep = (index($2, "(" owner ")") > 0); if (!keep) others++ }
+    keep { print }
+    END { if (others > 0) printf "   (%d assertions held by other processes are not shown)\n", others }
+  ' | sed -E 's#(^|[[:space:]=(])(/[A-Za-z0-9._@+-]+){2,}#\1<path>#g'
+}
+
+/usr/bin/pmset -g assertions 2>&1 | redact

@@ -2,6 +2,7 @@ package toolchain
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,6 +28,7 @@ const (
 )
 
 type tapesJob struct {
+	RunsOn      string            `yaml:"runs-on"`
 	Needs       any               `yaml:"needs"`
 	If          string            `yaml:"if"`
 	Timeout     int               `yaml:"timeout-minutes"`
@@ -38,6 +40,11 @@ type tapesJob struct {
 	} `yaml:"strategy"`
 	Steps []ciJobStep `yaml:"steps"`
 }
+
+// macosTapes are the tapes that record a Mac-only tool (pmset and caffeinate
+// for C3), so they render and drift in their own macOS jobs and stay out of the
+// ubuntu matrices.
+var macosTapes = []string{"c3"}
 
 type tapesWorkflow struct {
 	On          map[string]any      `yaml:"on"`
@@ -120,17 +127,41 @@ func TestTapesRenderEveryTapeThatHasATranscript(t *testing.T) {
 	if err != nil || len(transcripts) == 0 {
 		t.Fatalf("no committed transcript under docs/media (err %v), so there is nothing to hold the workflow to", err)
 	}
-	var want []string
+	var want, wantMac []string
 	for _, f := range transcripts {
-		want = append(want, strings.TrimSuffix(filepath.Base(f), ".txt"))
+		name := strings.TrimSuffix(filepath.Base(f), ".txt")
+		if slices.Contains(macosTapes, name) {
+			wantMac = append(wantMac, name)
+			continue
+		}
+		want = append(want, name)
 	}
-	slices.Sort(want)
-	for job, got := range map[string][]string{"render": render, "drift": drift} {
-		sorted := slices.Sorted(slices.Values(got))
-		if !slices.Equal(sorted, want) {
-			t.Errorf("the %s job covers tapes %v, and the committed transcripts are %v", job, sorted, want)
+	// A macOS tape's transcript comes from the hosted macOS run and is committed
+	// after it, so while docs/media/<tape>.txt is absent the macOS jobs are still
+	// held to that tape, and the reason is logged.
+	for _, name := range macosTapes {
+		if !slices.Contains(wantMac, name) {
+			t.Logf("docs/media/%s.txt is absent: it is committed after the hosted macOS run writes it; the macOS jobs are still held to tape %s", name, name)
+			wantMac = append(wantMac, name)
 		}
 	}
+	slices.Sort(want)
+	slices.Sort(wantMac)
+	renderMac := tapesJobNamed(t, w, "render-macos").Strategy.Matrix.Tape
+	driftMac := tapesJobNamed(t, w, "drift-macos").Strategy.Matrix.Tape
+	for job, c := range map[string]struct{ got, want []string }{
+		"render":       {render, want},
+		"drift":        {drift, want},
+		"render-macos": {renderMac, wantMac},
+		"drift-macos":  {driftMac, wantMac},
+	} {
+		sorted := slices.Sorted(slices.Values(c.got))
+		if !slices.Equal(sorted, c.want) {
+			t.Errorf("the %s job covers tapes %v, and the committed transcripts that belong to it are %v", job, sorted, c.want)
+		}
+	}
+	want = append(want, wantMac...)
+	slices.Sort(want)
 	for _, name := range want {
 		tape := readRepoFile(t, "docs", "media", name+".tape")
 		for _, output := range []string{"Output out/" + name + ".mp4", "Output out/" + name + ".gif"} {
@@ -236,6 +267,9 @@ func TestTapesPinEveryActionToACommit(t *testing.T) {
 	}
 	w, _ := loadTapes(t)
 	for name, job := range w.Jobs {
+		// Every job, a macOS one included, starts with harden-runner: marvel's own
+		// ci.yml runs it first in its macos-latest jobs at the same pin, and its
+		// log shows the macOS agent installing.
 		if len(job.Steps) == 0 || !strings.HasPrefix(job.Steps[0].Uses, "step-security/harden-runner@") {
 			t.Errorf("job %q does not start with the harden-runner step every other job starts with", name)
 		}
@@ -428,8 +462,13 @@ func TestTapesPublishWaitsForTheReleaseThenUploadsTheMedia(t *testing.T) {
 	if publish.If != publishIf {
 		t.Errorf("publish runs if %q, want %q, so a dispatch with no tag publishes nothing", publish.If, publishIf)
 	}
-	if publish.Needs != "render" {
-		t.Errorf("publish needs %v, want render", publish.Needs)
+	// publish waits for render, alone or in a list with the macOS render job.
+	holdsRender := publish.Needs == "render"
+	if list, ok := publish.Needs.([]any); ok {
+		holdsRender = slices.Contains(list, any("render"))
+	}
+	if !holdsRender {
+		t.Errorf("publish needs %v, want it to hold render", publish.Needs)
 	}
 	checkPublishTakesTheRenderedMedia(t, tapesJobNamed(t, w, "render"), publish)
 	code, out, calls := runPublishStep(t, "3")
@@ -460,6 +499,120 @@ func TestTapesPublishGivesUpWhenNoReleaseAppears(t *testing.T) {
 	}
 	if !strings.Contains(out, "v9.9.9") {
 		t.Errorf("the failure must name the tag it waited for:\n%s", out)
+	}
+}
+
+// The macOS tapes render and drift in jobs of their own on a macOS runner, built
+// the way the ubuntu jobs are, and the ubuntu jobs run on ubuntu and stay out of
+// the macOS tapes' way.
+func TestTapesRunTheMacOSTapesInTheirOwnMacOSJobs(t *testing.T) {
+	t.Parallel()
+	w, _ := loadTapes(t)
+	for _, name := range []string{"render", "drift"} {
+		if on := tapesJobNamed(t, w, name).RunsOn; !strings.HasPrefix(on, "ubuntu-") {
+			t.Errorf("job %q runs on %q, want an ubuntu runner", name, on)
+		}
+		for _, tape := range macosTapes {
+			if slices.Contains(tapesJobNamed(t, w, name).Strategy.Matrix.Tape, tape) {
+				t.Errorf("job %q renders the macOS tape %q on ubuntu", name, tape)
+			}
+		}
+	}
+	for _, name := range []string{"render-macos", "drift-macos"} {
+		job := tapesJobNamed(t, w, name)
+		if !strings.HasPrefix(job.RunsOn, "macos-") {
+			t.Errorf("job %q runs on %q, want a macOS runner", name, job.RunsOn)
+		}
+		if got := slices.Sorted(slices.Values(job.Strategy.Matrix.Tape)); !slices.Equal(got, macosTapes) {
+			t.Errorf("job %q covers tapes %v, want %v", name, got, macosTapes)
+		}
+		if job.Timeout <= 0 {
+			t.Errorf("job %q has no timeout-minutes", name)
+		}
+		if len(job.Steps) == 0 || !strings.HasPrefix(job.Steps[0].Uses, "step-security/harden-runner@") {
+			t.Errorf("job %q does not start with the harden-runner step, which marvel's own macOS jobs start with", name)
+		}
+		if at := stepIndex(job, runsText("-o bin/marvel ./cmd/marvel")); at < 0 {
+			t.Errorf("job %q does not build bin/marvel", name)
+		}
+	}
+	render := tapesJobNamed(t, w, "render-macos")
+	// How vhs reaches a macOS runner is not pinned here: the first render-macos run
+	// settles whether the vhs action supports it, with a pinned brew install of vhs
+	// as the fallback. What is held is that some step renders the tape from
+	// matrix.tape, after the build and the tmux install.
+	vhs := stepIndex(render, func(s ciJobStep) bool {
+		return (strings.HasPrefix(s.Uses, vhsAction) && s.With["path"] == tapeOfMatrix) ||
+			regexp.MustCompile(`(?m)^\s*vhs\s+\S*docs/media/\$\{?TAPE\b`).MatchString(s.Run)
+	})
+	if vhs < 0 {
+		t.Fatalf("the render-macos job has no step that renders docs/media/<matrix tape>.tape (the vhs action with path %s, or a vhs run over $TAPE)", tapeOfMatrix)
+	}
+	if s := render.Steps[vhs]; strings.HasPrefix(s.Uses, vhsAction) {
+		if v, _ := s.With["version"].(string); !regexp.MustCompile(`^v\d+\.\d+\.\d+$`).MatchString(v) {
+			t.Errorf("render-macos vhs-action version = %q, want one exact release", v)
+		}
+	}
+	// A macOS runner image does not bring tmux, and marvel cannot run the
+	// caffeinate session without it, so both macOS jobs install it before the step
+	// that renders or writes the transcript, as ci.yml does for its macOS tests.
+	tmuxAt := func(job tapesJob) int {
+		return stepIndex(job, func(s ciJobStep) bool { return strings.Contains(s.Run, "brew install tmux") })
+	}
+	if at := tmuxAt(render); at < 0 || at > vhs {
+		t.Errorf("render-macos must install tmux (step %d) before it renders (step %d)", at, vhs)
+	}
+	if build := stepIndex(render, runsText("-o bin/marvel ./cmd/marvel")); build < 0 || build > vhs {
+		t.Errorf("render-macos must build bin/marvel (step %d) before it renders (step %d)", build, vhs)
+	}
+	up := stepIndex(render, usesAction("actions/upload-artifact@"))
+	if up < vhs {
+		t.Fatalf("render-macos keeps no media: upload step %d, render step %d", up, vhs)
+	}
+	if name, _ := render.Steps[up].With["name"].(string); name != "tape-${{ matrix.tape }}" {
+		t.Errorf("render-macos artifact name = %q, want tape-${{ matrix.tape }}, so the publish job finds it", name)
+	}
+	path, _ := render.Steps[up].With["path"].(string)
+	for _, want := range []string{"out/${{ matrix.tape }}.mp4", "out/${{ matrix.tape }}.gif"} {
+		if !strings.Contains(path, want) {
+			t.Errorf("render-macos artifact path %q lacks %s", path, want)
+		}
+	}
+	if render.Steps[up].With["if-no-files-found"] != "error" {
+		t.Errorf("a macOS render that produced no media must fail: if-no-files-found = %v", render.Steps[up].With["if-no-files-found"])
+	}
+	drift := tapesJobNamed(t, w, "drift-macos")
+	run := stepIndex(drift, runsText(driftScript))
+	if run < 0 {
+		t.Fatalf("the drift-macos job has no step that runs scripts/%s", driftScript)
+	}
+	if drift.Steps[run].Env["TAPE"] != "${{ matrix.tape }}" {
+		t.Errorf("the drift-macos step's TAPE = %q, want the matrix tape", drift.Steps[run].Env["TAPE"])
+	}
+	script := stepIndex(drift, runsText("-transcript.sh"))
+	if script < 0 || script > run {
+		t.Errorf("drift-macos must write the transcript (step %d) before it compares it (step %d)", script, run)
+	}
+	if at := tmuxAt(drift); at < 0 || at > script {
+		t.Errorf("drift-macos must install tmux (step %d) before it writes the transcript (step %d)", at, script)
+	}
+	// publish downloads every tape-* artifact, so on a tag run it must wait for
+	// the macOS render too, or the C3 media is missing from the release.
+	needs := map[string]bool{}
+	switch n := tapesJobNamed(t, w, "publish").Needs.(type) {
+	case string:
+		needs[n] = true
+	case []any:
+		for _, v := range n {
+			if name, ok := v.(string); ok {
+				needs[name] = true
+			}
+		}
+	}
+	for _, want := range []string{"render", "render-macos"} {
+		if !needs[want] {
+			t.Errorf("the publish job needs %v, want it to wait for %s as well", slices.Sorted(maps.Keys(needs)), want)
+		}
 	}
 }
 
