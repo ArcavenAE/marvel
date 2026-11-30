@@ -28,7 +28,7 @@ die() {
   exit 1
 }
 
-if env | grep -q '^MARVEL_'; then
+if env | grep '^MARVEL_' >/dev/null; then
   die "unset every MARVEL_ variable first: a recording must not reach another daemon"
 fi
 
@@ -244,7 +244,7 @@ beat() {
   listing=${listing//"$sock"/$socket_label}
   printf '%s\n' "$listing"
   all_up "the watch frame" "$listing" health
-  printf '%s\n' "$listing" | grep -E -q '^totals +4 sessions' ||
+  printf '%s\n' "$listing" | grep -E '^totals +4 sessions' >/dev/null ||
     die "the watch frame does not count 4 sessions"
   t -L "$watch_server" send-keys -t watch q
   echo

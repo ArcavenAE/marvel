@@ -617,7 +617,7 @@ func TestC3RecordingStaysInScratch(t *testing.T) {
 	code := c3Code(readC3Script(t))
 	for name, re := range map[string]string{
 		"set -euo pipefail": `(?m)^set -euo pipefail$`,
-		"the MARVEL_ guard": `(?m)^\s*if env \| grep -q '\^MARVEL_'; then\s*$`,
+		"the MARVEL_ guard": `(?m)^\s*if env \| grep '\^MARVEL_' >/dev/null; then\s*$`,
 	} {
 		if !regexp.MustCompile(re).MatchString(code) {
 			t.Errorf("scripts/c3-transcript.sh has no line that runs %s (%s), which keeps the run away from a live daemon", name, re)
