@@ -32,6 +32,9 @@ Set WindowBar Colorful
 # screen (a lone prompt), so no hidden line reaches a frame. The Tapes workflow
 # checks the first frames of each render, and cmd/marvel/tape_hidden_test.go
 # holds the tapes to it.
+# The first Show also follows a hidden Sleep 500ms: the wait reads the terminal's
+# text buffer, and the canvases the frames come from can still be repainting
+# (cmd/marvel/tape_settle_test.go).
 # Setup, not shown: the guard, a scratch HOME and tmux directory, the ThreeDoors
 # fixture, the daemon and one simulator session.
 Hide
@@ -43,6 +46,7 @@ Type `marvel daemon >/dev/null 2>&1 &` Enter
 Type `ok=0; for i in $(seq 100); do if marvel reap >/dev/null 2>&1; then ok=1; break; fi; sleep 0.3; done; [[ $ok = 1 ]] || { echo "daemon never answered"; exit 1; }` Enter
 Type "clear" Enter
 Wait+Screen@2m /\A\$\n*\z/
+Sleep 500ms
 Show
 
 # Beat 1: launch one agent.

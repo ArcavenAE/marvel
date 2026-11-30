@@ -55,7 +55,9 @@ func hiddenCommands(tape string) []hiddenCmd {
 }
 
 // hiddenSettleProblems names every Show that does not come right after the
-// clear and the wait on the cleared screen.
+// clear and the wait on the cleared screen. One hidden `Sleep 500ms` may sit
+// between the wait and a Show, and nothing else (tape_settle_test.go explains
+// it, and holds that the first Show has it).
 func hiddenSettleProblems(tape string) []string {
 	var problems []string
 	cmds := hiddenCommands(tape)
@@ -63,13 +65,17 @@ func hiddenSettleProblems(tape string) []string {
 		if c.text != "Show" {
 			continue
 		}
+		w := i - 1 // the wait, or the settle Sleep after it
+		if w >= 0 && cmds[w].text == settleSleepLine {
+			w--
+		}
 		switch {
-		case i < 2:
+		case w < 1:
 			problems = append(problems, fmt.Sprintf("line %d: Show with no clear and wait before it", c.line))
-		case cmds[i-1].text != hiddenSettleLine:
-			problems = append(problems, fmt.Sprintf("line %d: Show is not right after %s, got %q", c.line, hiddenSettleLine, cmds[i-1].text))
-		case cmds[i-2].text != hiddenClearLine:
-			problems = append(problems, fmt.Sprintf("line %d: the wait is not right after %s, got %q", cmds[i-1].line, hiddenClearLine, cmds[i-2].text))
+		case cmds[w].text != hiddenSettleLine:
+			problems = append(problems, fmt.Sprintf("line %d: Show is not right after %s (or %s and then the settle Sleep), got %q", c.line, hiddenSettleLine, hiddenSettleLine, cmds[i-1].text))
+		case cmds[w-1].text != hiddenClearLine:
+			problems = append(problems, fmt.Sprintf("line %d: the wait is not right after %s, got %q", cmds[w].line, hiddenClearLine, cmds[w-1].text))
 		}
 	}
 	return problems
@@ -112,6 +118,12 @@ func TestHiddenSettleGuardReadsWhatItClaims(t *testing.T) {
 		{"clear but no wait", "Hide\n" + hiddenClearLine + "\nShow\n", 1},
 		{"wait before the clear", "Hide\n" + hiddenSettleLine + "\n" + hiddenClearLine + "\nShow\n", 1},
 		{"a sleep is not a wait", "Hide\n" + hiddenClearLine + "\nSleep 1s\nShow\n", 1},
+		{"the settle Sleep between the wait and Show", "Hide\n" + hiddenClearLine + "\n" + hiddenSettleLine + "\nSleep 500ms\nShow\n", 0},
+		{"a longer Sleep between the wait and Show", "Hide\n" + hiddenClearLine + "\n" + hiddenSettleLine + "\nSleep 1s\nShow\n", 1},
+		{"the settle Sleep before the wait", "Hide\n" + hiddenClearLine + "\nSleep 500ms\n" + hiddenSettleLine + "\nShow\n", 1},
+		{"the settle Sleep twice", "Hide\n" + hiddenClearLine + "\n" + hiddenSettleLine + "\nSleep 500ms\nSleep 500ms\nShow\n", 1},
+		{"the settle Sleep with no wait", "Hide\n" + hiddenClearLine + "\nSleep 500ms\nShow\n", 1},
+		{"a typed line between the wait and Show", "Hide\n" + hiddenClearLine + "\n" + hiddenSettleLine + "\nType \"x\" Enter\nShow\n", 1},
 		{"another regex", "Hide\n" + hiddenClearLine + "\nWait+Screen@2m /\\$/\nShow\n", 1},
 		{"one good block and one bad", good + "Hide\n" + hiddenClearLine + "\nShow\n", 1},
 		{"a tape with no Show", "Hide\nType `x` Enter\n", 0},
@@ -185,7 +197,7 @@ func TestHiddenSettleRegexMatchesOnlyAClearedScreen(t *testing.T) {
 const (
 	hiddenInkLuma     = 80 // 8-bit luma above which a pixel counts as ink; the background is about 23
 	hiddenBelowRowY   = 66 // everything from here down is below the first text row
-	hiddenCheckFrames = 12 // frames checked, about half a second
+	hiddenCheckFrames = 12 // frames checked, about 240 ms at vhs's default 50 fps
 )
 
 // hiddenFrameProblems reports ink below the first text row, where a clean
