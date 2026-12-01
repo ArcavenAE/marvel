@@ -269,3 +269,34 @@ func TestScheduleRowHeldRoleIsHeldAheadOfEveryOtherWord(t *testing.T) {
 		t.Errorf("a held role in a paused cluster reads %q, want held first in the list", r.State)
 	}
 }
+
+// A held role is not started, so the stored NEXT-FIRE is a time that will not
+// come: the row marks it uncertain, as it does for paused and starting.
+func TestScheduleRowHeldMarksNextFireUncertain(t *testing.T) {
+	d := newHandlerDaemon(t)
+	key := seedSchedule(t, d, "heldmark")
+	if _, err := d.store.UpdateScheduleStatus(key, func(st *api.ScheduleStatus) bool {
+		st.NextDueAt, st.NextFireAt = rowsNow.Add(time.Hour), rowsNow.Add(time.Hour)
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if r := scheduleRowFor(t, d.scheduleRows(rowsNow), "heldmark"); r.NextFireUncertain {
+		t.Fatalf("before the hold the row is marked uncertain: %+v", r)
+	}
+	if err := d.store.UpdateTeam("heldmark/timers-heldmark", func(live *api.Team) error {
+		for i := range live.Roles {
+			live.Roles[i].Held = "the schedule would be refused now"
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("hold the role: %v", err)
+	}
+	r := scheduleRowFor(t, d.scheduleRows(rowsNow), "heldmark")
+	if r.State != "held" || !r.NextFireUncertain {
+		t.Errorf("row = state %q uncertain %v, want held with the uncertain mark", r.State, r.NextFireUncertain)
+	}
+	if r.NextFireAt.IsZero() {
+		t.Errorf("the stored NextFireAt is dropped; the mark should keep it")
+	}
+}
