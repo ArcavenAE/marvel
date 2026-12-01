@@ -7,6 +7,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/arcavenae/marvel/internal/admission"
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/daemonrpc"
 )
@@ -206,4 +207,9 @@ func getWithOutput(resource, format string) error {
 	}
 	fmt.Print(out)
 	return nil
+}
+
+// renderBudgetsOutput prints the budget rows as json or yaml.
+func renderBudgetsOutput(rows []admission.Row, format string) (string, error) {
+	return "", fmt.Errorf("get budgets -o is not built")
 }
