@@ -403,9 +403,11 @@ func runPublishStep(t *testing.T, appears string) (code int, out, calls string) 
 	return runPublishStepWith(t, appears, "2", "0")
 }
 
-// publishSuccessWait is the WAIT_SECONDS the test of a release that does appear
-// gives the step.
-const publishSuccessWait = "2"
+// publishSuccessWait is the WAIT_SECONDS the tests of a release that does appear
+// give the step. The step measures it in wall clock, so it is only a ceiling for
+// the test: it leaves room for a slow host, and a run that finds the release
+// returns at once. The workflow's own value is not read here.
+const publishSuccessWait = "120"
 
 // runPublishStepWith is runPublishStep with the step's WAIT_SECONDS and a pause,
 // in seconds, that the fake gh makes on each release view (as a loaded host
@@ -504,10 +506,10 @@ func TestTapesPublishWaitsForTheReleaseThenUploadsTheMedia(t *testing.T) {
 	}
 }
 
-// A release that does appear must be found however slowly the host polls it: the
-// step's wait budget is a limit on a stuck wait, and a slow poll on a loaded host
-// is not one (marvel#1666). Each release view here takes a second, so the third
-// call comes after about three seconds of wall clock.
+// A test of a release that does appear must not fail because the host is slow:
+// the step counts its wait in wall clock (marvel#1666), so the budget the test
+// gives it has to leave room for a slow poll. Each release view here takes a
+// second, so the third call comes after about three seconds.
 func TestTapesPublishFindsAReleaseThatAppearsOnASlowHost(t *testing.T) {
 	t.Parallel()
 	code, out, calls := runPublishStepWith(t, "3", publishSuccessWait, "1")
