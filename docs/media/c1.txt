@@ -2,7 +2,7 @@
 $ mcp alice send_message '{"to":"agent://demo/bob","workspace":"demo","cold":true,"performative":"REQUEST","text":"Deploy to staging now, or wait for the freeze to lift?"}'
 {
   "cold": "no consumer filters this subject yet: the message is stored and stays unread until a seat's durable filters it",
-  "message_id": "01M8RP244RNJR0RP2N9NQXKF4T",
+  "message_id": "01M8RSG0QA1DF5PB0MZXC506B5",
   "note": "accepted is not delivered or read; the recipient reports those (R-08)",
   "sequence": 1,
   "status": "accepted for delivery",
@@ -12,36 +12,7 @@ $ mcp alice send_message '{"to":"agent://demo/bob","workspace":"demo","cold":tru
 shim exit: 0
 
 # bob is away, and the question waits for him
-$ mcp bob inbox_summary '{}'
-{
-  "cue": {
-    "push_only_waits": "0",
-    "reason": "protocol 2024-11-05 not verified",
-    "state": "off"
-  },
-  "cue_counts": {
-    "since": "2026-12-01T11:32:55Z",
-    "cues": 0,
-    "recues": 0,
-    "by_sender": {},
-    "by_performative": {},
-    "by_role": {}
-  },
-  "lane": {
-    "items": [],
-    "backlog": {
-      "count": 0,
-      "oldest_age_seconds": 0
-    },
-    "warning": "RELAY_LOG is not set and no relay log was found beside the installed relay-log; replies cannot be joined to asks, so the lane is not built"
-  },
-  "note": "nothing was acked; drain in order with wait_for_message max=N",
-  "read": {
-    "local": 1
-  },
-  "resumed": [
-    "local inbox has no earlier durable for this seat, so it reads everything the stream still holds; 1 message(s) waiting"
-  ],
+$ mcp bob inbox_summary '{}' summary
   "summary": {
     "total": 1,
     "by_sender": {
@@ -54,7 +25,7 @@ $ mcp bob inbox_summary '{}'
       {
         "tier": "local",
         "sequence": 1,
-        "message_id": "01M8RP244RNJR0RP2N9NQXKF4T",
+        "message_id": "01M8RSG0QA1DF5PB0MZXC506B5",
         "sender": "alice@demo",
         "performative": "REQUEST",
         "reasons": [
@@ -68,11 +39,7 @@ $ mcp bob inbox_summary '{}'
         1
       ]
     }
-  },
-  "waiting": {
-    "local": 1
   }
-}
 shim exit: 0
 
 # bob reads it
@@ -80,12 +47,12 @@ $ mcp bob wait_for_message '{"max":1}'
 {
   "message": {
     "schema_version": 1,
-    "message_id": "01M8RP244RNJR0RP2N9NQXKF4T",
-    "conversation_id": "cid-01M8RP244RNJR0RP2N9NQXKF4T",
+    "message_id": "01M8RSG0QA1DF5PB0MZXC506B5",
+    "conversation_id": "cid-01M8RSG0QA1DF5PB0MZXC506B5",
     "sender": {
       "agent_id": "alice",
       "workspace": "demo",
-      "instance": "01M8RP23R565KP7REQ02F35H8W",
+      "instance": "01M8RSG0AQF6B8N3MM1QGV3M5H",
       "principal": null
     },
     "recipient": {
@@ -96,7 +63,7 @@ $ mcp bob wait_for_message '{"max":1}'
       "type": "text",
       "data": "Deploy to staging now, or wait for the freeze to lift?"
     },
-    "sent_at": "2026-12-01T11:32:54Z",
+    "sent_at": "2026-12-01T12:32:55Z",
     "trace": {
       "otel_traceparent": null
     }
@@ -114,7 +81,7 @@ shim exit: 0
 # bob answers
 $ mcp bob send_message '{"to":"agent://demo/alice","workspace":"demo","cold":true,"performative":"INFORM","text":"Wait. The freeze lifts at 14:00."}'
 {
-  "message_id": "01M8RP27RRQRZ4PWT3YS3Y96GG",
+  "message_id": "01M8RSG4AY6TD4JNDHK553628K",
   "note": "accepted is not delivered or read; the recipient reports those (R-08)",
   "sequence": 2,
   "status": "accepted for delivery",
@@ -128,12 +95,12 @@ $ mcp alice wait_for_message '{"max":1}'
 {
   "message": {
     "schema_version": 1,
-    "message_id": "01M8RP27RRQRZ4PWT3YS3Y96GG",
-    "conversation_id": "cid-01M8RP27RRQRZ4PWT3YS3Y96GG",
+    "message_id": "01M8RSG4AY6TD4JNDHK553628K",
+    "conversation_id": "cid-01M8RSG4AY6TD4JNDHK553628K",
     "sender": {
       "agent_id": "bob",
       "workspace": "demo",
-      "instance": "01M8RP27C4QGPBZ4X13N2E67A5",
+      "instance": "01M8RSG3YBGZ4KENAQE63D5K67",
       "principal": null
     },
     "recipient": {
@@ -144,7 +111,7 @@ $ mcp alice wait_for_message '{"max":1}'
       "type": "text",
       "data": "Wait. The freeze lifts at 14:00."
     },
-    "sent_at": "2026-12-01T11:32:58Z",
+    "sent_at": "2026-12-01T12:32:59Z",
     "trace": {
       "otel_traceparent": null
     }
