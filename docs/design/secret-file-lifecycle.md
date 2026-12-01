@@ -149,6 +149,13 @@ this change.
   the layout's own secrets dir that no record names, plus recorded legacy
   paths whose session is gone; one event per file. Never
   `$TMPDIR/marvel-tokens-*` wholesale.
+  Under a `MARVEL_TOKEN_DIR` override that names a directory other than the
+  layout's secrets dir (compared as resolved paths), nothing is swept, and stale
+  files there are the operator's to remove; nor is anything swept when the
+  layout's own secrets dir is a link, or from a store that holds no session
+  record (which covers one with no state file, empty at start): an empty
+  store names nothing, so files left by a previous store stay until the operator
+  removes them.
 
 ## 6. The grace slot (S10 only)
 

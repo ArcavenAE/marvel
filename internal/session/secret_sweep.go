@@ -8,6 +8,7 @@ import (
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/events"
+	"github.com/arcavenae/marvel/internal/paths"
 )
 
 // sweepLockName is the lock file the sweep takes in the secrets directory. It
@@ -32,8 +33,40 @@ const sweepLockName = ".sweep.lock"
 // whose record is not yet in the store; the record set is read again after the
 // listing.
 func (m *Manager) SweepSecretFiles() int {
-	dir := m.secretsDir()
-	if dir == "" || m.TokenDir == "" {
+	if m.TokenDir == "" {
+		return 0
+	}
+	// A state file that was deleted or is new is created empty by the store's open,
+	// so it is backed by a file and still names no seat: every file would look
+	// unowned. The daemon calls this once at start, and until adoption ends only
+	// read methods and resume are served, so no record can have been written yet
+	// and an empty store means a store that holds nothing (director ruling
+	// 01M8QQ7RQM).
+	if len(m.store.ListSessions()) == 0 {
+		log.Printf("secret sweep: the store holds no session record, so it names no seat files; %s not swept", m.TokenDir)
+		return 0
+	}
+	// The sweep deletes, so it runs only in the layout's own secrets directory. A
+	// MARVEL_TOKEN_DIR override that names another directory may hold another
+	// daemon's live files, which this store knows nothing of. The two are compared
+	// as resolved paths (filepath.EvalSymlinks, then filepath.Abs), so a symlinked
+	// or relative override equal to the layout's directory still sweeps.
+	layout, err := paths.Default()
+	if err != nil {
+		log.Printf("secret sweep: no marvel home to compare %s with: %v; not swept", m.TokenDir, err)
+		return 0
+	}
+	// The daemon's own writes refuse a secrets directory that is a link, so the
+	// sweep does too. This is the layout's own directory, not the override: an
+	// override that is a link to the layout's directory resolves to it and sweeps.
+	if fi, err := os.Lstat(layout.SecretsDir()); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		log.Printf("secret sweep: the layout's secrets directory %s is a link; not swept", layout.SecretsDir())
+		return 0
+	}
+	want, werr := resolvedDir(layout.SecretsDir())
+	dir, derr := resolvedDir(m.TokenDir)
+	if werr != nil || derr != nil || dir != want {
+		log.Printf("secret sweep: %s is not the layout's secrets directory %s; not swept (stale files there are the operator's to remove)", m.TokenDir, layout.SecretsDir())
 		return 0
 	}
 	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 || fi.Mode().Perm() != 0o700 || !ownedByMe(fi) {
@@ -47,6 +80,24 @@ func (m *Manager) SweepSecretFiles() int {
 	n += m.sweepUnrecorded(dir)
 	n += m.sweepEndedLegacy()
 	return n
+}
+
+// resolvedDir is dir with its links resolved and made absolute.
+func resolvedDir(dir string) (string, error) {
+	r, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(r)
+}
+
+// resolvedPath is a recorded file path with its directory resolved the same way,
+// so a record that spells the directory through a link names the same file.
+func resolvedPath(p string) string {
+	if d, err := resolvedDir(filepath.Dir(p)); err == nil {
+		return filepath.Join(d, filepath.Base(p))
+	}
+	return p
 }
 
 // takeSweepLock holds the sweep lock for the manager's life. It reports whether
@@ -94,6 +145,7 @@ func (m *Manager) recordedPaths() map[string]bool {
 		for _, p := range []string{s.TokenPath, s.PassPath} {
 			if p != "" {
 				keep[p] = true
+				keep[resolvedPath(p)] = true
 			}
 		}
 	}
