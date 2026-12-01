@@ -29,7 +29,8 @@ func TestDaemonStatusCountsRepairsByCause(t *testing.T) {
 	pw := "team-pw"
 	d := refusalDaemon()
 	mgr := session.NewManager(d.store, nil)
-	mgr.TokenDir = filepath.Join(t.TempDir(), "tokens")
+	dir := filepath.Join(t.TempDir(), "tokens")
+	mgr.TokenDir = dir
 	mgr.Bus = repairBus{pw: &pw}
 	d.sessMgr = mgr
 	tok, hash, err := api.NewHeartbeatToken()
@@ -41,6 +42,10 @@ func TestDaemonStatusCountsRepairsByCause(t *testing.T) {
 		Runtime: api.Runtime{Name: "simulator", Command: "simulator"},
 		State:   api.SessionRunning, CreatedAt: time.Now().UTC(),
 		HeartbeatToken: tok, HeartbeatTokenHash: hash, BusUser: "squad",
+		// Recorded paths, as a launch from S1 on writes them: a seat with none is
+		// a legacy seat, whose token is never written in place (I-872 S6).
+		TokenPath: filepath.Join(dir, "0123456789abcdef0123456789abcdef"),
+		PassPath:  filepath.Join(dir, "fedcba9876543210fedcba9876543210"),
 	}
 	if err := d.store.CreateSession(sess); err != nil {
 		t.Fatal(err)

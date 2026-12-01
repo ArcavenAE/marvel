@@ -19,9 +19,17 @@ func withSecretRepairs(raw []byte) ([]byte, error) {
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return nil, fmt.Errorf("decode session for secret repairs: %w", err)
 	}
+	out := raw
+	if s.LegacyPath != "" {
+		note := "this seat was cast before its secret files were recorded by path (" + s.LegacyPath + "); its token cannot be restored in place, so re-cast it to move it to the recorded layout"
+		var err error
+		if out, err = withField(out, "legacy_path_note", note); err != nil {
+			return nil, err
+		}
+	}
 	if s.SecretRepairs == 0 {
-		return raw, nil
+		return out, nil
 	}
 	line := fmt.Sprintf("secret repairs: %d, last %s %s", s.SecretRepairs, s.SecretRepairLast.UTC().Format(time.RFC3339), s.SecretRepairCause)
-	return withField(raw, "secret_repairs_summary", line)
+	return withField(out, "secret_repairs_summary", line)
 }
