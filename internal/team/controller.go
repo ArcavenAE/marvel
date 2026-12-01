@@ -31,7 +31,10 @@ type Controller struct {
 	hibernateSaid map[string]time.Time
 	store         *api.Store
 	sessMgr       *session.Manager
-	SocketPath    string
+	// seats overrides the session-manager calls a replacement makes; zero in
+	// production (replace.go).
+	seats      seatOps
+	SocketPath string
 	// Events receives structured state-transition events. Nil is safe.
 	Events events.Emitter
 	// Suspended reports whether the cluster is suspended. While it is true

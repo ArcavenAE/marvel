@@ -1244,6 +1244,23 @@ type ShiftRequest struct {
 	EscalatedAt time.Time
 }
 
+// Replacement is one standing per-seat replacement: the seat being replaced,
+// the successor whose name was chosen before it was created, why, and when it
+// began. The entry is written before the successor exists and clears only when
+// the predecessor's row is gone (docs/design/per-seat-replace.md D2).
+type Replacement struct {
+	// Predecessor and Successor are session keys.
+	Predecessor string
+	Successor   string
+	// Cause is max-age, context-pressure or operator; Reason is marker or
+	// operator.
+	Cause  string
+	Reason string
+	// Role is the role both seats belong to.
+	Role      string
+	StartedAt time.Time
+}
+
 // ViewNotice is the told-or-not state of one seat's view. A refresh that moves
 // the view sets Commit and replaces any notice not yet delivered, so a seat busy
 // through three refreshes is told once, about the latest. It persists with the
@@ -1337,6 +1354,10 @@ type Team struct {
 	// ShiftRequests holds the pending handoff request per role name, if any.
 	// Status, not spec, persisted like Shift. See ShiftRequest.
 	ShiftRequests map[string]ShiftRequest `toml:"-"`
+	// Replacements holds the standing per-seat replacements, keyed by the
+	// predecessor's session key (docs/design/per-seat-replace.md D2). Status,
+	// not spec, persisted like ShiftRequests, so a restart resumes each one.
+	Replacements map[string]Replacement `toml:"-"`
 	// ViewNotices holds, per "<session key>/<view name>", the notice that the
 	// view moved: pending until delivered, then the delivery time and the start
 	// of the re-entry grace. Status, not spec, persisted like ShiftRequests

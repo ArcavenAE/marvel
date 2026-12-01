@@ -221,6 +221,15 @@ const (
 	// the role's policy no longer declares the condition. Reason names which
 	// (docs/design/per-seat-replace.md D9).
 	KindShiftHoldReleased Kind = "team.shift-hold-released"
+	// KindShiftSeatDrained records that one seat's replacement finished: the
+	// successor was ready and the predecessor is gone, or the predecessor was
+	// gone first (Reason seat-gone). Session is the predecessor, Peer the
+	// successor, and Generation the predecessor's own (per-seat-replace.md D9).
+	KindShiftSeatDrained Kind = "team.shift-seat-drained"
+	// KindShiftReplaceAborted records that a replacement stood past the shift
+	// timeout: the successor was deleted, the predecessor kept and the entry
+	// cleared (per-seat-replace.md D6).
+	KindShiftReplaceAborted Kind = "team.shift-replace-aborted"
 	// KindShiftRequestStuck records, once per request, that a max-age handoff
 	// request passed its max_defer with no escalation delivered to the team's
 	// supervisor, so the seat may never have been asked and nobody was told
@@ -637,6 +646,8 @@ var allKinds = []Kind{
 	KindTeamWoken,
 	KindShiftHandoffUndelivered,
 	KindShiftHoldReleased,
+	KindShiftSeatDrained,
+	KindShiftReplaceAborted,
 	KindShiftRequestStuck,
 	KindHandoffPut,
 	KindHandoffPutRefused,
@@ -808,6 +819,10 @@ type Event struct {
 	// window-expired, seat-gone or policy-removed. Empty where the event has
 	// no reason word.
 	Reason string `json:"reason,omitempty"`
+	// Peer names the other seat of a replacement: the successor on the
+	// predecessor's events, the predecessor on the successor's own. Empty on an
+	// event with no peer.
+	Peer string `json:"peer,omitempty"`
 	// Since is when the state the event reports was entered (RFC3339, UTC),
 	// set on bus.leaf.up and bus.leaf.down (aae-orc-x2wz4).
 	Since string `json:"since,omitempty"`
