@@ -214,6 +214,7 @@ func resetText(w api.AccountWindow) string {
 // evaluateAccountEvents runs one evaluation on the daemon's readings.
 func (d *Daemon) evaluateAccountEvents(now time.Time) {
 	d.accountEvents.evaluate(d.accounts, now)
+	d.accountEvents.evaluateSchedules(d.store.ListAccounts(), d.accounts, now)
 }
 
 // accountEventsPass is the tick form: it evaluates at most once per period.
@@ -229,6 +230,68 @@ func (d *Daemon) accountEventsPass(now time.Time) {
 	}
 }
 
-// evaluateSchedules is not built yet (I-690 AL10).
+// resetSourceSchedule is the Event.Reason of an account.window-reset that the
+// declared schedule said, with no reading in play.
+const resetSourceSchedule = "schedule"
+
+// evaluateSchedules says account.window-reset, source schedule, for each
+// declared window whose calendar boundary has passed since it was last looked
+// at. The first sight of a window records the latest boundary without saying
+// it, so a window never announces a reset that came before marvel knew of it.
+// A window whose reading carries its own resets_at says its reset through
+// evaluate, so it is skipped here.
 func (e *accountEvents) evaluateSchedules(declared []api.Account, rd *api.AccountReadings, now time.Time) {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	changed := false
+	for _, a := range declared {
+		key := a.AccountKey()
+		var reading api.AccountReading
+		if rd != nil {
+			reading, _ = rd.Reading(key, now)
+		}
+		for _, w := range a.Windows {
+			if readingOwns(reading, w.Name) {
+				continue
+			}
+			_, last, err := api.ScheduledReset(w.Duration, now)
+			if err != nil {
+				continue
+			}
+			acct := e.mem[key.String()]
+			if acct == nil {
+				acct = &accountMemory{Windows: map[string]*windowMemory{}}
+				e.mem[key.String()] = acct
+			}
+			slot := "schedule:" + w.Name
+			mem := acct.Windows[slot]
+			if mem == nil {
+				acct.Windows[slot] = &windowMemory{ResetSaid: last}
+				changed = true
+				continue
+			}
+			if last.After(mem.ResetSaid) {
+				mem.ResetSaid, changed = last, true
+				e.emit(events.KindAccountWindowReset, events.SeverityInfo, resetSourceSchedule,
+					fmt.Sprintf("account %s (%s): %s window reset at %s by its declared schedule", a.Name, key, w.Name, last.UTC().Format(time.RFC3339)))
+			}
+		}
+	}
+	if changed {
+		e.save()
+	}
+}
+
+// readingOwns reports whether the reading holds the window with a reset time of
+// its own, which evaluate then follows.
+func readingOwns(r api.AccountReading, name string) bool {
+	for _, w := range r.Windows {
+		if w.Name == name && !w.ResetsAt.IsZero() {
+			return true
+		}
+	}
+	return false
 }

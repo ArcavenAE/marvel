@@ -80,9 +80,15 @@ func TestScheduledResetAtTheMonthAndDayBoundaries(t *testing.T) {
 	if !last.Equal(at) || !next.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("on the boundary: next %v last %v", next, last)
 	}
-	// A year end, and a clock in another zone, still read in UTC.
+	// A clock in another zone is read in UTC: 20:00 on 31 December at UTC-5 is
+	// already 1 January in UTC, so the window reset an hour ago.
 	est := time.FixedZone("x", -5*3600)
-	next, _, _ = ScheduledReset("month", time.Date(2026, 12, 31, 20, 0, 0, 0, est))
+	next, last, _ = ScheduledReset("month", time.Date(2026, 12, 31, 20, 0, 0, 0, est))
+	if !last.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)) || !next.Equal(time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("other zone: next %v last %v", next, last)
+	}
+	// A year end at UTC.
+	next, _, _ = ScheduledReset("month", time.Date(2026, 12, 31, 20, 0, 0, 0, time.UTC))
 	if !next.Equal(time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)) {
 		t.Errorf("year end: next %v", next)
 	}

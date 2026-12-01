@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"time"
 )
@@ -63,6 +64,7 @@ func (a Account) AccountKey() AccountKey {
 func cloneAccount(a *Account) Account {
 	out := *a
 	out.Env = maps.Clone(a.Env)
+	out.Windows = slices.Clone(a.Windows)
 	return out
 }
 
@@ -117,6 +119,9 @@ func validateAccounts(accounts []ManifestAccount) error {
 		if !accountHarnesses[a.Harness] {
 			return fmt.Errorf("parse manifest: account[%d].harness %q is not a harness marvel runs (claude, codex, forestage, opencode)", i, a.Harness)
 		}
+		if err := validateAccountWindows(i, a.Windows); err != nil {
+			return err
+		}
 		for k := range a.Env {
 			if k == "" {
 				return fmt.Errorf("parse manifest: account[%d].env has an empty key", i)
@@ -127,7 +132,11 @@ func validateAccounts(accounts []ManifestAccount) error {
 }
 
 // ManifestAccountWindow is a window of a declared account whose reset marvel
-// computes with no reading (I-690 AL10). Not built yet.
+// computes with no reading (I-690 AL10): a fixed calendar boundary in UTC.
+// Duration is "month" (00:00 UTC on the 1st) or "day" (00:00 UTC). Kind is
+// "fixed" when given: a rolling window resets a length after use began, which
+// marvel cannot know without a reading, so it has no schedule. Unit is a label
+// for the figure a reader of the window will bring ("usd").
 type ManifestAccountWindow struct {
 	Name     string `toml:"name"               yaml:"name"`
 	Kind     string `toml:"kind,omitempty"     yaml:"kind,omitempty"`
@@ -138,7 +147,42 @@ type ManifestAccountWindow struct {
 // AccountSchedule is a stored scheduled window.
 type AccountSchedule = ManifestAccountWindow
 
-// ScheduledReset is not built yet.
+// ScheduledReset answers for a fixed calendar duration, on the UTC clock: the
+// next reset after now and the latest reset at or before it. now is read in
+// UTC whatever its zone. The durations are "month" and "day".
 func ScheduledReset(duration string, now time.Time) (next, last time.Time, err error) {
-	return time.Time{}, time.Time{}, fmt.Errorf("not built")
+	u := now.UTC()
+	switch duration {
+	case "month":
+		last = time.Date(u.Year(), u.Month(), 1, 0, 0, 0, 0, time.UTC)
+		next = last.AddDate(0, 1, 0)
+	case "day":
+		last = time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
+		next = last.AddDate(0, 0, 1)
+	default:
+		return time.Time{}, time.Time{}, fmt.Errorf("duration %q has no schedule (month or day)", duration)
+	}
+	return next, last, nil
+}
+
+// validateAccountWindows checks one account's scheduled windows.
+func validateAccountWindows(i int, windows []ManifestAccountWindow) error {
+	seen := make(map[string]bool, len(windows))
+	for j, w := range windows {
+		at := fmt.Sprintf("parse manifest: account[%d].window[%d]", i, j)
+		if w.Name == "" {
+			return fmt.Errorf("%s.name is required", at)
+		}
+		if seen[w.Name] {
+			return fmt.Errorf("%s.name %q is duplicated", at, w.Name)
+		}
+		seen[w.Name] = true
+		if w.Kind != "" && w.Kind != KindFixed {
+			return fmt.Errorf("%s.kind %q has no schedule: only a fixed window resets with no reading", at, w.Kind)
+		}
+		if _, _, err := ScheduledReset(w.Duration, time.Unix(0, 0)); err != nil {
+			return fmt.Errorf("%s: %w", at, err)
+		}
+	}
+	return nil
 }

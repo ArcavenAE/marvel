@@ -1217,6 +1217,7 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 			Harness:   ma.Harness,
 			Env:       ma.Env,
 			Metered:   ma.MeteredOrDefault(),
+			Windows:   slices.Clone(ma.Windows),
 			CreatedAt: now,
 		}); err != nil {
 			return fmt.Errorf("apply account %s: %w", ma.Name, err)

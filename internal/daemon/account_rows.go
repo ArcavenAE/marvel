@@ -67,6 +67,7 @@ func accountRowsAt(readings *api.AccountReadings, sessions []api.Session, now ti
 func accountRowsWith(readings *api.AccountReadings, sessions []api.Session, declared []api.Account, now time.Time, warnLevel int) []admission.Row {
 	seen := map[api.AccountKey]bool{}
 	names := map[api.AccountKey][]string{}
+	schedules := map[api.AccountKey][]api.AccountSchedule{}
 	unverified := map[api.AccountKey]bool{}
 	var keys []api.AccountKey
 	add := func(k api.AccountKey) {
@@ -86,6 +87,7 @@ func accountRowsWith(readings *api.AccountReadings, sessions []api.Session, decl
 			label += " (not metered)"
 		}
 		names[k] = append(names[k], label)
+		schedules[k] = append(schedules[k], a.Windows...)
 	}
 	for i := range sessions {
 		if _, harness := harnessRuntimes[sessions[i].Runtime.Name]; harness && sessions[i].State.CountsAsAlive() {
@@ -115,6 +117,13 @@ func accountRowsWith(readings *api.AccountReadings, sessions []api.Session, decl
 				sort.Strings(declared)
 				base.Note = "declared account " + strings.Join(declared, ", ") + ": " + base.Note
 			}
+			// A declared schedule gives each of its windows a row with the reset
+			// marvel computed and no figure: a window with no reader is unknown,
+			// never 0%.
+			if rows := scheduledRows(base, schedules[k], nil, now); len(rows) > 0 {
+				out = append(out, rows...)
+				continue
+			}
 			out = append(out, base)
 			continue
 		}
@@ -131,6 +140,9 @@ func accountRowsWith(readings *api.AccountReadings, sessions []api.Session, decl
 			if !w.ResetsAt.IsZero() {
 				t := w.ResetsAt
 				r.ResetsAt = &t
+			} else if at, ok := scheduledResetOf(schedules[k], w.Name, now); ok {
+				// A reading with no reset of its own takes the declared schedule's.
+				r.ResetsAt = &at
 			}
 			if w.UsedPercent != nil {
 				// Observed is the rounded value for a client that reads only it;
@@ -157,6 +169,8 @@ func accountRowsWith(readings *api.AccountReadings, sessions []api.Session, decl
 			r.Note = fmt.Sprintf("reading from %s at %s", reading.Session, reading.At.UTC().Format(time.RFC3339))
 			out = append(out, r)
 		}
+		// A scheduled window the reading does not carry still has its row.
+		out = append(out, scheduledRows(base, schedules[k], reading.Windows, now)...)
 	}
 	return out
 }
@@ -322,6 +336,48 @@ func (d *Daemon) accountReadingRows(account string, sinceSeconds int64, now time
 	out := d.accountSeries.Recent(account, from)
 	if out == nil {
 		out = []api.AccountSample{}
+	}
+	return out
+}
+
+// scheduledResetOf is the next reset of the declared window of that name.
+func scheduledResetOf(sched []api.AccountSchedule, name string, now time.Time) (time.Time, bool) {
+	for _, w := range sched {
+		if w.Name != name {
+			continue
+		}
+		if next, _, err := api.ScheduledReset(w.Duration, now); err == nil {
+			return next, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// scheduledRows builds the rows of declared windows that no reading carries:
+// reading none, state unknown, the computed reset, no figure.
+func scheduledRows(base admission.Row, sched []api.AccountSchedule, held []api.AccountWindow, now time.Time) []admission.Row {
+	var out []admission.Row
+	sorted := append([]api.AccountSchedule(nil), sched...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
+	for _, w := range sorted {
+		carried := false
+		for _, h := range held {
+			carried = carried || h.Name == w.Name
+		}
+		next, ok := scheduledResetOf(sched, w.Name, now)
+		if carried || !ok {
+			continue
+		}
+		r := base
+		r.Reading, r.State, r.AccountWindow = string(api.ReadingNone), rowStateUnknown, w.Name
+		r.ResetsAt = &next
+		r.Note = base.Note
+		if r.Note == "" || r.Note == noteNoReading {
+			r.Note = "declared schedule " + w.Duration + "; no reading, so used is unknown"
+		} else {
+			r.Note += "; declared schedule " + w.Duration + ", used unknown"
+		}
+		out = append(out, r)
 	}
 	return out
 }
