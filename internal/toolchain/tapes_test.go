@@ -400,6 +400,20 @@ func TestTapeDriftScriptFailsWithoutBothFiles(t *testing.T) {
 // from the call numbered appears, and logs every call.
 func runPublishStep(t *testing.T, appears string) (code int, out, calls string) {
 	t.Helper()
+	return runPublishStepWith(t, appears, "2", "0")
+}
+
+// publishSuccessWait is the WAIT_SECONDS the tests of a release that does appear
+// give the step. The step measures it in wall clock, so it is only a ceiling for
+// the test: it leaves room for a slow host, and a run that finds the release
+// returns at once. The workflow's own value is not read here.
+const publishSuccessWait = "120"
+
+// runPublishStepWith is runPublishStep with the step's WAIT_SECONDS and a pause,
+// in seconds, that the fake gh makes on each release view (as a loaded host
+// would).
+func runPublishStepWith(t *testing.T, appears, wait, viewPause string) (code int, out, calls string) {
+	t.Helper()
 	w, _ := loadTapes(t)
 	job := tapesJobNamed(t, w, "publish")
 	at := stepIndex(job, runsText("gh release upload"))
@@ -419,11 +433,12 @@ func runPublishStep(t *testing.T, appears string) (code int, out, calls string) 
 	writeFile(t, filepath.Join(dir, "media", "e1.gif"), "gif", 0o644)
 	writeFile(t, filepath.Join(dir, "bin", "gh"), "#!/bin/bash\necho \"$*\" >> '"+log+"'\n"+
 		"if [[ \"$1 $2\" == 'release view' ]]; then\n"+
+		"  sleep "+viewPause+"\n"+
 		"  (( $(grep -c '^release view' '"+log+"') >= "+appears+" )) || { echo 'release not found' >&2; exit 1; }\n"+
 		"fi\n", 0o755)
 	code, out = runStep(t, dir, job.Steps[at].Run,
 		"PATH="+filepath.Join(dir, "bin")+":/usr/bin:/bin", "HOME="+dir, "TAG=v9.9.9",
-		"GITHUB_REPOSITORY=example/repo", "WAIT_SECONDS=2", "POLL_SECONDS=0")
+		"GITHUB_REPOSITORY=example/repo", "WAIT_SECONDS="+wait, "POLL_SECONDS=0")
 	data, _ := os.ReadFile(log)
 	return code, out, string(data)
 }
@@ -471,7 +486,7 @@ func TestTapesPublishWaitsForTheReleaseThenUploadsTheMedia(t *testing.T) {
 		t.Errorf("publish needs %v, want it to hold render", publish.Needs)
 	}
 	checkPublishTakesTheRenderedMedia(t, tapesJobNamed(t, w, "render"), publish)
-	code, out, calls := runPublishStep(t, "3")
+	code, out, calls := runPublishStepWith(t, "3", publishSuccessWait, "0")
 	if code != 0 {
 		t.Fatalf("publish failed with %d after the release appeared:\n%s\ncalls:\n%s", code, out, calls)
 	}
@@ -488,6 +503,21 @@ func TestTapesPublishWaitsForTheReleaseThenUploadsTheMedia(t *testing.T) {
 	}
 	if strings.Contains(calls, "release create") {
 		t.Errorf("publish must not create a release:\n%s", calls)
+	}
+}
+
+// A test of a release that does appear must not fail because the host is slow:
+// the step counts its wait in wall clock (marvel#1666), so the budget the test
+// gives it has to leave room for a slow poll. Each release view here takes a
+// second, so the third call comes after about three seconds.
+func TestTapesPublishFindsAReleaseThatAppearsOnASlowHost(t *testing.T) {
+	t.Parallel()
+	code, out, calls := runPublishStepWith(t, "3", publishSuccessWait, "1")
+	if code != 0 {
+		t.Errorf("publish failed with %d when the release appeared on the third slow poll:\n%s\ncalls:\n%s", code, out, calls)
+	}
+	if !strings.Contains(calls, "release upload ") {
+		t.Errorf("publish never uploaded after the release appeared:\n%s", calls)
 	}
 }
 
@@ -625,6 +655,32 @@ func TestTapesRenderTheM3Tape(t *testing.T) {
 		got := tapesJobNamed(t, w, job).Strategy.Matrix.Tape
 		if !slices.Contains(got, "m3") || !slices.Contains(got, "e1") {
 			t.Errorf("the %s job covers tapes %v, want both e1 and m3", job, got)
+		}
+	}
+}
+
+// The E2 tape (a killed worker replaced, a scribe read and typed into) is
+// rendered and compared beside E1 and M3.
+func TestTapesRenderTheE2Tape(t *testing.T) {
+	t.Parallel()
+	w, _ := loadTapes(t)
+	for _, job := range []string{"render", "drift"} {
+		got := tapesJobNamed(t, w, job).Strategy.Matrix.Tape
+		if !slices.Contains(got, "e2") {
+			t.Errorf("the %s job covers tapes %v, want e2 as well", job, got)
+		}
+	}
+}
+
+// The C1 tape (a question and its answer through the director-mcp shim on a
+// scratch bus) is rendered and compared beside the others.
+func TestTapesRenderTheC1Tape(t *testing.T) {
+	t.Parallel()
+	w, _ := loadTapes(t)
+	for _, job := range []string{"render", "drift"} {
+		got := tapesJobNamed(t, w, job).Strategy.Matrix.Tape
+		if !slices.Contains(got, "c1") {
+			t.Errorf("the %s job covers tapes %v, want c1 as well", job, got)
 		}
 	}
 }

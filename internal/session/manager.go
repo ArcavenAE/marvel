@@ -121,8 +121,15 @@ type Manager struct {
 	// under the marvel home hold theirs, so deleting a session also removes
 	// the files that seat was started with. Empty skips it.
 	LegacyTokenDir string
+	// LegacyConfirmWindow is how long a legacy-path seat has, after an in-place
+	// password restore, to show an admitted beat. Zero is a minute (secret_legacy.go).
+	LegacyConfirmWindow time.Duration
 	// sessionLocks holds each session's writer lock, by session key.
 	sessionLocks sync.Map
+	// sweepMu guards sweepLock, the flock the start-up sweep holds on a lock file
+	// in the secrets directory for the manager's life (secret_sweep.go).
+	sweepMu   sync.Mutex
+	sweepLock *os.File
 	// repairMu guards repairTotals, the restores of secret files since this
 	// manager started by the cause that needed them, and passHashes, the
 	// derived hash of each bus user's password as last seen (secret_repair.go).

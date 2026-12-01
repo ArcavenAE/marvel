@@ -420,6 +420,10 @@ const (
 	KindSecretFileMissing  Kind = "secret.file.missing"
 	KindSecretFileRestored Kind = "secret.file.restored"
 	KindSecretFileClear    Kind = "secret.file.clear"
+	// KindSecretFileSwept is one file the start-up sweep removed from the secrets
+	// directory: a pattern name no record names, or the recorded legacy file of a
+	// seat that has ended. It names the file, never its contents.
+	KindSecretFileSwept Kind = "secret.file.swept"
 	// KindReconcileLeft records that a daemon found marvel-* tmux state
 	// it does not own and left it running, which is the default posture
 	// ratified 2026-08-07.
@@ -670,6 +674,7 @@ var allKinds = []Kind{
 	KindSecretFileMissing,
 	KindSecretFileRestored,
 	KindSecretFileClear,
+	KindSecretFileSwept,
 	KindReconcileLeft,
 	KindSecretDirInTemp,
 	KindCredentialPut,

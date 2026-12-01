@@ -113,6 +113,7 @@ type repairTarget struct {
 var repairTargets = []repairTarget{{tokenFile, "token"}, {passFile, "password"}}
 
 func (m *Manager) restoreOne(key string) int {
+	m.markLegacy(key)
 	rec, err := m.store.GetSession(key)
 	if err != nil {
 		return 0
@@ -135,7 +136,19 @@ func (m *Manager) restoreOne(key string) int {
 	}
 
 	written, failed, detail := 0, "", ""
+	// A seat marked legacy-path-unknown or unconfirmed gets no write. The token
+	// of any marked seat is never written in place: its remedy is a re-cast.
+	if rec.LegacyPath == legacyUnknown || rec.LegacyPath == legacyUnconfirmed {
+		m.setRepairFailed(key, &rec, "", "", false)
+		return 0
+	}
 	for _, tgt := range repairTargets {
+		if rec.LegacyPath != "" && tgt.file == tokenFile {
+			continue
+		}
+		if rec.LegacyPath != "" && tgt.file == passFile && rec.PassPath == "" {
+			continue // a path the record does not name is never written (the review of #1660)
+		}
 		path, _ := m.pathOf(&rec, tgt.file)
 		if path == "" || (tgt.file == tokenFile && !m.byFile(&rec)) || (tgt.file == passFile && !haveUser) {
 			continue
@@ -177,6 +190,9 @@ func (m *Manager) restoreOne(key string) int {
 		log.Printf("session %s: restored its %s file (%s)", key, tgt.name, cause)
 	}
 	m.setRepairFailed(key, &rec, failed, detail, written > 0)
+	if rec.LegacyPath == legacyMarked {
+		m.legacyAfterPass(key, written > 0)
+	}
 	return written
 }
 
@@ -209,6 +225,12 @@ func lstatFingerprint(path string) (cur *api.FileStat, examined bool) {
 // the two values never share a variable.
 func (m *Manager) writeRestored(rec *api.Session, f secretFile, value string) (string, error) {
 	path, recorded := m.pathOf(rec, f)
+	if recorded {
+		if err := m.guardPath(rec, path); err != nil {
+			return "", err
+		}
+		recorded = false // guarded above, for this record
+	}
 	out, err := m.writeSecretFile(path, recorded, value)
 	if err != nil {
 		return "", err
@@ -270,15 +292,17 @@ func (m *Manager) commitRepair(rec *api.Session, f secretFile, cause repairCause
 // goes with no restore to say so.
 func (m *Manager) setRepairFailed(key string, rec *api.Session, class, detail string, wrote bool) {
 	var before string
+	changed := false
 	err := m.store.UpdateSession(key, func(live *api.Session) error {
 		if !samePaths(live, rec) || live.SecretRepairFailed == class {
 			return api.ErrUnchanged
 		}
 		before = live.SecretRepairFailed
 		live.SecretRepairFailed = class
+		changed = true
 		return nil
 	})
-	if err != nil || before == class {
+	if err != nil || !changed {
 		return
 	}
 	switch {

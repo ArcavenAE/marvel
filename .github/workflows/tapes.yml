@@ -13,6 +13,16 @@
 # a scripts/<tape>-transcript.sh that writes it. A tape that records a Mac-only
 # tool (C3 reads pmset and runs caffeinate) goes in the two macOS lists instead,
 # render-macos and drift-macos, and stays out of the ubuntu lists.
+#
+# To bootstrap a new tape's transcript, run the workflow by hand with the
+# transcript input set to the tape name (lowercase letters and digits). One job
+# writes scripts/<tape>-transcript.sh's output from the ref you chose, without
+# copying a committed file aside, and keeps docs/media/<tape>.txt as the
+# artifact transcript-<tape>. The render and drift jobs are skipped on that run,
+# and nothing is published: the job holds the read token only. Commit the
+# artifact as docs/media/<tape>.txt, then add the tape to the matrix lists.
+# The bootstrap job runs on ubuntu only, so a Mac-only tape (C3's kind) cannot
+# use it.
 name: Tapes
 
 on:
@@ -25,6 +35,11 @@ on:
         description: Release tag to add the media to. Leave empty to render only.
         required: false
         type: string
+      transcript:
+        description: A tape name (lowercase letters and digits). Writes that tape's transcript and keeps it as an artifact, and skips the render and drift jobs. Leave empty for a normal run.
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -32,12 +47,13 @@ permissions:
 jobs:
   render:
     name: Render tapes
+    if: inputs.transcript == ''
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        tape: [e1, m3]
+        tape: [c1, e1, e2, m3]
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
@@ -111,12 +127,13 @@ jobs:
 
   drift:
     name: Report transcript drift
+    if: inputs.transcript == ''
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        tape: [e1, m3]
+        tape: [c1, e1, e2, m3]
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
@@ -152,6 +169,7 @@ jobs:
 
   render-macos:
     name: Render tapes (macOS)
+    if: inputs.transcript == ''
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:
@@ -253,6 +271,7 @@ jobs:
 
   drift-macos:
     name: Report transcript drift (macOS)
+    if: inputs.transcript == ''
     runs-on: macos-latest
     timeout-minutes: 20
     strategy:
@@ -327,6 +346,63 @@ jobs:
         with:
           name: transcript-${{ matrix.tape }}
           path: docs/media/${{ matrix.tape }}.txt
+          if-no-files-found: error
+
+  transcript:
+    name: Write a transcript
+    if: inputs.transcript != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Check the tape name and its script
+        # The name comes in through the environment and is never put into a run
+        # line. It is checked before anything uses it.
+        env:
+          TAPE: ${{ inputs.transcript }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${TAPE}" =~ ^[a-z0-9]+$ ]]; then
+            echo "::error::the transcript input must be lowercase letters and digits only" >&2
+            exit 1
+          fi
+          if [[ ! -f scripts/${TAPE}-transcript.sh ]]; then
+            echo "::error::scripts/${TAPE}-transcript.sh does not exist at this ref" >&2
+            exit 1
+          fi
+
+      - name: Build marvel and the simulator
+        run: |
+          set -euo pipefail
+          go build -o bin/marvel ./cmd/marvel
+          go build -o bin/marvel-simulator ./cmd/simulator
+
+      - name: Write the transcript
+        # No committed copy is copied aside: a tape being bootstrapped has none.
+        env:
+          TAPE: ${{ inputs.transcript }}
+        run: |
+          set -euo pipefail
+          "scripts/${TAPE}-transcript.sh"
+
+      - name: Keep the transcript
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: transcript-${{ inputs.transcript }}
+          path: docs/media/${{ inputs.transcript }}.txt
           if-no-files-found: error
 
   publish:

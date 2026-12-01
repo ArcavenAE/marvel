@@ -33,7 +33,7 @@ const (
 	hiddenSettleLine  = `Wait+Screen@2m /` + hiddenSettleRegex + `/`
 )
 
-var hiddenTapes = []string{"m3", "e1", "c3"}
+var hiddenTapes = []string{"m3", "e1", "c3", "e2", "c1"}
 
 // hiddenCommands returns the tape's command lines, without blank lines and
 // comments, each with its line number in the file.

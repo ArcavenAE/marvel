@@ -867,6 +867,9 @@ func (d *Daemon) adoptAndRun(ctx context.Context, socketPath, network string) er
 	// fleet. Reversed 2026-08-07 per docs/design/daemon-isolation.md
 	// decision 5: err on accumulation, not destruction.
 	d.sessMgr.CheckSecretDirs()
+	// The start-up sweep of the secrets directory, before any pane is adopted or
+	// spawned (I-872 S7).
+	d.sessMgr.SweepSecretFiles()
 	reconcile, what := d.sessMgr.AdoptOrLeave, "AdoptOrLeave"
 	if d.reclaim {
 		reconcile, what = d.sessMgr.AdoptOrKill, "AdoptOrKill"

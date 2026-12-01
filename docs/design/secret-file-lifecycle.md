@@ -140,9 +140,36 @@ this change.
 - **Remove** at the recorded paths on session delete. **Sweep at daemon
   start**, under the bolt lock and under a flock on a lock file in the
   secrets dir, which the sweep (S7) takes at start and holds for the
-  daemon's life; a dir it cannot lock is not swept. Only pattern names in the layout's own
-  secrets dir that no record names, plus recorded legacy paths whose session
-  is gone; one event per file. Never `$TMPDIR/marvel-tokens-*` wholesale.
+  daemon's life; a dir it cannot lock is not swept. The lock file is
+  `.sweep.lock`, taken with `flock(LOCK_EX|LOCK_NB)`; a held lock means no
+  sweep and a log line. The sweep runs once, before the daemon adopts or
+  spawns, follows no link, removes only regular files and emits one
+  `secret.file.swept` event per file. A file named by any record other than an
+  ended legacy seat's stays, whatever that seat's state. Only pattern names in
+  the layout's own secrets dir that no record names, plus recorded legacy
+  paths whose session is gone; one event per file. Never
+  `$TMPDIR/marvel-tokens-*` wholesale.
+  The whole sweep waits while any alive seat that takes its token by file has
+  no recorded `TokenPath` (a seat cast before S1, or a record that lost its
+  path after a downgrade and an upgrade), or carries a legacy mark whatever its
+  `TokenPath`: adopt records the key-derived paths when it marks a seat, so on
+  the next start the record names a path while the pane still holds its own file
+  that no record names. One log line names what held the sweep: the seats with
+  no mark and no path ("other") and each legacy mark (legacy-path,
+  legacy-path-unknown, legacy-path-unconfirmed) with its count. A mark this
+  build does not know counts with legacy-path-unknown. The mark is set in the
+  restore pass, after the sweep, so on the first start after S6 a seat cast
+  before S1 counts as "other". A marked seat stops holding the sweep when it
+  ends or is re-cast, whichever comes first; an ended seat's legacy files are
+  then removed. Until then the sweep is inert on a host that still runs such
+  seats (marvel#1663).
+  Under a `MARVEL_TOKEN_DIR` override that names a directory other than the
+  layout's secrets dir (compared as resolved paths), nothing is swept, and stale
+  files there are the operator's to remove; nor is anything swept when the
+  layout's own secrets dir is a link, or from a store that holds no session
+  record (which covers one with no state file, empty at start): an empty
+  store names nothing, so files left by a previous store stay until the operator
+  removes them.
 
 ## 6. The grace slot (S10 only)
 
@@ -207,11 +234,20 @@ is not recorded, and a record no legacy class matches is marked
 `legacy-path-unknown`. The path guard accepts the layout's own legacy
 dirs only for a marked record. Per ruling R2 it shows `legacy-path` in
 HEALTH, restores the legacy password file in place with a confirmation step,
-and recommends a re-cast, corporate's seats first. The confirmation step:
-the restore is confirmed by the seat's next
-admitted beat, and if none comes within a few passes the record is marked
-`legacy-path-unconfirmed` and the daemon stops writing there. A relaunch
-moves the seat to the new layout.
+and recommends a re-cast, seats cast before S1 first. The confirmation step:
+the restore is confirmed by an admitted beat that arrives after it. For a role
+on `HealthCheckBus` that beat is the bus beat (`LastBusBeat`), because only it
+shows the restored bus password works; for any other role it is the next
+admitted heartbeat, and the record's `LegacyConfirmedBy` says which of the two
+confirmed it, so a heartbeat is not read as proof of the bus password (director
+ruling 01M8QHWCXS). If no such beat arrives within a window, one minute by default
+(`Manager.LegacyConfirmWindow`) and never shorter than the role's own health
+check timeout, the record is
+marked `legacy-path-unconfirmed` and the daemon stops writing there. A count of
+passes is not used: a pass runs about every 2 s and a seat beats about every
+30 s. A marked seat with no recorded password path, which is one whose
+present file failed the check, is written nothing: the guard admits only
+recorded paths. A relaunch moves the seat to the new layout.
 
 ## 10. Exposure
 
