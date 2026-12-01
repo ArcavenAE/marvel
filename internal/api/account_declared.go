@@ -17,10 +17,11 @@ import (
 // cluster knows by name. Metered is a pointer so an absent key (the default,
 // true) differs from false.
 type ManifestAccount struct {
-	Name    string            `toml:"name"              yaml:"name"`
-	Harness string            `toml:"harness"           yaml:"harness"`
-	Env     map[string]string `toml:"env,omitempty"     yaml:"env,omitempty"`
-	Metered *bool             `toml:"metered,omitempty" yaml:"metered,omitempty"`
+	Name    string                  `toml:"name"              yaml:"name"`
+	Harness string                  `toml:"harness"           yaml:"harness"`
+	Env     map[string]string       `toml:"env,omitempty"     yaml:"env,omitempty"`
+	Metered *bool                   `toml:"metered,omitempty" yaml:"metered,omitempty"`
+	Windows []ManifestAccountWindow `toml:"window,omitempty" yaml:"windows,omitempty"`
 }
 
 // MeteredOrDefault is the declared metered value, true when the key was absent.
@@ -33,6 +34,7 @@ type Account struct {
 	Harness   string            `json:"harness"`
 	Env       map[string]string `json:"env,omitempty"`
 	Metered   bool              `json:"metered"`
+	Windows   []AccountSchedule `json:"windows,omitempty"`
 	CreatedAt time.Time         `json:"created_at"`
 }
 
@@ -122,4 +124,21 @@ func validateAccounts(accounts []ManifestAccount) error {
 		}
 	}
 	return nil
+}
+
+// ManifestAccountWindow is a window of a declared account whose reset marvel
+// computes with no reading (I-690 AL10). Not built yet.
+type ManifestAccountWindow struct {
+	Name     string `toml:"name"               yaml:"name"`
+	Kind     string `toml:"kind,omitempty"     yaml:"kind,omitempty"`
+	Duration string `toml:"duration"           yaml:"duration"`
+	Unit     string `toml:"unit,omitempty"     yaml:"unit,omitempty"`
+}
+
+// AccountSchedule is a stored scheduled window.
+type AccountSchedule = ManifestAccountWindow
+
+// ScheduledReset is not built yet.
+func ScheduledReset(duration string, now time.Time) (next, last time.Time, err error) {
+	return time.Time{}, time.Time{}, fmt.Errorf("not built")
 }

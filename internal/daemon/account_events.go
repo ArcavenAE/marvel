@@ -228,3 +228,7 @@ func (d *Daemon) accountEventsPass(now time.Time) {
 		d.evaluateAccountEvents(now)
 	}
 }
+
+// evaluateSchedules is not built yet (I-690 AL10).
+func (e *accountEvents) evaluateSchedules(declared []api.Account, rd *api.AccountReadings, now time.Time) {
+}
