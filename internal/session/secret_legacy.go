@@ -22,7 +22,8 @@ const (
 
 // legacyConfirmWindow is how long after an in-place password restore the seat
 // has to show an admitted beat before it is marked unconfirmed, unless the
-// manager sets LegacyConfirmWindow. The design says "a few passes"; a pass is
+// manager sets LegacyConfirmWindow. A role whose health check timeout is longer
+// gets that timeout instead. The design says "a few passes"; a pass is
 // about 2 s and a seat beats about every 30 s, so a window counted in passes
 // would mark a healthy idle seat. The default is twice the heartbeat window.
 const legacyConfirmWindow = time.Minute
@@ -171,7 +172,11 @@ func (m *Manager) legacyAfterPass(key string, restored bool) {
 	if window <= 0 {
 		window = legacyConfirmWindow
 	}
-	busRole := m.onBusCheck(key)
+	hc := m.roleCheck(key)
+	busRole := hc != nil && hc.Type == api.HealthCheckBus
+	if hc != nil && hc.Timeout > window {
+		window = hc.Timeout // never shorter than the role's own heartbeat timeout
+	}
 	err := m.store.UpdateSession(key, func(live *api.Session) error {
 		if live.LegacyPath != legacyMarked {
 			return api.ErrUnchanged
@@ -199,24 +204,24 @@ func (m *Manager) legacyAfterPass(key string, restored bool) {
 	}
 }
 
-// onBusCheck reports whether the seat's role is on HealthCheckBus. Only the bus
-// beat shows that the restored bus password works, so for such a role it alone
-// confirms the restore; any other role, and a seat whose role cannot be read, is
-// confirmed by an admitted heartbeat (director ruling 01M8QHWCXS).
-func (m *Manager) onBusCheck(key string) bool {
+// roleCheck is the health check of the seat's role, nil when none can be read.
+// A role on HealthCheckBus is confirmed only by the bus beat, which alone shows
+// that the restored bus password works; any other role, and a seat whose role
+// cannot be read, is confirmed by an admitted heartbeat (director ruling
+// 01M8QHWCXS).
+func (m *Manager) roleCheck(key string) *api.HealthCheck {
 	rec, err := m.store.GetSession(key)
 	if err != nil {
-		return false
+		return nil
 	}
 	team, err := m.store.GetTeam(rec.Workspace + "/" + rec.Team)
 	if err != nil {
-		return false
+		return nil
 	}
 	for i := range team.Roles {
 		if team.Roles[i].Name == rec.Role {
-			hc := team.Roles[i].HealthCheck
-			return hc != nil && hc.Type == api.HealthCheckBus
+			return team.Roles[i].HealthCheck
 		}
 	}
-	return false
+	return nil
 }

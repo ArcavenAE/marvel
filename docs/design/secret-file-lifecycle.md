@@ -213,8 +213,9 @@ on `HealthCheckBus` that beat is the bus beat (`LastBusBeat`), because only it
 shows the restored bus password works; for any other role it is the next
 admitted heartbeat, and the record's `LegacyConfirmedBy` says which of the two
 confirmed it, so a heartbeat is not read as proof of the bus password (director
-ruling 01M8QHWCXS). If no such beat arrives within a window of one minute, twice
-the heartbeat window and set by `Manager.LegacyConfirmWindow`, the record is
+ruling 01M8QHWCXS). If no such beat arrives within a window, one minute by default
+(`Manager.LegacyConfirmWindow`) and never shorter than the role's own health
+check timeout, the record is
 marked `legacy-path-unconfirmed` and the daemon stops writing there. A count of
 passes is not used: a pass runs about every 2 s and a seat beats about every
 30 s. A relaunch moves the seat to the new layout.
