@@ -233,5 +233,102 @@ func TestTheSweepFollowsNoLink(t *testing.T) {
 		if !exists(victim) {
 			t.Errorf("the sweep removed %s by following a link to the directory", victim)
 		}
+		if exists(filepath.Join(real, ".sweep.lock")) {
+			t.Errorf("a lock file was created in %s through a linked secrets directory", real)
+		}
 	})
+}
+
+// A record that is neither alive nor marked legacy does not make its pattern
+// file a keeper for ever: only a live record names a file for the sweep. The
+// design removes the recorded legacy files of an ended seat; it names no other
+// kind of ended seat, so the file of an unmarked ended seat is left for the
+// seat's own delete path, which removes it at the recorded path.
+func TestARecordedPatternFileOfAnUnmarkedEndedSeatSurvivesTheSweep(t *testing.T) {
+	mgr, dir := sweepManager(t)
+	sess := legacySeat(t, mgr, "squad")
+	ended := sweepFile(t, dir, sweepB)
+	orphan := sweepFile(t, dir, sweepA)
+	updateStored(t, mgr, sess.Key(), func(s *api.Session) {
+		s.TokenPath, s.State = ended, api.SessionFailed
+	})
+
+	n := mgr.SweepSecretFiles()
+
+	if !exists(ended) {
+		t.Errorf("the file %s is recorded by an unmarked ended seat and the sweep removed it", ended)
+	}
+	if n != 1 || exists(orphan) {
+		t.Errorf("SweepSecretFiles() = %d and the unrecorded file survives = %v, want 1 and false", n, exists(orphan))
+	}
+}
+
+// The temp class: a recorded legacy file inside a marvel-tokens directory goes
+// when its session has ended, and nothing else in that directory does (the
+// design bars sweeping $TMPDIR/marvel-tokens-* wholesale).
+func TestTheSweepInTheTempClassRemovesOnlyARecordedLegacyFileOfAnEndedSeat(t *testing.T) {
+	mgr, dir := sweepManager(t)
+	_, temp := legacyDirs(t, mgr)
+	ended := legacySeat(t, mgr, "squad")
+	endedKey := ended.Key()
+	recorded := writeLegacyFile(t, temp, endedKey, ".token", testToken, 0o600)
+	updateStored(t, mgr, endedKey, func(s *api.Session) {
+		s.TokenPath, s.LegacyPath, s.State = recorded, markLegacy, api.SessionFailed
+	})
+	stranger := sweepFile(t, temp, sweepA) // a pattern name no record names
+	other := sweepFile(t, temp, "keep.me")
+	orphan := sweepFile(t, dir, sweepB)
+
+	n := mgr.SweepSecretFiles()
+
+	if exists(recorded) {
+		t.Errorf("the recorded legacy file %s of an ended seat survives in the temp class", recorded)
+	}
+	for _, p := range []string{stranger, other} {
+		if !exists(p) {
+			t.Errorf("%s is in the temp class and no record names it, and the sweep removed it", p)
+		}
+	}
+	if n != 2 || exists(orphan) {
+		t.Errorf("SweepSecretFiles() = %d, orphan survives = %v, want 2 (the recorded file and the secrets-dir orphan) and false", n, exists(orphan))
+	}
+}
+
+// Only a lowercase 32-hex name is the pattern (hexName): an uppercase name and
+// a <hex>.token name are not, and stay.
+func TestTheSweepTreatsOnlyTheExactPatternAsAPatternName(t *testing.T) {
+	mgr, dir := sweepManager(t)
+	upper := sweepFile(t, dir, strings.ToUpper(sweepA))
+	withExt := sweepFile(t, dir, sweepB+".token")
+	orphan := sweepFile(t, dir, sweepC)
+
+	n := mgr.SweepSecretFiles()
+
+	for _, p := range []string{upper, withExt} {
+		if !exists(p) {
+			t.Errorf("%s does not match the pattern and the sweep removed it", p)
+		}
+	}
+	if n != 1 || exists(orphan) {
+		t.Errorf("SweepSecretFiles() = %d, pattern orphan survives = %v, want 1 and false", n, exists(orphan))
+	}
+}
+
+// The sweep is a start-up step. A later reconcile pass does not run it, so a
+// file that appears after start is left alone.
+func TestTheSweepRunsAtStartNotOnALaterPass(t *testing.T) {
+	mgr, dir := sweepManager(t)
+	first := sweepFile(t, dir, sweepA)
+	mgr.SweepSecretFiles()
+	if exists(first) {
+		t.Fatalf("the start-up sweep left %s", first)
+	}
+	later := sweepFile(t, dir, sweepB)
+
+	mgr.RestoreSecretFiles()
+	mgr.BackfillSecretFiles()
+
+	if !exists(later) {
+		t.Errorf("a reconcile pass removed %s, which appeared after start", later)
+	}
 }
