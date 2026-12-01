@@ -246,15 +246,23 @@ func TestC1TapeAndTranscriptScriptShareOneShimHelper(t *testing.T) {
 	}
 }
 
-// Each shown beat waits for its own "shim exit" line, so a beat that runs long
-// is waited for and one that fails stops the render, and the tape keeps no fixed
-// per-beat sleep. The tape also gives the scratch its own TMPDIR, as the
-// transcript script does.
-func TestC1TapeWaitsForEachBeatsExitLineAndSetsATmpdir(t *testing.T) {
+// Each shown beat waits for the shell prompt to come back on the cursor's own
+// line (Wait+Line), so a beat that runs long is waited for, and the tape keeps no
+// fixed per-beat sleep. It is not Wait+Screen: in vhs v0.12.1 Screen matches rows
+// 0 to term.rows-1 of the terminal's whole buffer (testing.go, Buffer), so a
+// reply taller than the screen pushes its last lines out of what a Screen wait
+// reads, and a wait for "shim exit" never matched (Tapes render-only run
+// 46640915643, beat 2). Line matches the line under the cursor
+// (cursorY+viewportY, CurrentLine in the same file), which stays at the bottom.
+// The tape also gives the scratch its own TMPDIR, as the transcript script does.
+func TestC1TapeWaitsForEachBeatsPromptAndSetsATmpdir(t *testing.T) {
 	tape := readE1File(t, "c1.tape")
-	waits := regexp.MustCompile(`(?m)^Wait\+Screen@\d+s /shim exit: \\d\+/$`).FindAllString(tape, -1)
+	waits := regexp.MustCompile(`(?m)^Wait\+Line@\d+s /\\A\\\$\\z/$`).FindAllString(tape, -1)
 	if len(waits) != len(c1Beats) {
-		t.Errorf("c1.tape waits for the exit line %d times, want once per beat (%d)", len(waits), len(c1Beats))
+		t.Errorf("c1.tape waits for the prompt %d times, want once per beat (%d)", len(waits), len(c1Beats))
+	}
+	if strings.Contains(tape, "shim exit") && regexp.MustCompile(`(?m)^Wait\+Screen@\d+s /shim`).MatchString(tape) {
+		t.Error("c1.tape waits for a line on the whole screen, which a tall reply pushes out of the rows the wait reads")
 	}
 	for _, line := range strings.Split(tape, "\n") {
 		if regexp.MustCompile(`^Sleep [0-9]+s$`).MatchString(strings.TrimSpace(line)) && strings.TrimSpace(line) != "Sleep 1s" && strings.TrimSpace(line) != "Sleep 3s" {
