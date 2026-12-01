@@ -120,7 +120,9 @@ func TestWatchFanTotalsHeldClusterCarriesAsOf(t *testing.T) {
 	r.gate(fanKey{"a", 2}) <- fanFetch{rec: clusterRecord{Cluster: "a", Outcome: outcomeUnreachable, Cause: "connection refused"}}
 	r.answer("b", 2, "b-one")
 	f := r.frame("a held and b fresh", func(f string) bool {
-		return strings.Contains(f, "a is not answering (unreachable: connection refused); its row is from 12:00:01.")
+		// Both facts: b's answer and a's failure arrive on separate goroutines.
+		return strings.Contains(f, "a is not answering (unreachable: connection refused); its row is from 12:00:01.") &&
+			strings.Contains(f, "Data as of: b 12:00:05.")
 	})
 	if row := summaryRow(f, "a"); len(row) < 2 || row[1] != "1" {
 		t.Errorf("held cluster a keeps its row with its held session, got %q:\n%s", row, f)
