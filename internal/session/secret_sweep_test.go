@@ -9,6 +9,7 @@ import (
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/events"
+	"github.com/arcavenae/marvel/internal/paths"
 )
 
 // I-872 S7: at start the daemon sweeps its own secrets directory, and only
@@ -24,15 +25,24 @@ const (
 	sweepC = "cccccccccccccccccccccccccccccccc"
 )
 
-// sweepManager is a manager whose secrets directory exists, private, and is
-// returned. Its sweep lock is released when the test ends.
+// sweepManager is a manager whose secrets directory is the layout's own
+// (<marvel home>/run/launch-secrets, with MARVEL_HOME pointing at a short scratch
+// home), private and existing, and whose store is backed by a state file. It
+// returns the directory. Its sweep lock is released when the test ends.
 func sweepManager(t *testing.T) (*Manager, string) {
 	t.Helper()
-	mgr := busTokenManager(t)
-	dir := mgr.TokenDir
+	home := shortHome(t)
+	t.Setenv(paths.HomeEnv, home)
+	dir := paths.WithHome(home).SecretsDir()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	mgr := busTokenManager(t)
+	mgr.TokenDir = dir
+	if err := mgr.store.OpenBolt(filepath.Join(t.TempDir(), "state.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mgr.store.CloseBolt() })
 	t.Cleanup(mgr.releaseSweepLock)
 	return mgr, dir
 }
@@ -328,5 +338,96 @@ func TestTheSweepRunsAtStartNotOnALaterPass(t *testing.T) {
 
 	if !exists(later) {
 		t.Errorf("a reconcile pass removed %s, which appeared after start", later)
+	}
+}
+
+// The sweep deletes, so it runs only in the layout's own secrets directory. A
+// MARVEL_TOKEN_DIR override that names another directory may hold another
+// daemon's live files, and this daemon's store knows nothing of them. The
+// comparison is of resolved paths: filepath.EvalSymlinks then filepath.Abs on
+// both the override and the layout's SecretsDir().
+func TestTheSweepLeavesAFileUnderATokenDirOverride(t *testing.T) {
+	mgr, layoutDir := sweepManager(t)
+	override := filepath.Join(t.TempDir(), "other-daemon")
+	if err := os.MkdirAll(override, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	theirs := sweepFile(t, override, sweepA)
+	ours := sweepFile(t, layoutDir, sweepB)
+	mgr.TokenDir = override
+
+	n := mgr.SweepSecretFiles()
+
+	if !exists(theirs) {
+		t.Errorf("the sweep removed %s from a token directory the override set, which is not the layout's", theirs)
+	}
+	if n != 0 || !exists(ours) {
+		t.Errorf("SweepSecretFiles() = %d and the layout dir's file survives = %v, want 0 and true: nothing is swept under an override", n, exists(ours))
+	}
+}
+
+// An override that resolves to the layout's own directory is not another
+// directory, so it still sweeps, and a record that names a file by the
+// override's spelling still keeps it.
+func TestTheSweepStillSweepsAnOverrideThatResolvesToTheLayoutDir(t *testing.T) {
+	mgr, layoutDir := sweepManager(t)
+	orphan := sweepFile(t, layoutDir, sweepA)
+	kept := sweepFile(t, layoutDir, sweepB)
+
+	t.Run("a symlinked override", func(t *testing.T) {
+		link := filepath.Join(t.TempDir(), "secrets-link")
+		if err := os.Symlink(layoutDir, link); err != nil {
+			t.Fatal(err)
+		}
+		mgr.TokenDir = link
+		sess := legacySeat(t, mgr, "squad")
+		updateStored(t, mgr, sess.Key(), func(s *api.Session) { s.TokenPath = filepath.Join(link, sweepB) })
+
+		n := mgr.SweepSecretFiles()
+
+		if exists(orphan) || n != 1 {
+			t.Errorf("SweepSecretFiles() = %d and the unrecorded file survives = %v, want 1 and false for an override equal to the layout dir", n, exists(orphan))
+		}
+		if !exists(kept) {
+			t.Errorf("%s is named by a record through the override's spelling and the sweep removed it", kept)
+		}
+	})
+
+	t.Run("a relative override", func(t *testing.T) {
+		more := sweepFile(t, layoutDir, sweepC)
+		resolved, err := filepath.EvalSymlinks(layoutDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Chdir(filepath.Dir(resolved))
+		mgr.releaseSweepLock()
+		mgr.TokenDir = filepath.Join(".", filepath.Base(resolved))
+
+		n := mgr.SweepSecretFiles()
+
+		if exists(more) || n != 1 {
+			t.Errorf("SweepSecretFiles() = %d and the unrecorded file survives = %v, want 1 and false for a relative override equal to the layout dir", n, exists(more))
+		}
+	})
+}
+
+// A store with no state file behind it is empty after a restart whatever the
+// seats are, so every file looks unowned. Nothing is swept from it.
+func TestTheSweepDoesNothingForAStoreWithNoStateFile(t *testing.T) {
+	home := shortHome(t)
+	t.Setenv(paths.HomeEnv, home)
+	dir := paths.WithHome(home).SecretsDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mgr := busTokenManager(t) // api.NewStore(): no bolt file
+	mgr.TokenDir = dir
+	t.Cleanup(mgr.releaseSweepLock)
+	live := sweepFile(t, dir, sweepA)
+
+	n := mgr.SweepSecretFiles()
+
+	if n != 0 || !exists(live) {
+		t.Errorf("SweepSecretFiles() = %d and %s survives = %v, want 0 and true: an empty in-memory store names nothing", n, live, exists(live))
 	}
 }
