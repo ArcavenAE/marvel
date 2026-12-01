@@ -8,8 +8,11 @@
 #   scripts/c1-transcript.sh
 #
 # Two identities, alice and bob, each launch the director-mcp shim once per
-# command. A launch gets its requests on stdin and then its stdin closes, so the
-# shim ends on its own and the line "shim exit: N" is its own status. The tools
+# command. A launch gets its requests on stdin, and stdin stays open until the
+# shim's reply is written (at most 20 seconds) and then closes, so the shim ends
+# on its own and the line "shim exit: N" is its own status. The shim cancels any
+# call still running when its stdin closes, so closing early loses the reply
+# (director-mcp serve, mcp.go). The tools
 # come from scripts/c1-setup.sh, pinned by checksum; the bus is director-tape-bus
 # on a port of its own with no credentials. The script needs linux amd64, curl,
 # python3 and network access to GitHub, and runs on the Tapes runner.
@@ -35,6 +38,26 @@ export PATH="$scratch/tools/bin:/usr/bin:/bin"
 bus_dir="$scratch/bus"
 bus_started=""
 
+# dump_logs prints what a failed run left, with the scratch path hidden: the
+# transcript so far, each shim's stderr, and the tail of every log the bus wrote.
+dump_logs() {
+  local f
+  {
+    for f in "$scratch/c1.txt" "$scratch/shim.err"; do
+      if [[ -f "$f" ]]; then
+        echo "---- ${f##*/}"
+        cat "$f"
+      fi
+    done
+    if [[ -d "$bus_dir" ]]; then
+      while IFS= read -r f; do
+        echo "---- bus ${f#"$bus_dir"/} (last 60 lines)"
+        tail -n 60 "$f"
+      done < <(find "$bus_dir" -name '*.log' -type f 2>/dev/null | sort)
+    fi
+  } 2>&1 | sed "s#$scratch#<scratch>#g" >&2
+}
+
 cleanup() {
   local rc=$?
   trap - EXIT
@@ -42,9 +65,10 @@ cleanup() {
     director-tape-bus stop "$bus_dir" >&2 || rc=1
   fi
   if ((rc == 0)); then
-    echo "c1-transcript: clean teardown; scratch left at $scratch" >&2
+    echo "c1-transcript: clean teardown" >&2
   else
-    echo "c1-transcript: failed; logs are under $scratch" >&2
+    dump_logs
+    echo "c1-transcript: failed" >&2
   fi
   exit "$rc"
 }
@@ -70,21 +94,38 @@ bounded() {
 }
 
 # mcp ID TOOL ARGS launches the shim as ID, sends it initialize, the ready
-# notice and one tool call, closes its stdin, and prints the text of the reply
-# and the shim's exit status. The same function is typed into the tape.
+# notice and one tool call, closes its stdin once the reply is written, and prints
+# the text of the reply and the shim's exit status. The tape types the same
+# function, holding stdin open for 2 seconds instead of watching for the reply.
 mcp() {
-  local id=$1 tool=$2 args=$3 pid status=0
+  local id=$1 tool=$2 args=$3 pid status=0 end
   local init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"tape","version":"0"}}}'
+  : >"$scratch/mcp.out"
+  : >"$scratch/mcp.err"
   {
     printf '%s\n' "$init"
     printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized"}'
     printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"%s","arguments":%s}}\n' "$tool" "$args"
+    # Hold stdin open until the reply is written, at most 20 seconds, then let
+    # the reply finish before closing: the shim cancels a call still running
+    # when its stdin closes.
+    end=$((SECONDS + 20))
+    until grep -F '"id":2' "$scratch/mcp.out" >/dev/null; do
+      ((SECONDS < end)) || break
+      sleep 0.1
+    done
+    sleep 0.5
   } | env -i HOME="$scratch/h" TMPDIR="$scratch/tmp" PATH="$PATH" NATS_URL="$nats_url" \
     DIRECTOR_TEAM=demo DIRECTOR_WORKSPACE=demo DIRECTOR_AGENT_ID="$id" \
     director-mcp >"$scratch/mcp.out" 2>"$scratch/mcp.err" &
   pid=$!
   bounded "$pid" 30
   wait "$pid" || status=$?
+  {
+    echo "== $id $tool (exit $status)"
+    cat "$scratch/mcp.err"
+  } >>"$scratch/shim.err"
+  grep -F '"id":2' "$scratch/mcp.out" >/dev/null || die "$id $tool: the shim wrote no reply (exit $status)"
   sed -n '/"id":2/{s/.*"text":"//;s/"}\],.*$//;s/"}\]}}$//;s/\\n/\n/g;s/\\"/"/g;p;}' "$scratch/mcp.out"
   echo "shim exit: $status"
 }
@@ -116,7 +157,7 @@ beat() {
 # The recording is only worth keeping if the question and the answer both
 # arrived and every shim ended cleanly.
 count=$(grep -c '^shim exit: 0$' "$out" || true)
-[[ "$count" == 5 ]] || die "$count of 5 shims ended with status 0; see $out"
+[[ "$count" == 5 ]] || die "$count of 5 shims ended with status 0"
 bob_reads=$(awk '/^# bob reads it/ {f=1; next} /^# bob answers/ {f=0} f' "$out")
 alice_reads=$(awk '/^# alice reads the answer/ {f=1; next} f' "$out")
 [[ "$bob_reads" == *"$question"* ]] || die "the question never reached bob"
