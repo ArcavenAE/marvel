@@ -40,6 +40,7 @@ func widest(table string) int {
 // context, and the columns past the width go from the tail of the priority
 // list, never from the middle.
 func TestFitDropsByPriorityAt80(t *testing.T) {
+	keepBlankColumns(t)
 	s := fitSession(strings.Repeat("n", 50))
 	s.HealthState = api.HealthUnhealthy
 	s.ActivityState = api.ActivityStalled
@@ -57,6 +58,7 @@ func TestFitDropsByPriorityAt80(t *testing.T) {
 
 // At 120 the middle tier adds LLM, TOUT and RATE.
 func TestFitDropsByPriorityAt120(t *testing.T) {
+	keepBlankColumns(t)
 	got := fitSessionTable([]api.Session{fitSession("agent-0")}, defaultSessionColumns(), fitOptions{width: 120})
 	if want := []string{"AGENT NAME", "STATE", "HEALTH", "CTX%", "LAST-ACTIVE", "LLM", "TOUT", "RATE"}; !reflect.DeepEqual(fitHeaders(got.table), want) {
 		t.Errorf("columns at 120 = %v, want %v", fitHeaders(got.table), want)
@@ -70,6 +72,7 @@ func TestFitDropsByPriorityAt120(t *testing.T) {
 // is hidden. The columns print in the default order, then the rest in registry
 // order; the priority list decides only what a narrower width drops.
 func TestFitDropsByPriorityAt200(t *testing.T) {
+	keepBlankColumns(t)
 	got := fitSessionTable([]api.Session{fitSession("agent-0")}, defaultSessionColumns(), fitOptions{width: 200})
 	want := []string{
 		"WORKSPACE", "TEAM", "ROLE", "GEN", "AGENT NAME", "STATE", "HEALTH", "CTX%", "ACTIVE%", "LAST-ACTIVE", "AGE", "LLM",
@@ -87,6 +90,7 @@ func TestFitDropsByPriorityAt200(t *testing.T) {
 // as it prints. The boundary is the printed width: one column fewer drops the
 // last column, the exact width keeps it.
 func TestFitCountsSuffixedHealthAndState(t *testing.T) {
+	keepBlankColumns(t)
 	s := fitSession("agent-0")
 	s.ActivityState = api.ActivityStalled
 	sessions := []api.Session{s}

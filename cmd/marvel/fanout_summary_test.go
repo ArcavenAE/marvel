@@ -77,6 +77,7 @@ func TestFanOutSummaryDropsTheOldFreeFormTotalsLine(t *testing.T) {
 }
 
 func TestFanOutSummaryExplainsEachColumnOnce(t *testing.T) {
+	keepBlankColumns(t)
 	records, rows := summaryRows("")
 	out, _ := summaryScreen(t, records, rows, true)
 	_, notes, _ := summaryParts(t, out)

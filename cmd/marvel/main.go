@@ -1340,6 +1340,8 @@ The label is declared, never checked against the login. Every one of these cells
 is diagnostic only: nothing gates or acts on it. They are the first columns cut on a narrow terminal when
 they came from rest. KEY and CLUSTER are columns too: on a cluster-set read KEY leads
 the table when no column list is given, and a list decides whether it prints.
+On a terminal the default table leaves out a column that is blank in every row; in -w a column
+the watch has shown stays shown while it runs. A column list is never thinned.
 For a session on the operator's own login the source reads ambient:api-key+oauth-token
 when those variable names were set in the tmux environment at spawn (names only, never
 values); plain ambient means none were seen or the session was spawned before it was
@@ -1408,7 +1410,9 @@ cluster that answered, a TOTAL row, and a note under it for each column, for a +
 bound, for a column that covers fewer sessions than its row, for a cluster that was
 still starting and for a cluster that shares a daemon with another. A cluster that
 answered gets no status line on stderr then; every other outcome keeps its line, and the
-lines follow the table. The single-cluster line and the watch frame are unchanged.
+lines follow the table. The watch across clusters draws the same table and TOTAL row
+without the per-column notes, and a note for each cluster that has not answered or holds
+an old read. The single-cluster line is unchanged.
 
 A trailing * on a LAST-ACTIVE or ACTIVE% value means a statusline or heartbeat reported
 it, which is weaker than token flow: * reported by statusline or heartbeat,
@@ -3455,9 +3459,10 @@ type watchSort struct {
 	showHelp     bool
 	lastSessions []api.Session
 	columns      []sessionColumn
-	explicit     bool // the operator named the columns
-	noTrunc      bool // --no-trunc
-	showHeader   bool // print the daemon header on each frame
+	explicit     bool            // the operator named the columns
+	shownCols    map[string]bool // default columns this watch has drawn; they stay drawn
+	noTrunc      bool            // --no-trunc
+	showHeader   bool            // print the daemon header on each frame
 
 	// The cursor (slice 1 of the jump key): the selected session by
 	// identity, the status line under the table, the screen height the frame
@@ -4058,7 +4063,7 @@ func renderWatchFrame(ws *watchSort, interval time.Duration, now time.Time) stri
 	if ws.showHeader {
 		header = renderHeader(ws.header, now)
 	}
-	fit := fitOptions{width: terminalWidth(), explicit: ws.explicit, noTrunc: ws.noTrunc}
+	fit := fitOptions{width: terminalWidth(), explicit: ws.explicit, noTrunc: ws.noTrunc, sticky: ws.stickyColumns()}
 
 	if ws.late {
 		if ws.asOf.IsZero() {
@@ -4098,6 +4103,16 @@ func renderWatchFrame(ws *watchSort, interval time.Duration, now time.Time) stri
 // newWatchState is the watch screen's starting state: in the order plain get
 // sessions prints (no chosen column, so the full tiebreak alone decides), in
 // the selected columns.
+// stickyColumns is the set of default columns this watch has drawn. A column in it
+// is drawn even when every row is blank on a later frame, so the layout does not
+// shift between redraws.
+func (ws *watchSort) stickyColumns() map[string]bool {
+	if ws.shownCols == nil {
+		ws.shownCols = map[string]bool{}
+	}
+	return ws.shownCols
+}
+
 func newWatchState(cols []sessionColumn) *watchSort {
 	return &watchSort{column: "", desc: false, columns: cols}
 }
