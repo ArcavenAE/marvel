@@ -151,13 +151,18 @@ this change.
   `$TMPDIR/marvel-tokens-*` wholesale.
   The whole sweep waits while any alive seat that takes its token by file has
   no recorded `TokenPath` (a seat cast before S1, or a record that lost its
-  path after a downgrade and an upgrade): its file is named by no record, so
-  the sweep would remove it. One log line counts the alive seats by mark (legacy-path,
-  legacy-path-unknown, legacy-path-unconfirmed) and those with none ("other"). The legacy mark is set in the restore pass, after the sweep, so on
-  the first start after S6 such a seat counts as "other". A seat that carries a legacy mark holds the sweep whatever its
-  recorded `TokenPath`, because adopt records the key-derived paths when it marks
-  the seat. The sweep is inert on a host until those seats are re-cast, which is
-  the only thing that ends the hold (marvel#1663).
+  path after a downgrade and an upgrade), or carries a legacy mark whatever its
+  `TokenPath`: adopt records the key-derived paths when it marks a seat, so on
+  the next start the record names a path while the pane still holds its own file
+  that no record names. One log line names what held the sweep: the seats with
+  no mark and no path ("other") and each legacy mark (legacy-path,
+  legacy-path-unknown, legacy-path-unconfirmed) with its count. A mark this
+  build does not know counts with legacy-path-unknown. The mark is set in the
+  restore pass, after the sweep, so on the first start after S6 a seat cast
+  before S1 counts as "other". A marked seat stops holding the sweep when it
+  ends or is re-cast, whichever comes first; an ended seat's legacy files are
+  then removed. Until then the sweep is inert on a host that still runs such
+  seats (marvel#1663).
   Under a `MARVEL_TOKEN_DIR` override that names a directory other than the
   layout's secrets dir (compared as resolved paths), nothing is swept, and stale
   files there are the operator's to remove; nor is anything swept when the

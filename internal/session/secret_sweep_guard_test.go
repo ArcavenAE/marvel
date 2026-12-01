@@ -94,7 +94,7 @@ func TestALiveLegacyPathSeatHoldsTheSweepAndTheLogNamesIt(t *testing.T) {
 	if !exists(file) || n != 0 {
 		t.Errorf("a live legacy-path seat did not hold the sweep: file present %v, removals %d", exists(file), n)
 	}
-	if want := "alive seats with no recorded token path: legacy-path 1, legacy-path-unknown 0, legacy-path-unconfirmed 0, other 0"; !strings.Contains(buf.String(), want) {
+	if want := "held by live by-file seats with no recorded token path (other 0) or carrying a legacy mark (legacy-path 1, legacy-path-unknown 0, legacy-path-unconfirmed 0)"; !strings.Contains(buf.String(), want) {
 		t.Errorf("the log does not say %q; it reads %q", want, buf.String())
 	}
 }
@@ -107,7 +107,7 @@ func TestARecordThatLostItsPathIsNamedAsOtherInTheHoldLog(t *testing.T) {
 
 	mgr.SweepSecretFiles()
 
-	if want := "alive seats with no recorded token path: legacy-path 0, legacy-path-unknown 0, legacy-path-unconfirmed 0, other 1"; !strings.Contains(buf.String(), want) {
+	if want := "held by live by-file seats with no recorded token path (other 1) or carrying a legacy mark (legacy-path 0, legacy-path-unknown 0, legacy-path-unconfirmed 0)"; !strings.Contains(buf.String(), want) {
 		t.Errorf("the log does not say %q; it reads %q", want, buf.String())
 	}
 }
@@ -165,8 +165,8 @@ func TestASeatThatTakesItsTokenByEnvironmentDoesNotHoldTheSweep(t *testing.T) {
 // line names each mark with its count (director ruling on aae-orc-n0sjw).
 func TestTheHoldLogCountsEachLegacyMarkOnItsOwn(t *testing.T) {
 	for _, tc := range []struct{ mark, want string }{
-		{"legacy-path-unknown", "legacy-path 0, legacy-path-unknown 1, legacy-path-unconfirmed 0, other 0"},
-		{"legacy-path-unconfirmed", "legacy-path 0, legacy-path-unknown 0, legacy-path-unconfirmed 1, other 0"},
+		{"legacy-path-unknown", "held by live by-file seats with no recorded token path (other 0) or carrying a legacy mark (legacy-path 0, legacy-path-unknown 1, legacy-path-unconfirmed 0)"},
+		{"legacy-path-unconfirmed", "held by live by-file seats with no recorded token path (other 0) or carrying a legacy mark (legacy-path 0, legacy-path-unknown 0, legacy-path-unconfirmed 1)"},
 	} {
 		t.Run(tc.mark, func(t *testing.T) {
 			mgr, dir := sweepManagerNoRecords(t)
@@ -180,7 +180,7 @@ func TestTheHoldLogCountsEachLegacyMarkOnItsOwn(t *testing.T) {
 			if !exists(file) || n != 0 {
 				t.Errorf("a live %s seat did not hold the sweep: file present %v, removals %d", tc.mark, exists(file), n)
 			}
-			if want := "alive seats with no recorded token path: " + tc.want; !strings.Contains(buf.String(), want) {
+			if want := tc.want; !strings.Contains(buf.String(), want) {
 				t.Errorf("the log does not say %q; it reads %q", want, buf.String())
 			}
 		})

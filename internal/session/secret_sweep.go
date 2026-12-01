@@ -87,8 +87,8 @@ func (m *Manager) SweepSecretFiles() int {
 	// the recorded-path change counts as "other" once and under its mark from the
 	// next start.
 	if c := m.aliveWithoutTokenPath(); c.total() > 0 {
-		log.Printf("secret sweep: not swept; alive seats with no recorded token path: legacy-path %d, legacy-path-unknown %d, legacy-path-unconfirmed %d, other %d",
-			c.legacy, c.unknown, c.unconfirmed, c.other)
+		log.Printf("secret sweep: not swept; held by live by-file seats with no recorded token path (other %d) or carrying a legacy mark (legacy-path %d, legacy-path-unknown %d, legacy-path-unconfirmed %d)",
+			c.other, c.legacy, c.unknown, c.unconfirmed)
 		return 0
 	}
 	if !m.takeSweepLock(dir) {
@@ -100,8 +100,9 @@ func (m *Manager) SweepSecretFiles() int {
 	return n
 }
 
-// holdCounts is how many alive seats with no recorded token path carry each
-// legacy mark, and how many carry none.
+// holdCounts is how many of the seats that hold the sweep carry each legacy
+// mark. "other" is the seats with no mark, which hold because they have no
+// recorded token path.
 type holdCounts struct{ legacy, unknown, unconfirmed, other int }
 
 func (c holdCounts) total() int { return c.legacy + c.unknown + c.unconfirmed + c.other }
@@ -111,7 +112,8 @@ func (c holdCounts) total() int { return c.legacy + c.unknown + c.unconfirmed + 
 // legacy mark, whatever their TokenPath, by the mark each carries. The mark
 // counts because adopt records the key-derived paths when it marks a seat, so on
 // the next start the record names a path while the pane still holds its own file
-// that no record names. Only re-casting the seat ends the hold. Any non-empty
+// that no record names. A marked seat stops holding when it ends or is re-cast,
+// whichever comes first. Any non-empty
 // mark counts on the legacy side; a mark this build does not know is counted
 // with legacy-path-unknown.
 func (m *Manager) aliveWithoutTokenPath() holdCounts {
