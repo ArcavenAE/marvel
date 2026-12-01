@@ -4,6 +4,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -88,20 +89,22 @@ func c1TranscriptCommands(transcript string) []string {
 }
 
 // c1Output returns what the transcript printed after the n-th "$ mcp" command
-// (0-based) and before the next "$ " or "# " line.
+// (0-based) and before the next "$ " or "# " line, or "" when there is no such
+// command.
 func c1Output(transcript string, n int) string {
 	seen := -1
 	var b strings.Builder
 	for _, line := range strings.Split(transcript, "\n") {
-		switch {
-		case strings.HasPrefix(line, "$ mcp "):
-			seen++
-		case strings.HasPrefix(line, "$ ") || strings.HasPrefix(line, "# "):
+		if strings.HasPrefix(line, "$ ") || strings.HasPrefix(line, "# ") {
 			if seen == n {
 				return b.String()
 			}
+			if strings.HasPrefix(line, "$ mcp ") {
+				seen++
+			}
 			continue
-		case seen == n:
+		}
+		if seen == n {
 			b.WriteString(line + "\n")
 		}
 	}
@@ -177,8 +180,11 @@ func TestC1TranscriptCarriesTheQuestionAndItsAnswer(t *testing.T) {
 	} else if !strings.Contains(got, "INFORM") {
 		t.Errorf("alice's wait does not show the answer as an INFORM: %q", got)
 	}
-	if got := c1Output(tr, 0); strings.Contains(got, "error") || strings.Contains(got, "refused") {
-		t.Errorf("the first send reports a failure: %q", got)
+	// A send that the bus took says so; empty output or a refusal is not that.
+	for _, i := range []int{0, 3} {
+		if got := c1Output(tr, i); !strings.Contains(got, "accepted for delivery") {
+			t.Errorf("the output of beat %d (%s) does not read \"accepted for delivery\": %q", i+1, c1Beats[i], got)
+		}
 	}
 }
 
@@ -206,7 +212,10 @@ func TestC1SetupPinsEveryToolByVersionAndChecksum(t *testing.T) {
 	if !strings.Contains(s, "sha256sum") {
 		t.Errorf("%s does not verify a checksum with sha256sum", c1SetupScript)
 	}
-	for _, bad := range []string{"latest", "| sh", "| bash", "npm ", "pip ", "uv ", "uvx"} {
+	if pipe := regexp.MustCompile(`\|\s*(sh|bash)\b`); pipe.MatchString(s) {
+		t.Errorf("%s pipes into a shell", c1SetupScript)
+	}
+	for _, bad := range []string{"latest", "npm ", "pip ", "uv ", "uvx"} {
 		if strings.Contains(s, bad) {
 			t.Errorf("%s holds %q, which the fleet rules and the pins rule out", c1SetupScript, bad)
 		}
@@ -268,9 +277,32 @@ func TestC1HelperPrintsTheShimExitStatusAfterEOF(t *testing.T) {
 	if !strings.Contains(helper, "shim exit: ") {
 		t.Error("neither the setup script, the tape nor the transcript script prints \"shim exit: \" with the shim's status")
 	}
-	for _, bad := range []string{"kill -9", "kill -KILL", "timeout "} {
-		if strings.Contains(readC1Repo(t, "scripts/c1-transcript.sh"), bad) {
-			t.Errorf("scripts/c1-transcript.sh uses %q, so an exit status would not be the shim's own", bad)
+	if m := regexp.MustCompile(`kill\s+(-9|-KILL|-s\s*KILL)|pkill|\btimeout\b`).FindString(readC1Repo(t, "scripts/c1-transcript.sh")); m != "" {
+		t.Errorf("scripts/c1-transcript.sh uses %q, so an exit status would not be the shim's own", m)
+	}
+}
+
+// The transcript script refuses inherited fleet variables before it fetches or
+// starts anything, so a run never reaches a live bus or daemon.
+func TestC1TranscriptScriptRefusesFleetVariablesBeforeItFetches(t *testing.T) {
+	s := readC1Repo(t, "scripts/c1-transcript.sh")
+	guard := strings.Index(s, "MARVEL_")
+	fetch := strings.Index(s, "c1-setup.sh")
+	if guard < 0 || fetch < 0 || guard > fetch {
+		t.Errorf("scripts/c1-transcript.sh checks MARVEL_ at byte %d and calls c1-setup.sh at byte %d, want the check first", guard, fetch)
+	}
+}
+
+// The reader the transcript tests rely on returns the right slice for every
+// beat, the first, a middle one and the last; it passes now and must keep passing.
+func TestC1OutputReadsEachBeatsOwnLines(t *testing.T) {
+	tr := "# one\n$ mcp a x '{}'\nA1\nA2\n$ mcp b y '{}'\nB1\n# two\n$ mcp c z '{}'\nC1"
+	for n, want := range []string{"A1\nA2\n", "B1\n", "C1\n"} {
+		if got := c1Output(tr, n); got != want {
+			t.Errorf("c1Output(%d) = %q, want %q", n, got, want)
 		}
+	}
+	if got := c1Output(tr, 3); got != "" {
+		t.Errorf("c1Output(3) = %q, want nothing for a beat that is not there", got)
 	}
 }
