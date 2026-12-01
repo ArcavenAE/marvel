@@ -202,11 +202,22 @@ func TestE2ManifestAsksForThreeSessionsAndAKeptScribe(t *testing.T) {
 	}
 }
 
-// The replacement keeps generation 1 and takes a new replica index, which is what
+// In both session listings the replacement keeps generation 1 and takes a new replica index, which is what
 // the page says; a rolling shift would show g2.
 func TestE2TranscriptListingsAreAllGenerationOne(t *testing.T) {
 	rows := 0
+	in := false
 	for _, line := range strings.Split(readE1File(t, "e2.txt"), "\n") {
+		switch {
+		case line == "$ marvel get sessions":
+			in = true
+			continue
+		case strings.HasPrefix(line, "$ ") || strings.HasPrefix(line, "# "):
+			in = false
+		}
+		if !in {
+			continue
+		}
 		f := strings.Fields(line)
 		for i, w := range f {
 			if strings.HasPrefix(w, "crew-") && i > 0 && slices.Contains(f[i:], "running") {
@@ -218,7 +229,7 @@ func TestE2TranscriptListingsAreAllGenerationOne(t *testing.T) {
 		}
 	}
 	if rows != 6 {
-		t.Errorf("e2.txt holds %d session rows, want 6 (two listings of three)", rows)
+		t.Errorf("the listings of e2.txt hold %d session rows, want 6 (two listings of three)", rows)
 	}
 }
 
