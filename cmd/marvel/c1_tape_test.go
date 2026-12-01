@@ -199,9 +199,28 @@ func TestC1TapeWaitsForEachBeatsExitLineAndSetsATmpdir(t *testing.T) {
 	if regexp.MustCompile(`(?m)^Wait\+Line`).MatchString(tape) {
 		t.Error("c1.tape waits on the cursor line, which does not stop a render when a beat fails")
 	}
-	for _, line := range strings.Split(tape, "\n") {
-		if regexp.MustCompile(`^Sleep [0-9]+s$`).MatchString(strings.TrimSpace(line)) && strings.TrimSpace(line) != "Sleep 1s" && strings.TrimSpace(line) != "Sleep 3s" {
-			t.Errorf("c1.tape has %q, a fixed sleep where a wait on the beat's output belongs", line)
+	// After each exit-line wait the tape holds the finished reply on screen long
+	// enough to read before the hidden clear: 4 seconds for the short beats, 6 for
+	// beats 3 and 5, whose replies are about 35 lines. The only other whole-second
+	// Sleep is the hidden teardown's 3 seconds.
+	holds := []string{"Sleep 4s", "Sleep 4s", "Sleep 6s", "Sleep 4s", "Sleep 6s"}
+	lines := strings.Split(tape, "\n")
+	seen, skip := 0, -1
+	for i, line := range lines {
+		line = strings.TrimSpace(line)
+		if i == skip {
+			continue // the hold just checked
+		}
+		if regexp.MustCompile(`^Wait\+Screen@\d+s /shim exit`).MatchString(line) {
+			if seen < len(holds) && (i+1 >= len(lines) || strings.TrimSpace(lines[i+1]) != holds[seen]) {
+				t.Errorf("beat %d: the line after its exit-line wait is %q, want %q", seen+1, strings.TrimSpace(lines[min(i+1, len(lines)-1)]), holds[seen])
+			}
+			seen++
+			skip = i + 1
+			continue
+		}
+		if regexp.MustCompile(`^Sleep [0-9]+s$`).MatchString(line) && line != "Sleep 3s" {
+			t.Errorf("c1.tape has %q, a fixed sleep outside the reading holds and the teardown", line)
 		}
 	}
 	if !strings.Contains(tape, `export TMPDIR="$C1/tmp"`) {

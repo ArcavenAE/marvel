@@ -52,7 +52,7 @@ Show
 # Beat 1: alice asks, and bob is not there to hear it.
 Type `mcp alice send_message '{"to":"agent://demo/bob","workspace":"demo","cold":true,"performative":"REQUEST","text":"Deploy to staging now, or wait for the freeze to lift?"}'` Enter
 Wait+Screen@25s /shim exit: \d+/
-Sleep 1s
+Sleep 4s
 Hide
 Type "clear" Enter
 Wait+Screen@2m /\A\$\n*\z/
@@ -61,7 +61,7 @@ Show
 # Beat 2: bob starts, and his inbox already holds the question.
 Type `mcp bob inbox_summary '{}' summary` Enter
 Wait+Screen@25s /shim exit: \d+/
-Sleep 1s
+Sleep 4s
 Hide
 Type "clear" Enter
 Wait+Screen@2m /\A\$\n*\z/
@@ -70,7 +70,7 @@ Show
 # Beat 3: bob reads it.
 Type `mcp bob wait_for_message '{"max":1}'` Enter
 Wait+Screen@25s /shim exit: \d+/
-Sleep 1s
+Sleep 6s
 Hide
 Type "clear" Enter
 Wait+Screen@2m /\A\$\n*\z/
@@ -79,7 +79,7 @@ Show
 # Beat 4: bob answers.
 Type `mcp bob send_message '{"to":"agent://demo/alice","workspace":"demo","cold":true,"performative":"INFORM","text":"Wait. The freeze lifts at 14:00."}'` Enter
 Wait+Screen@25s /shim exit: \d+/
-Sleep 1s
+Sleep 4s
 Hide
 Type "clear" Enter
 Wait+Screen@2m /\A\$\n*\z/
@@ -88,7 +88,7 @@ Show
 # Beat 5: alice reads the answer.
 Type `mcp alice wait_for_message '{"max":1}'` Enter
 Wait+Screen@25s /shim exit: \d+/
-Sleep 1s
+Sleep 6s
 
 # Teardown, not shown.
 Hide
