@@ -150,6 +150,7 @@ func TestWatchFanTotalsHeldClusterCarriesAsOf(t *testing.T) {
 // summary carries a column for each summable one the table drew and none for a
 // column the width dropped (design section 2.1; the T1 defect).
 func TestWatchFanTotalsCarryTheDrawnColumns(t *testing.T) {
+	keepBlankColumns(t)
 	for _, c := range []struct {
 		width int
 		drawn []string
