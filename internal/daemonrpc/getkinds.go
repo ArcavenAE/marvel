@@ -24,11 +24,15 @@ type GetKind struct {
 	Output bool
 	// Watch is true when `-w` applies to the kind.
 	Watch bool
+	// FanOut is true when `--cluster a,b` and `--all-clusters` apply to the
+	// kind. It records what main does: sessions and vitals only. Each later
+	// ticket that adds a kind's fan-out flips its column (R11, aae-orc-f6y69).
+	FanOut bool
 }
 
 // GetKinds is the table, in the order help prints it.
 var GetKinds = []GetKind{
-	{Name: "sessions", Aliases: []string{"session"}, Method: MethodGet, Output: true, Watch: true},
+	{Name: "sessions", Aliases: []string{"session"}, Method: MethodGet, Output: true, Watch: true, FanOut: true},
 	{Name: "teams", Aliases: []string{"team"}, Method: MethodGet, Output: true},
 	{Name: "workspaces", Aliases: []string{"workspace"}, Method: MethodGet, Output: true},
 	{Name: "endpoints", Aliases: []string{"endpoint"}, Method: MethodGet},
@@ -37,7 +41,7 @@ var GetKinds = []GetKind{
 	{Name: "budgets", Aliases: []string{"budget"}, Method: MethodGet, Output: true},
 	{Name: "account-readings", Method: MethodGet},
 	{Name: "account-logins", Method: MethodGet},
-	{Name: "vitals", Method: MethodHostVitals},
+	{Name: "vitals", Method: MethodHostVitals, FanOut: true},
 	{Name: "register", Aliases: []string{"registers"}, Method: MethodGet},
 	{Name: "team-load", Method: MethodGet, Hidden: true},
 }
@@ -80,4 +84,16 @@ func WatchKindNames() []string {
 // every kind the table has, so the reader sees what is valid.
 func UnknownGetKindError(name string) string {
 	return "unknown resource type: " + name + " (valid: " + strings.Join(GetKindNames(), ", ") + ")"
+}
+
+// FanOutKindNames is the canonical names of the kinds that fan out across
+// clusters, in table order.
+func FanOutKindNames() []string {
+	var names []string
+	for _, k := range GetKinds {
+		if k.FanOut {
+			names = append(names, k.Name)
+		}
+	}
+	return names
 }

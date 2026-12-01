@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -79,5 +80,50 @@ func TestGetEveryPlainTableKindHasAPrinter(t *testing.T) {
 		if _, err := runGet(t, name); err != nil && strings.Contains(err.Error(), "no printer") {
 			t.Errorf("get %s: %v", name, err)
 		}
+	}
+}
+
+// A kind with no fan-out refuses --all-clusters before any dial, and the
+// refusal names the kinds that have it.
+func TestGetFanOutRefusesNonFanOutKind(t *testing.T) {
+	err := runGetBounded(t, "teams", "--all-clusters")
+	if err == nil {
+		t.Fatal("get teams --all-clusters succeeded, want a refusal")
+	}
+	for _, name := range daemonrpc.FanOutKindNames() {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("the refusal %q does not name %q, a kind that fans out", err, name)
+		}
+	}
+}
+
+// The fan-out column drives clusterSet: a kind whose column is set is let
+// through, one whose column is clear is refused, and the refusal names the
+// kinds the column holds at that moment. The table is changed for this test
+// only, so it fails when clusterSet keeps its own list.
+func TestClusterSetReadsTheFanOutColumn(t *testing.T) {
+	oldKinds, oldCluster := slices.Clone(daemonrpc.GetKinds), clusterName
+	t.Cleanup(func() { daemonrpc.GetKinds, clusterName = oldKinds, oldCluster })
+	set := func(name string, fan bool) {
+		for i := range daemonrpc.GetKinds {
+			if daemonrpc.GetKinds[i].Name == name {
+				daemonrpc.GetKinds[i].FanOut = fan
+			}
+		}
+	}
+	clusterName = "a,b"
+
+	set("teams", true)
+	if _, fan, err := clusterSet("teams", false); err != nil || !fan {
+		t.Errorf("teams with its fan-out column set: fan %v, err %v, want it let through", fan, err)
+	}
+	set("teams", false)
+	set("sessions", false)
+	_, _, err := clusterSet("sessions", false)
+	if err == nil {
+		t.Fatal("sessions with its fan-out column clear was let through")
+	}
+	if strings.Contains(err.Error(), "sessions") {
+		t.Errorf("the refusal %q names sessions, whose column is clear", err)
 	}
 }
