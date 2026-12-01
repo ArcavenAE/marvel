@@ -278,6 +278,7 @@ func TestAnUnconfirmedLegacyRestoreIsMarkedAndStops(t *testing.T) {
 func TestALegacyDirThatFailsItsOwnCheckIsNotRecorded(t *testing.T) {
 	mgr := busTokenManager(t)
 	interim, _ := legacyDirs(t, mgr)
+	mgr.LegacyTokenDir = filepath.Join(t.TempDir(), "absent") // no other class has a directory
 	sess := legacySeat(t, mgr, "squad")
 	key := sess.Key()
 	writeLegacyFile(t, interim, key, ".token", testToken, 0o600)
