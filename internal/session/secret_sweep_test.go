@@ -56,6 +56,8 @@ func sweepManager(t *testing.T) (*Manager, string) {
 	anchor := seat("plain", "claude")
 	anchor.Name = "squad-plain-g9-0"
 	anchor.State, anchor.PaneID = api.SessionRunning, "%9"
+	// A recorded path, so this seat does not hold the sweep back (n0sjw).
+	anchor.TokenPath = filepath.Join(dir, ".anchor-token")
 	if err := mgr.store.CreateSession(anchor); err != nil {
 		t.Fatal(err)
 	}

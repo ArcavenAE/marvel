@@ -73,6 +73,16 @@ func (m *Manager) SweepSecretFiles() int {
 		log.Printf("secret sweep: %s is not a private directory of this user; not swept", dir)
 		return 0
 	}
+	// A live seat that takes its token by file but records no TokenPath may own a
+	// file in this directory that no record names: after a downgrade across the
+	// recorded-path change and an upgrade, the sweep would read that file as
+	// unrecorded and remove it, and the seat's next beat would be refused. The
+	// whole sweep waits while any such seat lives (director ruling on aae-orc-n0sjw,
+	// marvel#1663).
+	if legacy, other := m.aliveWithoutTokenPath(); legacy+other > 0 {
+		log.Printf("secret sweep: not swept; alive seats with no recorded token path: %d legacy-path, %d other", legacy, other)
+		return 0
+	}
 	if !m.takeSweepLock(dir) {
 		return 0
 	}
@@ -80,6 +90,24 @@ func (m *Manager) SweepSecretFiles() int {
 	n += m.sweepUnrecorded(dir)
 	n += m.sweepEndedLegacy()
 	return n
+}
+
+// aliveWithoutTokenPath counts the sessions whose state counts as alive, that
+// take the heartbeat token by file, and whose record names no TokenPath. The
+// first count is those marked legacy-path, the second all the others.
+func (m *Manager) aliveWithoutTokenPath() (legacy, other int) {
+	for _, s := range m.store.ListSessions() {
+		rec := s
+		if !rec.State.CountsAsAlive() || rec.TokenPath != "" || !m.byFile(&rec) {
+			continue
+		}
+		if rec.LegacyPath == legacyMarked {
+			legacy++
+		} else {
+			other++
+		}
+	}
+	return legacy, other
 }
 
 // resolvedDir is dir with its links resolved and made absolute.

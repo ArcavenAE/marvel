@@ -149,6 +149,13 @@ this change.
   the layout's own secrets dir that no record names, plus recorded legacy
   paths whose session is gone; one event per file. Never
   `$TMPDIR/marvel-tokens-*` wholesale.
+  The whole sweep waits while any alive seat that takes its token by file has
+  no recorded `TokenPath` (a seat cast before S1, or a record that lost its
+  path after a downgrade and an upgrade): its file is named by no record, so
+  the sweep would remove it. One log line gives the count as "N legacy-path,
+  M other". The legacy mark is set in the restore pass, after the sweep, so on
+  the first start after S6 such a seat counts as "other". The sweep is inert on
+  a host until those seats are re-cast (marvel#1663).
   Under a `MARVEL_TOKEN_DIR` override that names a directory other than the
   layout's secrets dir (compared as resolved paths), nothing is swept, and stale
   files there are the operator's to remove; nor is anything swept when the

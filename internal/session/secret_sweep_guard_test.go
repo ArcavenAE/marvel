@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/runtime"
 )
 
 // I-872 S7 residual (ArcavenAE/marvel#1663, aae-orc-n0sjw): after a downgrade
@@ -107,5 +108,54 @@ func TestARecordThatLostItsPathIsNamedAsOtherInTheHoldLog(t *testing.T) {
 
 	if want := "alive seats with no recorded token path: 0 legacy-path, 1 other"; !strings.Contains(buf.String(), want) {
 		t.Errorf("the log does not say %q; it reads %q", want, buf.String())
+	}
+}
+
+// envOnlyAdapter delivers the token by environment, so a seat on it owns no token
+// file for the sweep to remove.
+type envOnlyAdapter struct{ runtime.Generic }
+
+func (*envOnlyAdapter) Name() string              { return "envonly" }
+func (*envOnlyAdapter) DeliversTokenByFile() bool { return false }
+
+// Green controls: each passes before the guard and must keep passing with it.
+
+func TestAnEndedSeatWithNoRecordedTokenPathDoesNotHoldTheSweep(t *testing.T) {
+	for _, state := range []api.SessionState{api.SessionSucceeded, api.SessionFailed, api.SessionCrashed} {
+		t.Run(string(state), func(t *testing.T) {
+			mgr, dir := sweepManagerNoRecords(t)
+			aliveWithoutTokenPath(t, mgr, state)
+			file := sweepFile(t, dir, sweepA)
+
+			if n := mgr.SweepSecretFiles(); n != 1 || exists(file) {
+				t.Errorf("an ended seat held the sweep: removals %d, file present %v", n, exists(file))
+			}
+		})
+	}
+}
+
+func TestARecordedTokenPathDoesNotHoldTheSweepAndAnOrphanGoes(t *testing.T) {
+	mgr, dir := sweepManager(t)
+	orphan := sweepFile(t, dir, sweepA)
+
+	if n := mgr.SweepSecretFiles(); n != 1 || exists(orphan) {
+		t.Errorf("an alive seat with a recorded path held the sweep: removals %d, orphan present %v", n, exists(orphan))
+	}
+}
+
+func TestASeatThatTakesItsTokenByEnvironmentDoesNotHoldTheSweep(t *testing.T) {
+	mgr, dir := sweepManagerNoRecords(t)
+	mgr.adapters.Register(&envOnlyAdapter{})
+	sess := seat("plain", "claude")
+	sess.Name = "squad-plain-g7-0"
+	sess.Runtime.Name = "envonly"
+	sess.State, sess.PaneID = api.SessionRunning, "%7"
+	if err := mgr.store.CreateSession(sess); err != nil {
+		t.Fatal(err)
+	}
+	file := sweepFile(t, dir, sweepA)
+
+	if n := mgr.SweepSecretFiles(); n != 1 || exists(file) {
+		t.Errorf("a seat with no token file held the sweep: removals %d, file present %v", n, exists(file))
 	}
 }
