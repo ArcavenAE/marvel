@@ -95,10 +95,11 @@ out="$scratch/c1.txt"
 question="Deploy to staging now, or wait for the freeze to lift?"
 answer="Wait. The freeze lifts at 14:00."
 
-# beat prints the command line as the tape types it, then runs it.
+# beat prints the command line as the tape types it, then runs it. An optional
+# fourth word names the one reply field to print (see scripts/c1-mcp.sh).
 beat() {
-  printf '$ mcp %s %s %s\n' "$1" "$2" "'$3'"
-  mcp "$1" "$2" "$3"
+  printf '$ mcp %s %s %s%s\n' "$1" "$2" "'$3'" "${4:+ $4}"
+  mcp "$@"
   echo
 }
 
@@ -106,7 +107,7 @@ beat() {
   echo "# alice asks"
   beat alice send_message '{"to":"agent://demo/bob","workspace":"demo","cold":true,"performative":"REQUEST","text":"'"$question"'"}'
   echo "# bob is away, and the question waits for him"
-  beat bob inbox_summary '{}'
+  beat bob inbox_summary '{}' summary
   echo "# bob reads it"
   beat bob wait_for_message '{"max":1}'
   echo "# bob answers"

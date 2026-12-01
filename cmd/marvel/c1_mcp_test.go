@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,7 +40,7 @@ done
 `
 )
 
-func runC1MCP(t *testing.T, fails, first, then string) (stdout, stderr string, code int, calls string) {
+func runC1MCP(t *testing.T, fails, first, then string, extra ...string) (stdout, stderr string, code int, calls string) {
 	t.Helper()
 	bash, err := exec.LookPath("bash")
 	if err != nil {
@@ -66,7 +67,7 @@ func runC1MCP(t *testing.T, fails, first, then string) (stdout, stderr string, c
 	if err := os.WriteFile(filepath.Join(bin, "director-mcp"), []byte(c1StubShim), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(bash, script, "alice", "wait_for_message", `{"max":1}`)
+	cmd := exec.Command(bash, append([]string{script, "alice", "wait_for_message", `{"max":1}`}, extra...)...)
 	cmd.Env = []string{
 		"HOME=" + home, "TMPDIR=" + root, "PATH=" + bin + ":/usr/bin:/bin",
 		"NATS_URL=nats://127.0.0.1:1", "DIRECTOR_TEAM=demo", "DIRECTOR_WORKSPACE=demo",
@@ -128,5 +129,73 @@ func TestC1MCPStopsOnAnErrorReply(t *testing.T) {
 	}
 	if calls != "1" {
 		t.Errorf("the shim saw %s tool calls, want 1 (an error that is not bus connecting is not retried)", calls)
+	}
+}
+
+// c1StubReplyFor builds a reply line the way the shim does: the text is the
+// indented JSON of a result, and json.Marshal writes the envelope with its keys
+// in sorted order.
+func c1StubReplyFor(t *testing.T, result map[string]any) string {
+	t.Helper()
+	text, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      "ID",
+		"result":  map[string]any{"content": []map[string]any{{"type": "text", "text": string(text)}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The id is a number on the wire.
+	return strings.Replace(string(line), `"id":"ID"`, `"id":ID`, 1)
+}
+
+func c1SummaryResult() map[string]any {
+	return map[string]any{
+		"cue":     map[string]any{"state": "off", "reason": "not verified"},
+		"read":    map[string]any{"local": 1},
+		"summary": map[string]any{"total": 1, "flagged": []any{map[string]any{"excerpt": c1Question}}},
+		"waiting": map[string]any{"local": 1},
+	}
+}
+
+// A named field prints alone, its lines as the shim wrote them with no trailing
+// comma, and nothing from the fields around it.
+func TestC1MCPPrintsOnlyTheNamedField(t *testing.T) {
+	reply := c1StubReplyFor(t, c1SummaryResult())
+	out, errOut, code, _ := runC1MCP(t, "0", reply, reply, "summary")
+	want := "  \"summary\": {\n    \"flagged\": [\n      {\n        \"excerpt\": \"" + c1Question + "\"\n      }\n    ],\n    \"total\": 1\n  }\nshim exit: 0\n"
+	if code != 0 || out != want {
+		t.Errorf("exit %d, stdout %q, stderr %q, want exit 0 and stdout %q", code, out, errOut, want)
+	}
+	for _, other := range []string{`"cue"`, `"read"`, `"waiting"`} {
+		if strings.Contains(out, other) {
+			t.Errorf("stdout holds %s, a field that was not named", other)
+		}
+	}
+}
+
+// The last field of a reply keeps its closing line and loses no comma it never had.
+func TestC1MCPPrintsTheLastFieldWithoutATrailingComma(t *testing.T) {
+	reply := c1StubReplyFor(t, c1SummaryResult())
+	out, _, code, _ := runC1MCP(t, "0", reply, reply, "waiting")
+	want := "  \"waiting\": {\n    \"local\": 1\n  }\nshim exit: 0\n"
+	if code != 0 || out != want {
+		t.Errorf("exit %d, stdout %q, want %q", code, out, want)
+	}
+}
+
+// A field the reply does not hold ends the run rather than printing nothing.
+func TestC1MCPStopsOnAFieldTheReplyLacks(t *testing.T) {
+	reply := c1StubReplyFor(t, c1SummaryResult())
+	out, errOut, code, _ := runC1MCP(t, "0", reply, reply, "nosuchfield")
+	if code == 0 || out != "" {
+		t.Errorf("exit %d, stdout %q, want a nonzero exit and nothing printed", code, out)
+	}
+	if !strings.Contains(errOut, "no top-level field named nosuchfield") {
+		t.Errorf("stderr %q does not name the missing field", errOut)
 	}
 }

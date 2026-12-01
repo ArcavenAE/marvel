@@ -4,7 +4,13 @@
 # scripts/c1-transcript.sh both call this script, so the recording and its
 # transcript cannot differ in how a command runs.
 #
-#   scripts/c1-mcp.sh ID TOOL ARGS-JSON
+#   scripts/c1-mcp.sh ID TOOL ARGS-JSON [FIELD]
+#
+# FIELD, when given, names one top-level field of the reply's JSON text, and
+# only that field is printed (its lines as the shim wrote them, without a
+# trailing comma). It is typed in the command, so what a viewer sees typed is
+# what produced the output; with no FIELD the whole reply text is printed. A
+# FIELD the reply does not hold ends the run.
 #
 # The caller sets HOME (a scratch directory), NATS_URL, DIRECTOR_TEAM and
 # DIRECTOR_WORKSPACE, and has director-mcp on PATH. Nothing else of the caller's
@@ -25,7 +31,8 @@ die() {
 id=${1:-}
 tool=${2:-}
 args=${3:-}
-[[ -n "$id" && -n "$tool" && -n "$args" ]] || die "usage: c1-mcp.sh ID TOOL ARGS-JSON"
+field=${4:-}
+[[ -n "$id" && -n "$tool" && -n "$args" ]] || die "usage: c1-mcp.sh ID TOOL ARGS-JSON [FIELD]"
 for v in HOME NATS_URL DIRECTOR_TEAM DIRECTOR_WORKSPACE; do
   [[ -n "${!v:-}" ]] || die "$v is not set"
 done
@@ -90,6 +97,17 @@ line=$(grep -E '"id":([2-9]|[1-9][0-9]+),' "$out" | tail -n 1 || true)
 text=$(printf '%s\n' "$line" | sed -n 's/.*"text":"//;s/","type":"text"}\].*$//;s/\\n/\n/g;s/\\"/"/g;p')
 if [[ "$line" == *'"isError":true'* ]]; then
   die "$id $tool: the shim returned an error: $text"
+fi
+if [[ -n "$field" ]]; then
+  # The shim pretty-prints its reply with two spaces of indent, so a top-level
+  # field starts on a line of the form `  "name": ` and ends before the next
+  # line at that indent or the closing brace.
+  text=$(printf '%s\n' "$text" | awk -v key="$field" '
+    /^  "/ { on = (index($0, "  \"" key "\":") == 1) }
+    /^}/ { on = 0 }
+    on { lines[++n] = $0 }
+    END { for (i = 1; i <= n; i++) { l = lines[i]; if (i == n) sub(/,$/, "", l); print l } }')
+  [[ -n "$text" ]] || die "$id $tool: the reply holds no top-level field named $field"
 fi
 printf '%s\n' "$text"
 echo "shim exit: $status"
