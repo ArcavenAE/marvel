@@ -867,3 +867,35 @@ func TestShiftCarriesEachSeatsRequestBySession(t *testing.T) {
 		t.Fatalf("Shift.HandoffRequests = %+v, want both seats' requests, keyed by session", got)
 	}
 }
+
+// Blocking review finding: nextIndex counted only session rows, so a successor
+// name an entry had reserved, with no row yet (the create refused, a gate held),
+// could be chosen again, by a second replacement or by the plain spawn.
+func TestReplaceNeverReusesAReservedSuccessorName(t *testing.T) {
+	f := newReplFixture(t, "test-repl-reserved", ageCond(), pressureCond())
+	a, b := f.pair(1, time.Hour, time.Hour, 0)
+	f.b = api.Session{}
+	f.failMake = true // the first successor's row is never made
+	start := func(seat api.Session, cause string) {
+		t.Helper()
+		team := f.team()
+		req := api.ShiftRequest{Session: seat.Key(), Role: testShiftRole, Cause: cause, RequestedAt: f.clock.Now()}
+		if err := f.ctrl.startReplacement(&team, &team.Roles[0], seat, cause, "marker", &req); err != nil {
+			t.Fatalf("start replacement of %s: %v", seat.Key(), err)
+		}
+	}
+	start(a, api.ShiftTriggerMaxAge)
+	start(b, api.ShiftTriggerContextPressure)
+	team := f.team()
+	ea, eb := team.Replacements[a.Key()], team.Replacements[b.Key()]
+	if ea.Successor == "" || eb.Successor == "" || ea.Successor == eb.Successor {
+		t.Fatalf("successors = %q and %q, want two different reserved names", ea.Successor, eb.Successor)
+	}
+	// The plain spawn picks its index the same way and must not take either name.
+	next := f.ctrl.nextIndex(&team, &team.Roles[0], 1)
+	for _, e := range []api.Replacement{ea, eb} {
+		if e.Successor == fmt.Sprintf("%s/squad-%s-g1-%d", f.ws(), testShiftRole, next) {
+			t.Fatalf("nextIndex = %d takes the name %s that an entry reserved", next, e.Successor)
+		}
+	}
+}
