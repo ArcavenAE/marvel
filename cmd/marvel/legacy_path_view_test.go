@@ -50,3 +50,32 @@ func TestDescribeSessionRecommendsAReCastForALegacyPathSeat(t *testing.T) {
 		t.Errorf("legacy_path_note = %q, want a re-cast recommendation", note)
 	}
 }
+
+// The re-cast note stands on its own: a legacy seat that has had no restore
+// still gets it, and one that has had a restore gets the note beside the summary.
+func TestTheReCastNoteComesBesideTheRepairSummary(t *testing.T) {
+	raw, err := json.Marshal(api.Session{
+		Name: "agent-0", Workspace: "ws", Team: "squad", Role: "worker",
+		State: api.SessionRunning, LegacyPath: "legacy-path",
+		SecretRepairs: 1, SecretRepairCause: "missing",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := withSecretRepairs(raw)
+	if err != nil {
+		t.Fatalf("withSecretRepairs: %v", err)
+	}
+
+	var got map[string]any
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if note, _ := got["legacy_path_note"].(string); !strings.Contains(note, "re-cast") {
+		t.Errorf("legacy_path_note = %q, want a re-cast recommendation beside the repair summary", note)
+	}
+	if got["secret_repairs_summary"] == nil {
+		t.Errorf("secret_repairs_summary is missing: %v", got)
+	}
+}
