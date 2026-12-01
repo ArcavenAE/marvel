@@ -1,6 +1,7 @@
 package team
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/arcavenae/marvel/contracts/go/envelope"
 	"github.com/arcavenae/marvel/internal/admission"
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/events"
@@ -494,16 +496,67 @@ func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Repla
 // with its predecessor still not deleted, so the team's supervisor knows the
 // kill keeps failing. It deletes nothing and clears nothing: the retry goes on.
 func (c *Controller) noteReplaceStuck(t *api.Team, e api.Replacement, pred api.Session, overdue bool) {
-	if !overdue || c.replaceStuck[e.Predecessor] {
+	if !overdue {
 		return
 	}
 	if c.replaceStuck == nil {
-		c.replaceStuck = make(map[string]bool)
+		c.replaceStuck = make(map[string]uint8)
 	}
-	c.replaceStuck[e.Predecessor] = true
-	c.emitReplaceEvent(t, e, pred, events.KindShiftReplaceStuck, events.SeverityWarning,
-		fmt.Sprintf("cause=%s: the successor %s is ready but %s is still not deleted after %s; the delete is retried each tick and nothing else is touched",
-			e.Cause, e.Successor, e.Predecessor, c.shiftTimeout()))
+	state := c.replaceStuck[e.Predecessor]
+	text := fmt.Sprintf("cause=%s: the successor %s is ready but %s is still not deleted after %s; the delete is retried each tick and nothing else is touched",
+		e.Cause, e.Successor, e.Predecessor, c.shiftTimeout())
+	if state&stuckEventSaid == 0 {
+		c.emitReplaceEvent(t, e, pred, events.KindShiftReplaceStuck, events.SeverityWarning, text)
+		state |= stuckEventSaid
+	}
+	if state&stuckEnvelopeSent == 0 && c.publishReplaceStuck(t, e, text) {
+		state |= stuckEnvelopeSent
+	}
+	c.replaceStuck[e.Predecessor] = state
+}
+
+// The two halves of the stuck notice, latched apart: the event is said once, and
+// the envelope is tried each tick until the bus takes it.
+const (
+	stuckEventSaid uint8 = 1 << iota
+	stuckEnvelopeSent
+)
+
+// publishReplaceStuck sends the stuck notice to the team's supervisor role, as
+// the handoff-missing escalation goes. It reports whether the notice is done:
+// sent, or nowhere it could go (no bus, no supervisor role, or the stuck seat is
+// itself the supervisor role, whose own inbox it would reach).
+func (c *Controller) publishReplaceStuck(t *api.Team, e api.Replacement, text string) bool {
+	if c.Publisher == nil || !hasSupervisorRole(t) || e.Role == supervisorRoleName ||
+		!addressable.MatchString(t.Workspace) || !addressable.MatchString(t.Name) {
+		return true
+	}
+	now := c.nowUTC()
+	corr := fmt.Sprintf("replace-stuck/%s/%s/%d", t.Workspace, e.Predecessor, e.StartedAt.Unix())
+	replyBy := now.Add(c.shiftTimeout())
+	expires := replyBy.Add(c.shiftTimeout())
+	env := envelope.Envelope{
+		SchemaVersion: 1,
+		MessageID:     newULID(now),
+		CorrelationID: &corr,
+		Sender:        envelope.Sender{AgentID: escalationSender, Workspace: t.Workspace},
+		Recipient:     envelope.Recipient{Address: fmt.Sprintf("role://%s/%s", t.Name, supervisorRoleName)},
+		Performative:  envelope.PerformativeREQUEST,
+		Authority:     &envelope.Authority{Strength: envelope.StrengthNone},
+		Content: envelope.Content{Type: envelope.TypeSignal, Data: fmt.Sprintf(
+			"replace-stuck: in %s role %s the replacement of %s by %s is past the shift timeout; the successor is ready and the predecessor is not deleted (%s). Check why the kill fails, or delete %s by hand.",
+			t.Key(), e.Role, e.Predecessor, e.Successor, text, e.Predecessor)},
+		SentAt:    now.UTC(),
+		ReplyBy:   &replyBy,
+		ExpiresAt: &expires,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
+	defer cancel()
+	if err := c.Publisher.PublishRoleInbox(ctx, t.Workspace, t.Name, supervisorRoleName, env, corr); err != nil {
+		log.Printf("replace: %s: publish replace-stuck for %s: %v", t.Key(), e.Predecessor, err)
+		return false
+	}
+	return true
 }
 
 // renameSuccessor chooses the next free index for an entry whose successor
