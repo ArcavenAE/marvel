@@ -1286,8 +1286,8 @@ func getCmd() *cobra.Command {
 	var since time.Duration
 	cmd := &cobra.Command{
 		Use:   "get <resource-type>",
-		Short: "List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, account-readings, account-logins, vitals)",
-		Long: `List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, vitals).
+		Short: "List resources (" + strings.Join(daemonrpc.GetKindNames(), ", ") + ")",
+		Long: `List resources (` + strings.Join(daemonrpc.GetKindNames(), ", ") + `).
 
 get account-readings lists the stamped readings of each account window the daemon holds: the percent
 used, the reset time in UTC, when it was observed and the session that reported it. They are kept
@@ -1466,6 +1466,14 @@ under ? sort, ? lists every key, q quits.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			watching := cmd.Flags().Changed("watch")
 			args := getArgs
+			kind, ok := daemonrpc.FindGetKind(args[0])
+			if !ok || kind.Hidden {
+				return errors.New(daemonrpc.UnknownGetKindError(args[0]))
+			}
+			// --load has its own refusals for -w, below, which name --load.
+			if watching && !kind.Watch && !load {
+				return fmt.Errorf("get %s does not support --watch; it works for %s", kind.Name, strings.Join(daemonrpc.WatchKindNames(), ", "))
+			}
 			names, fan, err := clusterSet(args[0], allClusters)
 			if err != nil {
 				return err
@@ -1489,8 +1497,6 @@ under ? sort, ? lists every key, q quits.`,
 				switch {
 				case load:
 					return fmt.Errorf("--load applies to get teams only")
-				case watching:
-					return fmt.Errorf("get account-readings does not support --watch")
 				case columns != "":
 					return fmt.Errorf("--columns applies to get sessions only")
 				}
@@ -1504,8 +1510,6 @@ under ? sort, ? lists every key, q quits.`,
 				switch {
 				case load:
 					return fmt.Errorf("--load applies to get teams only")
-				case watching:
-					return fmt.Errorf("get account-logins does not support --watch")
 				case columns != "":
 					return fmt.Errorf("--columns applies to get sessions only")
 				}
@@ -1519,8 +1523,6 @@ under ? sort, ? lists every key, q quits.`,
 				switch {
 				case load:
 					return fmt.Errorf("--load applies to get teams only")
-				case watching:
-					return fmt.Errorf("get vitals does not support --watch")
 				case columns != "":
 					return fmt.Errorf("--columns applies to get sessions only")
 				}
@@ -1666,10 +1668,14 @@ func getResources(resourceType string, cols []sessionColumn, header string, fit 
 		return printCredentials(resp.Result)
 	case "budgets", "budget":
 		return printBudgets(resp.Result)
-	default:
+	case "register", "registers":
+		// A table for register is a later ticket (aae-orc-isz15); until then
+		// it prints the rows as the daemon sent them.
 		fmt.Println(string(resp.Result))
+		return nil
+	default:
+		return fmt.Errorf("get %s: no printer for this kind", resourceType)
 	}
-	return nil
 }
 
 // planCmd is the read-only preview surface (aae-orc-nrk1): it prints the

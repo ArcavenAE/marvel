@@ -1,6 +1,9 @@
 package daemonrpc
 
-import "slices"
+import (
+	"slices"
+	"strings"
+)
 
 // GetKind is one kind of resource `marvel get` reads. The CLI's get command,
 // the daemon's get handler, the help text and the unknown-kind error all read
@@ -71,4 +74,10 @@ func WatchKindNames() []string {
 		}
 	}
 	return names
+}
+
+// UnknownGetKindError is the words for a name that is not a get kind. It names
+// every kind the table has, so the reader sees what is valid.
+func UnknownGetKindError(name string) string {
+	return "unknown resource type: " + name + " (valid: " + strings.Join(GetKindNames(), ", ") + ")"
 }
