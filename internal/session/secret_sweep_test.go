@@ -229,9 +229,14 @@ func TestTheSweepFollowsNoLink(t *testing.T) {
 	})
 
 	t.Run("the directory itself is a link", func(t *testing.T) {
-		mgr := busTokenManager(t)
+		// A layout and a state-backed store are in place, so the sweep refuses this
+		// directory for what it is (a link to a directory that is not the layout's)
+		// and not for want of either.
+		mgr, layoutDir := sweepManager(t)
 		real := t.TempDir()
 		victim := sweepFile(t, real, sweepA)
+		ours := sweepFile(t, layoutDir, sweepB)
+		mgr.TokenDir = filepath.Join(t.TempDir(), "secrets-link")
 		if err := os.Symlink(real, mgr.TokenDir); err != nil {
 			t.Fatal(err)
 		}
@@ -245,6 +250,9 @@ func TestTheSweepFollowsNoLink(t *testing.T) {
 		}
 		if exists(filepath.Join(real, ".sweep.lock")) {
 			t.Errorf("a lock file was created in %s through a linked secrets directory", real)
+		}
+		if !exists(ours) {
+			t.Errorf("the sweep removed %s from the layout's own directory while refusing the link", ours)
 		}
 	})
 }
@@ -412,6 +420,9 @@ func TestTheSweepStillSweepsAnOverrideThatResolvesToTheLayoutDir(t *testing.T) {
 
 		if exists(more) || n != 1 {
 			t.Errorf("SweepSecretFiles() = %d and the unrecorded file survives = %v, want 1 and false for a relative override equal to the layout dir", n, exists(more))
+		}
+		if !exists(kept) {
+			t.Errorf("%s is named by a record and the sweep removed it under a relative override", kept)
 		}
 	})
 }
