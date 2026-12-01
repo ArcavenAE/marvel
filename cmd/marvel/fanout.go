@@ -341,10 +341,13 @@ func fanOutKeyColumn() sessionColumn {
 // keeps today's behavior (R4). Every refusal is a command error, raised
 // before any dial.
 func clusterSet(resource string, all bool) (names []string, fan bool, err error) {
-	isSessions := resource == "sessions" || resource == "session"
 	list := strings.Contains(clusterName, ",")
-	if (all || list) && !isSessions && resource != "vitals" {
-		return nil, false, errors.New("--cluster with a list and --all-clusters apply to get sessions and get vitals only; name one cluster")
+	if kind, ok := daemonrpc.FindGetKind(resource); (all || list) && (!ok || !kind.FanOut) {
+		var fanning []string
+		for _, name := range daemonrpc.FanOutKindNames() {
+			fanning = append(fanning, "get "+name)
+		}
+		return nil, false, fmt.Errorf("--cluster with a list and --all-clusters apply to %s only; name one cluster", strings.Join(fanning, " and "))
 	}
 	if all && clusterFlagGiven {
 		return nil, false, errors.New("--all-clusters and --cluster cannot be combined")
