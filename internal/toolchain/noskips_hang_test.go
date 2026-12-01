@@ -47,18 +47,24 @@ func TestNoSkipsGateNamesTheHungTest(t *testing.T) {
 // prints from the panic on and stops at a cap.
 func TestNoSkipsGateCapsTheHangOutput(t *testing.T) {
 	t.Parallel()
-	got, out := runNoSkips(t, hangStream(500), hangPkg)
+	got, out := runNoSkips(t, hangStream(4000), hangPkg)
 	if got != 1 {
 		t.Fatalf("exit %d, want 1; output:\n%s", got, out)
 	}
 	if !strings.Contains(out, "TestHangs/sub (10m0s)") {
 		t.Errorf("the cap cut the running tests:\n%s", out)
 	}
-	if strings.Contains(out, "goroutine line 499") {
+	if strings.Contains(out, "goroutine line 3999") {
 		t.Errorf("output runs past the cap:\n%s", out)
 	}
-	if n := strings.Count(out, "\n"); n > 80 {
-		t.Errorf("output is %d lines, want at most 80 for a capped hang", n)
+	// The cap is 3000 lines of dump, plus the panic, the running tests and the
+	// header; a dump that fits is printed whole (marvel run 46244321459 was cut
+	// at the old cap of 40, before the hung test's stack).
+	if !strings.Contains(out, "goroutine line 2999") {
+		t.Errorf("the cap cut a dump that fits inside it:\n%s", out[:min(len(out), 2000)])
+	}
+	if n := strings.Count(out, "\n"); n > 3100 {
+		t.Errorf("output is %d lines, want at most 3100 for a capped hang", n)
 	}
 }
 
@@ -74,7 +80,7 @@ func TestNoSkipsGatePrintsTheWholeRunningTestsBlock(t *testing.T) {
 		s += outEv(hangPkg, "TestHangs", fmt.Sprintf(`\t\tTestHangs/sub%03d (10m0s)`, i))
 	}
 	s += outEv(hangPkg, "TestHangs", "")
-	for i := 0; i < 500; i++ {
+	for i := 0; i < 4000; i++ {
 		s += outEv(hangPkg, "TestHangs", fmt.Sprintf("goroutine line %d", i))
 	}
 	s += outEv(hangPkg, "", `FAIL\t`+hangPkg+`\t600.150s`) + ev("fail", hangPkg, "")
@@ -87,7 +93,7 @@ func TestNoSkipsGatePrintsTheWholeRunningTestsBlock(t *testing.T) {
 			t.Errorf("output does not carry %q:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "goroutine line 499") {
+	if strings.Contains(out, "goroutine line 3999") {
 		t.Errorf("the goroutine dump runs past the cap:\n%s", out)
 	}
 }
