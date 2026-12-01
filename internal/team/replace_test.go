@@ -867,3 +867,40 @@ func TestShiftCarriesEachSeatsRequestBySession(t *testing.T) {
 		t.Fatalf("Shift.HandoffRequests = %+v, want both seats' requests, keyed by session", got)
 	}
 }
+
+// Review finding 1, delivery: the escalation reaches the team's supervisor role
+// on the bus, once, with the predecessor and successor named, and a standing
+// failure repeats nothing.
+func TestReplaceStuckIsPublishedToTheSupervisorOnce(t *testing.T) {
+	f := newReplFixture(t, "test-repl-stuckenv", ageCond())
+	pub := &fakePublisher{}
+	f.ctrl.Publisher = pub
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+		live.Roles = append(live.Roles, api.Role{Name: testSupervisorRole, Replicas: 1, Runtime: api.Runtime{Name: "claude", Command: "claude"}})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := f.pair(1, time.Hour, time.Hour, 0)
+	if err := f.ctrl.ReplaceSession(f.teamKey, a.Key(), ShiftOpts{NoHandoff: true}); err != nil {
+		t.Fatal(err)
+	}
+	e := f.onlyEntry(f.team())
+	f.ready(e.Successor)
+	f.failKill[a.Key()] = true
+	f.clock.Advance(defaultShiftTimeout + time.Minute)
+	for range 3 {
+		f.tick()
+	}
+	pub.mu.Lock()
+	sent := append([]sentEnvelope(nil), pub.sent...)
+	pub.mu.Unlock()
+	if len(sent) != 1 {
+		t.Fatalf("envelopes sent = %d across three ticks past the deadline, want exactly 1", len(sent))
+	}
+	got := sent[0]
+	data, _ := got.env.Content.Data.(string)
+	if got.role != testSupervisorRole || !strings.Contains(data, a.Key()) || !strings.Contains(data, e.Successor) {
+		t.Fatalf("envelope to role %q: %q, want the supervisor role and both seats named", got.role, data)
+	}
+}
