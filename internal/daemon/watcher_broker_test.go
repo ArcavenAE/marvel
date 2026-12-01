@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -340,5 +341,38 @@ func TestThreePassesNeverDialTheHubOrAskItsGlobalAPI(t *testing.T) {
 	c1, a1 := counts()
 	if c1 != c0 || a1 != a0 {
 		t.Errorf("hub connections %v to %v, JetStream API requests %v to %v: the passes reached the hub", c0, c1, a0, a1)
+	}
+}
+
+// A broker that accepts a connection and never answers must not hold a seat's
+// read past the seat bound: the pass ends near 2 s, not at the connect timeout.
+func TestAHungBrokerHoldsAPassNoLongerThanTheSeatBound(t *testing.T) {
+	d, seat, _ := mailBrokerDaemon(t)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = c.Close() })
+		}
+	}()
+	url := "nats://" + l.Addr().String()
+	d.openJS = func(ctx context.Context, _, user, password string) (bus.JetStream, func(), error) {
+		return bus.OpenJetStream(ctx, url, user, password)
+	}
+	start := time.Now()
+	d.watch.Pass(context.Background())
+	if took := time.Since(start); took > 4*time.Second {
+		t.Errorf("the pass took %v against a broker that never answers, want about the 2 s seat bound", took)
+	}
+	row := d.registerRowFor(*seat)
+	if got := cellText(row.MailOldestAge, time.Now()); got != "- "+register.ReasonMailUnknown {
+		t.Errorf("mail.oldest_age = %q, want - mail-unknown", got)
 	}
 }
