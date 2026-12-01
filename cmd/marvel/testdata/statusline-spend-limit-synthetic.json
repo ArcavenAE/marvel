@@ -1,0 +1,21 @@
+{
+  "version": "2.1.284",
+  "model": {
+    "id": "claude-opus-5[1m]",
+    "display_name": "Opus 5 (1M context)"
+  },
+  "cost": {
+    "total_cost_usd": 0.5
+  },
+  "context_window": {
+    "context_window_size": 1000000,
+    "used_percentage": 4
+  },
+  "rate_limits": {
+    "spend_limit": {
+      "used_usd": 12.5,
+      "limit_usd": 50,
+      "period": "month"
+    }
+  }
+}
