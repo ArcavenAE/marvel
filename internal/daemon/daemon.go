@@ -130,6 +130,10 @@ type Daemon struct {
 	// seatStrip tracks the background strip of the tmux server environment, so a
 	// test can wait for it.
 	seatStrip sync.WaitGroup
+	// logger is where the seat env and seat secret code writes its log lines.
+	// Nil means the process-wide logger. A test sets its own, so a line written
+	// late by the strip goroutine cannot reach another test's log.
+	logger *log.Logger
 	// seatStripBound is how long a seat spawn waits for the strip; zero is the
 	// default in spawnGate.
 	seatStripBound time.Duration
