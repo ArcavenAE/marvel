@@ -134,6 +134,13 @@ const (
 	// the cluster's warning level, once per window. It is a report and blocks
 	// nothing (diagnostic-not-gate).
 	KindAccountWindowNearLimit Kind = "account.window-near-limit"
+	// The account window events of the I-690 plan (AL3), one per crossing per
+	// window: approaching a threshold, full, reset (Reason is its source,
+	// reset-time or reading), and a reading older than six hours.
+	KindAccountWindowApproaching Kind = "account.window-approaching"
+	KindAccountWindowFull        Kind = "account.window-full"
+	KindAccountWindowReset       Kind = "account.window-reset"
+	KindAccountReadingStale      Kind = "account.reading-stale"
 	// KindViewUnavailable records a view that could not be built when its seat
 	// was spawned, so the seat started without MARVEL_VIEW_<NAME>. Once per
 	// change of cause.
@@ -605,6 +612,10 @@ var allKinds = []Kind{
 	KindAccountLoginLapsed,
 	KindAccountLoginRenewed,
 	KindAccountWindowNearLimit,
+	KindAccountWindowApproaching,
+	KindAccountWindowFull,
+	KindAccountWindowReset,
+	KindAccountReadingStale,
 	KindViewUnavailable,
 	KindViewRetentionHeld,
 	KindCodexTrust,
