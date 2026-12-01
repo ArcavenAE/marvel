@@ -1,0 +1,245 @@
+package main
+
+import (
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The C1 tape (docs/media/c1.tape) shows two agents on a scratch localhost bus:
+// one sends a question through the director-mcp shim, the other reads it and
+// answers, and the first reads the answer. Its committed transcript
+// (docs/media/c1.txt, written by scripts/c1-transcript.sh) holds the same
+// commands. scripts/c1-setup.sh fetches the pinned tools. These tests hold the
+// three together, with e1_tape_test.go's file reader.
+
+const (
+	c1Question = "Deploy to staging now, or wait for the freeze to lift?"
+	c1Answer   = "Wait. The freeze lifts at 14:00."
+
+	c1ShimTag     = "director-mcp-alpha-20261128-212850-79f537e"
+	c1ShimSHA     = "43355d25089f87312b1ff132dbe094e16136627515815ba74a7fc5a6246cd077"
+	c1BusCommit   = "79f537e201afb0413730992c3b883365161db1e3"
+	c1BusScript   = "17424cf260be7e6f0cb775ff212efdb2a76d0f56a06b14ed873f858847e8f807"
+	c1NatsServer  = "v2.15.3"
+	c1NatsCLI     = "v0.5.2"
+	c1SetupScript = "scripts/c1-setup.sh"
+)
+
+// c1Beats are the commands the C1 story is made of, in order.
+var c1Beats = []string{
+	`mcp alice send_message '{"to":"agent://demo/bob","workspace":"demo","cold":true,"performative":"REQUEST","text":"` + c1Question + `"}'`,
+	`mcp bob inbox_summary '{}'`,
+	`mcp bob wait_for_message '{"max":1}'`,
+	`mcp bob send_message '{"to":"agent://demo/alice","workspace":"demo","cold":true,"performative":"INFORM","text":"` + c1Answer + `"}'`,
+	`mcp alice wait_for_message '{"max":1}'`,
+}
+
+func readC1Repo(t *testing.T, rel string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatalf("%s cannot be read, and C1 needs it committed: %v", rel, err)
+	}
+	return string(data)
+}
+
+// c1TapeCommands returns the mcp commands the tape shows: each Type of a line
+// starting "mcp " that is entered while the recording is not hidden.
+func c1TapeCommands(tape string) []string {
+	var out []string
+	hidden := false
+	for _, line := range strings.Split(tape, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case line == "Hide":
+			hidden = true
+		case line == "Show":
+			hidden = false
+		case !hidden && strings.HasPrefix(line, "Type"):
+			_, rest, ok := strings.Cut(line, " ")
+			rest = strings.TrimSpace(rest)
+			if !ok || rest == "" || !strings.ContainsRune("\"'`", rune(rest[0])) {
+				continue
+			}
+			end := strings.LastIndexByte(rest, rest[0])
+			if end <= 0 || !strings.Contains(rest[end+1:], "Enter") {
+				continue
+			}
+			if cmd := rest[1:end]; strings.HasPrefix(cmd, "mcp ") {
+				out = append(out, cmd)
+			}
+		}
+	}
+	return out
+}
+
+func c1TranscriptCommands(transcript string) []string {
+	var out []string
+	for _, line := range strings.Split(transcript, "\n") {
+		if cmd, ok := strings.CutPrefix(line, "$ "); ok && strings.HasPrefix(cmd, "mcp ") {
+			out = append(out, strings.TrimRight(cmd, " "))
+		}
+	}
+	return out
+}
+
+// c1Output returns what the transcript printed after the n-th "$ mcp" command
+// (0-based) and before the next "$ " or "# " line.
+func c1Output(transcript string, n int) string {
+	seen := -1
+	var b strings.Builder
+	for _, line := range strings.Split(transcript, "\n") {
+		switch {
+		case strings.HasPrefix(line, "$ mcp "):
+			seen++
+		case strings.HasPrefix(line, "$ ") || strings.HasPrefix(line, "# "):
+			if seen == n {
+				return b.String()
+			}
+			continue
+		case seen == n:
+			b.WriteString(line + "\n")
+		}
+	}
+	if seen == n {
+		return b.String()
+	}
+	return ""
+}
+
+func TestC1TapeWritesOnlyIgnoredMedia(t *testing.T) {
+	outputs := 0
+	for _, line := range strings.Split(readE1File(t, "c1.tape"), "\n") {
+		target, ok := strings.CutPrefix(strings.TrimSpace(line), "Output ")
+		if !ok {
+			continue
+		}
+		outputs++
+		target = strings.Trim(strings.TrimSpace(target), "\"'`")
+		if ext := path.Ext(target); ext == ".txt" || ext == ".ascii" {
+			t.Errorf("c1.tape declares the text output %q; the transcript is written by scripts/c1-transcript.sh", target)
+		}
+		if !strings.HasPrefix(target, "out/") {
+			t.Errorf("c1.tape writes %q; its media goes under out/", target)
+		}
+	}
+	if outputs == 0 {
+		t.Error("c1.tape declares no Output, so a render records nothing")
+	}
+}
+
+func TestC1TapeShowsTheBeatsInOrder(t *testing.T) {
+	shown := c1TapeCommands(readE1File(t, "c1.tape"))
+	if !slices.Equal(shown, c1Beats) {
+		t.Errorf("c1.tape shows %q, want %q", shown, c1Beats)
+	}
+}
+
+func TestC1TranscriptShowsTheTapesCommandsInOrder(t *testing.T) {
+	got := c1TranscriptCommands(readE1File(t, "c1.txt"))
+	if !slices.Equal(got, c1Beats) {
+		t.Errorf("c1.txt runs %q, want %q", got, c1Beats)
+	}
+}
+
+func TestC1TranscriptIsPlainASCIIWithNoHostPath(t *testing.T) {
+	for i, line := range strings.Split(readE1File(t, "c1.txt"), "\n") {
+		for _, r := range line {
+			if r > 0x7e || (r < 0x20 && r != '\t') {
+				t.Errorf("c1.txt line %d holds %U, which is not plain ASCII text", i+1, r)
+				break
+			}
+		}
+		for _, root := range []string{"/Users/", "/home/", "/private/tmp/", "/var/folders/", "/tmp/"} {
+			if strings.Contains(line, root) {
+				t.Errorf("c1.txt line %d holds a %s path from the recording host", i+1, root)
+				break
+			}
+		}
+	}
+}
+
+// The asker's question reaches the second agent, and only after it was sent:
+// the first wait of bob prints the question, and alice's wait prints the answer.
+func TestC1TranscriptCarriesTheQuestionAndItsAnswer(t *testing.T) {
+	tr := readE1File(t, "c1.txt")
+	if got := c1Output(tr, 2); !strings.Contains(got, c1Question) {
+		t.Errorf("bob's wait does not print the question %q: %q", c1Question, got)
+	} else if !strings.Contains(got, "REQUEST") {
+		t.Errorf("bob's wait does not show the question as a REQUEST: %q", got)
+	}
+	if got := c1Output(tr, 4); !strings.Contains(got, c1Answer) {
+		t.Errorf("alice's wait does not print the answer %q: %q", c1Answer, got)
+	} else if !strings.Contains(got, "INFORM") {
+		t.Errorf("alice's wait does not show the answer as an INFORM: %q", got)
+	}
+	if got := c1Output(tr, 0); strings.Contains(got, "error") || strings.Contains(got, "refused") {
+		t.Errorf("the first send reports a failure: %q", got)
+	}
+}
+
+// Nothing is lost while the receiver is away: before bob reads, his inbox
+// summary already counts the waiting question.
+func TestC1TranscriptShowsTheQuestionWaitingBeforeItIsRead(t *testing.T) {
+	got := c1Output(readE1File(t, "c1.txt"), 1)
+	if !strings.Contains(got, c1Question[:20]) && !strings.Contains(got, `"total": 1`) && !strings.Contains(got, `"total":1`) {
+		t.Errorf("bob's inbox summary shows no waiting question: %q", got)
+	}
+}
+
+// The tools are pinned by tag or version and by sha256, in one script that the
+// tape and the transcript script both call.
+func TestC1SetupPinsEveryToolByVersionAndChecksum(t *testing.T) {
+	s := readC1Repo(t, c1SetupScript)
+	for _, want := range []string{c1ShimTag, c1ShimSHA, c1BusCommit, c1BusScript, c1NatsServer, c1NatsCLI} {
+		if !strings.Contains(s, want) {
+			t.Errorf("%s does not name %s", c1SetupScript, want)
+		}
+	}
+	if !strings.Contains(s, "set -euo pipefail") {
+		t.Errorf("%s does not set -euo pipefail", c1SetupScript)
+	}
+	if !strings.Contains(s, "sha256sum") {
+		t.Errorf("%s does not verify a checksum with sha256sum", c1SetupScript)
+	}
+	for _, bad := range []string{"latest", "| sh", "| bash", "npm ", "pip ", "uv ", "uvx"} {
+		if strings.Contains(s, bad) {
+			t.Errorf("%s holds %q, which the fleet rules and the pins rule out", c1SetupScript, bad)
+		}
+	}
+}
+
+func TestC1TapeAndTranscriptScriptUseTheSetupScript(t *testing.T) {
+	if !strings.Contains(readE1File(t, "c1.tape"), c1SetupScript) {
+		t.Errorf("c1.tape does not run %s in its hidden setup", c1SetupScript)
+	}
+	if !strings.Contains(readC1Repo(t, "scripts/c1-transcript.sh"), "c1-setup.sh") {
+		t.Error("scripts/c1-transcript.sh does not call c1-setup.sh")
+	}
+}
+
+// The recording runs on a bus of its own and never on the live one.
+func TestC1KeepsAwayFromTheLiveBus(t *testing.T) {
+	tape := readE1File(t, "c1.tape")
+	script := readC1Repo(t, "scripts/c1-transcript.sh")
+	for name, text := range map[string]string{"c1.tape": tape, "scripts/c1-transcript.sh": script} {
+		if !strings.Contains(text, "director-tape-bus start") {
+			t.Errorf("%s does not start a scratch bus with director-tape-bus start", name)
+		}
+		if strings.Contains(text, "127.0.0.1:4222") || strings.Contains(text, "nats-global") {
+			t.Errorf("%s names a live bus", name)
+		}
+	}
+	if !strings.Contains(tape, "DIRECTOR_") || !strings.Contains(tape, "MARVEL_") {
+		t.Error("c1.tape does not guard against inherited DIRECTOR_ and MARVEL_ variables")
+	}
+	for _, v := range []string{"DIRECTOR_", "NATS_", "MARVEL_"} {
+		if !strings.Contains(script, v) {
+			t.Errorf("scripts/c1-transcript.sh never mentions %s, so it cannot refuse or clear it", v)
+		}
+	}
+}
