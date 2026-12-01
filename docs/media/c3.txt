@@ -1,0 +1,120 @@
+# apply
+$ marvel work examples/keepawake.toml
+workspace/host ready
+
+# sessions, session up
+$ marvel get sessions
+WORKSPACE  TEAM       ROLE        GEN  AGENT NAME                 STATE    HEALTH   CTX%  ACTIVE%  LAST-ACTIVE  AGE  LLM
+host       keepawake  caffeinate  1    keepawake-caffeinate-g1-0  running  unknown  -     -        -            3s   -
+
+# assertions, session up
+$ pmset -g assertions
+2026-11-29 23:11:07 +0000 
+Assertion status system-wide:
+   BackgroundTask                 0
+   PreventDiskIdle                1
+   ApplePushServiceTask           0
+   UserIsActive                   1
+   PreventUserIdleDisplaySleep    1
+   SoftwareUpdateTask             0
+   PreventSystemSleep             1
+   ExternalMedia                  0
+   PreventUserIdleSystemSleep     1
+   NetworkClientActive            1
+Listed by owning process:
+   pid 3338(caffeinate): [0x000000c80001810f] 00:00:03 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
+	Details: caffeinate asserting forever
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+   pid 3338(caffeinate): [0x000000c800078110] 00:00:03 PreventSystemSleep named: "caffeinate command-line tool"  
+	Details: caffeinate asserting forever
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+   (9 assertions held by other processes are not shown)
+
+# end the session by hand (the role restarts it)
+$ marvel kill host/keepawake-caffeinate-g1-0
+session/host/keepawake-caffeinate-g1-0 killed (socket <scratch-socket>)
+
+# sessions after ending the session
+$ marvel get sessions
+WORKSPACE  TEAM       ROLE        GEN  AGENT NAME                 STATE    HEALTH   CTX%  ACTIVE%  LAST-ACTIVE  AGE  LLM
+host       keepawake  caffeinate  1    keepawake-caffeinate-g1-0  running  unknown  -     -        -            5s   -
+
+# assertions after ending the session
+$ pmset -g assertions
+2026-11-29 23:11:13 +0000 
+Assertion status system-wide:
+   BackgroundTask                 0
+   PreventDiskIdle                1
+   ApplePushServiceTask           0
+   UserIsActive                   1
+   PreventUserIdleDisplaySleep    1
+   SoftwareUpdateTask             0
+   PreventSystemSleep             1
+   ExternalMedia                  0
+   PreventUserIdleSystemSleep     1
+   NetworkClientActive            1
+Listed by owning process:
+   pid 3497(caffeinate): [0x000000cc00018114] 00:00:05 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
+	Details: caffeinate asserting forever
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+   pid 3497(caffeinate): [0x000000cc00078115] 00:00:05 PreventSystemSleep named: "caffeinate command-line tool"  
+	Details: caffeinate asserting forever
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+   (9 assertions held by other processes are not shown)
+
+# suspend
+$ marvel suspend --yes
+cluster: suspended (2 seat processes frozen)
+
+# assertions while suspended
+$ pmset -g assertions
+2026-11-29 23:11:14 +0000 
+Assertion status system-wide:
+   BackgroundTask                 0
+   PreventDiskIdle                1
+   ApplePushServiceTask           0
+   UserIsActive                   1
+   PreventUserIdleDisplaySleep    1
+   SoftwareUpdateTask             0
+   PreventSystemSleep             1
+   ExternalMedia                  0
+   PreventUserIdleSystemSleep     1
+   NetworkClientActive            1
+Listed by owning process:
+   pid 3497(caffeinate): [0x000000cc00018114] 00:00:06 PreventUserIdleSystemSleep named: "caffeinate command-line tool"  
+	Details: caffeinate asserting forever
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+   pid 3497(caffeinate): [0x000000cc00078115] 00:00:06 PreventSystemSleep named: "caffeinate command-line tool"  
+	Details: caffeinate asserting forever
+	Localized=THE CAFFEINATE TOOL IS PREVENTING SLEEP.
+   (9 assertions held by other processes are not shown)
+
+# resume
+$ marvel resume
+cluster: resumed
+
+# sessions after the resume
+$ marvel get sessions
+WORKSPACE  TEAM       ROLE        GEN  AGENT NAME                 STATE    HEALTH   CTX%  ACTIVE%  LAST-ACTIVE  AGE  LLM
+host       keepawake  caffeinate  1    keepawake-caffeinate-g1-0  running  unknown  -     -        -            10s  -
+
+# let the Mac sleep: scale the role to 0 (marvel first gives the seat a handoff window, about five minutes)
+$ marvel scale host/keepawake --role caffeinate --replicas 0
+team/host/keepawake role/caffeinate scaled to 0 replicas (socket <scratch-socket>)
+
+# assertions after the scale to 0
+$ pmset -g assertions
+2026-11-29 23:16:23 +0000 
+Assertion status system-wide:
+   BackgroundTask                 0
+   PreventDiskIdle                1
+   ApplePushServiceTask           0
+   UserIsActive                   1
+   PreventUserIdleDisplaySleep    1
+   SoftwareUpdateTask             0
+   PreventSystemSleep             0
+   ExternalMedia                  0
+   PreventUserIdleSystemSleep     1
+   NetworkClientActive            1
+Listed by owning process:
+   (9 assertions held by other processes are not shown)

@@ -39,6 +39,7 @@ import (
 	"github.com/arcavenae/marvel/internal/pidfile"
 	"github.com/arcavenae/marvel/internal/procargs"
 	"github.com/arcavenae/marvel/internal/procstat"
+	"github.com/arcavenae/marvel/internal/seatenv"
 	"github.com/arcavenae/marvel/internal/service"
 	"github.com/arcavenae/marvel/internal/session"
 	"github.com/arcavenae/marvel/internal/suspend"
@@ -85,6 +86,13 @@ type Daemon struct {
 
 	// exit replaces os.Exit after a stop request, for tests.
 	exit func(int)
+
+	// runGOOS and runSandboxExec are the host facts run.sandboxed checks before
+	// it starts anything; empty means runtime.GOOS and /usr/bin/sandbox-exec.
+	// Tests set them.
+	runGOOS, runSandboxExec string
+	// runExec starts a composed run; nil means runChild. Tests replace it.
+	runExec func(ctx context.Context, argv []string, dir string, env []string, timeout time.Duration, maxOut int) (api.RunSandboxedResult, error)
 
 	// views follows each seat's read-only views (marvel#609).
 	views *view.Keeper
@@ -150,6 +158,10 @@ type Daemon struct {
 	// revealAllowed is whether credential.reveal is answered: off until the
 	// cluster's allow_credential_reveal switch is read at start.
 	revealAllowed atomic.Bool
+
+	// attachAllowed is whether the mrvl:// listener serves a terminal: off
+	// until the cluster's allow_remote_attach switch is read at start.
+	attachAllowed atomic.Bool
 	// freezer stops and resumes recorded processes; nil means suspend.New().
 	freezer *suspend.Freezer
 	// suspendMu serializes suspend and resume. collectorFor builds the pid
@@ -223,6 +235,9 @@ type Daemon struct {
 	// for the next daemon to adopt (reexec, `marvel stop --keep-bus`).
 	lifecycle service.Lifecycle
 	keepBus   bool
+	// services holds every attached entry by name (MS-8 (a), (h)). The bus
+	// entry's Lifecycle is the same value as d.lifecycle, never a second one.
+	services map[string]attachedService
 
 	// In-memory ring of the most recent log lines. Always non-nil.
 	logs *logbuf.Buffer
@@ -240,6 +255,10 @@ type Daemon struct {
 	// swallowed when it next speaks.
 	hbAuthMu sync.Mutex
 	hbAuth   map[string]*heartbeatAuthNotice
+	// refusalMu guards refusalTotals, the count of no-token refusals by cause
+	// since this daemon started (refusal.go). Lazily made, so a zero Daemon works.
+	refusalMu     sync.Mutex
+	refusalTotals map[string]int
 
 	// orphans accumulates stale-token heartbeat refusals into queryable
 	// inventory: the positive, self-announcing orphan signal (aae-orc-m4of,
@@ -405,7 +424,7 @@ func NewWithOptions(opts Options) (*Daemon, error) {
 	// Before anything is exec'd: a daemon started from a Claude Code session
 	// carries that session's messaging credential and identity, and reexec,
 	// services and tmux would otherwise pass them on (marvel#381).
-	scrubbed, serr := api.UnsetInheritedSessionEnv()
+	scrubbed, serr := seatenv.UnsetInheritedSessionEnv()
 	if serr != nil {
 		return nil, fmt.Errorf("scrub inherited session env: %w", serr)
 	}
@@ -476,6 +495,7 @@ func NewWithOptions(opts Options) (*Daemon, error) {
 	tm.UseProvisionalBudgets()
 	driver.SetTiming(tm)
 	teamCtrl.Timing = tm
+	store.SetTiming(tm)
 	// The migration committed before this point; announce what it stamped,
 	// once, so an operator can see which teams were pinned to the old
 	// directory and declare a root for them.
@@ -771,6 +791,7 @@ func (d *Daemon) Start(socketPath string) (err error) {
 	d.loadScheduleHistoryMax(socketPath)
 	d.loadHostVitals(socketPath)
 	d.loadCredentialReveal(socketPath)
+	d.loadRemoteAttach(socketPath)
 	d.loadAccountWarn(socketPath)
 	d.loadSeatEnv(socketPath)
 	d.loadLoginExpiry(socketPath)
@@ -845,6 +866,10 @@ func (d *Daemon) adoptAndRun(ctx context.Context, socketPath, network string) er
 	// ordinary `marvel daemon` destroy another daemon's entire running
 	// fleet. Reversed 2026-08-07 per docs/design/daemon-isolation.md
 	// decision 5: err on accumulation, not destruction.
+	d.sessMgr.CheckSecretDirs()
+	// The start-up sweep of the secrets directory, before any pane is adopted or
+	// spawned (I-872 S7).
+	d.sessMgr.SweepSecretFiles()
 	reconcile, what := d.sessMgr.AdoptOrLeave, "AdoptOrLeave"
 	if d.reclaim {
 		reconcile, what = d.sessMgr.AdoptOrKill, "AdoptOrKill"
@@ -1273,6 +1298,14 @@ func (d *Daemon) handleRWCAs(rwc io.ReadWriteCloser, c caller) {
 		return
 	}
 
+	if req.Method == daemonrpc.MethodRunSandboxed {
+		// A run lives as long as its connection: the seat hanging up, or dying,
+		// ends the request and the daemon kills the child.
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() { _, _ = io.Copy(io.Discard, rwc); cancel() }()
+		c.ctx = ctx
+	}
 	resp := d.recoverRequest(req.Method, func() daemonrpc.Response { return d.dispatchAs(req, c) })
 	_ = json.NewEncoder(rwc).Encode(d.stamp(resp))
 }
@@ -1772,6 +1805,8 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 		teamKey := m.Workspace.Name + "/" + mt.Name
 		if err := d.store.UpdateTeam(teamKey, func(live *api.Team) error {
 			live.ConvergencePosture = api.PostureConverge
+			live.PostureSource = api.PostureSourceOperator
+			live.PostureSetAt = time.Now().UTC()
 			return nil
 		}); err != nil {
 			log.Printf("apply: set convergence posture for %s: %v", teamKey, err)
@@ -2239,6 +2274,7 @@ func (d *Daemon) handleHeartbeat(params json.RawMessage) daemonrpc.Response {
 		d.emitHeartbeatAuth(events.KindHeartbeatUnbound, p.SessionKey,
 			"admitted unbound: session record carries no token, restart it to bind its heartbeat")
 	}
+	d.clearRefusal(p.SessionKey)
 
 	return respond(map[string]string{"status": "ok"})
 }
@@ -2262,6 +2298,7 @@ func (d *Daemon) handleBusBeat(params json.RawMessage) daemonrpc.Response {
 		d.emitHeartbeatAuth(events.KindHeartbeatUnbound, p.SessionKey,
 			"admitted unbound: session record carries no token, restart it to bind its heartbeat")
 	}
+	d.clearRefusal(p.SessionKey)
 	return respond(map[string]string{"status": "ok"})
 }
 
@@ -2281,6 +2318,13 @@ func (d *Daemon) noteHeartbeatRefusal(err error, sessionKey, sessionToken string
 	// daemon, which nothing reaps (aae-orc-k58k).
 	cause, msg := "no-token", "refused: this heartbeat presented no token while the session "+
 		"carries one, so its producer is not sending MARVEL_HEARTBEAT_TOKEN"
+	if sessionToken == "" {
+		// A seat that launched by file gets its cause named from the recorded
+		// path (S4). The notice stays throttled; the record counts every one.
+		if named, path := d.noteNoTokenRefusal(sessionKey, time.Now()); named != "" {
+			cause, msg = named, msg+"; "+refusalDetail(named, path)
+		}
+	}
 	if sessionToken != "" {
 		cause, msg = "stale-token", "refused: token does not match the session claimed; an "+
 			"orphaned agent from an earlier daemon is still heartbeating for this key. "+
@@ -3266,52 +3310,35 @@ func (d *Daemon) attachServices(socketPath string) error {
 		log.Printf("services: resolve layout: %v", lerr)
 		return nil
 	}
-	busSeen := false
-	for i := range entries {
-		svc := &entries[i]
-		switch svc.Provider {
-		case service.ProviderNATSServer:
-			if busSeen {
-				return fmt.Errorf("services: cluster %s declares a second %s entry %q; one bus per cluster today", cl.Name, service.ClassMessageBus, svc.Name)
-			}
-			busSeen = true
-			if err := d.attachBus(cl, svc, layout); err != nil {
-				return err
-			}
-		default:
-			// Unreachable after ValidateServices; named so a registry
-			// addition without a daemon arm fails loudly at start.
-			return fmt.Errorf("services: cluster %s: service %q: no daemon arm for provider %q", cl.Name, svc.Name, svc.Provider)
-		}
-	}
-	return nil
+	return d.attachEntries(cl, entries, layout, attachArms)
 }
 
 // attachBus is the nats-server arm of attachServices: it renders the
 // broker configuration once and supervises the broker, or for an adopted
-// or external bus hands sessions the URL and nothing else.
-func (d *Daemon) attachBus(cl *config.Cluster, svc *config.Service, layout paths.Layout) error {
+// or external bus hands sessions the URL and nothing else. It returns the
+// broker's Lifecycle, nil when there is no child; attachEntries records it.
+func (d *Daemon) attachBus(cl *config.Cluster, svc *config.Service, layout paths.Layout) (service.Lifecycle, error) {
 	spec, err := svc.BusSpec()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	rb := spec.Resolve(layout.StateDir())
 	if !rb.Managed {
 		// Sessions still learn the URL; there is no authorization to hand out.
 		d.sessMgr.Bus = bus.NewAdopted(rb)
 		log.Printf("bus: cluster %s reaches an existing broker at %s (mode %s); sessions receive NATS_URL, nothing rendered", cl.Name, rb.URL, rb.Mode)
-		return nil
+		return nil, nil
 	}
 	mgr, merr := bus.NewManager(filepath.Join(layout.StateDir(), "nats"), cl.Name, rb, d.store, func() bool {
 		_, gerr := d.store.GetCredential(busLeafCredential)
 		return gerr == nil
 	})
 	if merr != nil {
-		return merr
+		return nil, merr
 	}
 	sup, serr := bus.NewSupervisor(mgr, layout.RunDir(), layout.LogDir(), d.events)
 	if serr != nil {
-		return serr
+		return nil, serr
 	}
 	mgr.Events = d.events
 	sup.SetLeafLossCause(d.leafLossCause)
@@ -3349,9 +3376,8 @@ func (d *Daemon) attachBus(cl *config.Cluster, svc *config.Service, layout paths
 		return nil
 	}
 	if err := lc.Start(context.Background()); err != nil {
-		return err
+		return nil, err
 	}
-	d.lifecycle = lc
 	// The escalation publisher dials the broker as the admin identity on its
 	// first publish, and reads the address and credential each time it dials.
 	d.teamCtrl.Publisher = bus.NewRoleInboxPublisher(func() (string, string, string) {
@@ -3380,7 +3406,7 @@ func (d *Daemon) attachBus(cl *config.Cluster, svc *config.Service, layout paths
 		}
 		return false, fmt.Sprintf("bus %s is not ready", rb.Listen)
 	}
-	return nil
+	return lc, nil
 }
 
 // busStatus is the bus.Status both bus.status and daemon.status return, and

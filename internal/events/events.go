@@ -407,6 +407,23 @@ const (
 	// severity: the exemption drains as those sessions end, and an
 	// accepted gap nobody can see is not an accepted gap.
 	KindHeartbeatUnbound Kind = "heartbeat.unbound"
+	// KindHeartbeatRefusalOnset records that a by-file seat's refusals began,
+	// with the cause the recorded path showed. KindHeartbeatRefusalClear
+	// records the first accepted beat after them. Neither is throttled: each is
+	// a transition, and the throttled heartbeat.refused notice is not.
+	KindHeartbeatRefusalOnset Kind = "heartbeat.refusal-onset"
+	KindHeartbeatRefusalClear Kind = "heartbeat.refusal-clear"
+	// KindSecretFileMissing is the onset of a secret file that needs repair,
+	// KindSecretFileRestored the restore of it, and KindSecretFileClear the
+	// point where the written hash and fingerprint are committed again. None
+	// carries a secret.
+	KindSecretFileMissing  Kind = "secret.file.missing"
+	KindSecretFileRestored Kind = "secret.file.restored"
+	KindSecretFileClear    Kind = "secret.file.clear"
+	// KindSecretFileSwept is one file the start-up sweep removed from the secrets
+	// directory: a pattern name no record names, or the recorded legacy file of a
+	// seat that has ended. It names the file, never its contents.
+	KindSecretFileSwept Kind = "secret.file.swept"
 	// KindReconcileLeft records that a daemon found marvel-* tmux state
 	// it does not own and left it running, which is the default posture
 	// ratified 2026-08-07.
@@ -417,6 +434,9 @@ const (
 	// is the event that keeps "leave it alone" from being as silent as
 	// the kill it replaced.
 	KindReconcileLeft Kind = "reconcile.left"
+	// KindSecretDirInTemp records at start that the secret-file directory
+	// override points under the temp directory, which the OS purges.
+	KindSecretDirInTemp Kind = "secrets.dir-in-temp"
 	// KindCredentialPut records that a bus credential was pushed to this
 	// daemon, and KindCredentialDeleted that one was removed. The Message
 	// carries the credential name and the caller key fingerprint; the value
@@ -649,7 +669,14 @@ var allKinds = []Kind{
 	KindReconcileKilled,
 	KindHeartbeatRefused,
 	KindHeartbeatUnbound,
+	KindHeartbeatRefusalOnset,
+	KindHeartbeatRefusalClear,
+	KindSecretFileMissing,
+	KindSecretFileRestored,
+	KindSecretFileClear,
+	KindSecretFileSwept,
 	KindReconcileLeft,
+	KindSecretDirInTemp,
 	KindCredentialPut,
 	KindCredentialDeleted,
 	KindCredentialRevealed,

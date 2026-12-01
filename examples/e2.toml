@@ -1,0 +1,39 @@
+# Marvel example: keep a team running while you are away. Two workers on the
+# simulator and one scribe that echoes what is typed into it, so a killed worker
+# is replaced and a scribe's pane shows what was injected. Needs marvel and
+# marvel-simulator on PATH; no model login.
+# Run:  marvel daemon &   then   marvel work examples/e2.toml
+# Stop: marvel stop --teardown
+
+[workspace]
+name = "away"
+
+[[team]]
+name = "crew"
+
+  [[team.role]]
+  name = "worker"
+  replicas = 2
+  restart_policy = "always"
+
+    [team.role.runtime]
+    image = "simulator"
+    command = "marvel-simulator"
+    args = ["--tick", "1000"]
+
+    [team.role.healthcheck]
+    type = "heartbeat"
+    timeout = "10s"
+    failure_threshold = 3
+
+  [[team.role]]
+  name = "scribe"
+  replicas = 1
+  restart_policy = "always"
+
+    [team.role.runtime]
+    image = "shell"
+    command = "/bin/cat"
+
+    [team.role.healthcheck]
+    type = "process-alive"

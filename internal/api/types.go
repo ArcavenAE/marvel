@@ -546,9 +546,12 @@ type Session struct {
 	// bbolt through encoding/json, and ListSessions goes to every RPC
 	// client the same way, so a serialized plaintext token would be
 	// readable by exactly the sibling agents it is meant to separate. The
-	// plaintext therefore lives in this process's memory and in the
-	// spawned agent's environment, nowhere else. HeartbeatTokenHash is
-	// what persists.
+	// plaintext therefore never rests in anything the daemon can read back
+	// after a restart: not the store, the RPC or a log. It lives in this
+	// process's memory and in one delivery file per seat, mode 0600, which
+	// the daemon writes at the recorded TokenPath and never opens for
+	// reading (docs/design/secret-file-lifecycle.md section 2).
+	// HeartbeatTokenHash is what persists.
 	HeartbeatToken string `json:"-" toml:"-"`
 	// HeartbeatTokenHash is the SHA-256 of HeartbeatToken, hex-encoded.
 	// It persists and it travels on the wire, which is safe: a 256-bit
@@ -563,6 +566,59 @@ type Session struct {
 	// Empty means the record predates this field, which is the one case
 	// AuthenticateHeartbeat admits unbound. See its comment.
 	HeartbeatTokenHash string `toml:"-"`
+	// BusUser is the broker user the seat launched as: the team user, or the
+	// per-role user once the broker had accepted it. It is a name, never a
+	// secret. Restoring a missing bus password file looks the password up by
+	// this name, because the user Credential names now can differ from the one
+	// the seat logged in as. Empty means the record predates this field.
+	BusUser string `toml:"-"`
+	// TokenPath and PassPath are where this launch's token and bus password
+	// files were written: random 128-bit hex names under the secrets directory,
+	// chosen at Create and stored in the same write as the hash. They are
+	// names, never contents, so they persist and describe shows them. Empty
+	// means the record predates them.
+	TokenPath string `toml:"-"`
+	PassPath  string `toml:"-"`
+	// TokenFileHash and PassFileHash are the hash of what a launch wrote, and
+	// TokenFileStat and PassFileStat the lstat fingerprint taken after the
+	// rename. The daemon compares records against records and never opens a
+	// secret file. Hashes and fingerprints, never contents, so they persist and
+	// describe shows them. Empty or zero means the record predates them or the
+	// backfill has not reached it.
+	TokenFileHash string   `toml:"-"`
+	TokenFileStat FileStat `toml:"-"`
+	PassFileHash  string   `toml:"-"`
+	PassFileStat  FileStat `toml:"-"`
+	// RefusedSince, RefusedCause and RefusedCount record a by-file seat whose
+	// heartbeat or account.limits report was refused for presenting no token:
+	// when the refusals began, the cause lstat of the recorded path named, and
+	// how many refusals there have been, throttled notices included. All three
+	// clear together on the next accepted beat. A token-file-present refusal
+	// never sets them: it records the orphan sighting and the cumulative total
+	// only. Status only, never a secret.
+	RefusedSince time.Time `json:"refused_since,omitzero" toml:"-"`
+	RefusedCause string    `json:"refused_cause,omitempty" toml:"-"`
+	RefusedCount int       `json:"refused_count,omitempty" toml:"-"`
+	// SecretRepairs, SecretRepairLast and SecretRepairCause record the restores
+	// of this seat's token and password files: how many, when the last one
+	// was written and what it repaired. SecretRepairFailed is the class of a
+	// restore that could not be written, kept until a restore succeeds. Status
+	// only, never a secret.
+	SecretRepairs      int       `json:"secret_repairs,omitempty" toml:"-"`
+	SecretRepairLast   time.Time `json:"secret_repair_last,omitzero" toml:"-"`
+	SecretRepairCause  string    `json:"secret_repair_cause,omitempty" toml:"-"`
+	SecretRepairFailed string    `json:"secret_repair_failed,omitempty" toml:"-"`
+	// LegacyPath marks a seat cast before the recorded-path change: "legacy-path",
+	// "legacy-path-unknown" or "legacy-path-unconfirmed". Status only, never a secret.
+	LegacyPath string `json:"legacy_path,omitempty" toml:"-"`
+	// LegacyRestoredAt is when the daemon last restored a legacy-path seat's
+	// password file in place. It clears on the first admitted beat after it, or
+	// when LegacyPath becomes legacy-path-unconfirmed.
+	LegacyRestoredAt time.Time `json:"legacy_restored_at,omitzero" toml:"-"`
+	// LegacyConfirmedBy names the beat that confirmed a legacy-path seat's
+	// in-place password restore: "bus-beat" or "heartbeat". A reader must not take
+	// the weaker proof for the stronger one.
+	LegacyConfirmedBy string `json:"legacy_confirmed_by,omitempty" toml:"-"`
 	// BackendRedirection is the spawn-time verdict on whether this session
 	// reaches the model vendor's direct API or has been redirected off it
 	// (Bedrock, Vertex, a proxy — finding-016 axis 4). The window resolver
@@ -1296,6 +1352,11 @@ type Team struct {
 	// Posture(), which normalizes the zero value to the safe default.
 	// See question-convergence-posture, aae-orc-rwiw / cxdf.
 	ConvergencePosture ConvergencePosture `toml:"-"`
+	// PostureSource and PostureSetAt record which writer set the posture and
+	// when. Status, not spec, persisted with the team. Empty and zero for a
+	// team written before the fields existed.
+	PostureSource PostureSource `toml:"-"`
+	PostureSetAt  time.Time     `toml:"-"`
 	// Claims records which manifest sources have applied this team. nil means
 	// the team predates claims, or was last applied by a client that sent no
 	// source: it is never pruned (docs/design/work-prune.md section 3.2).
@@ -1398,6 +1459,20 @@ const (
 	// stance a team with surviving panes is given at start so its steady-state
 	// maintenance (crash-loop restarts, replica top-ups) is never suppressed.
 	PostureConverge ConvergencePosture = "converge"
+)
+
+// PostureSource records which writer last set a team's convergence posture
+// (docs/design/resume-on-boot.md section 2.1, RB1). Status, not spec.
+type PostureSource string
+
+const (
+	// PostureSourceOperator: apply, converge, hold or wake.
+	PostureSourceOperator PostureSource = "operator"
+	// PostureSourceStart: the start-time derivation from live panes.
+	PostureSourceStart PostureSource = "start"
+	// PostureSourceBoot: resume on boot. Declared by RB1; nothing writes it
+	// until the boot decision lands.
+	PostureSourceBoot PostureSource = "boot"
 )
 
 // DesiredReplicas is how many seats of role r the team wants: the declared

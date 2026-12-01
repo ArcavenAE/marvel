@@ -8,15 +8,16 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/arcavenae/marvel/internal/proctable"
+	"github.com/arcavenae/marvel/internal/requiretool"
 )
 
 // marvel#805: a server a killed test binary left stopped (SIGSTOP) never
 // answers kill-server, and an unbounded client waits on it at full CPU. The
 // sweep must give up on such a server within its deadline and move on.
 func TestSweepNamesGivesUpOnAStoppedServer(t *testing.T) {
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux not available")
-	}
+	requiretool.Path(t, "tmux")
 	// Under /tmp and not TMPDIR: a tmux socket path must fit in 104 bytes. The dir is private and removed below.
 	dir, err := os.MkdirTemp("/tmp", "mxsw")
 	if err != nil {
@@ -47,8 +48,15 @@ func TestSweepNamesGivesUpOnAStoppedServer(t *testing.T) {
 	}
 	stopped := false
 	for i := 0; i < 100 && !stopped; i++ {
-		st, _ := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
-		stopped = strings.Contains(string(st), "T")
+		procs, err := proctable.List()
+		if err != nil {
+			t.Fatalf("read the process table: %v", err)
+		}
+		for _, p := range procs {
+			if p.Pid == pid {
+				stopped = p.Stopped
+			}
+		}
 		if !stopped {
 			time.Sleep(20 * time.Millisecond)
 		}

@@ -284,6 +284,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(busCmd())
 	root.AddCommand(backendCmd())
 	root.AddCommand(handoffCmd())
+	root.AddCommand(runSandboxedCmd())
 	root.AddCommand(mcpCmd())
 	root.AddCommand(deleteCmd())
 	root.AddCommand(scaleCmd())
@@ -1850,6 +1851,9 @@ func describeCmd() *cobra.Command {
 				if result, err = withTokenSource(result); err != nil {
 					return err
 				}
+				if result, err = withSecretRepairs(result); err != nil {
+					return err
+				}
 			}
 
 			// Pretty print JSON.
@@ -3218,6 +3222,15 @@ the acts that destroy that.`,
 		Example: `  marvel stop              # detach, agents keep running
   marvel stop --keep-bus   # detach and leave a managed nats-server up for the next daemon
   marvel stop --teardown   # end every agent, then stop`,
+		// A positional argument reads as "stop this session", and the
+		// daemon would take it as "stop yourself". Refuse it before any
+		// dial and point at the verb that stops one session.
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return nil
+			}
+			return fmt.Errorf("marvel stop takes no arguments, and stops the whole daemon (got %q); to stop one session use: marvel delete session <workspace/name>", strings.Join(args, " "))
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			params, _ := json.Marshal(map[string]bool{"teardown": teardown, "keep_bus": keepBus})
 			resp, err := send(daemonrpc.Request{Method: "stop", Params: params})
@@ -3812,6 +3825,25 @@ func newSessionRow(s api.Session, homes serviceHomes) sessionRow {
 	if s.State == api.SessionRunning && s.ActivityState == api.ActivityStalled {
 		health += " (stalled)"
 	}
+	// A seat whose beats and reports are refused for presenting no token reads
+	// "(refused: <cause>)" on every healthcheck type: the daemon names the cause
+	// from the recorded token file, and S3, S6 and S10 reuse this suffix for
+	// their own conditions. Running sessions only, like the advisory above.
+	if s.State == api.SessionRunning && s.RefusedCause != "" {
+		health += " (refused: " + s.RefusedCause + ")"
+	}
+	// A secret file the daemon could not restore stays here until a restore
+	// succeeds (token-not-held after a restart, write-failed). Same rule as
+	// the refusal suffix: every healthcheck type, running sessions only.
+	// A seat cast before the recorded-path change reads its legacy mark here in
+	// place of token-not-held: the daemon cannot restore its token in place, and
+	// the remedy is the re-cast that describe recommends (I-872 S6).
+	if s.State == api.SessionRunning && s.LegacyPath != "" {
+		health += " (" + s.LegacyPath + ")"
+	}
+	if s.State == api.SessionRunning && s.SecretRepairFailed != "" && (s.LegacyPath == "" || s.SecretRepairFailed != "token-not-held") {
+		health += " (repair failed: " + s.SecretRepairFailed + ")"
+	}
 	// The harness-state watchdog's verdict (docs/design/harness-state-
 	// watchdog-p1.md section 5): only a high-confidence logged-out shows
 	// here; a low-confidence match is in describe. Advisory, no new column.
@@ -4191,10 +4223,42 @@ func renderSessionsPartsShown(sessions []api.Session, cols []sessionColumn, head
 	if wantsComposer(cols) {
 		b.WriteString(composerGapLines(sessions, &tally))
 	}
+	b.WriteString(refusedSeatsLine(sessions))
 	b.WriteString(tally.line())
 	// The totals follow the columns the fit drew, which on the default view
 	// include opt-in columns the operator never listed (design section 2.1).
 	return header, res.table, b.String(), res.cols
+}
+
+// refusedSeatsLine is the one line the default sessions view prints when any
+// running seat is refused for presenting no token: how many, and how many per
+// cause. It is empty when none is, so a healthy fleet's view is unchanged.
+func refusedSeatsLine(sessions []api.Session) string {
+	byCause := map[string]int{}
+	n := 0
+	for _, s := range sessions {
+		if s.State == api.SessionRunning && s.RefusedCause != "" {
+			byCause[s.RefusedCause]++
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	causes := make([]string, 0, len(byCause))
+	for c := range byCause {
+		causes = append(causes, c)
+	}
+	sort.Strings(causes)
+	parts := make([]string, len(causes))
+	for i, c := range causes {
+		parts[i] = fmt.Sprintf("%s %d", c, byCause[c])
+	}
+	noun := "seats"
+	if n == 1 {
+		noun = "seat"
+	}
+	return fmt.Sprintf("REFUSED %d %s: %s\n", n, noun, strings.Join(parts, ", "))
 }
 
 // composerGapLines names each seat whose COMPOSER cell is unknown for a reason

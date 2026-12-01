@@ -18,7 +18,7 @@ import (
 // internal/bus to internal/workload, with the restart schedule in
 // internal/backoff. CI tests them only on Linux unless a macOS job runs them,
 // so a move that behaves differently on darwin would merge green
-// (aae-orc-xe1pw). All five exist on main; a package the restructure adds
+// (aae-orc-xe1pw). Every entry exists on main; a package the restructure adds
 // later joins this list in the PR that creates it.
 var restructurePackages = []string{
 	"internal/daemon",
@@ -28,6 +28,8 @@ var restructurePackages = []string{
 	"internal/backoff",
 	"internal/team",
 	"internal/session",
+	"internal/api",
+	"internal/tmux",
 	"internal/tmux/tmuxtest",
 	"internal/tmux/tmuxtest/fake",
 }
@@ -38,12 +40,14 @@ var restructurePackages = []string{
 // sysctl on darwin, and its read_darwin_test.go runs nowhere else; and
 // internal/procstat reads the process table through ps on darwin, and its
 // table_darwin_test.go, including the test that starts a child with a
-// rewritten argv[0], runs nowhere else. They are held to the same gate as
+// rewritten argv[0], runs nowhere else; and internal/hostvitals reads the load
+// averages through sysctl on darwin, and its read_darwin tests run nowhere else. They are held to the same gate as
 // restructurePackages, but do not widen the plan's list, which stays the
 // packages the plan moves code between.
 var extraMacOSPackages = []string{
 	"internal/childproof",
 	"internal/procstat",
+	"internal/hostvitals",
 }
 
 // modulePath prefixes a package directory to give the import path the skip

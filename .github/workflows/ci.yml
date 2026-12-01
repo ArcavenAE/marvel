@@ -82,7 +82,21 @@ jobs:
         run: tmux -V
 
       - name: Run tests with race detector
-        run: go test ./... -v -count=1 -race -coverprofile=coverage.out -covermode=atomic
+        # Tools this job installs: a test that needs one fails when it is
+        # missing, where it would skip off CI (internal/requiretool, marvel#646).
+        env:
+          MARVEL_REQUIRED_TOOLS: nats-server
+        # The default shell has no pipefail, so go test's status survives tee
+        # only because the step asks for it.
+        run: |
+          set -o pipefail
+          go test ./... -v -count=1 -race -coverprofile=coverage.out -covermode=atomic | tee "${RUNNER_TEMP}/go-test.log"
+
+      - name: Print skip counts per package
+        # Information only: nothing here has a threshold or sets the exit code.
+        if: always()
+        continue-on-error: true
+        run: scripts/skip-counts.sh "${RUNNER_TEMP}/go-test.log"
 
       - name: Fail if an internal/bus test skipped
         # nats-server is installed above, so every broker-backed bus test can
@@ -173,8 +187,8 @@ jobs:
     # tested on macOS as well as Linux, so a move that behaves differently on
     # darwin fails here instead of on an operator's machine (aae-orc-xe1pw).
     # internal/toolchain/restructure_macos_test.go keeps this list and the
-    # plan's packages in step. It also runs internal/childproof and
-    # internal/procstat, whose darwin readers have tests of their own that no
+    # plan's packages in step. It also runs internal/childproof,
+    # internal/procstat and internal/hostvitals, whose darwin readers have tests of their own that no
     # other job builds; the job name stays so the check name does not change.
     name: Restructure tests (macOS)
     runs-on: macos-latest
@@ -231,6 +245,8 @@ jobs:
         # 10m a package gets otherwise: a slow hosted runner ran this job two to
         # three times slower end to end and internal/daemon and internal/bus hit
         # the default with nothing hung. A hung test still fails, at 20m.
+        env:
+          MARVEL_REQUIRED_TOOLS: nats-server,tmux
         run: |
           set +e
           go test -json -count=1 -race -timeout 20m \
@@ -241,10 +257,13 @@ jobs:
             ./internal/backoff/... \
             ./internal/team/... \
             ./internal/session/... \
+            ./internal/api/... \
+            ./internal/tmux/... \
             ./internal/tmux/tmuxtest/... \
             ./internal/tmux/tmuxtest/fake/... \
             ./internal/childproof/... \
             ./internal/procstat/... \
+            ./internal/hostvitals/... \
             > "${RUNNER_TEMP}/restructure-tests.json"
           scripts/no-skips.sh "${RUNNER_TEMP}/restructure-tests.json" \
             github.com/arcavenae/marvel/internal/daemon \
@@ -254,10 +273,13 @@ jobs:
             github.com/arcavenae/marvel/internal/backoff \
             github.com/arcavenae/marvel/internal/team \
             github.com/arcavenae/marvel/internal/session \
+            github.com/arcavenae/marvel/internal/api \
+            github.com/arcavenae/marvel/internal/tmux \
             github.com/arcavenae/marvel/internal/tmux/tmuxtest \
             github.com/arcavenae/marvel/internal/tmux/tmuxtest/fake \
             github.com/arcavenae/marvel/internal/childproof \
-            github.com/arcavenae/marvel/internal/procstat
+            github.com/arcavenae/marvel/internal/procstat \
+            github.com/arcavenae/marvel/internal/hostvitals
 
   goreleaser-check:
     # The stable pipeline has never run, so its config is checked here on every
@@ -384,6 +406,9 @@ jobs:
     needs: build-binaries
     if: github.event_name == 'push' && vars.SIGNING_ENABLED == 'true'
     environment: release
+    # Four notarytool waits of at most 20m each (80m), plus 10m for setup,
+    # signing, stapling and uploads, which take under 3m when healthy.
+    timeout-minutes: 90
     runs-on: macos-latest
     steps:
       - name: Harden the runner (Audit all outbound calls)
@@ -496,7 +521,7 @@ jobs:
               --apple-id "$APPLE_NOTARIZATION_APPLE_ID" \
               --password "$APPLE_NOTARIZATION_PASSWORD" \
               --team-id "$APPLE_NOTARIZATION_TEAM_ID" \
-              --wait
+              --wait --timeout 20m
             xcrun stapler staple "$artifact"
             echo "Notarized: $artifact"
           done

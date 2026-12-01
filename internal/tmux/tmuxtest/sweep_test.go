@@ -1,6 +1,7 @@
 package tmuxtest
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/arcavenae/marvel/internal/proctable"
+	"github.com/arcavenae/marvel/internal/requiretool"
 )
 
 // deadPid returns the pid of a process that has exited.
@@ -38,7 +42,7 @@ func startServer(t *testing.T, name string) {
 // tell a stopped server from an orphaned one.
 func serverProcess(t *testing.T, name string) bool {
 	t.Helper()
-	out, err := exec.Command("ps", "-axo", "args=").Output()
+	out, err := proctable.ArgsLines(context.Background(), func(comm string) bool { return strings.HasPrefix(comm, "tmux") })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,9 +71,7 @@ func serverUp(name string) bool {
 // A server whose test binary is gone is swept; a server named for a live
 // test binary, and a server with any other name, are left alone.
 func TestSweepDeadStopsOnlyDeadTestServers(t *testing.T) {
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux not available")
-	}
+	requiretool.Path(t, "tmux")
 	dir, err := os.MkdirTemp("/tmp", "mxsw")
 	if err != nil {
 		t.Fatal(err)
@@ -127,9 +129,7 @@ func TestSweepDeadStopsOnlyDeadTestServers(t *testing.T) {
 // left alone: a looser pattern, a missing anchor or a -L read from anywhere in
 // the arguments would each stop one of them.
 func TestSweepDeadLeavesNamesThatOnlyLookLikeTestServers(t *testing.T) {
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux not available")
-	}
+	requiretool.Path(t, "tmux")
 	dir, err := os.MkdirTemp("/tmp", "mxsw")
 	if err != nil {
 		t.Fatal(err)
@@ -167,9 +167,7 @@ func TestSweepDeadLeavesNamesThatOnlyLookLikeTestServers(t *testing.T) {
 // A server this process cannot reach (here, under another TMUX_TMPDIR) is
 // selected by name but not stopped, so it must not be reported as swept.
 func TestSweepDeadReportsOnlyServersItStopped(t *testing.T) {
-	if _, err := exec.LookPath("tmux"); err != nil {
-		t.Skip("tmux not available")
-	}
+	requiretool.Path(t, "tmux")
 	other, err := os.MkdirTemp("/tmp", "mxsw")
 	if err != nil {
 		t.Fatal(err)

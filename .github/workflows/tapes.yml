@@ -1,0 +1,449 @@
+# Renders the committed VHS tapes and publishes the media, so rendered media
+# stays out of git. Each run also writes every tape's transcript again and puts
+# its difference from the committed copy in the run summary. A difference is
+# reported and does not fail the run.
+#
+# Pushing a v* tag renders and adds the media to that tag's release, which the
+# Release workflow creates. By hand (Actions, "Tapes", Run workflow), give a tag
+# to add the media to that release, or no tag to render only and take the media
+# from the run's artifacts. A run that publishes must start from main or a v*
+# tag, the refs the release environment allows.
+#
+# A new tape goes in both matrix lists below, with its committed transcript and
+# a scripts/<tape>-transcript.sh that writes it. A tape that records a Mac-only
+# tool (C3 reads pmset and runs caffeinate) goes in the two macOS lists instead,
+# render-macos and drift-macos, and stays out of the ubuntu lists.
+#
+# To bootstrap a new tape's transcript, run the workflow by hand with the
+# transcript input set to the tape name (lowercase letters and digits). One job
+# writes scripts/<tape>-transcript.sh's output from the ref you chose, without
+# copying a committed file aside, and keeps docs/media/<tape>.txt as the
+# artifact transcript-<tape>. The render and drift jobs are skipped on that run,
+# and nothing is published: the job holds the read token only. Commit the
+# artifact as docs/media/<tape>.txt, then add the tape to the matrix lists.
+# The bootstrap job runs on ubuntu only, so a Mac-only tape (C3's kind) cannot
+# use it.
+name: Tapes
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to add the media to. Leave empty to render only.
+        required: false
+        type: string
+      transcript:
+        description: A tape name (lowercase letters and digits). Writes that tape's transcript and keeps it as an artifact, and skips the render and drift jobs. Leave empty for a normal run.
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    name: Render tapes
+    if: inputs.transcript == ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        tape: [c1, e1, e2, m3]
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Build marvel and the simulator
+        run: |
+          set -euo pipefail
+          go build -o bin/marvel ./cmd/marvel
+          go build -o bin/marvel-simulator ./cmd/simulator
+
+      - name: Render the tape
+        uses: charmbracelet/vhs-action@f6d7db07a432fcd3b06772628d36a57f96d95dcf # v2.1.1
+        with:
+          path: docs/media/${{ matrix.tape }}.tape
+          # An exact release, so the renderer changes only by a commit.
+          version: v0.12.1
+
+      - name: Cut the first frames out of the render
+        # VHS does not wait for the shell, so setup typed between Hide and Show
+        # can still be on screen when recording starts. This cuts the first 12
+        # frames out of the mp4 with the ffmpeg vhs-action installed, so the
+        # next steps can keep them and check them. Frames are zero-padded so the
+        # name order is the frame order.
+        env:
+          TAPE: ${{ matrix.tape }}
+        run: |
+          set -euo pipefail
+          mkdir -p "out/frames-${TAPE}"
+          ffmpeg -v error -i "out/${TAPE}.mp4" -frames:v 12 "out/frames-${TAPE}/frame-%02d.png"
+
+      - name: Keep the media
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tape-${{ matrix.tape }}
+          path: |
+            out/${{ matrix.tape }}.mp4
+            out/${{ matrix.tape }}.gif
+          if-no-files-found: error
+
+      - name: Keep the first frames
+        # Kept before the check, so a failing check leaves its frames to read.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frames-${{ matrix.tape }}
+          path: out/frames-${{ matrix.tape }}/
+          if-no-files-found: error
+
+      - name: Check the first frames for hidden setup
+        # Fails on any ink below the prompt row of the first 12 frames.
+        env:
+          TAPE: ${{ matrix.tape }}
+        run: |
+          set -euo pipefail
+          frames="out/frames-${TAPE}"
+          log="${RUNNER_TEMP}/frames-${TAPE}.log"
+          go test ./cmd/marvel -run '^TestRenderedFirstFramesShowNoHiddenSetup$' -count=1 -v -args -tape-frames-dir="${PWD}/${frames}" >"${log}" 2>&1 || { cat "${log}"; exit 1; }
+          cat "${log}"
+          # A skip exits 0, so the run must name a pass.
+          grep -q -- '--- PASS: TestRenderedFirstFramesShowNoHiddenSetup' "${log}"
+
+  drift:
+    name: Report transcript drift
+    if: inputs.transcript == ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        tape: [c1, e1, e2, m3]
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Build marvel and the simulator
+        run: |
+          set -euo pipefail
+          go build -o bin/marvel ./cmd/marvel
+          go build -o bin/marvel-simulator ./cmd/simulator
+
+      - name: Write the transcript and compare it with the committed copy
+        # The script writes over the committed file, so that is copied aside
+        # first. A script that cannot write a transcript fails the step; a
+        # transcript that differs does not.
+        env:
+          TAPE: ${{ matrix.tape }}
+        run: |
+          set -euo pipefail
+          cp "docs/media/${TAPE}.txt" "${RUNNER_TEMP}/${TAPE}.txt"
+          "scripts/${TAPE}-transcript.sh"
+          scripts/tape-drift.sh "${RUNNER_TEMP}/${TAPE}.txt" "docs/media/${TAPE}.txt" >>"${GITHUB_STEP_SUMMARY}"
+
+  render-macos:
+    name: Render tapes (macOS)
+    if: inputs.transcript == ''
+    runs-on: macos-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        tape: [c3]
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+          allowed-endpoints: >
+            ocsp2.apple.com.edgesuite.net:443
+            h3.apis.apple.map.fastly.net:443
+            setup.icloud.com:443
+            help.v.aaplimg.com:443
+            stocks-data-service.v.aaplimg.com:443
+            ocsp.edge.digicert.com:443
+            xp.apple.com:443
+            north-america-mask.wrr.me.apple-dns.net:443
+            mask-api.fe2.apple-dns.net:443
+            blob-productionresultssa2ingw9fq.trafficmanager.net:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Install tmux
+        # The macOS runner image does not bring tmux, and marvel cannot run the
+        # caffeinate session without it (ci.yml installs it the same way).
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          set -euo pipefail
+          brew install tmux
+          tmux -V
+
+      - name: Build marvel
+        run: |
+          set -euo pipefail
+          go build -o bin/marvel ./cmd/marvel
+
+      - name: Render the tape
+        uses: charmbracelet/vhs-action@f6d7db07a432fcd3b06772628d36a57f96d95dcf # v2.1.1
+        with:
+          path: docs/media/${{ matrix.tape }}.tape
+          # An exact release, so the renderer changes only by a commit. Whether
+          # the action installs vhs on a macOS runner is settled by the first run;
+          # a pinned brew install of vhs is the fallback.
+          version: v0.12.1
+
+      - name: Cut the first frames out of the render
+        # VHS does not wait for the shell, so setup typed between Hide and Show
+        # can still be on screen when recording starts. This cuts the first 12
+        # frames out of the mp4 with the ffmpeg vhs-action installed, so the
+        # next steps can keep them and check them. Frames are zero-padded so the
+        # name order is the frame order.
+        env:
+          TAPE: ${{ matrix.tape }}
+        run: |
+          set -euo pipefail
+          mkdir -p "out/frames-${TAPE}"
+          ffmpeg -v error -i "out/${TAPE}.mp4" -frames:v 12 "out/frames-${TAPE}/frame-%02d.png"
+
+      - name: Keep the media
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tape-${{ matrix.tape }}
+          path: |
+            out/${{ matrix.tape }}.mp4
+            out/${{ matrix.tape }}.gif
+          if-no-files-found: error
+
+      - name: Keep the first frames
+        # Kept before the check, so a failing check leaves its frames to read.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frames-${{ matrix.tape }}
+          path: out/frames-${{ matrix.tape }}/
+          if-no-files-found: error
+
+      - name: Check the first frames for hidden setup
+        # Fails on any ink below the prompt row of the first 12 frames.
+        env:
+          TAPE: ${{ matrix.tape }}
+        run: |
+          set -euo pipefail
+          frames="out/frames-${TAPE}"
+          log="${RUNNER_TEMP}/frames-${TAPE}.log"
+          go test ./cmd/marvel -run '^TestRenderedFirstFramesShowNoHiddenSetup$' -count=1 -v -args -tape-frames-dir="${PWD}/${frames}" >"${log}" 2>&1 || { cat "${log}"; exit 1; }
+          cat "${log}"
+          # A skip exits 0, so the run must name a pass.
+          grep -q -- '--- PASS: TestRenderedFirstFramesShowNoHiddenSetup' "${log}"
+
+  drift-macos:
+    name: Report transcript drift (macOS)
+    if: inputs.transcript == ''
+    runs-on: macos-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        tape: [c3]
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+          allowed-endpoints: >
+            ocsp2.apple.com.edgesuite.net:443
+            h3.apis.apple.map.fastly.net:443
+            setup.icloud.com:443
+            help.v.aaplimg.com:443
+            stocks-data-service.v.aaplimg.com:443
+            ocsp.edge.digicert.com:443
+            xp.apple.com:443
+            north-america-mask.wrr.me.apple-dns.net:443
+            mask-api.fe2.apple-dns.net:443
+            blob-productionresultssa2ingw9fq.trafficmanager.net:443
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Install tmux
+        # The macOS runner image does not bring tmux, and marvel cannot run the
+        # caffeinate session without it (ci.yml installs it the same way).
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          set -euo pipefail
+          brew install tmux
+          tmux -V
+
+      - name: Build marvel
+        run: |
+          set -euo pipefail
+          go build -o bin/marvel ./cmd/marvel
+
+      - name: Write the transcript and compare it with the committed copy
+        # The script writes over the committed file, so that is copied aside
+        # first. A script that cannot write a transcript fails the step; a
+        # transcript that differs does not. Before the first transcript is
+        # committed there is nothing to copy or compare, and the artifact below
+        # is how the first one reaches the repository.
+        env:
+          TAPE: ${{ matrix.tape }}
+        run: |
+          set -euo pipefail
+          committed=false
+          if [[ -f "docs/media/${TAPE}.txt" ]]; then
+            cp "docs/media/${TAPE}.txt" "${RUNNER_TEMP}/${TAPE}.txt"
+            committed=true
+          fi
+          "scripts/${TAPE}-transcript.sh"
+          if [[ "${committed}" == true ]]; then
+            scripts/tape-drift.sh "${RUNNER_TEMP}/${TAPE}.txt" "docs/media/${TAPE}.txt" >>"${GITHUB_STEP_SUMMARY}"
+          else
+            echo "No committed docs/media/${TAPE}.txt to compare with; the transcript is in the transcript-${TAPE} artifact." >>"${GITHUB_STEP_SUMMARY}"
+          fi
+
+      - name: Keep the transcript
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: transcript-${{ matrix.tape }}
+          path: docs/media/${{ matrix.tape }}.txt
+          if-no-files-found: error
+
+  transcript:
+    name: Write a transcript
+    if: inputs.transcript != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Check the tape name and its script
+        # The name comes in through the environment and is never put into a run
+        # line. It is checked before anything uses it.
+        env:
+          TAPE: ${{ inputs.transcript }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${TAPE}" =~ ^[a-z0-9]+$ ]]; then
+            echo "::error::the transcript input must be lowercase letters and digits only" >&2
+            exit 1
+          fi
+          if [[ ! -f scripts/${TAPE}-transcript.sh ]]; then
+            echo "::error::scripts/${TAPE}-transcript.sh does not exist at this ref" >&2
+            exit 1
+          fi
+
+      - name: Build marvel and the simulator
+        run: |
+          set -euo pipefail
+          go build -o bin/marvel ./cmd/marvel
+          go build -o bin/marvel-simulator ./cmd/simulator
+
+      - name: Write the transcript
+        # No committed copy is copied aside: a tape being bootstrapped has none.
+        env:
+          TAPE: ${{ inputs.transcript }}
+        run: |
+          set -euo pipefail
+          "scripts/${TAPE}-transcript.sh"
+
+      - name: Keep the transcript
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: transcript-${{ inputs.transcript }}
+          path: docs/media/${{ inputs.transcript }}.txt
+          if-no-files-found: error
+
+  publish:
+    name: Publish media to the release
+    needs: [render, render-macos]
+    if: github.event_name == 'push' || inputs.tag != ''
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    environment: release
+    permissions:
+      # Adds the media to an existing release. This job checks out nothing.
+      contents: write
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        with:
+          egress-policy: audit
+
+      - name: Download the media
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tape-*
+          path: media
+          merge-multiple: true
+
+      - name: Add the media to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+          WAIT_SECONDS: "1800"
+          POLL_SECONDS: "30"
+        run: |
+          set -euo pipefail
+          # A tag push starts this workflow beside the Release workflow, which
+          # creates the release, so wait for it. This job never creates one.
+          end=$((SECONDS + WAIT_SECONDS))
+          until gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null; do
+            if ((SECONDS >= end)); then
+              echo "::error::no release ${TAG} after ${WAIT_SECONDS}s; the media is in this run's artifacts" >&2
+              exit 1
+            fi
+            sleep "${POLL_SECONDS}"
+          done
+          gh release upload "${TAG}" media/*.mp4 media/*.gif --repo "${GITHUB_REPOSITORY}" --clobber

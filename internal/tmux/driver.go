@@ -10,7 +10,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,9 +19,10 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/arcavenae/marvel/internal/api"
-
 	"github.com/arcavenae/marvel/internal/paths"
+	"github.com/arcavenae/marvel/internal/procargs"
+	"github.com/arcavenae/marvel/internal/proctable"
+	"github.com/arcavenae/marvel/internal/seatenv"
 	"github.com/arcavenae/marvel/internal/timing"
 )
 
@@ -191,7 +192,7 @@ func (d *Driver) lockPane(paneID string) func() {
 // scoping is enforced in exactly one place.
 //
 // Every tmux exec runs with the parent Claude Code session's identity and
-// messaging credential removed (api.InheritedSessionEnv): a tmux server
+// messaging credential removed (seatenv.InheritedSessionEnv): a tmux server
 // takes the environment of the process that starts it and hands it to every
 // pane, so the first command to start the server decides what every seat
 // inherits (marvel#381).
@@ -210,7 +211,7 @@ func (d *Driver) cmd(args ...string) *tmuxCmd {
 	}
 	full = append(full, args...)
 	c := exec.CommandContext(ctx, d.binary, full...)
-	c.Env = dropEnv(api.ScrubInheritedSessionEnv(os.Environ()), d.secretNames)
+	c.Env = dropEnv(seatenv.ScrubInheritedSessionEnv(os.Environ()), d.secretNames)
 	// A killed tmux client can leave a child holding its output pipe open;
 	// without a wait delay the read would outlive the kill.
 	c.WaitDelay = time.Second
@@ -367,7 +368,7 @@ var seatEnvPrefix = seatEnvPrefixFor(nil)
 func seatEnvPrefixFor(extra []string) string {
 	var b strings.Builder
 	b.WriteString("env")
-	for _, n := range api.InheritedSessionEnv {
+	for _, n := range seatenv.InheritedSessionEnv {
 		b.WriteString(" -u ")
 		b.WriteString(n)
 	}
@@ -625,7 +626,7 @@ func (d *Driver) NewPane(session, command, title string, envs map[string]string,
 
 // secretValueKeys are the environment names whose value is a secret. Their
 // *_FILE companions carry only a path and are allowed.
-var secretValueKeys = []string{api.HeartbeatTokenEnv, "DIRECTOR_NATS_PASS"}
+var secretValueKeys = []string{seatenv.HeartbeatTokenEnv, "DIRECTOR_NATS_PASS"}
 
 // NewPaneAt is NewPane with a start directory (new-window -c). An empty dir
 // starts the pane where the tmux server is, as NewPane always did.
@@ -1223,29 +1224,36 @@ func nudgeWinsize(path string, hold time.Duration, revalidate, between func() er
 
 // foregroundCommand names the program in a tty's foreground process group, for
 // display only: it never decides what is signalled, because nothing is. It reads
-// the terminal's process table with ps (tcgetpgrp would need the tty to be this
-// process's controlling terminal) and takes the group leader, or failing that
-// any member, of the foreground group. Best effort; empty when unknown.
+// the kernel's process table (no ps, which a sandbox can refuse) and picks the
+// terminal's foreground group by foregroundOf. Best effort; empty when unknown.
 func foregroundCommand(path string) string {
-	out, err := exec.Command("ps", "-t", strings.TrimPrefix(path, "/dev/"), "-o", "pid=,pgid=,tpgid=,comm=").Output()
+	tty, err := proctable.TTYOf(path)
+	if err != nil || tty == 0 {
+		return ""
+	}
+	procs, err := proctable.List()
 	if err != nil {
 		return ""
 	}
-	member := ""
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 4 || f[1] != f[2] || f[2] == "0" || f[2] == "-1" {
+	if runtime.GOOS == "darwin" {
+		nameByArgv0(procs, tty)
+	}
+	return foregroundOf(procs, tty)
+}
+
+// nameByArgv0 renames the processes of one terminal by the program name they
+// were started with, as ps printed it. On darwin the kernel's own name is the
+// file that was run (bash for a /bin/sh that is bash), where ps showed argv[0]
+// (sh). A process whose arguments cannot be read keeps the kernel's name.
+func nameByArgv0(procs []proctable.Proc, tty uint64) {
+	for i := range procs {
+		if procs[i].Tty != tty {
 			continue
 		}
-		name := strings.TrimPrefix(filepath.Base(strings.Join(f[3:], " ")), "-")
-		if f[0] == f[2] {
-			return name
-		}
-		if member == "" {
-			member = name
+		if args, err := procargs.Read(procs[i].Pid); err == nil && len(args) > 0 {
+			procs[i].Comm = args[0]
 		}
 	}
-	return member
 }
 
 // CapturePaneRange captures pane content with explicit start and end line
