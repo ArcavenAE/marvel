@@ -232,3 +232,40 @@ func TestDescribeTeamSchedulesBlockIsUnchangedByTheSharedJoin(t *testing.T) {
 		t.Errorf("run = %v, want outcome succeeded and duration 1m0s", runs[0])
 	}
 }
+
+// A stored scheduled role that apply would now refuse is held: it is not
+// started, so its row says held, ahead of every other word, and not the
+// pending that would promise a firing.
+func TestScheduleRowHeldRoleIsHeldAheadOfEveryOtherWord(t *testing.T) {
+	d := newHandlerDaemon(t)
+	key := seedSchedule(t, d, "held")
+	if _, err := d.store.UpdateScheduleStatus(key, func(st *api.ScheduleStatus) bool {
+		st.NextDueAt, st.NextFireAt = rowsNow.Add(time.Hour), rowsNow.Add(time.Hour)
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	holdRole := func(why string) {
+		t.Helper()
+		if err := d.store.UpdateTeam("held/timers-held", func(live *api.Team) error {
+			for i := range live.Roles {
+				live.Roles[i].Held = why
+			}
+			return nil
+		}); err != nil {
+			t.Fatalf("hold the role: %v", err)
+		}
+	}
+	if r := scheduleRowFor(t, d.scheduleRows(rowsNow), "held"); r.State != "waiting" {
+		t.Fatalf("before the hold the row reads %q, want waiting", r.State)
+	}
+	holdRole("the schedule would be refused now")
+	if r := scheduleRowFor(t, d.scheduleRows(rowsNow), "held"); r.State != "held" {
+		t.Errorf("a held role's row reads %q, want held", r.State)
+	}
+	d.suspendHeld.Store(true)
+	t.Cleanup(func() { d.suspendHeld.Store(false) })
+	if r := scheduleRowFor(t, d.scheduleRows(rowsNow), "held"); r.State != "held" {
+		t.Errorf("a held role in a paused cluster reads %q, want held first in the list", r.State)
+	}
+}
