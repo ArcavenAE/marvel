@@ -29,7 +29,7 @@ var e2Beats = []string{
 	"marvel kill " + e2Worker,
 	"marvel get sessions",
 	"marvel capture " + e2Scribe,
-	"marvel inject " + e2Scribe + " `back from lunch` --key Enter",
+	"marvel inject " + e2Scribe + " 'back from lunch' --key Enter",
 	"marvel capture " + e2Scribe,
 }
 
@@ -65,13 +65,8 @@ func TestE2TapeShowsTheBeatsInOrder(t *testing.T) {
 
 func TestE2TranscriptShowsTheTapesCommandsInOrder(t *testing.T) {
 	got := e1TranscriptCommands(readE1File(t, "e2.txt"))
-	// The transcript writes the inject line with the quotes a shell would take.
-	want := make([]string, len(e2Beats))
-	for i, b := range e2Beats {
-		want[i] = strings.ReplaceAll(b, "`", "'")
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("e2.txt runs %q, want %q", got, want)
+	if !slices.Equal(got, e2Beats) {
+		t.Errorf("e2.txt runs %q, want %q", got, e2Beats)
 	}
 }
 
