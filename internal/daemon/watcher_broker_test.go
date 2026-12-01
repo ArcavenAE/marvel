@@ -227,6 +227,8 @@ func TestAFailedDialReadsUnknownAndALaterRedialRecovers(t *testing.T) {
 		t.Errorf("after a failed dial mail.oldest_age = %q source %q, want - with mail-unknown", got, row.MailOldestAge.Source)
 	}
 	fail = false
+	// A pass is a minute apart; within the redial window a failed dial stands.
+	time.Sleep(redialWindow + 100*time.Millisecond)
 	if n, _ := ageSeconds(t, d, seat); n < 1 {
 		t.Errorf("after the redial succeeded the age is %d s, want a reading", n)
 	}

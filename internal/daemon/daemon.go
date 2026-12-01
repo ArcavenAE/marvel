@@ -112,6 +112,7 @@ type Daemon struct {
 	// watcherReader, watcherNow and watcherInterval are seams a test sets;
 	// openJS dials the managed broker.
 	watcherReader   mail.MailReader
+	watchConn       *busMail
 	watcherNow      func() time.Time
 	watcherInterval time.Duration
 	openJS          func(ctx context.Context, url, user, password string) (bus.JetStream, func(), error)
@@ -971,6 +972,11 @@ func (d *Daemon) adoptAndRun(ctx context.Context, socketPath, network string) er
 		defer d.wg.Done()
 		d.RunBrokerRetry(ctx, ReconcileInterval)
 	}()
+
+	// The watcher reads each interactive seat's mail on its own tick, a sibling
+	// loop and never part of the reconcile pass (docs/design/
+	// watcher-mail-age-first-slice.md).
+	d.startWatcher(ctx)
 
 	// The register's pull file is rewritten on the reconcile tick, a sibling
 	// loop so a slow write cannot hold a reconcile pass up.
