@@ -112,6 +112,41 @@ type statuslinePayload struct {
 type rateLimits struct {
 	FiveHour *rateLimitWindow `json:"five_hour"`
 	SevenDay *rateLimitWindow `json:"seven_day"`
+	// SpendLimit is the dollar limit a Claude apps gateway sets for the user
+	// (Claude Code 2.1.284 and later). It is read only by claudeAccountWindows.
+	SpendLimit *spendLimit `json:"spend_limit"`
+}
+
+// spendLimit is the gateway's spend limit as the statusline relays it. The
+// figures are pointers so a missing one reads as missing, and a figure of the
+// wrong type fails only this block: see UnmarshalJSON.
+type spendLimit struct {
+	UsedUSD  *float64
+	LimitUSD *float64
+	Period   string
+}
+
+// UnmarshalJSON never returns an error, for the reason resetInstant gives: this
+// block sits in the payload that also feeds the context figure, and an
+// unfamiliar shape must cost the spend window and nothing else. A field of the
+// wrong type is read as absent.
+//
+//nolint:unparam // json.Unmarshaler mandates the error return; never non-nil by design
+func (s *spendLimit) UnmarshalJSON(b []byte) error {
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(b, &raw) != nil {
+		return nil
+	}
+	num := func(key string) *float64 {
+		var v float64
+		if json.Unmarshal(raw[key], &v) != nil {
+			return nil
+		}
+		return &v
+	}
+	s.UsedUSD, s.LimitUSD = num("used_usd"), num("limit_usd")
+	_ = json.Unmarshal(raw["period"], &s.Period)
+	return nil
 }
 
 // rateLimitWindow is one recovering level: it rises with use and falls

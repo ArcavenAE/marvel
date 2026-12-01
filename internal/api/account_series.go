@@ -23,13 +23,23 @@ const seriesRepeatGap = time.Minute
 // AccountSample is one reading of one window of one account, stamped with the
 // cluster that took it and the time it was observed.
 type AccountSample struct {
-	Cluster     string    `json:"cluster"`
-	Account     string    `json:"account"`
-	Window      string    `json:"window"`
-	UsedPercent float64   `json:"used_percent"`
+	Cluster string `json:"cluster"`
+	Account string `json:"account"`
+	Window  string `json:"window"`
+	// UsedPercent is nil for a window that has none (a dollar window): absent,
+	// never zero.
+	UsedPercent *float64  `json:"used_percent,omitempty"`
 	ResetsAt    time.Time `json:"resets_at,omitempty"`
 	At          time.Time `json:"at"`
 	Session     string    `json:"session,omitempty"`
+	// The generic window (AccountWindow), as the reading carried it. All
+	// optional: a day file written before AL9 has none of them.
+	Duration string   `json:"duration,omitempty"`
+	Kind     string   `json:"kind,omitempty"`
+	Unit     string   `json:"unit,omitempty"`
+	Used     *float64 `json:"used,omitempty"`
+	Limit    *float64 `json:"limit,omitempty"`
+	Source   string   `json:"source,omitempty"`
 }
 
 // RunWindowDelta is what a run did to one window: the used percentage at its
@@ -95,12 +105,18 @@ func (s *AccountSeries) Append(key AccountKey, windows []AccountWindow, session 
 	s.mu.Lock()
 	st := s.store
 	for _, w := range windows {
-		if w.UsedPercent == nil || !usablePercent(*w.UsedPercent) {
+		pct := cloneFloat(w.UsedPercent)
+		if pct != nil && !usablePercent(*pct) {
+			pct = nil
+		}
+		if pct == nil && !usableFigure(w.Used) {
 			continue
 		}
 		smp := AccountSample{
 			Cluster: s.cluster, Account: key.String(), Window: w.Name,
-			UsedPercent: *w.UsedPercent, ResetsAt: w.ResetsAt, At: at.UTC(), Session: session,
+			UsedPercent: pct, ResetsAt: w.ResetsAt, At: at.UTC(), Session: session,
+			Duration: w.Duration, Kind: w.Kind, Unit: w.Unit,
+			Used: cloneFloat(w.Used), Limit: cloneFloat(w.Limit), Source: w.Source,
 		}
 		if s.insert(key, smp) && st != nil {
 			kept = append(kept, seriesLine{Key: key, Sample: smp})
@@ -124,7 +140,7 @@ func (s *AccountSeries) insert(key AccountKey, smp AccountSample) bool {
 	i := sort.Search(len(cur), func(i int) bool { return cur[i].At.After(smp.At) })
 	if i > 0 {
 		prev := cur[i-1]
-		if prev.UsedPercent == smp.UsedPercent && prev.ResetsAt.Equal(smp.ResetsAt) && smp.At.Sub(prev.At) < seriesRepeatGap {
+		if sameFigure(prev, smp) && smp.At.Sub(prev.At) < seriesRepeatGap {
 			return false
 		}
 	}
@@ -143,6 +159,19 @@ func (s *AccountSeries) insert(key AccountKey, smp AccountSample) bool {
 }
 
 func usablePercent(p float64) bool { return p >= 0 && p <= 1e6 }
+
+// sameFigure reports whether two samples of one window carry the same figure:
+// the percentage, the used figure and the reset.
+func sameFigure(a, b AccountSample) bool {
+	return equalFloat(a.UsedPercent, b.UsedPercent) && equalFloat(a.Used, b.Used) && a.ResetsAt.Equal(b.ResetsAt)
+}
+
+func equalFloat(a, b *float64) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
 
 // Samples returns the readings of one window with from <= At <= to, oldest
 // first. A zero from or to leaves that end open.
@@ -189,12 +218,18 @@ func (s *AccountSeries) Delta(key AccountKey, window string, start, end time.Tim
 	}
 	a, aok := s.at(key, window, start)
 	b, bok := s.at(key, window, end)
+	if (aok && a.UsedPercent == nil) || (bok && b.UsedPercent == nil) {
+		// A window with no percentage (a dollar window) has no run delta: the
+		// difference is unknown and no percentage is made up for either end.
+		d.Note = "the window carries no percentage"
+		return d
+	}
 	if aok {
-		p, at := a.UsedPercent, a.At
+		p, at := *a.UsedPercent, a.At
 		d.StartPercent, d.StartReading = &p, &at
 	}
 	if bok {
-		p, at := b.UsedPercent, b.At
+		p, at := *b.UsedPercent, b.At
 		d.EndPercent, d.EndReading = &p, &at
 	}
 	switch {
@@ -207,10 +242,10 @@ func (s *AccountSeries) Delta(key AccountKey, window string, start, end time.Tim
 	case !a.ResetsAt.Equal(b.ResetsAt):
 		d.Rollover = true
 		d.Note = "the window reset between the two readings"
-	case b.UsedPercent < a.UsedPercent:
+	case *b.UsedPercent < *a.UsedPercent:
 		d.Note = "the used percentage fell inside one window; no burn is reported"
 	default:
-		v := b.UsedPercent - a.UsedPercent
+		v := *b.UsedPercent - *a.UsedPercent
 		d.Delta = &v
 	}
 	return d

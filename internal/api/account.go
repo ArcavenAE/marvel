@@ -132,11 +132,35 @@ func canonicalConfigHomeIn(harness, home, userHome string) string {
 // AccountWindow is one rate-limit window of an account. UsedPercent is a
 // pointer because a window can arrive without one, and that must not read as
 // zero percent.
+//
+// The rest is the generic window (I-690 AL9, design section 3.5), every field
+// optional so an older sender, an older daemon and a record written before it
+// all still work. Duration is a length ("5h", "7d", "30d") or a calendar period
+// ("day", "week", "month"). Kind is KindRolling or KindFixed. Unit says what
+// Used and Limit count ("percent", "usd"). Source says where the figure came
+// from (SourceStatusline, SourceRollout). An empty field is unknown, never a
+// guess.
 type AccountWindow struct {
 	Name        string    `json:"name"`
 	UsedPercent *float64  `json:"used_percent,omitempty"`
 	ResetsAt    time.Time `json:"resets_at,omitempty"`
+	Duration    string    `json:"duration,omitempty"`
+	Kind        string    `json:"kind,omitempty"`
+	Unit        string    `json:"unit,omitempty"`
+	Used        *float64  `json:"used,omitempty"`
+	Limit       *float64  `json:"limit,omitempty"`
+	Source      string    `json:"source,omitempty"`
 }
+
+// The values of AccountWindow.Kind and AccountWindow.Source that a sender in
+// this tree writes. Other values are carried as they arrive.
+const (
+	KindRolling = "rolling"
+	KindFixed   = "fixed"
+
+	SourceStatusline = "statusline"
+	SourceRollout    = "rollout"
+)
 
 // AccountReading is the newest usable reading for one account.
 type AccountReading struct {
@@ -218,13 +242,7 @@ func (a *AccountReadings) Record(key AccountKey, windows []AccountWindow, sessio
 // no longer fresh at now does not displace a held unstamped one: the stamp says
 // the figure is old, and the unstamped reading is the daemon's newest news.
 func (a *AccountReadings) RecordObserved(key AccountKey, windows []AccountWindow, session string, at, now time.Time) bool {
-	var usable []AccountWindow
-	for _, w := range windows {
-		if w.UsedPercent == nil || math.IsNaN(*w.UsedPercent) || math.IsInf(*w.UsedPercent, 0) || *w.UsedPercent < 0 {
-			continue
-		}
-		usable = append(usable, cloneWindow(w))
-	}
+	usable := usableWindows(windows)
 	if len(usable) == 0 {
 		return false
 	}
@@ -250,13 +268,7 @@ func (a *AccountReadings) RecordObserved(key AccountKey, windows []AccountWindow
 // through, one replacing the last), and it never displaces a stamped reading.
 // now is when the daemon received it.
 func (a *AccountReadings) RecordUnstamped(key AccountKey, windows []AccountWindow, session string, now time.Time) bool {
-	var usable []AccountWindow
-	for _, w := range windows {
-		if w.UsedPercent == nil || math.IsNaN(*w.UsedPercent) || math.IsInf(*w.UsedPercent, 0) || *w.UsedPercent < 0 {
-			continue
-		}
-		usable = append(usable, cloneWindow(w))
-	}
+	usable := usableWindows(windows)
 	if len(usable) == 0 {
 		return false
 	}
@@ -300,10 +312,41 @@ func (a *AccountReadings) Keys() []AccountKey {
 	return slices.Clip(keys)
 }
 
-func cloneWindow(w AccountWindow) AccountWindow {
-	if w.UsedPercent != nil {
-		v := *w.UsedPercent
-		w.UsedPercent = &v
+// usableWindows returns copies of the windows that are a reading. A window is
+// one when it carries a percentage that is a number from 0 up, or a used figure
+// that is one (a dollar window has used and no percentage, and the percentage is
+// not derived: no percent is absent, never zero). A window with neither says
+// nothing, and a limit alone says nothing either.
+func usableWindows(windows []AccountWindow) []AccountWindow {
+	var usable []AccountWindow
+	for _, w := range windows {
+		if !usableFigure(w.UsedPercent) && !usableFigure(w.Used) {
+			continue
+		}
+		c := cloneWindow(w)
+		if !usableFigure(c.UsedPercent) {
+			c.UsedPercent = nil
+		}
+		usable = append(usable, c)
 	}
+	return usable
+}
+
+func usableFigure(p *float64) bool {
+	return p != nil && !math.IsNaN(*p) && !math.IsInf(*p, 0) && *p >= 0
+}
+
+func cloneWindow(w AccountWindow) AccountWindow {
+	w.UsedPercent = cloneFloat(w.UsedPercent)
+	w.Used = cloneFloat(w.Used)
+	w.Limit = cloneFloat(w.Limit)
 	return w
+}
+
+func cloneFloat(p *float64) *float64 {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
 }
