@@ -121,6 +121,9 @@ type Manager struct {
 	// under the marvel home hold theirs, so deleting a session also removes
 	// the files that seat was started with. Empty skips it.
 	LegacyTokenDir string
+	// LegacyConfirmWindow is how long a legacy-path seat has, after an in-place
+	// password restore, to show an admitted beat. Zero is a minute (secret_legacy.go).
+	LegacyConfirmWindow time.Duration
 	// sessionLocks holds each session's writer lock, by session key.
 	sessionLocks sync.Map
 	// repairMu guards repairTotals, the restores of secret files since this

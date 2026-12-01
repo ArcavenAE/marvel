@@ -20,10 +20,12 @@ const (
 	legacyUnconfirmed = "legacy-path-unconfirmed" // a restore saw no admitted beat; writing stopped
 )
 
-// legacyConfirmPasses is how many reconcile passes may follow an in-place
-// password restore before the absence of an admitted beat marks the seat
-// unconfirmed. The design says "a few passes"; a pass is about 2 s.
-const legacyConfirmPasses = 5
+// legacyConfirmWindow is how long after an in-place password restore the seat
+// has to show an admitted beat before it is marked unconfirmed, unless the
+// manager sets LegacyConfirmWindow. The design says "a few passes"; a pass is
+// about 2 s and a seat beats about every 30 s, so a window counted in passes
+// would mark a healthy idle seat. The default is twice the heartbeat window.
+const legacyConfirmWindow = time.Minute
 
 // legacyDirs are the legacy classes in the order they are tried.
 func (m *Manager) legacyDirs() []string {
@@ -161,28 +163,31 @@ func (m *Manager) guardPath(rec *api.Session, path string) error {
 
 // legacyAfterPass settles a marked seat after a pass. A restore this pass starts
 // the confirmation clock; on later passes an admitted beat after the restore
-// confirms it, and legacyConfirmPasses passes without one mark the seat
-// unconfirmed and stop the writes.
+// confirms it, and a window with none marks the seat unconfirmed and stops the
+// writes.
 func (m *Manager) legacyAfterPass(key string, restored bool) {
-	now := time.Now().UTC()
+	now := m.now()
+	window := m.LegacyConfirmWindow
+	if window <= 0 {
+		window = legacyConfirmWindow
+	}
 	err := m.store.UpdateSession(key, func(live *api.Session) error {
 		if live.LegacyPath != legacyMarked {
 			return api.ErrUnchanged
 		}
 		switch {
 		case restored:
-			live.LegacyRestoredAt, live.LegacyPasses = now, 0
+			live.LegacyRestoredAt = now
 		case live.LegacyRestoredAt.IsZero():
 			return api.ErrUnchanged
 		case live.LastHeartbeat.After(live.LegacyRestoredAt) || live.LastBusBeat.After(live.LegacyRestoredAt):
-			live.LegacyRestoredAt, live.LegacyPasses = time.Time{}, 0
+			live.LegacyRestoredAt = time.Time{}
+		case now.Sub(live.LegacyRestoredAt) >= window:
+			live.LegacyPath = legacyUnconfirmed
+			live.LegacyRestoredAt = time.Time{}
+			log.Printf("session %s: no admitted beat within %s of the in-place password restore; marked %s and writing stops", key, window, legacyUnconfirmed)
 		default:
-			live.LegacyPasses++
-			if live.LegacyPasses >= legacyConfirmPasses {
-				live.LegacyPath = legacyUnconfirmed
-				live.LegacyRestoredAt, live.LegacyPasses = time.Time{}, 0
-				log.Printf("session %s: no admitted beat after the in-place password restore; marked %s and writing stops", key, legacyUnconfirmed)
-			}
+			return api.ErrUnchanged
 		}
 		return nil
 	})

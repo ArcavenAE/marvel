@@ -611,12 +611,10 @@ type Session struct {
 	// LegacyPath marks a seat cast before the recorded-path change: "legacy-path",
 	// "legacy-path-unknown" or "legacy-path-unconfirmed". Status only, never a secret.
 	LegacyPath string `json:"legacy_path,omitempty" toml:"-"`
-	// LegacyRestoredAt and LegacyPasses track the confirmation of an in-place
-	// password restore for a legacy-path seat: when it was written and how many
-	// passes have run since without an admitted beat. Both clear on the first
-	// beat after the restore, or when LegacyPath becomes legacy-path-unconfirmed.
+	// LegacyRestoredAt is when the daemon last restored a legacy-path seat's
+	// password file in place. It clears on the first admitted beat after it, or
+	// when LegacyPath becomes legacy-path-unconfirmed.
 	LegacyRestoredAt time.Time `json:"legacy_restored_at,omitzero" toml:"-"`
-	LegacyPasses     int       `json:"legacy_passes,omitempty" toml:"-"`
 	// BackendRedirection is the spawn-time verdict on whether this session
 	// reaches the model vendor's direct API or has been redirected off it
 	// (Bedrock, Vertex, a proxy — finding-016 axis 4). The window resolver
