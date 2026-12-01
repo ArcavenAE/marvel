@@ -228,3 +228,34 @@ func TestTapesHeaderTellsHowToBootstrapATranscript(t *testing.T) {
 		}
 	}
 }
+
+// The bootstrap job's value is that it stays read-only, so the conditions that
+// keep it so are pinned whole and not by substring: the exact `if` of the five
+// jobs (a clause such as "|| always()" would otherwise pass), the workflow token
+// as exactly contents: read (an inherited actions or id-token write would
+// otherwise pass), no permissions block on the job itself, and no expression in
+// a step's working-directory or shell.
+func TestTapesTranscriptGatesAndTokenArePinnedWhole(t *testing.T) {
+	t.Parallel()
+	w, _ := loadTapes(t)
+	if len(w.Permissions) != 1 || w.Permissions["contents"] != "read" {
+		t.Errorf("the workflow token is %v, want exactly contents: read", w.Permissions)
+	}
+	for _, name := range []string{"render", "drift", "render-macos", "drift-macos"} {
+		if got := tapesJobNamed(t, w, name).If; got != notBootstrap {
+			t.Errorf("the %s job runs on %q, want exactly %q", name, got, notBootstrap)
+		}
+	}
+	if got := tapesJobNamed(t, w, transcriptJob).If; got != "inputs.transcript != ''" {
+		t.Errorf("the %s job runs on %q, want exactly %q", transcriptJob, got, "inputs.transcript != ''")
+	}
+	job := tapesJobNamed(t, w, transcriptJob)
+	if len(job.Permissions) != 0 {
+		t.Errorf("the %s job sets its own permissions %v, want none so it keeps the workflow's read token", transcriptJob, job.Permissions)
+	}
+	for _, s := range job.Steps {
+		if strings.Contains(s.Shell, "${{") {
+			t.Errorf("step %q puts an expression in its shell: %q", s.Name, s.Shell)
+		}
+	}
+}
