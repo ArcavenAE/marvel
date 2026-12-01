@@ -220,7 +220,7 @@ func TestTranscriptScriptsRefuseAMarvelVariableFirstInALargeEnvironment(t *testi
 	if lost == 0 {
 		t.Skip("this host does not reproduce the race: the old guard shape never lost it in 50 runs, so a pass here would prove nothing")
 	}
-	for _, name := range []string{"c3", "e1", "m3"} {
+	for _, name := range []string{"c3", "e1", "e2", "m3"} {
 		t.Run(name, func(t *testing.T) {
 			root := shorttmp.Dir(t)
 			for _, d := range []string{"scripts", "h"} {

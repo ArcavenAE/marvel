@@ -201,3 +201,33 @@ func TestE2ManifestAsksForThreeSessionsAndAKeptScribe(t *testing.T) {
 		t.Errorf("examples/e2.toml asks for %d sessions, want 3 (two workers and a scribe)", size)
 	}
 }
+
+// The replacement keeps generation 1 and takes a new replica index, which is what
+// the page says; a rolling shift would show g2.
+func TestE2TranscriptListingsAreAllGenerationOne(t *testing.T) {
+	rows := 0
+	for _, line := range strings.Split(readE1File(t, "e2.txt"), "\n") {
+		f := strings.Fields(line)
+		for i, w := range f {
+			if strings.HasPrefix(w, "crew-") && i > 0 && slices.Contains(f[i:], "running") {
+				rows++
+				if f[i-1] != "1" {
+					t.Errorf("row %q reads generation %q, want 1", line, f[i-1])
+				}
+			}
+		}
+	}
+	if rows != 6 {
+		t.Errorf("e2.txt holds %d session rows, want 6 (two listings of three)", rows)
+	}
+}
+
+func TestE2ManifestSaysRestartAlwaysOnEveryRole(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "examples", "e2.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(data), `restart_policy = "always"`); got != 2 {
+		t.Errorf("examples/e2.toml says restart_policy = \"always\" %d times, want once on each of its 2 roles", got)
+	}
+}
