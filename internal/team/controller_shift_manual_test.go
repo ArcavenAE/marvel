@@ -56,7 +56,7 @@ func TestManualShiftRequestsHandoffAndDoesNotShiftYet(t *testing.T) {
 	if len(f.notices) != 1 || !strings.Contains(f.notices[0], "write your handoff now") {
 		t.Fatalf("notices = %q, want one handoff request naming the file", f.notices)
 	}
-	req, ok := got.ShiftRequests[testShiftRole]
+	req, ok := soleRequestOK(got)
 	if !ok || req.Session != s.Key() || req.Cause != api.HandoffCauseManual {
 		t.Fatalf("ShiftRequests = %+v, want a %q request for %s", got.ShiftRequests, api.HandoffCauseManual, s.Key())
 	}
@@ -111,7 +111,7 @@ func TestManualShiftWithoutMarkerKeepsTheSeatRunning(t *testing.T) {
 	if n := f.count(events.KindShiftHandoffMissing); n != 1 {
 		t.Fatalf("handoff-missing events = %d, want 1", n)
 	}
-	if !got.ShiftRequests[testShiftRole].Escalated {
+	if !soleRequest(got).Escalated {
 		t.Fatal("the request should be marked escalated")
 	}
 }
@@ -130,7 +130,7 @@ func TestManualShiftNoHandoffProceedsAfterAMissingHandoff(t *testing.T) {
 	f.evaluate()
 	f.ctrl.handoffProbes.wait()
 	f.clock.Advance(time.Second)
-	if got := f.evaluate(); !got.ShiftRequests[testShiftRole].Escalated || got.Shift.Phase != api.ShiftNone {
+	if got := f.evaluate(); !soleRequest(got).Escalated || got.Shift.Phase != api.ShiftNone {
 		t.Fatalf("phase = %q, requests = %+v, want an escalated request and no shift", got.Shift.Phase, got.ShiftRequests)
 	}
 
@@ -239,9 +239,9 @@ func TestManualRequestOnANoTriggerRoleSurvivesAReconcilePass(t *testing.T) {
 	dir := t.TempDir()
 	f := newListFixture(t, "test-manual-survive", manualHandoffRole(dir))
 	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
-	req := api.ShiftRequest{Session: s.Key(), Cause: api.HandoffCauseManual, RequestedAt: f.clock.Now()}
+	req := api.ShiftRequest{Session: s.Key(), Role: testShiftRole, Cause: api.HandoffCauseManual, RequestedAt: f.clock.Now()}
 	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
-		live.ShiftRequests = map[string]api.ShiftRequest{testShiftRole: req}
+		live.ShiftRequests = map[string]api.ShiftRequest{req.Session: req}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -249,7 +249,7 @@ func TestManualRequestOnANoTriggerRoleSurvivesAReconcilePass(t *testing.T) {
 
 	f.clock.Advance(time.Minute)
 	got := f.evaluate()
-	if _, ok := got.ShiftRequests[testShiftRole]; !ok {
+	if _, ok := soleRequestOK(got); !ok {
 		t.Fatal("the manual request was dropped by the reconcile pass, want it kept while the seat is asked")
 	}
 	if n := f.count(events.KindShiftHoldReleased); n != 0 {

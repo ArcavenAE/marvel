@@ -208,10 +208,15 @@ Scope and limits:
   (`maxAutoShiftsPerTick`) so correlated pressure across roles does not burst
   the shared per-account rate limit at once (`aae-orc-hfc0`). Excess triggers
   wait for a later tick.
-- The shift itself is the existing rolling shift: it replaces sessions with
-  fresh ones. Context pressure still shifts without observing a handoff; the
-  seat is expected to write one at its own threshold. Example:
-  `examples/auto-shift.toml`.
+- An automatic trigger replaces the one seat that crossed, outside the team's
+  shift: a successor starts at the seat's own generation with `Predecessor` set,
+  and the seat is deleted once the successor is ready, so its siblings are never
+  drained (`docs/design/per-seat-replace.md`). One replacement stands per role,
+  two when the second is a context-pressure one. While one stands, `marvel shift`
+  and `marvel scale` are refused, and `describe team` lists it under
+  `StandingReplacements`. `marvel shift --role` still shifts the whole role.
+  Context pressure still shifts without observing a handoff; the seat is
+  expected to write one at its own threshold. Example: `examples/auto-shift.toml`.
 
 **Max age** (`{ on = "max-age", max_age = "8h" }`, floor 15m) is the backstop
 for a seat context pressure cannot meter or one wedged at a prompt. It never
@@ -227,8 +232,8 @@ stands, and after a daemon restart, because the event ring is in memory; each
 repeat reports what the handoff file holds now, including a marker written
 after the window, and never clears the escalation. Age runs from spawn: it survives a daemon restart and
 starts over on a health restart. A pending request persists with the team.
-It is one per role: while it is pending or escalated, max age asks no other
-replica of that role (context pressure still covers them all). The handoff
+Requests are per seat, keyed by session: a role may hold several, and a seat
+holding a request, or in a standing replacement, is never asked again. The handoff
 file itself must be a regular file, not a symlink, FIFO or directory (a
 symlinked parent directory is still followed), its path may not contain `..`,
 and a session name that is not one path element is refused. marvel reads the
@@ -568,7 +573,7 @@ marvel get <sessions|teams|workspaces|endpoints|policies>   # list resources (-w
 marvel describe session <id>                         # detailed session info
 marvel delete <session|team|workspace> <name>        # delete a resource (endpoints and policies are not deletable)
 marvel scale <workspace/team> --role <r> --replicas N  # scale a role within a team
-marvel shift <workspace/team> [--role <r>] [--no-handoff]   # rolling shift (replace sessions with fresh ones); a role that declares a handoff is asked for it first
+marvel shift <workspace/team> [--role <r> | --session <key>] [--no-handoff]   # rolling shift (replace sessions with fresh ones); --session replaces that one seat and leaves its siblings running; a role that declares a handoff is asked for it first
 marvel run <command> [args...] --role <r>             # run a one-off agent session
 marvel kill <session-key>                            # kill a session
 marvel reap                                          # list marvel tmux state the daemon does not own

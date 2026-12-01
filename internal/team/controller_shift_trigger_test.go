@@ -37,7 +37,7 @@ func shiftTriggerRole() api.Role {
 // pressureAsked reports whether the team holds a pending context-pressure
 // handoff request for the test role.
 func pressureAsked(tm api.Team) bool {
-	r, ok := tm.ShiftRequests[testShiftRole]
+	r, ok := soleRequestOK(tm)
 	return ok && r.Cause == api.ShiftTriggerContextPressure
 }
 

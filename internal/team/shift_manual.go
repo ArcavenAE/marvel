@@ -69,7 +69,13 @@ func (c *Controller) InitiateShiftOpts(teamKey, role string, opts ShiftOpts) err
 	if target == nil || !declaresHandoff(target) {
 		return c.initiateShiftLocked(teamKey, role)
 	}
-	if req, ok := t.ShiftRequests[role]; ok {
+	live := withoutRetiring(&t, aliveSessions(c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role)))
+	if len(live) == 0 {
+		return c.initiateShiftLocked(teamKey, role) // no seat to ask
+	}
+	sortNewestFirst(live)
+	seat := live[len(live)-1] // the oldest, the one the shift retires first
+	if req, ok := t.ShiftRequests[seat.Key()]; ok {
 		state := "waiting for its marker"
 		if req.Escalated {
 			state = "escalated: no marker arrived in the window"
@@ -77,18 +83,12 @@ func (c *Controller) InitiateShiftOpts(teamKey, role string, opts ShiftOpts) err
 		return fmt.Errorf("team %s: role %s already has a handoff request for %s (%s); wait for it, or pass --no-handoff to shift without one",
 			teamKey, role, req.Session, state)
 	}
-	live := withoutRetiring(&t, aliveSessions(c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role)))
-	if len(live) == 0 {
-		return c.initiateShiftLocked(teamKey, role) // no seat to ask
-	}
-	sortNewestFirst(live)
-	seat := live[len(live)-1] // the oldest, the one the shift retires first
 	c.requestHandoff(&t, target, api.ShiftCondition{On: api.HandoffCauseManual}, seat, handoffAsk{
 		notice: manualNotice,
 		origin: NoticeManual,
 		detail: fmt.Sprintf("manual shift of role %s asked session %s", role, seat.Key()),
 	}, c.nowUTC())
-	if _, ok := t.ShiftRequests[role]; !ok {
+	if _, ok := t.ShiftRequests[seat.Key()]; !ok {
 		return fmt.Errorf("team %s: role %s: the handoff request was not recorded; see the daemon log", teamKey, role)
 	}
 	return nil

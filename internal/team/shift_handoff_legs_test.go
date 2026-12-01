@@ -90,7 +90,7 @@ func (f *legFixture) escalateRole() api.ShiftRequest {
 	f.clock.Advance(time.Second)
 	got := f.evaluate()
 	f.ctrl.handoffProbes.wait()
-	req := got.ShiftRequests[testSupervisorRole]
+	req := soleRequest(got)
 	if !req.Escalated {
 		f.t.Fatalf("setup: request not escalated: %+v", got.ShiftRequests)
 	}
@@ -512,9 +512,9 @@ func TestStaleNoRecipientTextIsReplacedWhenTheTeamGainsASupervisorRole(t *testin
 	// running holder, so the next tick has nothing due.
 	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
 		live.Roles = append(live.Roles, supervisorRole())
-		req := live.ShiftRequests[testShiftRole]
+		req := soleRequest(*live)
 		req.DeliveredCount, req.LastDeliveryQueued, req.LastDeliveredAt = 1, true, f.clock.Now()
-		live.ShiftRequests[testShiftRole] = req
+		live.ShiftRequests[req.Session] = req
 		return nil
 	}); err != nil {
 		t.Fatal(err)

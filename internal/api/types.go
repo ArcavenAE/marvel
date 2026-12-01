@@ -1184,15 +1184,20 @@ const (
 
 // ShiftRequest is a pending handoff request on one role: marvel asked a seat
 // past its max age for a handoff and is waiting for the marker (design D5).
-// It is per role, not per seat: while one replica's request is pending or
-// escalated, max age asks no other replica of that role. Context pressure
-// still applies to all of them. Slice 1 accepts this; per-seat requests can
-// follow if a multi-replica role needs them.
+// It is per seat: Team.ShiftRequests is keyed by the session key, and a role
+// may hold several (docs/design/per-seat-replace.md D8).
 // Status, not spec. It persists with the team so a daemon restart inside the
 // window resumes it.
 type ShiftRequest struct {
 	// Session is the key of the session asked.
 	Session string
+	// Role is the session's role, kept so a request for a seat that is gone
+	// can still be released against its role.
+	Role string
+	// Replace marks a manual request made by `marvel shift --session`: its
+	// marker starts a per-seat replacement, where a manual request without it
+	// starts a role shift. Automatic causes always replace one seat.
+	Replace bool
 	// Cause names the condition that fired: ShiftTriggerMaxAge or
 	// ShiftTriggerContextPressure. Both are set from the condition in
 	// Controller.requestHandoff.
@@ -1259,6 +1264,10 @@ type Replacement struct {
 	// Role is the role both seats belong to.
 	Role      string
 	StartedAt time.Time
+	// HandoffRequestedAt is when the predecessor was asked for its handoff,
+	// zero when it was not asked. A recreated successor carries it, as the
+	// first one did (MARVEL_HANDOFF_REQUESTED_AT).
+	HandoffRequestedAt time.Time
 }
 
 // ViewNotice is the told-or-not state of one seat's view. A refresh that moves
@@ -1351,7 +1360,7 @@ type Team struct {
 	Budget     Budget     `toml:"budget,omitempty"`
 	Generation int64      `toml:"-"`
 	Shift      ShiftState `toml:"-"`
-	// ShiftRequests holds the pending handoff request per role name, if any.
+	// ShiftRequests holds the pending handoff requests, keyed by session key.
 	// Status, not spec, persisted like Shift. See ShiftRequest.
 	ShiftRequests map[string]ShiftRequest `toml:"-"`
 	// Replacements holds the standing per-seat replacements, keyed by the

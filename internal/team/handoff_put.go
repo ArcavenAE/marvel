@@ -125,9 +125,9 @@ func (c *Controller) PutHandoff(token, text string) (HandoffPut, error) {
 			}
 			return nil
 		}
-		if r, ok := live.ShiftRequests[plan.role]; ok && r.Session == plan.sess.Key() {
+		if r, ok := live.ShiftRequests[plan.sess.Key()]; ok {
 			r.PutAt = now
-			live.ShiftRequests[plan.role] = r
+			live.ShiftRequests[plan.sess.Key()] = r
 		}
 		return nil
 	}); err != nil {
@@ -236,8 +236,8 @@ func (c *Controller) planHandoffPutLocked(token, text string) (handoffPutPlan, e
 	if role == nil {
 		return plan, fmt.Errorf("%w: role %s is not in team %s", ErrHandoffNotRequested, sess.Role, teamKey)
 	}
-	req, ok := t.ShiftRequests[role.Name]
-	if !ok || req.Session != sess.Key() || req.Escalated {
+	req, ok := t.ShiftRequests[sess.Key()]
+	if !ok || req.Escalated {
 		return plan, fmt.Errorf("%w: role %s", ErrHandoffNotRequested, role.Name)
 	}
 	if _, err := c.liveSessionForPut(token, &req); err != nil {
@@ -255,7 +255,7 @@ func (c *Controller) planHandoffPutLocked(token, text string) (handoffPutPlan, e
 	if plan.body, err = handoffBody(text, role.Shift.HandoffMarker); err != nil {
 		return plan, err
 	}
-	if info, ok := c.heldHandoffDirInfoLocked(teamKey, role.Name, req); ok {
+	if info, ok := c.heldHandoffDirInfoLocked(teamKey, req); ok {
 		plan.held = info
 	}
 	return plan, nil
@@ -281,8 +281,8 @@ func (c *Controller) recheckHandoffPutLocked(token string, plan handoffPutPlan) 
 		_, err := c.liveSessionForPut(token, &req)
 		return err
 	}
-	req, ok := t.ShiftRequests[plan.role]
-	if !ok || req.Session != plan.sess.Key() || !req.RequestedAt.Equal(plan.req.RequestedAt) || req.Escalated {
+	req, ok := t.ShiftRequests[plan.sess.Key()]
+	if !ok || !req.RequestedAt.Equal(plan.req.RequestedAt) || req.Escalated {
 		return fmt.Errorf("%w: role %s changed while the handoff was written", ErrHandoffNotRequested, plan.role)
 	}
 	if _, err := c.liveSessionForPut(token, &req); err != nil {

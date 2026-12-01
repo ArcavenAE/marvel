@@ -74,3 +74,15 @@ func TestDescribeTeamShowsStandingReplacements(t *testing.T) {
 		t.Errorf("age = %q, want it to read 2m...", age)
 	}
 }
+
+// D10: --session and --role are exclusive, and --role is left to its own path.
+func TestShiftSessionAndRoleAreExclusive(t *testing.T) {
+	d := newHandlerDaemon(t)
+	if resp := applyManifest(t, d, scaleMaxAgeManifest); resp.Error != "" {
+		t.Fatalf("apply: %s", resp.Error)
+	}
+	resp := d.handleShift(mustMarshal(t, daemonrpc.ShiftParams{TeamKey: "scalemax/crew", Role: "aged", Session: "scalemax/crew-aged-g1-0"}))
+	if resp.Error == "" || !strings.Contains(resp.Error, "exclusive") {
+		t.Fatalf("shift with both --session and --role: error = %q, want an exclusive refusal", resp.Error)
+	}
+}

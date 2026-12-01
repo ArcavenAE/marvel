@@ -14,6 +14,12 @@ again with --no-handoff to proceed without one. A shift of the whole team that
 covers such a role is refused until you name the role with --role or pass
 --no-handoff. A role that declares no handoff shifts at once.
 
+With --session <key>, only that one seat is replaced: a successor starts at the
+seat's own generation, and the seat is deleted once the successor is ready. Its
+siblings keep running and the team's generation does not change. A role that
+declares a handoff is asked for it first, as above. --session and --role are
+exclusive.
+
 ```
 marvel shift <workspace/team> [flags]
 ```
@@ -21,8 +27,9 @@ marvel shift <workspace/team> [flags]
 ### Options
 
 ```
-      --no-handoff    shift without asking a role that declares a handoff for it
-      --role string   shift only this role (default: all roles)
+      --no-handoff       shift without asking a role that declares a handoff for it
+      --role string      shift only this role (default: all roles)
+      --session string   replace only this session, leaving its siblings running (excludes --role)
 ```
 
 ### Options inherited from parent commands

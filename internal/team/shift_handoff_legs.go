@@ -73,17 +73,17 @@ func (c *Controller) directorLeg(t *api.Team, role *api.Role, sess api.Session, 
 // is still the same request, and to the caller's copy of the team.
 func (c *Controller) persistRequest(t *api.Team, role *api.Role, req api.ShiftRequest) {
 	if err := c.store.UpdateTeam(t.Key(), func(live *api.Team) error {
-		if cur, ok := live.ShiftRequests[role.Name]; ok && cur.Session == req.Session {
+		if cur, ok := live.ShiftRequests[req.Session]; ok {
 			cur.DeliveredCount, cur.LastDeliveredAt, cur.LastDeliveryQueued = req.DeliveredCount, req.LastDeliveredAt, req.LastDeliveryQueued
 			cur.DirectorSent, cur.DirectorSentAt = req.DirectorSent, req.DirectorSentAt
-			live.ShiftRequests[role.Name] = cur
+			live.ShiftRequests[req.Session] = cur
 		}
 		return nil
 	}); err != nil {
 		log.Printf("shift: %s role %s: record handoff-missing send: %v", t.Key(), role.Name, err)
 	}
 	if t.ShiftRequests != nil {
-		t.ShiftRequests[role.Name] = req
+		t.ShiftRequests[req.Session] = req
 	}
 }
 

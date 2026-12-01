@@ -68,7 +68,7 @@ func TestViaToolRequestStillPreparesTheHandoffDirectory(t *testing.T) {
 	if fi, err := os.Stat(filepath.Join(base, s.Name)); err != nil || !fi.IsDir() {
 		t.Fatalf("handoff directory not made: %v", err)
 	}
-	req := got.ShiftRequests[testShiftRole]
+	req := soleRequest(got)
 	if req.DirIno == 0 || req.DirError != "" {
 		t.Errorf("request = %+v, want the directory identity recorded and no error", req)
 	}

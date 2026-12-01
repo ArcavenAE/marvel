@@ -107,7 +107,7 @@ func TestHibernateClearsAnOpenMaxAgeRequest(t *testing.T) {
 	f := newRetireFixture(t, "test-hib-super", hibernateRole("worker", realTempDir(t), 1))
 	sess := f.seat("worker", 0)
 	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
-		live.ShiftRequests = map[string]api.ShiftRequest{"worker": {Session: sess.Key(), Cause: api.ShiftTriggerMaxAge, RequestedAt: f.clock.Now()}}
+		live.ShiftRequests = map[string]api.ShiftRequest{sess.Key(): {Session: sess.Key(), Role: "worker", Cause: api.ShiftTriggerMaxAge, RequestedAt: f.clock.Now()}}
 		return nil
 	}); err != nil {
 		t.Fatal(err)

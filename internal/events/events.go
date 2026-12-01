@@ -181,13 +181,12 @@ const (
 	KindShiftCompleted    Kind = "team.shift-completed"
 	KindShiftTimedOut     Kind = "team.shift-timed-out"
 	// KindShiftAutoTriggered records that a role's automatic shift policy
-	// fired and marvel initiated a shift the operator did not request: a live
+	// fired and marvel acted on it, which the operator did not request: a live
 	// session crossed its context-pressure remainder, or a seat past its max
-	// age wrote the handoff it was asked for. It precedes the ordinary
-	// KindShiftStarted for the same shift, and its Message opens with
-	// cause=<trigger> and carries the deciding session, so the "why" of an
-	// unattended shift is legible without reconstructing it. See
-	// api.ShiftPolicy.
+	// age wrote the handoff it was asked for. It starts the replacement of that
+	// one seat; its Message opens with cause=<trigger> and carries the deciding
+	// session, so the "why" of an unattended replacement is legible without
+	// reconstructing it. See api.ShiftPolicy.
 	KindShiftAutoTriggered Kind = "team.shift-autotriggered"
 	// KindShiftHandoffRequested records that a seat was asked for a handoff
 	// (design D5 step 1), past its max age or near the end of its context

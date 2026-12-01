@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -1029,7 +1030,13 @@ func (c *Controller) reconcileTeam(t *api.Team) {
 	// interrupts an in-flight shift. A shift it initiates this tick is driven
 	// by reconcileShift on the next tick, the same one-tick handoff the
 	// operator path takes (handleShift initiates, the next reconcile drives).
+	c.normalizeShiftRequests(t)
 	c.evaluateShiftTriggers(t)
+
+	// A standing per-seat replacement moves one step, beside everything else:
+	// it is never part of t.Shift, and no shift runs while one stands
+	// (docs/design/per-seat-replace.md D1, D5).
+	c.advanceReplacements(t)
 
 	// Tell each seat whose view moved, on the handoff timing, during a shift too.
 	c.deliverViewNotices(t)
@@ -1297,11 +1304,14 @@ func (c *Controller) planRole(t *api.Team, role *api.Role, generation int64) Rol
 	// A retiring seat is not counted as actual, and is never chosen to shed
 	// twice (section 6.1).
 	current := withoutRetiring(t, c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role.Name))
+	// A standing replacement holds one slot for its predecessor and successor
+	// together, and neither row is a delete candidate (D3).
+	current, paired := collapseReplacements(t, role.Name, current)
 	desired := t.DesiredReplicas(role)
 	// Replica accounting, not process liveness: a completed headless run
 	// holds its slot (ADR-010). Every other CountAlive caller in the tree
 	// is asking the liveness question and must keep using CountAlive.
-	actual := api.CountReplicaSlots(current)
+	actual := api.CountReplicaSlots(current) + paired
 	var sched api.ScheduleStatus
 	if role.Schedule != nil {
 		// ADR-010 Amendment 1: for a scheduled role only sessions of the
@@ -2223,6 +2233,11 @@ func (c *Controller) initiateShiftLocked(teamKey, role string) error {
 	if t.Shift.Phase != api.ShiftNone {
 		return fmt.Errorf("team %s: shift already in progress (phase: %s)", teamKey, t.Shift.Phase)
 	}
+	// A shift drains every seat outside its generation, which names a standing
+	// replacement's pair (D5).
+	if why, ok := ReplacementRefusal(&t); ok {
+		return fmt.Errorf("team %s: %s; a shift starts when it is done", teamKey, why)
+	}
 	// A pruning team starts no shift, from marvel shift or a trigger, so no
 	// drain can bypass the prune (docs/design/work-prune.md section 5).
 	if t.Pruning != nil {
@@ -2291,16 +2306,16 @@ func (c *Controller) initiateShiftLocked(teamKey, role string) error {
 		// A pending handoff request moves into the shift, for any shift that
 		// covers its role (automatic or operator), so the successor of the
 		// seat that was asked can be told when (design D5 item 4).
-		for _, r := range roles {
-			req, ok := live.ShiftRequests[r]
-			if !ok {
+		for _, key := range slices.Sorted(maps.Keys(live.ShiftRequests)) {
+			req := live.ShiftRequests[key]
+			if !slices.Contains(roles, req.Role) {
 				continue
 			}
 			if live.Shift.HandoffRequests == nil {
 				live.Shift.HandoffRequests = make(map[string]api.ShiftRequest)
 			}
-			live.Shift.HandoffRequests[r] = req
-			delete(live.ShiftRequests, r)
+			live.Shift.HandoffRequests[req.Role] = req
+			delete(live.ShiftRequests, key)
 			c.handoffProbes.forget(req.Session)
 			delete(c.missingEmitted, req.Session)
 			delete(c.stuckEmitted, req.Session)
@@ -2389,33 +2404,26 @@ roles:
 			continue
 		}
 		conds := role.Shift.Conditions()
-		req, pending := t.ShiftRequests[role.Name]
-		// A manual request names no condition: an operator asked, so the policy
-		// cannot have removed the cause, and it is advanced on a role that
-		// declares no automatic trigger at all (marvel#1447).
-		manual := pending && req.Cause == api.HandoffCauseManual
-		if pending && !manual && !hasCondition(conds, req.Cause) {
-			// The policy that asked no longer declares the cause.
-			c.dropShiftRequest(t, role.Name, holdReasonPolicyRemoved)
-			pending = false
-		}
-		if len(conds) == 0 && !manual {
-			continue
-		}
-		if pending {
-			if c.advanceShiftRequest(t, role, req, now) {
-				return
-			}
-			_, pending = t.ShiftRequests[role.Name]
-		}
-		for _, cond := range conds {
-			// A pending request holds the role's one slot (design D6): both
-			// causes ask the same seat for the same handoff and shift only on
-			// its marker, so a second request would only reset the window and
-			// clear an escalation that stays until the supervisor decides.
-			if pending {
+		// Each seat's request moves on by itself: a role may hold several
+		// (docs/design/per-seat-replace.md D8).
+		for _, key := range slices.Sorted(maps.Keys(t.ShiftRequests)) {
+			req, ok := t.ShiftRequests[key]
+			if !ok || req.Role != role.Name {
 				continue
 			}
+			// A manual request names no condition: an operator asked, so the
+			// policy cannot have removed the cause, and it is advanced on a role
+			// that declares no automatic trigger at all (marvel#1447).
+			if req.Cause != api.HandoffCauseManual && !hasCondition(conds, req.Cause) {
+				// The policy that asked no longer declares the cause.
+				c.dropShiftRequest(t, key, holdReasonPolicyRemoved)
+				continue
+			}
+			if c.advanceShiftRequest(t, role, req, now) {
+				return // a role shift started, and a team starts one at a time
+			}
+		}
+		for _, cond := range conds {
 			switch cond.On {
 			case api.ShiftTriggerContextPressure:
 				sessKey, tokens, limit, ok := c.firstSessionOverRemainder(t, role, cond.HeadroomTokens)
@@ -2451,6 +2459,42 @@ roles:
 			}
 		}
 	}
+}
+
+// normalizeShiftRequests rekeys requests a daemon of an earlier version stored
+// by role name, one per role, to the session key they are held under now. The
+// role the old key named is kept on the request. Caller holds c.mu.
+func (c *Controller) normalizeShiftRequests(t *api.Team) {
+	stale := false
+	for key, req := range t.ShiftRequests {
+		if key != req.Session {
+			stale = true
+			break
+		}
+	}
+	if !stale {
+		return
+	}
+	fix := func(m map[string]api.ShiftRequest) {
+		for key, req := range m {
+			if key == req.Session {
+				continue
+			}
+			if req.Role == "" {
+				req.Role = key
+			}
+			delete(m, key)
+			m[req.Session] = req
+		}
+	}
+	if err := c.store.UpdateTeam(t.Key(), func(live *api.Team) error {
+		fix(live.ShiftRequests)
+		return nil
+	}); err != nil {
+		log.Printf("shift: %s: rekey handoff requests: %v", t.Key(), err)
+		return
+	}
+	fix(t.ShiftRequests)
 }
 
 func hasCondition(conds []api.ShiftCondition, on string) bool {
@@ -2498,7 +2542,8 @@ func (c *Controller) firstSessionOverRemainder(t *api.Team, role *api.Role, head
 	now := c.nowUTC()
 	for i := range live {
 		s := &live[i]
-		if s.ContextLimit <= 0 {
+		// A seat with a request or in a replacement is never selected again (D7).
+		if s.ContextLimit <= 0 || seatBusy(t, s.Key()) {
 			continue
 		}
 		// A reading older than the bound, or never stamped, is not the

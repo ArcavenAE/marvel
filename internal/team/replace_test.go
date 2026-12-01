@@ -262,7 +262,7 @@ func TestReplaceScaleDownHazard(t *testing.T) {
 // holds the slot and plain reconcile has nothing to do.
 func TestReplacePairReleased(t *testing.T) {
 	f := newReplFixture(t, "test-repl-released", ageCond())
-	a, _ := f.pair(1, testMaxAge+time.Hour, testMaxAge+2*time.Hour, 0)
+	a, _ := f.pair(1, testMaxAge+time.Hour, time.Hour, 0)
 	f.requestAndMark(a)
 	team := f.tick()
 	e := f.onlyEntry(team)
@@ -341,7 +341,7 @@ func TestReplaceSiblingSurvivesFullCycle(t *testing.T) {
 func TestReplaceSuccessorShape(t *testing.T) {
 	f := newReplFixture(t, "test-repl-shape", ageCond())
 	f.setGeneration(3)
-	a, _ := f.pair(2, testMaxAge+time.Hour, testMaxAge+2*time.Hour, 0)
+	a, _ := f.pair(2, testMaxAge+time.Hour, time.Hour, 0)
 	f.requestAndMark(a)
 	team := f.tick()
 	e := f.onlyEntry(team)
@@ -361,7 +361,7 @@ func TestReplaceSuccessorShape(t *testing.T) {
 // completes as seat-gone, with no second successor.
 func TestReplacePredecessorDiesMidReplace(t *testing.T) {
 	f := newReplFixture(t, "test-repl-preddies", ageCond())
-	a, _ := f.pair(1, testMaxAge+time.Hour, testMaxAge+2*time.Hour, 0)
+	a, _ := f.pair(1, testMaxAge+time.Hour, time.Hour, 0)
 	f.requestAndMark(a)
 	e := f.onlyEntry(f.tick())
 	f.ready(e.Successor)
@@ -385,7 +385,7 @@ func TestReplacePredecessorDiesMidReplace(t *testing.T) {
 // fires on ready, not on "a successor row exists".
 func TestReplaceSuccessorDiesBeforeReady(t *testing.T) {
 	f := newReplFixture(t, "test-repl-succdies", ageCond())
-	a, _ := f.pair(1, testMaxAge+time.Hour, testMaxAge+2*time.Hour, 0)
+	a, _ := f.pair(1, testMaxAge+time.Hour, time.Hour, 0)
 	f.requestAndMark(a)
 	e := f.onlyEntry(f.tick())
 	if err := f.store.DeleteSession(e.Successor); err != nil {
@@ -413,7 +413,7 @@ func TestReplaceSuccessorDiesBeforeReady(t *testing.T) {
 // keeps both A and B, clears the entry and says so.
 func TestReplaceDeadlineAborts(t *testing.T) {
 	f := newReplFixture(t, "test-repl-deadline", ageCond())
-	a, _ := f.pair(1, testMaxAge+time.Hour, testMaxAge+2*time.Hour, 0)
+	a, _ := f.pair(1, testMaxAge+time.Hour, time.Hour, 0)
 	f.requestAndMark(a)
 	e := f.onlyEntry(f.tick())
 	f.clock.Advance(defaultShiftTimeout + time.Minute)
@@ -471,7 +471,7 @@ func TestReplaceMutualExclusion(t *testing.T) {
 // and creates no second successor.
 func TestReplaceSurvivesRestart(t *testing.T) {
 	f := newReplFixture(t, "test-repl-restart", ageCond())
-	a, _ := f.pair(1, testMaxAge+time.Hour, testMaxAge+2*time.Hour, 0)
+	a, _ := f.pair(1, testMaxAge+time.Hour, time.Hour, 0)
 	f.requestAndMark(a)
 	e := f.onlyEntry(f.tick())
 
@@ -521,7 +521,7 @@ func TestReplaceSessionVersusRole(t *testing.T) {
 func TestReplaceCrashBetweenSteps(t *testing.T) {
 	t.Run("entry written, Create did not happen", func(t *testing.T) {
 		f := newReplFixture(t, "test-repl-crash-entry", ageCond())
-		a, _ := f.pair(1, testMaxAge+time.Hour, testMaxAge+2*time.Hour, 0)
+		a, _ := f.pair(1, testMaxAge+time.Hour, time.Hour, 0)
 		f.failMake = true
 		f.requestAndMark(a)
 		team := f.tick()
@@ -539,7 +539,7 @@ func TestReplaceCrashBetweenSteps(t *testing.T) {
 	})
 	t.Run("Create done, delete did not happen", func(t *testing.T) {
 		f := newReplFixture(t, "test-repl-crash-delete", ageCond())
-		a, _ := f.pair(1, testMaxAge+time.Hour, testMaxAge+2*time.Hour, 0)
+		a, _ := f.pair(1, testMaxAge+time.Hour, time.Hour, 0)
 		f.requestAndMark(a)
 		e := f.onlyEntry(f.tick())
 		f.ready(e.Successor)
@@ -557,7 +557,7 @@ func TestReplaceCrashBetweenSteps(t *testing.T) {
 // tick, and clears only when the row is gone.
 func TestReplaceFailedKillRetried(t *testing.T) {
 	f := newReplFixture(t, "test-repl-killfail", ageCond())
-	a, _ := f.pair(1, testMaxAge+time.Hour, testMaxAge+2*time.Hour, 0)
+	a, _ := f.pair(1, testMaxAge+time.Hour, time.Hour, 0)
 	f.requestAndMark(a)
 	e := f.onlyEntry(f.tick())
 	f.ready(e.Successor)
@@ -649,7 +649,7 @@ func TestReplaceDoubleTrigger(t *testing.T) {
 func TestReplaceEvents(t *testing.T) {
 	f := newReplFixture(t, "test-repl-events", ageCond())
 	f.setGeneration(3)
-	a, _ := f.pair(2, testMaxAge+time.Hour, testMaxAge+2*time.Hour, 0)
+	a, _ := f.pair(2, testMaxAge+time.Hour, time.Hour, 0)
 	f.requestAndMark(a)
 	e := f.onlyEntry(f.tick())
 	f.ready(e.Successor)
@@ -662,5 +662,84 @@ func TestReplaceEvents(t *testing.T) {
 	if got.Session != a.Key() || got.Peer != e.Successor || got.Cause != api.ShiftTriggerMaxAge || got.Reason != "marker" || got.Generation != 2 {
 		t.Fatalf("seat-drained = session %q peer %q cause %q reason %q generation %d, want %s, %s, max-age, marker, 2",
 			got.Session, got.Peer, got.Cause, got.Reason, got.Generation, a.Key(), e.Successor)
+	}
+}
+
+// soleRequest is the one pending handoff request on a team that holds a single
+// seat's request, the shape most trigger tests build. A team with none, or with
+// several, gives the zero request.
+func soleRequest(t api.Team) api.ShiftRequest {
+	r, _ := soleRequestOK(t)
+	return r
+}
+
+func soleRequestOK(t api.Team) (api.ShiftRequest, bool) {
+	if len(t.ShiftRequests) != 1 {
+		return api.ShiftRequest{}, false
+	}
+	for _, r := range t.ShiftRequests {
+		return r, true
+	}
+	return api.ShiftRequest{}, false
+}
+
+// A replacement starts on none of the roles and seats the shift triggers skip:
+// a hibernated role (controller.go skips a covered role for the triggers), a
+// retiring seat, and a team being pruned.
+func TestReplaceRefusedWhereTriggersSkip(t *testing.T) {
+	t.Run("hibernated role", func(t *testing.T) {
+		f := newReplFixture(t, "test-repl-hib", ageCond())
+		a, _ := f.pair(1, time.Hour, time.Hour, 0)
+		if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+			live.Hibernate = &api.HibernateMark{State: api.HibernateHibernated, Since: f.clock.Now(), Roles: []string{testShiftRole}}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		err := f.ctrl.ReplaceSession(f.teamKey, a.Key(), ShiftOpts{NoHandoff: true})
+		if err == nil || !strings.Contains(err.Error(), "hibernated") {
+			t.Fatalf("ReplaceSession on a hibernated role = %v, want a refusal naming the hibernate", err)
+		}
+	})
+	t.Run("retiring seat", func(t *testing.T) {
+		f := newReplFixture(t, "test-repl-ret", ageCond())
+		a, _ := f.pair(1, time.Hour, time.Hour, 0)
+		if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+			live.Retiring = map[string]api.RetireRequest{a.Key(): {Session: a.Key(), Role: testShiftRole, RequestedAt: f.clock.Now()}}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		err := f.ctrl.ReplaceSession(f.teamKey, a.Key(), ShiftOpts{NoHandoff: true})
+		if err == nil || !strings.Contains(err.Error(), "not a live seat") {
+			t.Fatalf("ReplaceSession on a retiring seat = %v, want a refusal", err)
+		}
+		if got := f.team(); len(got.Replacements) != 0 {
+			t.Fatalf("an entry was written for a retiring seat: %+v", got.Replacements)
+		}
+	})
+}
+
+// D7: a second seat that crosses keeps its request, pending, while the role's
+// one replacement stands, and a context-pressure replacement may start beside
+// it, a cap of two.
+func TestReplaceRoleCap(t *testing.T) {
+	f := newReplFixture(t, "test-repl-cap", ageCond(), pressureCond())
+	a, b := f.pair(1, testMaxAge+time.Hour, time.Hour, 0)
+	f.b = api.Session{}
+	f.entry(a, 2, api.ShiftTriggerMaxAge, true, f.clock.Now())
+	// B asks for a manual replacement: it would only wait, so it is refused now.
+	err := f.ctrl.ReplaceSession(f.teamKey, b.Key(), ShiftOpts{NoHandoff: true})
+	if err == nil || !strings.Contains(err.Error(), a.Key()) {
+		t.Fatalf("a second operator replacement = %v, want a refusal naming the standing one", err)
+	}
+	// A pressure replacement is the exception to the cap of one.
+	req := api.ShiftRequest{Session: b.Key(), Role: testShiftRole, Cause: api.ShiftTriggerContextPressure, RequestedAt: f.clock.Now()}
+	team := f.team()
+	if err := f.ctrl.startReplacement(&team, &team.Roles[0], b, api.ShiftTriggerContextPressure, "marker", &req); err != nil {
+		t.Fatalf("pressure replacement beside one standing: %v", err)
+	}
+	if got := f.team(); len(got.Replacements) != 2 {
+		t.Fatalf("Replacements = %+v, want two", got.Replacements)
 	}
 }
