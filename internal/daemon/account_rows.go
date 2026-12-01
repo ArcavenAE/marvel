@@ -86,8 +86,6 @@ func accountRowsAt(readings *api.AccountReadings, sessions []api.Session, now ti
 		}
 		if state == api.ReadingNone {
 			base.State = rowStateUnknown
-		}
-		if state == api.ReadingNone {
 			base.AccountWindow = "-"
 			base.Note = noteNoReading
 			if unverified[k] {

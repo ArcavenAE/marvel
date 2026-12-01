@@ -459,8 +459,10 @@ type Row struct {
 	AccountWindow string     `json:"account_window,omitempty"`
 	Reading       string     `json:"reading,omitempty"`
 	ResetsAt      *time.Time `json:"resets_at,omitempty"`
-	// ReadingAgeSeconds is how old a stale reading is, on the daemon's clock.
-	// It is set only on a stale row, where Observed holds the last value.
+	// ReadingAgeSeconds is how old the reading is, on the daemon's clock, on a
+	// fresh or a stale row. It is omitted when 0, so a fresh reading of age 0 is
+	// told from a none row only by Reading. On a stale row Observed holds the
+	// last value.
 	ReadingAgeSeconds int64 `json:"reading_age_seconds,omitempty"`
 	// ObservedPercent is the used percentage as the daemon read it, for a fresh
 	// or stale row whose window reported one. Observed is that value rounded; this

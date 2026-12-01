@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -10,8 +11,14 @@ import (
 	"github.com/arcavenae/marvel/internal/api"
 )
 
+// countdownForm matches the days-and-hours countdown formatUntil prints for a
+// time far ahead.
+var countdownForm = regexp.MustCompile(`\d+d\d+h`)
+
 func budgetAccountRows() []admission.Row {
-	resets := time.Date(2026, 12, 3, 2, 0, 0, 0, time.UTC)
+	// Far ahead on purpose: a countdown to it always reads in days, so the guard
+	// below keeps its teeth whatever day the test runs.
+	resets := time.Date(2099, 12, 3, 2, 0, 0, 0, time.UTC)
 	return []admission.Row{
 		{
 			Workspace: "-", Team: "-", Dimension: api.DimAccountWindow, State: "-", Account: "claude fresh - h1",
@@ -55,14 +62,14 @@ func TestRenderBudgetTableAbsoluteResetsAndAge(t *testing.T) {
 		}
 	}
 	fresh := tableLine(t, table, "claude fresh")
-	if !strings.Contains(fresh, "2026-12-03T02:00:00Z") {
+	if !strings.Contains(fresh, "2099-12-03T02:00:00Z") {
 		t.Errorf("fresh row lacks the absolute reset time: %q", fresh)
 	}
 	if !strings.Contains(fresh, "3m") {
 		t.Errorf("fresh row lacks its reading age: %q", fresh)
 	}
 	for _, l := range strings.Split(table, "\n") {
-		if strings.Contains(l, string(api.DimAccountWindow)) && (strings.Contains(l, "1d") || strings.Contains(l, "2d")) {
+		if strings.Contains(l, string(api.DimAccountWindow)) && countdownForm.MatchString(l) {
 			t.Errorf("account row prints a countdown: %q", l)
 		}
 	}
@@ -94,7 +101,7 @@ func TestRenderBudgetsOutputJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &rows); err != nil {
 		t.Fatalf("not json: %v\n%s", err, out)
 	}
-	if len(rows) != 3 || rows[0]["resets_at"] != "2026-12-03T02:00:00Z" || rows[0]["reading_age_seconds"] != float64(180) {
+	if len(rows) != 3 || rows[0]["resets_at"] != "2099-12-03T02:00:00Z" || rows[0]["reading_age_seconds"] != float64(180) {
 		t.Errorf("rows = %v, want resets_at RFC3339 and reading_age_seconds", rows)
 	}
 }
