@@ -71,7 +71,13 @@ This section uses the register's terms (seat-register section 4): `?` is a readi
 |---|---|---|---|---|
 | `mail.oldest_age` | `OldestAge` in whole seconds, on the broker's clock; `0` only when the read found nothing unread | the read's `ObservedAt` | `ObservedAt` + 180 s | `-` with a code when unknown or not run; `?` past `valid_until` |
 | `mail.last_ack_at` | `LastAckAt`, or `never` | the same | the same | the same |
-| `mail.source` | `seatmail`, followed by any of exactly three notes: `no live durable`, `per durable`, `age on the reader's clock`. Any other note text is dropped, not shown. | the same | the same | the same |
+| `mail.source` | `seatmail`, followed by any of exactly four notes, each with its tier: `no live durable`, `no durable`, `per durable`, `age on the reader's clock`. Any other note text is dropped, not shown. | the same | the same | the same |
+
+The four notes, and how they are matched:
+
+- `no durable` means the seat has no durable at all, so the age counts everything the inbox holds on the seat's subjects from floor 0 (`seatmail.go:25`, `:220-234`). It is the note that tells a reader a whole-inbox age is not an ordinary reading, so it is never dropped.
+- `no live durable` means the reading was taken from a departed durable's floor; `per durable` and `age on the reader's clock` are as in the parent.
+- `SeatMail` joins its notes with `; ` (`join`, `seatmail.go:268-273`; `:139`) and prefixes a tier's first note with `local: ` or `global: ` (`seatmail.go:111`, `:119`, `:128`), so a local reading can arrive as `local: age on the reader's clock; no live durable`. The note is split on `; `. A part that starts with `local: ` or `global: ` sets the tier and has the prefix removed; a part without one belongs to the tier of the part before it. Each part is then matched exactly against the four notes, and a kept note is shown with its tier, as in `seatmail; local: no durable`.
 
 A read that returns an error, or a `MailState` in which any field is `unknown`, gives all three cells `-` with `mail-unknown`. No note is shown in that case: `SeatMail` carries the error text in `Note` (parent 11.3, "with the error in `Note`"), and that text never reaches a cell.
 
@@ -134,7 +140,7 @@ Red tests first. Unit tests use `mailtest`; broker tests use a scratch loopback 
 7. **W1:** no managed bus gives `no-managed-bus`, and no dial is attempted.
 7a. **W1:** a failed dial gives every seat `-` with `mail-unknown`. When a later pass's redial succeeds, readings return, and no value from before the failure is shown in between.
 8. **Boundary:** once `internal/watcher` exists, A1's test checks it as a required link, not a skippable later link (`boundary_test.go:17`, `:80`). `internal/register` is added to the package list, and the planted control is still flagged.
-9. **R17:** a golden render of the three cells for a value, `-` with each new code, and `?`. The vocabulary test lists the five codes.
+9. **R17:** a golden render of the three cells for a value, `-` with each new code, and `?`. The vocabulary test lists the five codes. A table test of the `mail.source` match feeds the note strings `SeatMail` builds, including `local: age on the reader's clock; no live durable` and `local: no durable`, and checks each of the four notes is kept with its tier and every other part is dropped.
 10. **2.5:** a seat whose role `config.ResolvedGlobalRole` resolves to `supervisor` shows all three cells `-` with `global-tier-ungranted`. A seat with no global role shows its local reading. `no global address` never appears in any cell.
 10a. **No hub dial:** the wiring passes `Global: nil`. On a scratch loopback hub and leaf pair, the hub's connection count and its `$JS.global.API` request count stay at zero across three passes, with a supervisor seat present.
 10b. **Source text:** a `mailtest` read that fails with a planted error string shows `-` with `mail-unknown`, and the planted string appears in no cell, no RPC row and no pull file.
@@ -143,6 +149,7 @@ Red tests first. Unit tests use `mailtest`; broker tests use a scratch loopback 
     - A later pass shows a larger age.
     - Acking the first message moves the oldest to the second.
     - Deleting the presence key reads the inherited floor with the note `no live durable`.
+    - Deleting the durable `mcp_<id>_<instance>` as well leaves the seat with no durable: the pass reads from floor 0, the age is that of the oldest retained message on the seat's subjects, and `mail.source` shows `seatmail; local: no durable`.
     - The admin identity is the only credential used.
 
 ## 6. The global-tier gap
