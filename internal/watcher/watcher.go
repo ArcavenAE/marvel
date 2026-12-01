@@ -8,6 +8,7 @@ package watcher
 
 import (
 	"context"
+	"log"
 	"sync"
 	"time"
 
@@ -98,7 +99,16 @@ func New(reader mail.MailReader, sessions func() []api.Session, o Options) *Watc
 // Pass runs one pass and reports whether it completed: it lists the
 // interactive seats, reads each once and keeps the latest reading of each, then
 // stamps the pass.
-func (w *Watcher) Pass(ctx context.Context) bool {
+//
+// A panic outside any seat's read is recovered here: that pass ends without
+// advancing the stamp, and the loop goes on with the next tick.
+func (w *Watcher) Pass(ctx context.Context) (completed bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("watcher: pass ended by a panic: %v", r)
+			completed = false
+		}
+	}()
 	var seats []api.Session
 	for _, s := range w.sessions() {
 		if s.Runtime.Mode == api.RuntimeModeInteractive {
@@ -118,7 +128,13 @@ func (w *Watcher) Pass(ctx context.Context) bool {
 
 // readSeat is one bounded read of one seat. A failed read is not a state: it
 // keeps no value from an earlier pass.
-func (w *Watcher) readSeat(ctx context.Context, s api.Session) stored {
+func (w *Watcher) readSeat(ctx context.Context, s api.Session) (out stored) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("watcher: read of %s ended by a panic: %v", s.Key(), r)
+			out = stored{}
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, w.bound)
 	defer cancel()
 	st, err := w.reader.Read(ctx, s)
@@ -149,10 +165,15 @@ func (w *Watcher) LastPassAt() time.Time {
 	return w.lastPass
 }
 
-// Reading is the seat's reading at now.
+// Reading is the seat's reading at now. With no pass completed within three
+// intervals it is not run, whatever was stored: the parent design's "not-run
+// since T", T being the last completed pass.
 func (w *Watcher) Reading(seat string, now time.Time) Reading {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.lastPass.IsZero() || now.Sub(w.lastPass) > 3*w.interval {
+		return Reading{Kind: KindNotRun, ObservedAt: w.lastPass}
+	}
 	st, ok := w.states[seat]
 	if !ok || !st.ok {
 		return Reading{Kind: KindUnknown}
