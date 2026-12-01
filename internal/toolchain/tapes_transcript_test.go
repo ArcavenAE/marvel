@@ -234,7 +234,7 @@ func TestTapesHeaderTellsHowToBootstrapATranscript(t *testing.T) {
 // jobs (a clause such as "|| always()" would otherwise pass), the workflow token
 // as exactly contents: read (an inherited actions or id-token write would
 // otherwise pass), no permissions block on the job itself, and no expression in
-// a step's working-directory or shell.
+// a step's shell.
 func TestTapesTranscriptGatesAndTokenArePinnedWhole(t *testing.T) {
 	t.Parallel()
 	w, _ := loadTapes(t)
