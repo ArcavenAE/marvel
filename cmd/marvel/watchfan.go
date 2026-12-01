@@ -346,7 +346,7 @@ func renderFanFrame(ws *watchSort, cfg fanWatchConfig, states []*fanState, now t
 		return renderWatchFrame(ws, cfg.interval, now)
 	}
 	var buf bytes.Buffer
-	fmt.Fprintf(&buf, "marvel get sessions    %s    (every %v)\n", now.Format("15:04:05"), cfg.interval)
+	fmt.Fprintf(&buf, "marvel get sessions    %s    (every %v)%s\n", now.Format("15:04:05"), cfg.interval, fanAsOf(states))
 	sortLabel := ws.column
 	if sortLabel == "" {
 		sortLabel = "workspace, name"
@@ -382,13 +382,15 @@ func renderFanFrame(ws *watchSort, cfg fanWatchConfig, states []*fanState, now t
 	for i, s := range states {
 		index[s.name] = i
 	}
+	// A cluster that answered has its row in the summary and no line of its own.
+	// An address that repeats another is not polled and has no row, so it keeps
+	// its line.
 	for i, s := range states {
 		if s.repeatOf != "" {
 			records[i] = recordForRepeatedAddress(s.name, records[index[s.repeatOf]])
+			fmt.Fprintln(&buf, fanStatusLine(s, records[i]))
 		}
-		fmt.Fprintln(&buf, fanStatusLine(s, records[i]))
 	}
-	buf.WriteString("\n")
 
 	var rows []api.Session
 	for i, s := range states {
@@ -421,12 +423,51 @@ func renderFanFrame(ws *watchSort, cfg fanWatchConfig, states []*fanState, now t
 			polled = append(polled, records[i])
 		}
 	}
+	// Clusters read at different times each say when; clusters that agree say it
+	// once, on the first line.
+	var asOf map[string]time.Time
+	if fanAsOf(states) == "" {
+		asOf = map[string]time.Time{}
+		for _, s := range states {
+			if s.repeatOf == "" && s.have && !s.failed && !s.late {
+				asOf[s.name] = s.asOf
+			}
+		}
+	}
+	// A cluster not yet heard from has not failed, and is named as waiting.
+	waiting := map[string]bool{}
+	for _, s := range states {
+		if s.repeatOf == "" && !s.fetched {
+			waiting[s.name] = true
+		}
+	}
 	block := func(shown []sessionColumn, cut bool) string {
-		return fanTotalsBlock(polled, ws.lastSessions, shown, rateClock(), fit.width, startedFolded, held, cut)
+		return fanSummary(polled, ws.lastSessions, shown, rateClock(), fit.width, startedFolded, summaryOpts{watch: true, held: held, waiting: waiting, asOf: asOf})
 	}
 	buf.WriteString(ws.sessionsViewTotals(ws.lastSessions, "", fit, buf.String(), block))
 	ws.writeStatus(&buf)
 	return buf.String()
+}
+
+// fanAsOf is the time the data was read, said once on the first line of the
+// frame, when every cluster that has data was read at the same time and none is
+// held from an earlier read. Otherwise it is empty and each held cluster says
+// its own time.
+func fanAsOf(states []*fanState) string {
+	var at time.Time
+	for _, s := range states {
+		if s.repeatOf != "" || !s.have {
+			continue
+		}
+		if s.failed || s.late || (!at.IsZero() && !s.asOf.Equal(at)) {
+			return ""
+		}
+		at = s.asOf
+	}
+	if at.IsZero() {
+		return ""
+	}
+	return "    data as of " + at.Format("15:04:05")
 }
 
 // fanStatusLine is the line a cluster gets in the frame.

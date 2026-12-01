@@ -125,7 +125,9 @@ cluster that answered, a TOTAL row, and a note under it for each column, for a +
 bound, for a column that covers fewer sessions than its row, for a cluster that was
 still starting and for a cluster that shares a daemon with another. A cluster that
 answered gets no status line on stderr then; every other outcome keeps its line, and the
-lines follow the table. The single-cluster line and the watch frame are unchanged.
+lines follow the table. The watch across clusters draws the same table and TOTAL row
+without the per-column notes, and a note for each cluster that has not answered or holds
+an old read. The single-cluster line is unchanged.
 
 A trailing * on a LAST-ACTIVE or ACTIVE% value means a statusline or heartbeat reported
 it, which is weaker than token flow: * reported by statusline or heartbeat,

@@ -253,7 +253,7 @@ func TestFanStatusIsDroppedOnFailureAndReadAgainOnRecovery(t *testing.T) {
 	f.setFailing(true)
 	r.ticks <- time.Time{}
 	r.frameWith("cluster a failing", func(fr string) bool {
-		return strings.Contains(fr, "cluster a:") && !strings.Contains(fr, "cluster a: answered")
+		return strings.Contains(fr, "a is not answering") || strings.Contains(fr, "a did not answer")
 	})
 	r.keys <- 'j'
 	r.keys <- 13

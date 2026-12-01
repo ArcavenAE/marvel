@@ -112,7 +112,7 @@ func TestAHeldClusterKeepsItsRowAndSaysItsRowIsOld(t *testing.T) {
 	}
 	var row string
 	for _, l := range strings.Split(frame, "\n") {
-		if strings.HasPrefix(l, "alpha ") {
+		if strings.HasPrefix(l, "alpha ") && row == "" {
 			row = l
 		}
 	}
