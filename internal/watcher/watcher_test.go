@@ -201,3 +201,24 @@ func TestNoCompletedPassWithinThreeIntervalsReadsNotRun(t *testing.T) {
 		t.Errorf("not-run observed_at %v, want the last pass %v", got.ObservedAt, t0)
 	}
 }
+
+// Before the first pass completes, a seat reads unknown until three intervals
+// after the watcher started, and not run after that (spec 2.2).
+func TestBeforeTheFirstPassASeatReadsUnknownUntilThreeIntervalsPass(t *testing.T) {
+	r := newFakeReader()
+	c := &clock{t: t0}
+	w := New(r, seats("a"), Options{Now: c.now})
+	if got := w.Reading("ws/a", t0.Add(10*time.Second)); got.Kind != KindUnknown {
+		t.Errorf("10 s after start with no pass: kind %d, want unknown", got.Kind)
+	}
+	if got := w.Reading("ws/a", t0.Add(179*time.Second)); got.Kind != KindUnknown {
+		t.Errorf("179 s after start with no pass: kind %d, want unknown", got.Kind)
+	}
+	got := w.Reading("ws/a", t0.Add(181*time.Second))
+	if got.Kind != KindNotRun {
+		t.Fatalf("181 s after start with no pass: kind %d, want not run", got.Kind)
+	}
+	if !got.ObservedAt.IsZero() {
+		t.Errorf("not-run before any pass has observed_at %v, want none", got.ObservedAt)
+	}
+}

@@ -69,6 +69,8 @@ type Watcher struct {
 	bound    time.Duration
 	now      func() time.Time
 
+	startedAt time.Time
+
 	mu       sync.Mutex
 	states   map[string]stored
 	lastPass time.Time
@@ -93,6 +95,7 @@ func New(reader mail.MailReader, sessions func() []api.Session, o Options) *Watc
 	if w.now == nil {
 		w.now = time.Now
 	}
+	w.startedAt = w.now()
 	return w
 }
 
@@ -167,11 +170,21 @@ func (w *Watcher) LastPassAt() time.Time {
 
 // Reading is the seat's reading at now. With no pass completed within three
 // intervals it is not run, whatever was stored: the parent design's "not-run
-// since T", T being the last completed pass.
+// since T", T being the last completed pass. Before the first pass it reads
+// unknown until three intervals after the watcher started.
 func (w *Watcher) Reading(seat string, now time.Time) Reading {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.lastPass.IsZero() || now.Sub(w.lastPass) > 3*w.interval {
+	if w.lastPass.IsZero() {
+		// Before the first pass completes the watcher has not failed to run, it
+		// has not run yet: unknown until three intervals after it started, and
+		// not run after that (spec 2.2).
+		if now.Sub(w.startedAt) <= 3*w.interval {
+			return Reading{Kind: KindUnknown}
+		}
+		return Reading{Kind: KindNotRun}
+	}
+	if now.Sub(w.lastPass) > 3*w.interval {
 		return Reading{Kind: KindNotRun, ObservedAt: w.lastPass}
 	}
 	st, ok := w.states[seat]
