@@ -57,7 +57,7 @@ func (d *Daemon) loadSeatEnv(socketPath string) {
 			defer d.seatStrip.Done()
 			defer close(done)
 			if err := d.driver.StripServerEnv(); err != nil {
-				log.Printf("seat env: %v", err)
+				d.seatLogf("seat env: %v", err)
 			}
 		}()
 		log.Printf("seat env: cluster %s keeps %d seat secret variable(s) out of the tmux server and every pane: %s", cluster, len(vars), strings.Join(vars, ", "))
@@ -200,4 +200,10 @@ func (d *Daemon) boundOf() time.Duration {
 		return d.seatStripBound
 	}
 	return 10 * time.Second
+}
+
+// seatLogf writes one seat env log line. Declaration only: it uses the
+// process-wide logger until the implementation commit.
+func (d *Daemon) seatLogf(format string, args ...any) {
+	log.Printf(format, args...)
 }
