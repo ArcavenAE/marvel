@@ -10,7 +10,8 @@ import (
 
 // scheduleState is the STATE word of a scheduled role, from a closed list where
 // the first match wins (docs/design/2026-11-19-i638-marvel-read-verbs/design.md
-// section 2): starting, paused, suspended, frozen, retrying, firing, late,
+// section 2 in aae-orc). held comes first and is set by scheduleRows from the
+// role, since it is not on the status; this function gives the rest: starting, paused, suspended, frozen, retrying, firing, late,
 // pending, waiting. have says whether a stored status exists; paused and
 // starting are daemon facts the status does not carry. pending sits after
 // suspended on purpose: a role applied with suspend = true keeps a zero
@@ -60,6 +61,12 @@ func (d *Daemon) scheduleRows(now time.Time) []api.ScheduleRow {
 				Timezone:  role.Schedule.Timezone,
 				State:     scheduleState(st, have, now, paused, starting),
 				Stale:     desc.Stale,
+			}
+			// held is first in the list: a stored role that apply would now
+			// refuse (api.Role.Held) is not started, so any other word would
+			// promise a firing that is not coming.
+			if role.Held != "" {
+				row.State = "held"
 			}
 			row.NextFireUncertain = row.State == "paused" || row.State == "starting"
 			if have {
