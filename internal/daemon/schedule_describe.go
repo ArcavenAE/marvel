@@ -124,42 +124,54 @@ func (d *Daemon) describeTeam(key string) (teamDescription, error) {
 		if role.Schedule == nil {
 			continue
 		}
-		s := scheduleDescription{
-			Role:       role.Name,
-			Cron:       role.Schedule.Cron,
-			Timezone:   role.Schedule.Timezone,
-			StaleAfter: role.Schedule.StaleAfter.String(),
-			Runs:       []runDescription{},
-		}
-		if _, observes := api.ScheduleZoneFacts(role.Schedule.Timezone, time.Now().UTC(), time.Now().UTC()); observes && !role.Schedule.DSTAck {
-			s.DSTWarning = "timezone " + role.Schedule.Timezone + " observes daylight saving and the schedule has no dst_ack"
-		}
-		if st, ok := d.store.GetScheduleStatus(t.Key() + "/" + role.Name); ok {
-			s.Since = st.Since
-			s.LastSucceededAt = st.LastSucceededAt
-			s.Stale = st.Stale
-			s.Firing = st.Firing
-			s.Frozen = st.Frozen
-			s.Suspended = st.Suspended
-			if !st.NextDueAt.IsZero() {
-				next := st.NextDueAt
-				s.NextDue = &next
-			}
-			// Newest first: the run an operator asks about is the last one.
-			for i := len(st.History) - 1; i >= 0; i-- {
-				r := st.History[i]
-				// The stderr tail is the run record's, read by the operator's
-				// reap; describe team does not show it (api.RunRecord).
-				r.StderrTail = ""
-				s.Runs = append(s.Runs, runDescription{
-					RunRecord: r,
-					Duration:  r.Duration().String(),
-				})
-			}
-		}
+		s, _, _ := d.joinScheduleStatus(t, role)
 		out.Schedules = append(out.Schedules, s)
 	}
 	return out, nil
+}
+
+// joinScheduleStatus is the declared-role-to-status join: a scheduled role's
+// block joined to its stored status. describe team and get schedules both call
+// it, so the two reads cannot drift. The stored status, and whether one
+// exists, come back beside the block for the reader that needs more of it than
+// the block carries.
+func (d *Daemon) joinScheduleStatus(t api.Team, role api.Role) (scheduleDescription, api.ScheduleStatus, bool) {
+	s := scheduleDescription{
+		Role:       role.Name,
+		Cron:       role.Schedule.Cron,
+		Timezone:   role.Schedule.Timezone,
+		StaleAfter: role.Schedule.StaleAfter.String(),
+		Runs:       []runDescription{},
+	}
+	if _, observes := api.ScheduleZoneFacts(role.Schedule.Timezone, time.Now().UTC(), time.Now().UTC()); observes && !role.Schedule.DSTAck {
+		s.DSTWarning = "timezone " + role.Schedule.Timezone + " observes daylight saving and the schedule has no dst_ack"
+	}
+	st, ok := d.store.GetScheduleStatus(t.Key() + "/" + role.Name)
+	if !ok {
+		return s, st, false
+	}
+	s.Since = st.Since
+	s.LastSucceededAt = st.LastSucceededAt
+	s.Stale = st.Stale
+	s.Firing = st.Firing
+	s.Frozen = st.Frozen
+	s.Suspended = st.Suspended
+	if !st.NextDueAt.IsZero() {
+		next := st.NextDueAt
+		s.NextDue = &next
+	}
+	// Newest first: the run an operator asks about is the last one.
+	for i := len(st.History) - 1; i >= 0; i-- {
+		r := st.History[i]
+		// The stderr tail is the run record's, read by the operator's
+		// reap; describe team does not show it (api.RunRecord).
+		r.StderrTail = ""
+		s.Runs = append(s.Runs, runDescription{
+			RunRecord: r,
+			Duration:  r.Duration().String(),
+		})
+	}
+	return s, st, true
 }
 
 // scheduleRefusedConditions names each stored scheduled role that is held
