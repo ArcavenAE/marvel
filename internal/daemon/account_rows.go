@@ -31,6 +31,12 @@ var harnessRuntimes = map[string]bool{
 	"opencode":  false,
 }
 
+// Row states of an account window that a team row never carries.
+const (
+	rowStateUnknown     = "unknown"
+	rowStateResetPassed = "reset-passed"
+)
+
 const (
 	noteNoReading     = "no reading received for this account"
 	noteUnverifiedSrc = "no reading received; this harness is not known to report limits"
@@ -79,6 +85,9 @@ func accountRowsAt(readings *api.AccountReadings, sessions []api.Session, now ti
 			State: "-", Account: k.String(), Reading: string(state),
 		}
 		if state == api.ReadingNone {
+			base.State = rowStateUnknown
+		}
+		if state == api.ReadingNone {
 			base.AccountWindow = "-"
 			base.Note = noteNoReading
 			if unverified[k] {
@@ -107,10 +116,16 @@ func accountRowsAt(readings *api.AccountReadings, sessions []api.Session, now ti
 					// The last value and how old it is, on this clock; STATE says the
 					// reading is stale, whatever the value was.
 					r.State = string(api.ReadingStale)
-					r.ReadingAgeSeconds = int64(now.Sub(reading.At).Seconds())
 				case warnLevel > 0 && *w.UsedPercent >= float64(warnLevel):
 					r.State = accountWarnState
 				}
+			}
+			// How old the reading is, fresh or stale, on this clock.
+			r.ReadingAgeSeconds = int64(now.Sub(reading.At).Seconds())
+			// A reset time that has come is its own state. The percent stays as the
+			// last value before the reset and is never current, whatever its age.
+			if !w.ResetsAt.IsZero() && !now.Before(w.ResetsAt) && reading.At.Before(w.ResetsAt) {
+				r.State = rowStateResetPassed
 			}
 			r.Note = fmt.Sprintf("reading from %s at %s", reading.Session, reading.At.UTC().Format(time.RFC3339))
 			out = append(out, r)
