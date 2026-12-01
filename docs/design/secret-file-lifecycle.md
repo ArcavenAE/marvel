@@ -140,9 +140,22 @@ this change.
 - **Remove** at the recorded paths on session delete. **Sweep at daemon
   start**, under the bolt lock and under a flock on a lock file in the
   secrets dir, which the sweep (S7) takes at start and holds for the
-  daemon's life; a dir it cannot lock is not swept. Only pattern names in the layout's own
-  secrets dir that no record names, plus recorded legacy paths whose session
-  is gone; one event per file. Never `$TMPDIR/marvel-tokens-*` wholesale.
+  daemon's life; a dir it cannot lock is not swept. The lock file is
+  `.sweep.lock`, taken with `flock(LOCK_EX|LOCK_NB)`; a held lock means no
+  sweep and a log line. The sweep runs once, before the daemon adopts or
+  spawns, follows no link, removes only regular files and emits one
+  `secret.file.swept` event per file. A file named by any record other than an
+  ended legacy seat's stays, whatever that seat's state. Only pattern names in
+  the layout's own secrets dir that no record names, plus recorded legacy
+  paths whose session is gone; one event per file. Never
+  `$TMPDIR/marvel-tokens-*` wholesale.
+  Under a `MARVEL_TOKEN_DIR` override that names a directory other than the
+  layout's secrets dir (compared as resolved paths), nothing is swept, and stale
+  files there are the operator's to remove; nor is anything swept when the
+  layout's own secrets dir is a link, or from a store that holds no session
+  record (which covers one with no state file, empty at start): an empty
+  store names nothing, so files left by a previous store stay until the operator
+  removes them.
 
 ## 6. The grace slot (S10 only)
 
@@ -218,7 +231,9 @@ ruling 01M8QHWCXS). If no such beat arrives within a window, one minute by defau
 check timeout, the record is
 marked `legacy-path-unconfirmed` and the daemon stops writing there. A count of
 passes is not used: a pass runs about every 2 s and a seat beats about every
-30 s. A relaunch moves the seat to the new layout.
+30 s. A marked seat with no recorded password path, which is one whose
+present file failed the check, is written nothing: the guard admits only
+recorded paths. A relaunch moves the seat to the new layout.
 
 ## 10. Exposure
 

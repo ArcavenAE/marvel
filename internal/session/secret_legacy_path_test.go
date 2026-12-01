@@ -375,3 +375,30 @@ func TestAStandingRepairConditionIsLoggedOnceNotOnEveryPass(t *testing.T) {
 		t.Errorf("the standing token-not-held condition was logged %d times over four passes, want 1", n)
 	}
 }
+
+// A present file that fails the check is not recorded, and the seat is marked
+// legacy-path with no PassPath. The guard admits only recorded paths for a marked
+// seat, so a later pass must not write the password file at the derived name the
+// record does not name (the review of #1660 asked).
+func TestAMarkedSeatWithNoRecordedPassPathNeverGetsOneWritten(t *testing.T) {
+	mgr := busTokenManager(t)
+	interim, _ := legacyDirs(t, mgr)
+	sess := legacySeat(t, mgr, "squad")
+	key := sess.Key()
+	passFile := writeLegacyFile(t, interim, key, ".pass", testBusPass, 0o644) // fails the 0600 check
+	mgr.RestoreSecretFiles()
+	if got := storedOf(t, mgr, key); got.LegacyPath != markLegacy || got.PassPath != "" {
+		t.Fatalf("setup: mark %q pass path %q, want %q and no path recorded", got.LegacyPath, got.PassPath, markLegacy)
+	}
+	if err := os.Remove(passFile); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 3 {
+		mgr.RestoreSecretFiles()
+	}
+
+	if _, err := os.Stat(passFile); !os.IsNotExist(err) {
+		t.Errorf("a pass wrote %s, a path the record does not name (stat err = %v)", passFile, err)
+	}
+}
