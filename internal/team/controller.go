@@ -2978,7 +2978,8 @@ func sortNewestFirst(sessions []api.Session) {
 	})
 }
 
-// nextIndex finds the next available index for a role's sessions within a generation.
+// nextIndex finds the next available index for a role's sessions within a
+// generation, skipping the names standing replacements have reserved.
 func (c *Controller) nextIndex(t *api.Team, role *api.Role, generation int64) int {
 	current := c.store.ListSessionsByTeamRoleGeneration(t.Workspace, t.Name, role.Name, generation)
 	prefix := fmt.Sprintf("%s-%s-g%d-", t.Name, role.Name, generation)
@@ -2989,6 +2990,16 @@ func (c *Controller) nextIndex(t *api.Team, role *api.Role, generation int64) in
 			if idx > max {
 				max = idx
 			}
+		}
+	}
+	// A standing replacement reserves its successor's name before the row
+	// exists, and holds it while a gate or a refused create keeps the row from
+	// being made. Counting rows alone would hand the name out again, to a second
+	// replacement or to the plain spawn (docs/design/per-seat-replace.md D2).
+	for _, e := range t.Replacements {
+		var idx int
+		if _, err := fmt.Sscanf(e.Successor, t.Workspace+"/"+prefix+"%d", &idx); err == nil && idx > max {
+			max = idx
 		}
 	}
 	return max + 1
