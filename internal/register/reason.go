@@ -20,7 +20,10 @@ const (
 )
 
 // reasons is the vocabulary, sorted.
-var reasons = []string{SourceDeclared, ReasonHostUnapproved, ReasonNoTurnReader, SourceUnmeasured}
+var reasons = []string{
+	SourceDeclared, ReasonGlobalTierUngranted, ReasonHostUnapproved, ReasonMailUnknown, ReasonNoManagedBus,
+	ReasonNoTurnReader, SourceUnmeasured, ReasonWatcherNotRun, ReasonWatcherOff,
+}
 
 // Reasons lists the vocabulary, sorted. The caller gets a copy.
 func Reasons() []string { return slices.Clone(reasons) }

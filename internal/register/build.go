@@ -45,6 +45,9 @@ func Build(in Input) Row {
 		InterruptKey: unmeasured(), EmptyCCExits: unmeasured(), BusPublishScope: unmeasured(),
 		MailOldestAge: unmeasured(), MailLastAckAt: unmeasured(), MailSource: unmeasured(),
 	}
+	if in.Mail != nil {
+		row.MailOldestAge, row.MailLastAckAt, row.MailSource = MailCells(*in.Mail)
+	}
 	row.HarnessReader = in.Declared.cell(in.Declared.HarnessReader)
 	row.InterruptKey = in.Declared.cell(in.Declared.InterruptKey)
 	row.EmptyCCExits = in.Declared.cell(in.Declared.EmptyCCExits)

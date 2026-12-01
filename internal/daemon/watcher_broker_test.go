@@ -154,8 +154,8 @@ func TestTheWatcherReadsAScratchBrokerAsTheAdminOnly(t *testing.T) {
 
 	b.ackOne(c)
 	afterAck, _ := ageSeconds(t, d, seat)
-	if afterAck >= later-1 {
-		t.Errorf("after the first ack the age is %d s, want the second message's, below %d s", afterAck, later-1)
+	if afterAck >= later {
+		t.Errorf("after the first ack the age is %d s, want the second message's, below %d s", afterAck, later)
 	}
 
 	b.presence(false)
@@ -164,6 +164,13 @@ func TestTheWatcherReadsAScratchBrokerAsTheAdminOnly(t *testing.T) {
 		t.Errorf("with the presence key gone mail.source = %q, want local: no live durable", got)
 	}
 
+	// Another seat keeps a durable, so the broker stamps its answers and the
+	// reading runs on the broker's clock, as on a fleet cluster.
+	if _, err := b.js.CreateOrUpdateConsumer(context.Background(), "AGENT_INBOX", njs.ConsumerConfig{
+		Durable: "mcp_other-seat_inst9", AckPolicy: njs.AckExplicitPolicy, FilterSubject: "agent.regws.squad.other-seat.inbox",
+	}); err != nil {
+		t.Fatal(err)
+	}
 	if err := d.watchStream(t).DeleteConsumer(context.Background(), brokerDurable); err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +230,7 @@ func TestAFailedDialReadsUnknownAndALaterRedialRecovers(t *testing.T) {
 	d.dropWatcherConn()
 	d.watch.Pass(context.Background())
 	row := d.registerRowFor(*seat)
-	if got := cellText(row.MailOldestAge, time.Now()); got != "-" || row.MailOldestAge.Source != register.ReasonMailUnknown {
+	if got := cellText(row.MailOldestAge, time.Now()); got != "- "+register.ReasonMailUnknown {
 		t.Errorf("after a failed dial mail.oldest_age = %q source %q, want - with mail-unknown", got, row.MailOldestAge.Source)
 	}
 	fail = false

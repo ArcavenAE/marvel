@@ -8,6 +8,7 @@ import (
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/mail"
+	"github.com/arcavenae/marvel/internal/register"
 )
 
 var t0 = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
@@ -59,6 +60,13 @@ func seats(names ...string) func() []api.Session {
 			out = append(out, api.Session{Name: n, Workspace: "ws", Team: "t", Role: "r", Runtime: api.Runtime{Mode: api.RuntimeModeInteractive}})
 		}
 		return out
+	}
+}
+
+// The register's valid_until for a mail cell is the watcher's stale age.
+func TestTheRegisterValidForEqualsTheStaleAge(t *testing.T) {
+	if register.MailValidFor != StaleAfter {
+		t.Errorf("register.MailValidFor %v, watcher.StaleAfter %v", register.MailValidFor, StaleAfter)
 	}
 }
 

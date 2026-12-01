@@ -78,6 +78,14 @@ func (d *Daemon) startWatcher(ctx context.Context) bool {
 	return true
 }
 
+// watcherClock is the clock the register reads the watcher at.
+func (d *Daemon) watcherClock() time.Time {
+	if d.watcherNow != nil {
+		return d.watcherNow()
+	}
+	return time.Now().UTC()
+}
+
 // dropWatcherConn closes the watcher's long-lived broker connection, so the
 // next pass redials.
 func (d *Daemon) dropWatcherConn() {

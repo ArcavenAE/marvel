@@ -73,9 +73,7 @@ func watchedDaemon(t *testing.T, r mail.MailReader, c *testClock) (*Daemon, []*a
 	return d, seats
 }
 
-func cellText(c register.Cell, now time.Time) string {
-	return c.Render(now, func(v string) string { return v })
-}
+func cellText(c register.Cell, now time.Time) string { return register.RenderCell(c, now) }
 
 func plainSeat(seats []*api.Session) *api.Session {
 	for _, s := range seats {
@@ -102,8 +100,8 @@ func TestWithNoPassFor181SecondsEveryMailCellReadsNotRun(t *testing.T) {
 	c.set(wt0.Add(181 * time.Second))
 	row = d.registerRowFor(*s)
 	for name, cell := range map[string]register.Cell{"mail.oldest_age": row.MailOldestAge, "mail.last_ack_at": row.MailLastAckAt, "mail.source": row.MailSource} {
-		if got := cellText(cell, c.now()); got != "-" || cell.Source != register.ReasonWatcherNotRun {
-			t.Errorf("at 181 s %s = %q source %q, want - with watcher-not-run", name, got, cell.Source)
+		if got := cellText(cell, c.now()); got != "- "+register.ReasonWatcherNotRun || cell.Source != register.ReasonWatcherNotRun {
+			t.Errorf("at 181 s %s = %q source %q, want - watcher-not-run", name, got, cell.Source)
 		}
 		if !cell.ObservedAt.Equal(wt0) {
 			t.Errorf("%s observed_at %v, want the last pass %v", name, cell.ObservedAt, wt0)
@@ -209,7 +207,7 @@ func TestASeatWithAGlobalAddressReadsGlobalTierUngranted(t *testing.T) {
 		}
 		if s.Role == "supervisor" {
 			for name, cell := range map[string]register.Cell{"mail.oldest_age": row.MailOldestAge, "mail.last_ack_at": row.MailLastAckAt, "mail.source": row.MailSource} {
-				if cellText(cell, c.now()) != "-" || cell.Source != register.ReasonGlobalTierUngranted {
+				if cellText(cell, c.now()) != "- "+register.ReasonGlobalTierUngranted {
 					t.Errorf("supervisor %s = %q source %q, want - with global-tier-ungranted", name, cellText(cell, c.now()), cell.Source)
 				}
 			}
@@ -236,7 +234,7 @@ func TestAPlantedErrorStringReachesNoSurface(t *testing.T) {
 	d.registerDir = t.TempDir()
 	d.watch.Pass(context.Background())
 	row := d.registerRowFor(*plainSeat(seats))
-	if got := cellText(row.MailOldestAge, c.now()); got != "-" || row.MailOldestAge.Source != register.ReasonMailUnknown {
+	if got := cellText(row.MailOldestAge, c.now()); got != "- "+register.ReasonMailUnknown {
 		t.Errorf("mail.oldest_age = %q source %q, want - with mail-unknown", got, row.MailOldestAge.Source)
 	}
 	_, rpc := getRegister(t, d)

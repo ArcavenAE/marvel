@@ -13,12 +13,12 @@ import (
 	"testing"
 )
 
-// laterLink names the packages the design adds after this one. The two that
-// exist today must never be skipped.
-var laterLink = map[string]bool{"./internal/turn": true, "./internal/watcher": true}
+// laterLink names the packages the design adds after this one that may be
+// absent today. internal/watcher exists and is required.
+var laterLink = map[string]bool{"./internal/turn": true}
 
 // boundaryPackages are the packages the boundary covers.
-var boundaryPackages = []string{"./internal/mail", "./internal/mail/mailtest", "./internal/turn", "./internal/watcher"}
+var boundaryPackages = []string{"./internal/mail", "./internal/mail/mailtest", "./internal/turn", "./internal/watcher", "./internal/register"}
 
 const (
 	natsPrefix  = "github.com/nats-io/"
