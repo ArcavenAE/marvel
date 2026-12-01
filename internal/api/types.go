@@ -608,6 +608,9 @@ type Session struct {
 	SecretRepairLast   time.Time `json:"secret_repair_last,omitzero" toml:"-"`
 	SecretRepairCause  string    `json:"secret_repair_cause,omitempty" toml:"-"`
 	SecretRepairFailed string    `json:"secret_repair_failed,omitempty" toml:"-"`
+	// LegacyPath marks a seat cast before the recorded-path change: "legacy-path",
+	// "legacy-path-unknown" or "legacy-path-unconfirmed". Status only, never a secret.
+	LegacyPath string `json:"legacy_path,omitempty" toml:"-"`
 	// BackendRedirection is the spawn-time verdict on whether this session
 	// reaches the model vendor's direct API or has been redirected off it
 	// (Bedrock, Vertex, a proxy — finding-016 axis 4). The window resolver
