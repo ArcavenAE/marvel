@@ -34,6 +34,7 @@ func scheduleState(st api.ScheduleStatus, have bool, now time.Time, paused, star
 		return "firing"
 	case have && st.Firing == "" && !st.NextFireAt.IsZero() && now.Sub(st.NextFireAt) > ReconcileInterval:
 		return "late"
+	// pending and waiting do not overlap: waiting is a status with a due time.
 	case !have || st.NextDueAt.IsZero():
 		return "pending"
 	default:
@@ -68,7 +69,7 @@ func (d *Daemon) scheduleRows(now time.Time) []api.ScheduleRow {
 			if role.Held != "" {
 				row.State = "held"
 			}
-			row.NextFireUncertain = row.State == "paused" || row.State == "starting"
+			row.NextFireUncertain = row.State == "paused" || row.State == "starting" || row.State == "held"
 			if have {
 				row.NextFireAt, row.NextDueAt, row.LastSucceededAt = st.NextFireAt, st.NextDueAt, st.LastSucceededAt
 				if n := len(st.History); n > 0 {
