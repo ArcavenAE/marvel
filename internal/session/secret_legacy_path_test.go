@@ -264,15 +264,54 @@ func TestAnUnconfirmedLegacyRestoreIsMarkedAndStops(t *testing.T) {
 		}
 	})
 
-	t.Run("an admitted beat confirms it", func(t *testing.T) {
-		mgr, key, _, now := setup(t)
-		beat := now.Add(time.Second)
-		updateStored(t, mgr, key, func(s *api.Session) { s.LastHeartbeat = beat })
-		passesFor(mgr, now, 10*time.Minute)
-		if got := storedOf(t, mgr, key); got.LegacyPath != markLegacy {
-			t.Errorf("mark after a beat followed the restore = %q, want %q", got.LegacyPath, markLegacy)
+	// Director ruling 01M8QHWCXS: a role on HealthCheckBus is confirmed only by
+	// the bus beat, which alone shows the restored bus password works; any other
+	// role is confirmed by an admitted heartbeat. The record says which beat.
+	setCheck := func(t *testing.T, mgr *Manager, typ api.HealthCheckType) {
+		t.Helper()
+		if err := mgr.store.UpdateTeam("acme/squad", func(tm *api.Team) error {
+			for i := range tm.Roles {
+				if tm.Roles[i].Name == "plain" {
+					tm.Roles[i].HealthCheck = &api.HealthCheck{Type: typ, Timeout: 30 * time.Second}
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
 		}
-	})
+	}
+	for _, tc := range []struct {
+		name     string
+		check    api.HealthCheckType
+		beat     func(s *api.Session, at time.Time)
+		wantMark string
+		wantBy   string
+	}{
+		{
+			"a heartbeat confirms a role not on the bus check", api.HealthCheckHeartbeat,
+			func(s *api.Session, at time.Time) { s.LastHeartbeat = at }, markLegacy, "heartbeat",
+		},
+		{
+			"a bus beat confirms a bus role", api.HealthCheckBus,
+			func(s *api.Session, at time.Time) { s.LastBusBeat = at }, markLegacy, "bus-beat",
+		},
+		{
+			"a heartbeat alone does not confirm a bus role", api.HealthCheckBus,
+			func(s *api.Session, at time.Time) { s.LastHeartbeat = at }, markUnconfirmed, "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr, key, _, now := setup(t)
+			setCheck(t, mgr, tc.check)
+			at := now.Add(time.Second)
+			updateStored(t, mgr, key, func(s *api.Session) { tc.beat(s, at) })
+			passesFor(mgr, now, 10*time.Minute)
+			got := storedOf(t, mgr, key)
+			if got.LegacyPath != tc.wantMark || got.LegacyConfirmedBy != tc.wantBy {
+				t.Errorf("mark %q confirmed by %q, want %q and %q", got.LegacyPath, got.LegacyConfirmedBy, tc.wantMark, tc.wantBy)
+			}
+		})
+	}
 }
 
 func TestALegacyDirThatFailsItsOwnCheckIsNotRecorded(t *testing.T) {
