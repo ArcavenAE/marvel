@@ -248,6 +248,9 @@ type Config struct {
 	// Watchdog tunes the harness-state watchdog
 	// (docs/design/harness-state-watchdog-p1.md section 3).
 	Watchdog Watchdog `yaml:"watchdog,omitempty"`
+	// Watcher tunes the daemon's watcher (docs/design/
+	// watcher-mail-age-first-slice.md, 2.3).
+	Watcher Watcher `yaml:"watcher,omitempty"`
 	// Display holds client display preferences. Nothing here changes what
 	// a daemon does.
 	Display Display `yaml:"display,omitempty"`
@@ -289,6 +292,33 @@ func (c *Config) WatchdogWindow() (time.Duration, error) {
 		return 0, fmt.Errorf("watchdog.window %q is not a positive duration", c.Watchdog.Window)
 	}
 	return d, nil
+}
+
+// The watcher's modes. The default is report.
+const (
+	WatcherModeOff    = "off"
+	WatcherModeReport = "report"
+)
+
+// Watcher is the daemon watcher's own settings.
+type Watcher struct {
+	// Mode is off or report. Empty means report, which makes one bounded
+	// local mail read per interactive seat every 60 seconds on a daemon with a
+	// managed bus.
+	Mode string `yaml:"mode,omitempty"`
+}
+
+// WatcherMode returns the configured mode: report when unset, and an error for
+// a word that is neither off nor report.
+func (c *Config) WatcherMode() (string, error) {
+	if c == nil || c.Watcher.Mode == "" {
+		return WatcherModeReport, nil
+	}
+	switch c.Watcher.Mode {
+	case WatcherModeOff, WatcherModeReport:
+		return c.Watcher.Mode, nil
+	}
+	return WatcherModeReport, fmt.Errorf("watcher.mode %q is not off or report", c.Watcher.Mode)
 }
 
 // Cluster defines how to connect to a marvel daemon.

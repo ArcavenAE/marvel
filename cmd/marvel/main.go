@@ -4100,9 +4100,6 @@ func renderWatchFrame(ws *watchSort, interval time.Duration, now time.Time) stri
 	return buf.String()
 }
 
-// newWatchState is the watch screen's starting state: in the order plain get
-// sessions prints (no chosen column, so the full tiebreak alone decides), in
-// the selected columns.
 // stickyColumns is the set of default columns this watch has drawn. A column in it
 // is drawn even when every row is blank on a later frame, so the layout does not
 // shift between redraws.
@@ -4113,6 +4110,9 @@ func (ws *watchSort) stickyColumns() map[string]bool {
 	return ws.shownCols
 }
 
+// newWatchState is the watch screen's starting state: in the order plain get
+// sessions prints (no chosen column, so the full tiebreak alone decides), in
+// the selected columns.
 func newWatchState(cols []sessionColumn) *watchSort {
 	return &watchSort{column: "", desc: false, columns: cols}
 }
