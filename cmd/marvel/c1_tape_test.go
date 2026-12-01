@@ -243,3 +243,34 @@ func TestC1KeepsAwayFromTheLiveBus(t *testing.T) {
 		}
 	}
 }
+
+// Each shim ends cleanly when its stdin ends, and the transcript shows the
+// status: the last line printed after every mcp command reads "shim exit: 0".
+// The line comes from the mcp helper, which feeds the shim its requests and then
+// closes its stdin, so the exit is the shim's own and not a kill.
+func TestC1TranscriptShowsEachShimEndingCleanlyOnEOF(t *testing.T) {
+	tr := readE1File(t, "c1.txt")
+	for i := range c1Beats {
+		var last string
+		for _, line := range strings.Split(strings.TrimRight(c1Output(tr, i), "\n"), "\n") {
+			if strings.TrimSpace(line) != "" {
+				last = strings.TrimSpace(line)
+			}
+		}
+		if last != "shim exit: 0" {
+			t.Errorf("the output of beat %d (%s) ends with %q, want \"shim exit: 0\"", i+1, c1Beats[i], last)
+		}
+	}
+}
+
+func TestC1HelperPrintsTheShimExitStatusAfterEOF(t *testing.T) {
+	helper := readC1Repo(t, c1SetupScript) + readE1File(t, "c1.tape") + readC1Repo(t, "scripts/c1-transcript.sh")
+	if !strings.Contains(helper, "shim exit: ") {
+		t.Error("neither the setup script, the tape nor the transcript script prints \"shim exit: \" with the shim's status")
+	}
+	for _, bad := range []string{"kill -9", "kill -KILL", "timeout "} {
+		if strings.Contains(readC1Repo(t, "scripts/c1-transcript.sh"), bad) {
+			t.Errorf("scripts/c1-transcript.sh uses %q, so an exit status would not be the shim's own", bad)
+		}
+	}
+}
