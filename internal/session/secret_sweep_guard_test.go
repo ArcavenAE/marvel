@@ -1,6 +1,9 @@
 package session
 
 import (
+	"bytes"
+	"log"
+	"strings"
 	"testing"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -60,5 +63,49 @@ func TestTheSweepLeavesEveryUnrecordedFileWhenOneAliveSeatAmongSeveralHasNoRecor
 		if !exists(f) {
 			t.Errorf("the file %s was removed while one alive seat has no recorded token path", f)
 		}
+	}
+}
+
+// captureLog sends the standard logger to a buffer until the test ends.
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prev) })
+	return &buf
+}
+
+// A live seat marked legacy-path, with no recorded TokenPath (its file is the
+// recorded legacy one), holds the whole sweep for as long as it lives. The
+// director's ruling on n0sjw pins this: the sweep is skipped, and the log line
+// tells "held by legacy seats" from "held by a record that lost its path".
+func TestALiveLegacyPathSeatHoldsTheSweepAndTheLogNamesIt(t *testing.T) {
+	mgr, dir := sweepManagerNoRecords(t)
+	aliveWithoutTokenPath(t, mgr, api.SessionRunning)
+	updateStored(t, mgr, mgr.store.ListSessions()[0].Key(), func(s *api.Session) { s.LegacyPath = legacyMarked })
+	file := sweepFile(t, dir, sweepA)
+	buf := captureLog(t)
+
+	n := mgr.SweepSecretFiles()
+
+	if !exists(file) || n != 0 {
+		t.Errorf("a live legacy-path seat did not hold the sweep: file present %v, removals %d", exists(file), n)
+	}
+	if want := "alive seats with no recorded token path: 1 legacy-path, 0 other"; !strings.Contains(buf.String(), want) {
+		t.Errorf("the log does not say %q; it reads %q", want, buf.String())
+	}
+}
+
+func TestARecordThatLostItsPathIsNamedAsOtherInTheHoldLog(t *testing.T) {
+	mgr, dir := sweepManagerNoRecords(t)
+	aliveWithoutTokenPath(t, mgr, api.SessionRunning)
+	sweepFile(t, dir, sweepA)
+	buf := captureLog(t)
+
+	mgr.SweepSecretFiles()
+
+	if want := "alive seats with no recorded token path: 0 legacy-path, 1 other"; !strings.Contains(buf.String(), want) {
+		t.Errorf("the log does not say %q; it reads %q", want, buf.String())
 	}
 }
