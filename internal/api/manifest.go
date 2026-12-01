@@ -489,6 +489,9 @@ func validateManifest(m *Manifest) (*Manifest, error) {
 			return nil, fmt.Errorf("parse manifest: %w", err)
 		}
 	}
+	if err := validateAccounts(m.Accounts); err != nil {
+		return nil, err
+	}
 	teamNames := make(map[string]bool, len(m.Teams))
 	for i, t := range m.Teams {
 		if t.Name == "" {
@@ -1203,6 +1206,20 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 			}
 		} else if err := store.CreatePolicy(policy); err != nil {
 			return fmt.Errorf("apply policy %s: %w", mp.Name, err)
+		}
+	}
+
+	// Declared accounts are cluster-wide: a name replaces the stored one, and an
+	// account the manifest omits stays stored (there is no delete path yet).
+	for _, ma := range m.Accounts {
+		if err := store.PutAccount(&Account{
+			Name:      ma.Name,
+			Harness:   ma.Harness,
+			Env:       ma.Env,
+			Metered:   ma.MeteredOrDefault(),
+			CreatedAt: now,
+		}); err != nil {
+			return fmt.Errorf("apply account %s: %w", ma.Name, err)
 		}
 	}
 
