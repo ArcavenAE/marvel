@@ -59,6 +59,9 @@ type Manifest struct {
 	Teams     []ManifestTeam     `toml:"team"      yaml:"teams"`
 	Endpoints []ManifestEndpoint `toml:"endpoint"   yaml:"endpoints"`
 	Policies  []ManifestPolicy   `toml:"policy"     yaml:"policies"`
+	// Accounts names the logins the cluster knows about (I-690 AL4, design
+	// docs/design/account-failover-policy.md section 2).
+	Accounts []ManifestAccount `toml:"account" yaml:"accounts"`
 }
 
 // ManifestPolicy is a policy section of a manifest — a named Claude Code

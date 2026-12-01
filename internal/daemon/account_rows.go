@@ -52,6 +52,14 @@ func accountRows(readings *api.AccountReadings, sessions []api.Session, now time
 	return accountRowsAt(readings, sessions, now, 0)
 }
 
+// accountRowsWith is accountRowsAt with the declared accounts, which get a row
+// even with no seat and no reading (I-690 AL4). Declaration only: no behavior.
+//
+//nolint:unparam // a stub until the implementation commit, whose daemon caller passes the warning level
+func accountRowsWith(readings *api.AccountReadings, sessions []api.Session, _ []api.Account, now time.Time, warnLevel int) []admission.Row {
+	return accountRowsAt(readings, sessions, now, warnLevel)
+}
+
 // accountRowsAt is accountRows with the cluster's warning level: a fresh
 // window at or over it reads near-limit in STATE. Level 0 is off.
 func accountRowsAt(readings *api.AccountReadings, sessions []api.Session, now time.Time, warnLevel int) []admission.Row {
