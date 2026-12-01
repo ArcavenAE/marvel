@@ -1,10 +1,10 @@
 ## marvel get
 
-List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, account-readings, account-logins, vitals)
+List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, account-readings, account-logins, vitals, register)
 
 ### Synopsis
 
-List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, vitals).
+List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, account-readings, account-logins, vitals, register).
 
 get account-readings lists the stamped readings of each account window the daemon holds: the percent
 used, the reset time in UTC, when it was observed and the session that reported it. They are kept

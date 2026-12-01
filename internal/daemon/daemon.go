@@ -1893,9 +1893,17 @@ func (d *Daemon) handleGet(params json.RawMessage) daemonrpc.Response {
 		return daemonrpc.Response{Error: fmt.Sprintf("bad params: %v", err)}
 	}
 
+	// One table says which kinds this RPC answers (aae-orc-f6y69). A name that
+	// is not in it, or whose kind another RPC reads, gets the unknown-kind
+	// error, which names every valid kind.
+	kind, ok := daemonrpc.FindGetKind(p.ResourceType)
+	if !ok || kind.Method != daemonrpc.MethodGet {
+		return daemonrpc.Response{Error: daemonrpc.UnknownGetKindError(p.ResourceType)}
+	}
+
 	var result any
-	switch p.ResourceType {
-	case "sessions", "session":
+	switch kind.Name {
+	case "sessions":
 		// Join the two truths marvel keeps about a role: live session rows
 		// plus synthetic rows for any declared role held down with no live
 		// session (crash-looping in its backoff window). Without the join a
@@ -1929,29 +1937,31 @@ func (d *Daemon) handleGet(params json.RawMessage) daemonrpc.Response {
 			d.stampPaneReads(live)
 		}
 		result = append(live, held...)
-	case "register", "registers":
+	case "register":
 		result = d.registerRows()
-	case "teams", "team":
+	case "teams":
 		result = d.store.ListTeams()
 	case "team-load":
 		// The rows the last evaluation tick computed; `get teams --load`.
 		result = d.teamCtrl.TeamLoad()
-	case "workspaces", "workspace":
+	case "workspaces":
 		result = d.store.ListWorkspaces()
-	case "endpoints", "endpoint":
+	case "endpoints":
 		result = d.store.ListEndpoints()
-	case "policies", "policy":
+	case "policies":
 		result = d.store.ListPolicies()
-	case "credentials", "credential":
+	case "credentials":
 		result = d.store.ListCredentials()
-	case "budgets", "budget":
+	case "budgets":
 		result = d.budgetRows()
 	case "account-logins":
 		result = d.accountLogins(time.Now().UTC())
 	case "account-readings":
 		result = d.accountReadingRows(p.Account, p.SinceSeconds, time.Now().UTC())
 	default:
-		return daemonrpc.Response{Error: fmt.Sprintf("unknown resource type: %s", p.ResourceType)}
+		// A kind in the table with no producer here: a table edit that forgot
+		// the daemon. TestHandleGetAnswersTableKinds catches it.
+		return daemonrpc.Response{Error: fmt.Sprintf("get %s: the daemon has no producer for this kind", kind.Name)}
 	}
 
 	return respond(result)
