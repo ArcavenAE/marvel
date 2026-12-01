@@ -216,27 +216,46 @@ func TestALegacySeatWithNoRecordedBusUserGetsNoPasswordRestore(t *testing.T) {
 }
 
 func TestAnUnconfirmedLegacyRestoreIsMarkedAndStops(t *testing.T) {
-	setup := func(t *testing.T) (*Manager, string, string) {
-		mgr := busTokenManager(t)
+	// The confirmation window runs on the manager's clock, not on a count of
+	// passes: passes run every 2 s and a seat beats about every 30 s, so a window
+	// of a few passes would mark a healthy idle seat unconfirmed.
+	setup := func(t *testing.T) (mgr *Manager, key, passFile string, now *time.Time) {
+		clock := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+		now = &clock
+		mgr = busTokenManager(t)
+		mgr.Clock = func() time.Time { return *now }
 		interim, _ := legacyDirs(t, mgr)
 		sess := legacySeat(t, mgr, "squad")
-		key := sess.Key()
-		passFile := writeLegacyFile(t, interim, key, ".pass", testBusPass, 0o600)
+		key = sess.Key()
+		passFile = writeLegacyFile(t, interim, key, ".pass", testBusPass, 0o600)
 		writeLegacyFile(t, interim, key, ".token", testToken, 0o600)
 		mgr.RestoreSecretFiles()
 		purge(t, passFile)
 		mgr.RestoreSecretFiles() // the restore under test
 		assertPrivateFile(t, passFile, testBusPass)
-		return mgr, key, passFile
+		return mgr, key, passFile, now
 	}
-
-	t.Run("no admitted beat follows", func(t *testing.T) {
-		mgr, key, passFile := setup(t)
-		for range 5 {
+	passesFor := func(mgr *Manager, now *time.Time, span time.Duration) {
+		end := now.Add(span)
+		for now.Before(end) {
+			*now = now.Add(2 * time.Second)
 			mgr.RestoreSecretFiles()
 		}
+	}
+
+	t.Run("a quiet seat is not marked inside the heartbeat window", func(t *testing.T) {
+		mgr, key, _, now := setup(t)
+		passesFor(mgr, now, 25*time.Second)
+		if got := storedOf(t, mgr, key); got.LegacyPath != markLegacy {
+			t.Errorf("mark 25 s after the restore, before a 30 s heartbeat could arrive = %q, want %q", got.LegacyPath, markLegacy)
+		}
+	})
+
+	t.Run("no admitted beat inside the window", func(t *testing.T) {
+		mgr, key, passFile, now := setup(t)
+		passesFor(mgr, now, 10*time.Minute)
 		if got := storedOf(t, mgr, key); got.LegacyPath != markUnconfirmed {
-			t.Errorf("mark after five passes with no beat = %q, want %q", got.LegacyPath, markUnconfirmed)
+			t.Errorf("mark ten minutes after the restore with no beat = %q, want %q", got.LegacyPath, markUnconfirmed)
 		}
 		purge(t, passFile)
 		mgr.RestoreSecretFiles()
@@ -246,15 +265,33 @@ func TestAnUnconfirmedLegacyRestoreIsMarkedAndStops(t *testing.T) {
 	})
 
 	t.Run("an admitted beat confirms it", func(t *testing.T) {
-		mgr, key, _ := setup(t)
-		updateStored(t, mgr, key, func(s *api.Session) { s.LastHeartbeat = time.Now().UTC().Add(time.Second) })
-		for range 5 {
-			mgr.RestoreSecretFiles()
-		}
+		mgr, key, _, now := setup(t)
+		beat := now.Add(time.Second)
+		updateStored(t, mgr, key, func(s *api.Session) { s.LastHeartbeat = beat })
+		passesFor(mgr, now, 10*time.Minute)
 		if got := storedOf(t, mgr, key); got.LegacyPath != markLegacy {
 			t.Errorf("mark after a beat followed the restore = %q, want %q", got.LegacyPath, markLegacy)
 		}
 	})
+}
+
+func TestALegacyDirThatFailsItsOwnCheckIsNotRecorded(t *testing.T) {
+	mgr := busTokenManager(t)
+	interim, _ := legacyDirs(t, mgr)
+	sess := legacySeat(t, mgr, "squad")
+	key := sess.Key()
+	writeLegacyFile(t, interim, key, ".token", testToken, 0o600)
+	writeLegacyFile(t, interim, key, ".pass", testBusPass, 0o600)
+	if err := os.Chmod(interim, 0o755); err != nil { // files check out, their directory does not
+		t.Fatal(err)
+	}
+
+	mgr.RestoreSecretFiles()
+
+	got := storedOf(t, mgr, key)
+	if got.TokenPath != "" || got.PassPath != "" || got.LegacyPath != markUnknown {
+		t.Errorf("record = token %q pass %q mark %q, want no path recorded and %q for a class whose directory is not private", got.TokenPath, got.PassPath, got.LegacyPath, markUnknown)
+	}
 }
 
 func TestALegacyTokenFileIsNeverWrittenInPlace(t *testing.T) {
