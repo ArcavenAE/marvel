@@ -674,6 +674,7 @@ var allKinds = []Kind{
 	KindSecretFileMissing,
 	KindSecretFileRestored,
 	KindSecretFileClear,
+	KindSecretFileSwept,
 	KindReconcileLeft,
 	KindSecretDirInTemp,
 	KindCredentialPut,
