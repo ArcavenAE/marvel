@@ -73,6 +73,24 @@ func (m *Manager) SweepSecretFiles() int {
 		log.Printf("secret sweep: %s is not a private directory of this user; not swept", dir)
 		return 0
 	}
+	// A live seat that takes its token by file but records no TokenPath, or carries
+	// a legacy mark, may own a
+	// file in this directory that no record names: after a downgrade across the
+	// recorded-path change and an upgrade, the sweep would read that file as
+	// unrecorded and remove it, and the seat's next beat would be refused. The
+	// whole sweep waits while any such seat lives (director ruling on aae-orc-n0sjw,
+	// marvel#1663).
+	// The line counts each legacy mark on its own and, apart from them, the live
+	// records with no mark at all, so an operator can tell "held by legacy seats"
+	// from "held by a record that lost its path". First start after S6: the mark is
+	// set by the restore pass, which runs after this sweep, so a seat cast before
+	// the recorded-path change counts as "other" once and under its mark from the
+	// next start.
+	if c := m.aliveWithoutTokenPath(); c.total() > 0 {
+		log.Printf("secret sweep: not swept; alive seats with no recorded token path: legacy-path %d, legacy-path-unknown %d, legacy-path-unconfirmed %d, other %d",
+			c.legacy, c.unknown, c.unconfirmed, c.other)
+		return 0
+	}
 	if !m.takeSweepLock(dir) {
 		return 0
 	}
@@ -80,6 +98,41 @@ func (m *Manager) SweepSecretFiles() int {
 	n += m.sweepUnrecorded(dir)
 	n += m.sweepEndedLegacy()
 	return n
+}
+
+// holdCounts is how many alive seats with no recorded token path carry each
+// legacy mark, and how many carry none.
+type holdCounts struct{ legacy, unknown, unconfirmed, other int }
+
+func (c holdCounts) total() int { return c.legacy + c.unknown + c.unconfirmed + c.other }
+
+// aliveWithoutTokenPath counts the sessions whose state counts as alive, that
+// take the heartbeat token by file, and that either name no TokenPath or carry a
+// legacy mark, whatever their TokenPath, by the mark each carries. The mark
+// counts because adopt records the key-derived paths when it marks a seat, so on
+// the next start the record names a path while the pane still holds its own file
+// that no record names. Only re-casting the seat ends the hold. Any non-empty
+// mark counts on the legacy side; a mark this build does not know is counted
+// with legacy-path-unknown.
+func (m *Manager) aliveWithoutTokenPath() holdCounts {
+	var c holdCounts
+	for _, s := range m.store.ListSessions() {
+		rec := s
+		if !rec.State.CountsAsAlive() || (rec.TokenPath != "" && rec.LegacyPath == "") || !m.byFile(&rec) {
+			continue
+		}
+		switch rec.LegacyPath {
+		case "":
+			c.other++
+		case legacyMarked:
+			c.legacy++
+		case legacyUnconfirmed:
+			c.unconfirmed++
+		default:
+			c.unknown++
+		}
+	}
+	return c
 }
 
 // resolvedDir is dir with its links resolved and made absolute.

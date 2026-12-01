@@ -56,6 +56,8 @@ func sweepManager(t *testing.T) (*Manager, string) {
 	anchor := seat("plain", "claude")
 	anchor.Name = "squad-plain-g9-0"
 	anchor.State, anchor.PaneID = api.SessionRunning, "%9"
+	// A recorded path, so this seat does not hold the sweep back (n0sjw).
+	anchor.TokenPath = filepath.Join(dir, ".anchor-token")
 	if err := mgr.store.CreateSession(anchor); err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +201,9 @@ func TestTheSweepRemovesARecordedLegacyPathWhoseSessionIsGone(t *testing.T) {
 		s.TokenPath, s.PassPath, s.LegacyPath = tok, pass, markLegacy
 		s.State = api.SessionFailed
 	})
-	// A second seat that is still running keeps its legacy files.
+	// A second seat that is still running keeps the file its record names. It
+	// carries no legacy mark: a live seat with a legacy mark holds the whole sweep
+	// (n0sjw), which secret_sweep_guard_test.go covers.
 	running := seat("plain", "claude")
 	running.Name = "squad-plain-g2-0"
 	running.State, running.PaneID = api.SessionRunning, "%2"
@@ -208,7 +212,7 @@ func TestTheSweepRemovesARecordedLegacyPathWhoseSessionIsGone(t *testing.T) {
 	}
 	runKey := running.Key()
 	runTok := writeLegacyFile(t, interim, runKey, ".token", testToken, 0o600)
-	updateStored(t, mgr, runKey, func(s *api.Session) { s.TokenPath, s.LegacyPath = runTok, markLegacy })
+	updateStored(t, mgr, runKey, func(s *api.Session) { s.TokenPath = runTok })
 
 	if n := mgr.SweepSecretFiles(); n != 2 {
 		t.Errorf("SweepSecretFiles() = %d, want 2 (the ended seat's legacy token and password files)", n)
