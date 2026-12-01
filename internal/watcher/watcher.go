@@ -8,6 +8,7 @@ package watcher
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -60,22 +61,101 @@ type Reading struct {
 }
 
 // Watcher holds the latest reading of each seat.
-type Watcher struct{}
+type Watcher struct {
+	reader   mail.MailReader
+	sessions func() []api.Session
+	interval time.Duration
+	bound    time.Duration
+	now      func() time.Time
+
+	mu       sync.Mutex
+	states   map[string]stored
+	lastPass time.Time
+}
+
+// stored is one seat's latest reading.
+type stored struct {
+	ok    bool
+	state mail.MailState
+}
 
 // New returns a Watcher that reads seats through reader, listing them with
 // sessions at the start of each pass.
 func New(reader mail.MailReader, sessions func() []api.Session, o Options) *Watcher {
-	return &Watcher{}
+	w := &Watcher{reader: reader, sessions: sessions, interval: o.Interval, bound: o.SeatBound, now: o.Now, states: map[string]stored{}}
+	if w.interval <= 0 {
+		w.interval = Interval
+	}
+	if w.bound <= 0 {
+		w.bound = DefaultSeatBound
+	}
+	if w.now == nil {
+		w.now = time.Now
+	}
+	return w
 }
 
-// Pass runs one pass and reports whether it completed.
-func (w *Watcher) Pass(ctx context.Context) bool { return false }
+// Pass runs one pass and reports whether it completed: it lists the
+// interactive seats, reads each once and keeps the latest reading of each, then
+// stamps the pass.
+func (w *Watcher) Pass(ctx context.Context) bool {
+	var seats []api.Session
+	for _, s := range w.sessions() {
+		if s.Runtime.Mode == api.RuntimeModeInteractive {
+			seats = append(seats, s)
+		}
+	}
+	next := make(map[string]stored, len(seats))
+	for _, s := range seats {
+		next[s.Key()] = w.readSeat(ctx, s)
+	}
+	w.mu.Lock()
+	w.states = next
+	w.lastPass = w.now()
+	w.mu.Unlock()
+	return true
+}
 
-// RunWatcher passes on every interval until ctx ends.
-func (w *Watcher) RunWatcher(ctx context.Context) {}
+// readSeat is one bounded read of one seat. A failed read is not a state: it
+// keeps no value from an earlier pass.
+func (w *Watcher) readSeat(ctx context.Context, s api.Session) stored {
+	ctx, cancel := context.WithTimeout(ctx, w.bound)
+	defer cancel()
+	st, err := w.reader.Read(ctx, s)
+	if err != nil {
+		return stored{}
+	}
+	return stored{ok: true, state: st}
+}
+
+// RunWatcher passes at once and then on every interval until ctx ends.
+func (w *Watcher) RunWatcher(ctx context.Context) {
+	t := time.NewTicker(w.interval)
+	defer t.Stop()
+	for {
+		w.Pass(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
 
 // LastPassAt is when the last completed pass ended, or the zero time.
-func (w *Watcher) LastPassAt() time.Time { return time.Time{} }
+func (w *Watcher) LastPassAt() time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.lastPass
+}
 
 // Reading is the seat's reading at now.
-func (w *Watcher) Reading(seat string, now time.Time) Reading { return Reading{} }
+func (w *Watcher) Reading(seat string, now time.Time) Reading {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	st, ok := w.states[seat]
+	if !ok || !st.ok {
+		return Reading{Kind: KindUnknown}
+	}
+	return Reading{Kind: KindValue, State: st.state, ObservedAt: st.state.ObservedAt}
+}
