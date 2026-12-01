@@ -290,8 +290,10 @@ func TestC1KeepsAwayFromTheLiveBus(t *testing.T) {
 
 // Each shim ends cleanly when its stdin ends, and the transcript shows the
 // status: the last line printed after every mcp command reads "shim exit: 0".
-// The line comes from the mcp helper, which feeds the shim its requests and then
-// closes its stdin, so the exit is the shim's own and not a kill.
+// The line comes from scripts/c1-mcp.sh, which closes the shim's stdin once the
+// reply is written. If the shim has not ended 30 seconds after it started, the
+// helper sends it TERM, and the status then printed is not 0; a "shim exit: 0"
+// means the shim ended on its own.
 func TestC1TranscriptShowsEachShimEndingCleanlyOnEOF(t *testing.T) {
 	tr := readE1File(t, "c1.txt")
 	for i := range c1Beats {
