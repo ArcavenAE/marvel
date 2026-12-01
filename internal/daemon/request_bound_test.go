@@ -54,7 +54,9 @@ func serveChunked(t *testing.T, d *Daemon, c caller, body []byte, chunk int) (da
 		d.handleRWCAs(server, c)
 	}()
 	var taken atomic.Int64
+	written := make(chan struct{})
 	go func() {
+		defer close(written)
 		for off := 0; off < len(body); off += chunk {
 			end := min(off+chunk, len(body))
 			n, err := client.Write(body[off:end])
@@ -71,6 +73,10 @@ func serveChunked(t *testing.T, d *Daemon, c caller, body []byte, chunk int) (da
 	_, _ = io.Copy(io.Discard, client)
 	_ = client.Close()
 	<-done
+	// The writer adds to taken after each Write returns, which can be after the
+	// handler has answered. Closing client ends a Write still blocked, so this
+	// wait cannot hang, and taken is final once it returns.
+	<-written
 	return resp, taken.Load()
 }
 

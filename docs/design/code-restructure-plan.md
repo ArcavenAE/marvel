@@ -15,6 +15,9 @@ Closed 2026-10-25: pointers closed (rule d adopted)
     carries what this plan left open (the provider-map dispatch and the status
     accessor through the interface, clauses (c) and (h) of MS-8 in
     `services-shape-requirements.md`, among them).
+  - Successor record: the November 2026 status review found the plan implemented
+    in full, two side items open, and habit (a) unexercised; see
+    finding-marvel-8wdt for the readings that decide the held moves.
 - **Ruling it implements:** the operator chose (b) plus (d) from
   finding-marvel-4m2m section 6, on 2026-10-09:
   - two package moves;
@@ -633,7 +636,11 @@ the same time.
 
 **The habit (a).** When a handler in `daemon.go`, `controller.go` or
 `manager.go` is next edited for a feature, it may move to its own file in the
-same package, in a separate commit inside that PR. Never as a sweep.
+same package, in a separate commit inside that PR. Never as a sweep. The same
+file habit covers a subcommand in `cmd/marvel/main.go`. The habit has a state
+half: when a feature adds two or more fields to `Daemon`, `Controller` or
+`Manager`, they land as one struct in the feature's file, as `watchdog` and
+`accountWarn` do, never as a sweep.
 
 ## 5. Decision D1, ruled
 
