@@ -146,6 +146,9 @@ func (m *Manager) restoreOne(key string) int {
 		if rec.LegacyPath != "" && tgt.file == tokenFile {
 			continue
 		}
+		if rec.LegacyPath != "" && tgt.file == passFile && rec.PassPath == "" {
+			continue // a path the record does not name is never written (the review of #1660)
+		}
 		path, _ := m.pathOf(&rec, tgt.file)
 		if path == "" || (tgt.file == tokenFile && !m.byFile(&rec)) || (tgt.file == passFile && !haveUser) {
 			continue
