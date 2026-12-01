@@ -229,6 +229,15 @@ const (
 	// timeout: the successor was deleted, the predecessor kept and the entry
 	// cleared (per-seat-replace.md D6).
 	KindShiftReplaceAborted Kind = "team.shift-replace-aborted"
+	// KindShiftReplaceStuck records that a replacement whose successor is ready
+	// stood past the shift timeout with its predecessor still not deleted. It
+	// escalates to the team's supervisor and deletes nothing: the delete is
+	// retried each tick (per-seat-replace.md D2, D6).
+	KindShiftReplaceStuck Kind = "team.shift-replace-stuck"
+	// KindShiftReplaceSecondSlot records that a context-pressure replacement
+	// started beside another of the same role, the second slot of D7's cap of
+	// two.
+	KindShiftReplaceSecondSlot Kind = "team.shift-replace-second-slot"
 	// KindShiftRequestStuck records, once per request, that a max-age handoff
 	// request passed its max_defer with no escalation delivered to the team's
 	// supervisor, so the seat may never have been asked and nobody was told
@@ -647,6 +656,8 @@ var allKinds = []Kind{
 	KindShiftHoldReleased,
 	KindShiftSeatDrained,
 	KindShiftReplaceAborted,
+	KindShiftReplaceStuck,
+	KindShiftReplaceSecondSlot,
 	KindShiftRequestStuck,
 	KindHandoffPut,
 	KindHandoffPutRefused,

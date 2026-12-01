@@ -743,3 +743,127 @@ func TestReplaceRoleCap(t *testing.T) {
 		t.Fatalf("Replacements = %+v, want two", got.Replacements)
 	}
 }
+
+// Review finding 1: D6's deadline applies only while the successor is not ready.
+// A ready pair stays with D2's retry: past the deadline nothing is deleted
+// except the predecessor on a retry, and the team's supervisor is told once.
+func TestReplaceDeadlineSparesAReadyPair(t *testing.T) {
+	f := newReplFixture(t, "test-repl-readydeadline", ageCond())
+	a, _ := f.pair(1, time.Hour, time.Hour, 0)
+	if err := f.ctrl.ReplaceSession(f.teamKey, a.Key(), ShiftOpts{NoHandoff: true}); err != nil {
+		t.Fatal(err)
+	}
+	e := f.onlyEntry(f.team())
+	f.ready(e.Successor)
+	f.failKill[a.Key()] = true
+	f.clock.Advance(defaultShiftTimeout + time.Minute)
+	for range 2 {
+		f.tick()
+	}
+	if _, err := f.store.GetSession(e.Successor); err != nil {
+		t.Fatalf("the ready successor was deleted at the deadline: %v", err)
+	}
+	for _, k := range f.deleted {
+		if k == e.Successor {
+			t.Fatalf("deleted = %v, want the ready successor kept", f.deleted)
+		}
+	}
+	if n := len(f.ring.Snapshot(events.Filter{Kind: events.KindShiftReplaceAborted}, 0)); n != 0 {
+		t.Fatalf("replace-aborted events = %d, want 0 for a ready pair", n)
+	}
+	if n := len(f.ring.Snapshot(events.Filter{Kind: events.KindShiftReplaceStuck}, 0)); n != 1 {
+		t.Fatalf("replace-stuck events = %d after two ticks past the deadline, want exactly 1", n)
+	}
+	if got := f.team(); len(got.Replacements) != 1 {
+		t.Fatalf("entry cleared or lost: %+v", got.Replacements)
+	}
+	f.failKill[a.Key()] = false
+	team := f.tick()
+	if len(team.Replacements) != 0 || len(f.drainedEvents()) != 1 {
+		t.Fatalf("after the kill worked: entries %+v, seat-drained events %d, want the entry cleared and one drain", team.Replacements, len(f.drainedEvents()))
+	}
+}
+
+// Review finding 2: a retried kill that succeeds is the entry's own drain, with
+// its Reason and the probe result, not seat-gone.
+func TestReplaceRetriedKillIsTheEntrysDrain(t *testing.T) {
+	f := newReplFixture(t, "test-repl-retrydrain", ageCond())
+	a, _ := f.pair(1, time.Hour, time.Hour, 0)
+	if err := f.ctrl.ReplaceSession(f.teamKey, a.Key(), ShiftOpts{NoHandoff: true}); err != nil {
+		t.Fatal(err)
+	}
+	e := f.onlyEntry(f.team())
+	f.ready(e.Successor)
+	// A failed kill leaves the predecessor's row Failed, not alive.
+	if err := f.store.UpdateSession(a.Key(), func(s *api.Session) error {
+		s.State = api.SessionFailed
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.failKill[a.Key()] = true
+	f.tick()
+	if got := f.team(); len(got.Replacements) != 1 {
+		t.Fatalf("entry cleared while the kill still fails: %+v", got.Replacements)
+	}
+	f.failKill[a.Key()] = false
+	team := f.tick()
+	if len(team.Replacements) != 0 {
+		t.Fatalf("entry still standing after the retried kill worked: %+v", team.Replacements)
+	}
+	evs := f.drainedEvents()
+	if len(evs) != 1 || evs[0].Reason != e.Reason || !strings.Contains(evs[0].Message, "handoff_present_at_drain=") {
+		t.Fatalf("seat-drained events = %+v, want one with reason %q and the probe result", evs, e.Reason)
+	}
+}
+
+// Review finding 3: D7's second slot says when it is used.
+func TestReplaceSecondPressureSlotIsSaid(t *testing.T) {
+	f := newReplFixture(t, "test-repl-secondslot", pressureCond())
+	a, b := f.pair(1, time.Hour, time.Hour, 0)
+	f.b = api.Session{}
+	start := func(seat api.Session) {
+		t.Helper()
+		team := f.team()
+		req := api.ShiftRequest{Session: seat.Key(), Role: testShiftRole, Cause: api.ShiftTriggerContextPressure, RequestedAt: f.clock.Now()}
+		if err := f.ctrl.startReplacement(&team, &team.Roles[0], seat, api.ShiftTriggerContextPressure, "marker", &req); err != nil {
+			t.Fatalf("start replacement of %s: %v", seat.Key(), err)
+		}
+	}
+	start(a)
+	if n := len(f.ring.Snapshot(events.Filter{Kind: events.KindShiftReplaceSecondSlot}, 0)); n != 0 {
+		t.Fatalf("second-slot events = %d after the first replacement, want 0", n)
+	}
+	start(b)
+	evs := f.ring.Snapshot(events.Filter{Kind: events.KindShiftReplaceSecondSlot}, 0)
+	if len(evs) != 1 || evs[0].Session != b.Key() || evs[0].Peer == "" {
+		t.Fatalf("second-slot events = %+v, want one for %s naming the replacement it joins", evs, b.Key())
+	}
+}
+
+// Review finding 4: the shift's carried requests are keyed by session, so a
+// role with two requests keeps both.
+func TestShiftCarriesEachSeatsRequestBySession(t *testing.T) {
+	f := newReplFixture(t, "test-repl-carrykey", ageCond())
+	a, b := f.pair(1, time.Hour, time.Hour, 0)
+	f.b = api.Session{}
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+		live.ShiftRequests = map[string]api.ShiftRequest{
+			a.Key(): {Session: a.Key(), Role: testShiftRole, Cause: api.HandoffCauseManual, RequestedAt: f.clock.Now()},
+			b.Key(): {Session: b.Key(), Role: testShiftRole, Cause: api.HandoffCauseManual, RequestedAt: f.clock.Now()},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ctrl.InitiateShift(f.teamKey, testShiftRole); err != nil {
+		t.Fatal(err)
+	}
+	got := f.team().Shift.HandoffRequests
+	if _, okA := got[a.Key()]; !okA {
+		t.Fatalf("Shift.HandoffRequests = %+v, want the request of %s kept under its session key", got, a.Key())
+	}
+	if _, okB := got[b.Key()]; !okB || len(got) != 2 {
+		t.Fatalf("Shift.HandoffRequests = %+v, want both seats' requests, keyed by session", got)
+	}
+}
