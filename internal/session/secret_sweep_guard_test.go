@@ -92,7 +92,7 @@ func TestALiveLegacyPathSeatHoldsTheSweepAndTheLogNamesIt(t *testing.T) {
 	if !exists(file) || n != 0 {
 		t.Errorf("a live legacy-path seat did not hold the sweep: file present %v, removals %d", exists(file), n)
 	}
-	if want := "alive seats with no recorded token path: 1 legacy-path, 0 other"; !strings.Contains(buf.String(), want) {
+	if want := "alive seats with no recorded token path: legacy-path 1, legacy-path-unknown 0, legacy-path-unconfirmed 0, other 0"; !strings.Contains(buf.String(), want) {
 		t.Errorf("the log does not say %q; it reads %q", want, buf.String())
 	}
 }
@@ -105,7 +105,33 @@ func TestARecordThatLostItsPathIsNamedAsOtherInTheHoldLog(t *testing.T) {
 
 	mgr.SweepSecretFiles()
 
-	if want := "alive seats with no recorded token path: 0 legacy-path, 1 other"; !strings.Contains(buf.String(), want) {
+	if want := "alive seats with no recorded token path: legacy-path 0, legacy-path-unknown 0, legacy-path-unconfirmed 0, other 1"; !strings.Contains(buf.String(), want) {
 		t.Errorf("the log does not say %q; it reads %q", want, buf.String())
+	}
+}
+
+// Every non-empty LegacyPath counts on the legacy side of the hold log, and the
+// line names each mark with its count (director ruling on aae-orc-n0sjw).
+func TestTheHoldLogCountsEachLegacyMarkOnItsOwn(t *testing.T) {
+	for _, tc := range []struct{ mark, want string }{
+		{"legacy-path-unknown", "legacy-path 0, legacy-path-unknown 1, legacy-path-unconfirmed 0, other 0"},
+		{"legacy-path-unconfirmed", "legacy-path 0, legacy-path-unknown 0, legacy-path-unconfirmed 1, other 0"},
+	} {
+		t.Run(tc.mark, func(t *testing.T) {
+			mgr, dir := sweepManagerNoRecords(t)
+			aliveWithoutTokenPath(t, mgr, api.SessionRunning)
+			updateStored(t, mgr, mgr.store.ListSessions()[0].Key(), func(s *api.Session) { s.LegacyPath = tc.mark })
+			file := sweepFile(t, dir, sweepA)
+			buf := captureLog(t)
+
+			n := mgr.SweepSecretFiles()
+
+			if !exists(file) || n != 0 {
+				t.Errorf("a live %s seat did not hold the sweep: file present %v, removals %d", tc.mark, exists(file), n)
+			}
+			if want := "alive seats with no recorded token path: " + tc.want; !strings.Contains(buf.String(), want) {
+				t.Errorf("the log does not say %q; it reads %q", want, buf.String())
+			}
+		})
 	}
 }
