@@ -33,16 +33,16 @@ Set WindowBar Colorful
 # text buffer, and the canvases the frames come from can still be repainting
 # (cmd/marvel/tape_settle_test.go).
 # Setup, not shown: the guard, a scratch HOME and bus directory, the pinned tools,
-# the scratch bus, and mcp, which launches the shim once for one identity, sends
-# it one tool call, closes its stdin, and prints the reply text and the shim's
-# exit status.
+# the scratch bus, and mcp, which runs scripts/c1-mcp.sh: it launches the shim
+# once for one identity, sends it one tool call, closes its stdin once the reply
+# is written, and prints the reply text and the shim's exit status.
 Hide
 Type `if env | grep -qE '^(MARVEL|DIRECTOR|NATS)_'; then echo "unset every MARVEL_, DIRECTOR_ and NATS_ variable first"; exit 1; fi` Enter
 Type `export PS1='$ ' HOME="$(mktemp -d /tmp/c1h.XXXXXX)" C1="$(mktemp -d /tmp/c1w.XXXXXX)"` Enter
 Type `scripts/c1-setup.sh "$C1" || exit 1` Enter
 Type `export PATH="$C1/bin:$PATH" DIRECTOR_TEAM=demo DIRECTOR_WORKSPACE=demo` Enter
 Type `b=$(director-tape-bus start --dir "$C1/bus") || exit 1; export $b` Enter
-Type `mcp() { local s; { echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"tape","version":"0"}}}'; echo '{"jsonrpc":"2.0","method":"notifications/initialized"}'; echo '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"'"$2"'","arguments":'"$3"'}}'; sleep 2; } | DIRECTOR_AGENT_ID=$1 director-mcp 2>/dev/null | sed -n '/"id":2/{s/.*"text":"//;s/"}\],.*$//;s/"}\]}}$//;s/\\n/\n/g;s/\\"/"/g;p;}'; s=${PIPESTATUS[1]}; echo "shim exit: $s"; }` Enter
+Type `mcp() { scripts/c1-mcp.sh "$@"; }` Enter
 Type "clear" Enter
 Wait+Screen@2m /\A\$\n*\z/
 Sleep 500ms

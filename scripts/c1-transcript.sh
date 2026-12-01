@@ -8,11 +8,11 @@
 #   scripts/c1-transcript.sh
 #
 # Two identities, alice and bob, each launch the director-mcp shim once per
-# command. A launch gets its requests on stdin, and stdin stays open until the
-# shim's reply is written (at most 20 seconds) and then closes, so the shim ends
-# on its own and the line "shim exit: N" is its own status. The shim cancels any
-# call still running when its stdin closes, so closing early loses the reply
-# (director-mcp serve, mcp.go). The tools
+# command, through scripts/c1-mcp.sh. A launch gets its requests on stdin, and
+# stdin stays open until the shim's reply is written (at most 20 seconds) and
+# then closes, so the shim ends on its own and the line "shim exit: N" is its own
+# status. The shim cancels any call still running when its stdin closes, and
+# answers "bus connecting" until its bus is up; c1-mcp.sh handles both. The tools
 # come from scripts/c1-setup.sh, pinned by checksum; the bus is director-tape-bus
 # on a port of its own with no credentials. The script needs linux amd64, curl,
 # python3 and network access to GitHub, and runs on the Tapes runner.
@@ -55,7 +55,9 @@ dump_logs() {
         tail -n 60 "$f"
       done < <(find "$bus_dir" -name '*.log' -type f 2>/dev/null | sort)
     fi
-  } 2>&1 | sed "s#$scratch#<scratch>#g" >&2
+  } 2>&1 | while IFS= read -r line || [[ -n "$line" ]]; do
+    printf '%s\n' "${line//"$scratch"/<scratch>}"
+  done >&2
 }
 
 cleanup() {
@@ -80,54 +82,13 @@ nats_url=$(printf '%s\n' "$bus_out" | sed -n 's/^NATS_URL=//p')
 [[ "$nats_url" == nats://127.0.0.1:* ]] || die "the scratch bus url is not on localhost: $nats_url"
 echo "c1-transcript: scratch bus at $nats_url" >&2
 
-# bounded waits for a pid, and ends it by pid at the limit in seconds.
-bounded() {
-  local pid=$1 limit=$2 end
-  end=$((SECONDS + limit))
-  while kill -0 "$pid" 2>/dev/null; do
-    if ((SECONDS >= end)); then
-      kill -TERM "$pid" 2>/dev/null || true
-      break
-    fi
-    sleep 0.2
-  done
-}
-
-# mcp ID TOOL ARGS launches the shim as ID, sends it initialize, the ready
-# notice and one tool call, closes its stdin once the reply is written, and prints
-# the text of the reply and the shim's exit status. The tape types the same
-# function, holding stdin open for 2 seconds instead of watching for the reply.
+# mcp ID TOOL ARGS runs scripts/c1-mcp.sh, which launches the shim once for one
+# identity, holds its stdin open until a real reply is written, and prints the
+# reply text and "shim exit: N". The tape calls the same script.
 mcp() {
-  local id=$1 tool=$2 args=$3 pid status=0 end
-  local init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"tape","version":"0"}}}'
-  : >"$scratch/mcp.out"
-  : >"$scratch/mcp.err"
-  {
-    printf '%s\n' "$init"
-    printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized"}'
-    printf '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"%s","arguments":%s}}\n' "$tool" "$args"
-    # Hold stdin open until the reply is written, at most 20 seconds, then let
-    # the reply finish before closing: the shim cancels a call still running
-    # when its stdin closes.
-    end=$((SECONDS + 20))
-    until grep -F '"id":2' "$scratch/mcp.out" >/dev/null; do
-      ((SECONDS < end)) || break
-      sleep 0.1
-    done
-    sleep 0.5
-  } | env -i HOME="$scratch/h" TMPDIR="$scratch/tmp" PATH="$PATH" NATS_URL="$nats_url" \
-    DIRECTOR_TEAM=demo DIRECTOR_WORKSPACE=demo DIRECTOR_AGENT_ID="$id" \
-    director-mcp >"$scratch/mcp.out" 2>"$scratch/mcp.err" &
-  pid=$!
-  bounded "$pid" 30
-  wait "$pid" || status=$?
-  {
-    echo "== $id $tool (exit $status)"
-    cat "$scratch/mcp.err"
-  } >>"$scratch/shim.err"
-  grep -F '"id":2' "$scratch/mcp.out" >/dev/null || die "$id $tool: the shim wrote no reply (exit $status)"
-  sed -n '/"id":2/{s/.*"text":"//;s/"}\],.*$//;s/"}\]}}$//;s/\\n/\n/g;s/\\"/"/g;p;}' "$scratch/mcp.out"
-  echo "shim exit: $status"
+  HOME="$scratch/h" TMPDIR="$scratch/tmp" NATS_URL="$nats_url" \
+    DIRECTOR_TEAM=demo DIRECTOR_WORKSPACE=demo C1_SHIM_LOG="$scratch/shim.err" \
+    "$repo/scripts/c1-mcp.sh" "$@"
 }
 
 out="$scratch/c1.txt"
