@@ -442,8 +442,10 @@ func TestTheSweepStillSweepsAnOverrideThatResolvesToTheLayoutDir(t *testing.T) {
 	})
 }
 
-// A store with no state file behind it is empty after a restart whatever the
-// seats are, so every file looks unowned. Nothing is swept from it.
+// An in-memory store (no state file) holds no record at start, whatever the
+// seats are, so every file looks unowned. Nothing is swept from it. This is the
+// zero-records rule below at work: the manager has no separate rule for a missing
+// state file, because the empty store is what that case amounts to at start.
 func TestTheSweepDoesNothingForAStoreWithNoStateFile(t *testing.T) {
 	home := shortHome(t)
 	t.Setenv(paths.HomeEnv, home)
@@ -477,5 +479,31 @@ func TestTheSweepDoesNothingForAStoreHoldingNoSessionRecords(t *testing.T) {
 
 	if n != 0 || !exists(live) {
 		t.Errorf("SweepSecretFiles() = %d and %s survives = %v, want 0 and true: a store with no session record names no file", n, live, exists(live))
+	}
+}
+
+// The daemon's own writes refuse a secrets directory that is a link, so the sweep
+// does too: when the layout's own <home>/run/launch-secrets is a link, nothing is
+// swept, though the override that names it resolves to itself. This is the case
+// that reaches the link check, which a link under a temp dir (an override that
+// differs from the layout) never does.
+func TestTheSweepRefusesAGenuineLayoutSecretsDirThatIsALink(t *testing.T) {
+	mgr, layoutDir := sweepManager(t)
+	real := filepath.Join(t.TempDir(), "real-secrets")
+	if err := os.Rename(layoutDir, real); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, layoutDir); err != nil {
+		t.Fatal(err)
+	}
+	victim := sweepFile(t, real, sweepA)
+
+	n := mgr.SweepSecretFiles()
+
+	if n != 0 || !exists(victim) {
+		t.Errorf("SweepSecretFiles() = %d and %s survives = %v, want 0 and true: the layout's secrets directory is a link", n, victim, exists(victim))
+	}
+	if exists(filepath.Join(real, ".sweep.lock")) {
+		t.Errorf("a lock file was created in %s through the layout's linked secrets directory", real)
 	}
 }
