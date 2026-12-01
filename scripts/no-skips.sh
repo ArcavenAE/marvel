@@ -51,7 +51,11 @@ fi
 mine='select((.Package // "") as $q | $q == $p or ($q | startswith($p + "/")))'
 rc=0
 # The most lines the gate prints of a hung package's output after its running-tests block (the goroutine dump).
-hang_cap=40
+# Go already prints every goroutine on a test timeout, and the first dump of a
+# hung restructure test (run 46244321459) was cut at 40 lines before it reached
+# the stack of the test that hung. A cap is kept only so a runaway dump cannot
+# fill the log.
+hang_cap=3000
 for pkg in "$@"; do
   bad=0
   skipped="$(jq -r --arg p "$pkg" --argjson allowed "$allowed" "$mine | select(.Action == \"skip\") | select(((.Package // \"\") + \" \" + (.Test // \"\")) as \$k | (\$allowed | index(\$k)) | not) | \"\(.Package) \(.Test // \"(no test files)\")\"" "$json")"
