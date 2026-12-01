@@ -183,7 +183,7 @@ marvel get <resource-type> [flags]
       --header                    print the daemon header above the sessions table even when stdout is not a terminal
       --load                      with get teams: one row per team with seats, mean ACTIVE% and limited seats
       --no-trunc                  print RUNTIME and WORKDIR in full instead of cutting them to fit
-  -o, --output string             print get team or get workspace as json or yaml (desired and observed sections), or get sessions as json or yaml (a list; with a cluster set, {clusters, sessions})
+  -o, --output string             print get team or get workspace as json or yaml (desired and observed sections), get budgets as a list of rows with resets_at and reading_age_seconds, or get sessions as json or yaml (a list; with a cluster set, {clusters, sessions})
       --since duration            with get account-readings: keep readings no older than this, as 1h or 90m, at least 1s (default: every reading held)
   -w, --watch seconds[=default]   watch sessions (optional: seconds, default 2)
 ```

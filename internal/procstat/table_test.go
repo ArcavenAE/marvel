@@ -249,9 +249,18 @@ func TestReadTableOnThisHost(t *testing.T) {
 		t.Skipf("the process table cannot be read here: %v", err)
 	}
 	var self *Proc
+	own := ownTree(procs, os.Getpid())
 	for i := range procs {
 		p := &procs[i]
-		if strings.Contains(p.Name, "/") {
+		// On Linux a kernel thread can rewrite its own comm between the table
+		// read and the check (kworker/u16:1-events_power_efficient became
+		// kworker/u16:1-mlx5_fc on a CI runner), so the comm check holds only
+		// for this process and its descendants, whose names this test controls.
+		// The parser's handling of a '/' in a kernel thread name is pinned by
+		// TestParseProcStatWideKeepsASlashInTheName. On darwin the name is the
+		// executable's last path element, which does not change, so every
+		// process is checked.
+		if strings.Contains(p.Name, "/") && (runtime.GOOS != "linux" || own[p.PID]) {
 			checkSlashName(t, *p)
 		}
 		if p.Elapsed < 0 || p.CPUTime < 0 {
@@ -267,6 +276,21 @@ func TestReadTableOnThisHost(t *testing.T) {
 	if self.RSSBytes <= 0 || self.Name == "" || self.PPID <= 0 {
 		t.Errorf("this process = %+v, want an RSS, a name and a parent", *self)
 	}
+}
+
+// ownTree is root and every process below it in procs, by parent pid.
+func ownTree(procs []Proc, root int) map[int]bool {
+	tree := map[int]bool{root: true}
+	for grew := true; grew; {
+		grew = false
+		for _, p := range procs {
+			if !tree[p.PID] && tree[p.PPID] {
+				tree[p.PID] = true
+				grew = true
+			}
+		}
+	}
+	return tree
 }
 
 // A Linux comm can hold '/', and the reader keeps it whole: kernel thread names

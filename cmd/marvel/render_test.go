@@ -470,8 +470,8 @@ func TestRenderBudgetTableAccountRows(t *testing.T) {
 	if !strings.Contains(fresh, "87%") {
 		t.Errorf("fresh row does not show the percentage: %q", fresh)
 	}
-	if !strings.Contains(fresh, "2d1h") {
-		t.Errorf("fresh row does not show the time to reset: %q", fresh)
+	if !strings.Contains(fresh, resets.UTC().Format(time.RFC3339)) {
+		t.Errorf("fresh row does not show the absolute reset time: %q", fresh)
 	}
 	if !strings.Contains(fresh, "seven_day") {
 		t.Errorf("fresh row does not name its window: %q", fresh)
