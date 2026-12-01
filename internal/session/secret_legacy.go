@@ -171,17 +171,20 @@ func (m *Manager) legacyAfterPass(key string, restored bool) {
 	if window <= 0 {
 		window = legacyConfirmWindow
 	}
+	busRole := m.onBusCheck(key)
 	err := m.store.UpdateSession(key, func(live *api.Session) error {
 		if live.LegacyPath != legacyMarked {
 			return api.ErrUnchanged
 		}
 		switch {
 		case restored:
-			live.LegacyRestoredAt = now
+			live.LegacyRestoredAt, live.LegacyConfirmedBy = now, ""
 		case live.LegacyRestoredAt.IsZero():
 			return api.ErrUnchanged
-		case live.LastHeartbeat.After(live.LegacyRestoredAt) || live.LastBusBeat.After(live.LegacyRestoredAt):
-			live.LegacyRestoredAt = time.Time{}
+		case busRole && live.LastBusBeat.After(live.LegacyRestoredAt):
+			live.LegacyRestoredAt, live.LegacyConfirmedBy = time.Time{}, "bus-beat"
+		case !busRole && live.LastHeartbeat.After(live.LegacyRestoredAt):
+			live.LegacyRestoredAt, live.LegacyConfirmedBy = time.Time{}, "heartbeat"
 		case now.Sub(live.LegacyRestoredAt) >= window:
 			live.LegacyPath = legacyUnconfirmed
 			live.LegacyRestoredAt = time.Time{}
@@ -194,4 +197,26 @@ func (m *Manager) legacyAfterPass(key string, restored bool) {
 	if err != nil {
 		log.Printf("session %s: settle the legacy restore: %v", key, err)
 	}
+}
+
+// onBusCheck reports whether the seat's role is on HealthCheckBus. Only the bus
+// beat shows that the restored bus password works, so for such a role it alone
+// confirms the restore; any other role, and a seat whose role cannot be read, is
+// confirmed by an admitted heartbeat (director ruling 01M8QHWCXS).
+func (m *Manager) onBusCheck(key string) bool {
+	rec, err := m.store.GetSession(key)
+	if err != nil {
+		return false
+	}
+	team, err := m.store.GetTeam(rec.Workspace + "/" + rec.Team)
+	if err != nil {
+		return false
+	}
+	for i := range team.Roles {
+		if team.Roles[i].Name == rec.Role {
+			hc := team.Roles[i].HealthCheck
+			return hc != nil && hc.Type == api.HealthCheckBus
+		}
+	}
+	return false
 }
