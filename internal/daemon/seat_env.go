@@ -28,7 +28,7 @@ func (d *Daemon) loadSeatEnv(socketPath string) {
 	cl := cfg.ClusterForSocket(socketPath)
 	spec, err := cl.SeatEnvSpec()
 	if err != nil {
-		log.Printf("seat env: %v; the seats start with the daemon's environment as it is", err)
+		d.seatLogf("seat env: %v; the seats start with the daemon's environment as it is", err)
 		return
 	}
 	if len(spec.PathPrepend) == 0 && len(spec.Unset) == 0 && len(spec.Secrets) == 0 {
@@ -40,7 +40,7 @@ func (d *Daemon) loadSeatEnv(socketPath string) {
 	}
 	d.driver.SetSeatEnv(spec.PathPrepend, spec.Unset)
 	if len(spec.PathPrepend) > 0 || len(spec.Unset) > 0 {
-		log.Printf("seat env: cluster %s puts %d directories in front of PATH and removes %d more variables in every seat", cluster, len(spec.PathPrepend), len(spec.Unset))
+		d.seatLogf("seat env: cluster %s puts %d directories in front of PATH and removes %d more variables in every seat", cluster, len(spec.PathPrepend), len(spec.Unset))
 	}
 	if vars := spec.SecretVars(); len(vars) > 0 {
 		// Names only, in the log and on the tmux argument list. A cluster that
@@ -60,12 +60,12 @@ func (d *Daemon) loadSeatEnv(socketPath string) {
 				d.seatLogf("seat env: %v", err)
 			}
 		}()
-		log.Printf("seat env: cluster %s keeps %d seat secret variable(s) out of the tmux server and every pane: %s", cluster, len(vars), strings.Join(vars, ", "))
+		d.seatLogf("seat env: cluster %s keeps %d seat secret variable(s) out of the tmux server and every pane: %s", cluster, len(vars), strings.Join(vars, ", "))
 		d.captureSeatSecrets(cluster, spec)
 		if d.sessMgr != nil {
 			dir := filepath.Join(filepath.Dir(socketPath), "seat-secrets")
 			if err := os.MkdirAll(dir, 0o700); err != nil {
-				log.Printf("seat env: no private directory for the seat secret hand-over, so seats start without their secrets: %v", err)
+				d.seatLogf("seat env: no private directory for the seat secret hand-over, so seats start without their secrets: %v", err)
 			} else {
 				_ = os.Chmod(dir, 0o700)
 				d.sessMgr.SeatSecrets = d
@@ -113,14 +113,14 @@ func (d *Daemon) captureSeatSecrets(cluster string, spec config.SeatEnv) {
 		switch {
 		case have:
 		case !set || value == "":
-			log.Printf("seat env: cluster %s: %s is not set in the daemon's environment, so a seat that declares %q starts without it", cluster, name, need)
+			d.seatLogf("seat env: cluster %s: %s is not set in the daemon's environment, so a seat that declares %q starts without it", cluster, name, need)
 		default:
 			err := d.store.CreateCredential(&api.Credential{
 				Name: seatSecretCredential(need), Kind: api.CredentialSeatSecret, Audience: "seats",
 				IssuedAt: time.Now().UTC(), Value: []byte(value),
 			})
 			if err != nil {
-				log.Printf("seat env: cluster %s: hold %s for the seats that declare %q: %v", cluster, name, need, err)
+				d.seatLogf("seat env: cluster %s: hold %s for the seats that declare %q: %v", cluster, name, need, err)
 			}
 		}
 	}
@@ -189,7 +189,7 @@ func (d *Daemon) spawnGate() string {
 		d.seatSecretMu.Lock()
 		d.seatStripLate = true
 		d.seatSecretMu.Unlock()
-		log.Printf("seat env: %s", note)
+		d.seatLogf("seat env: %s", note)
 		return note
 	}
 }
@@ -202,8 +202,14 @@ func (d *Daemon) boundOf() time.Duration {
 	return 10 * time.Second
 }
 
-// seatLogf writes one seat env log line. Declaration only: it uses the
-// process-wide logger until the implementation commit.
+// seatLogf writes one seat env log line to the daemon's own logger, or to the
+// process-wide one when none is set. The strip goroutine can write after the
+// test or the caller that started it has moved on, and a line sent through the
+// shared logger then lands in whatever sink is installed by then.
 func (d *Daemon) seatLogf(format string, args ...any) {
+	if d.logger != nil {
+		d.logger.Printf(format, args...)
+		return
+	}
 	log.Printf(format, args...)
 }
