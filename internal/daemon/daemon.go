@@ -277,6 +277,8 @@ type Daemon struct {
 	// accountWarn reports an account window reaching the cluster's warning
 	// level, once per window (marvel#1340).
 	accountWarn *accountWarner
+	// accountEvents emits the account window events (aae-orc-pugqi).
+	accountEvents *accountEvents
 	// logins is the login expiry service, nil until the daemon builds it
 	// (docs/design/native-checks.md section 2).
 	logins           *loginService
