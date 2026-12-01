@@ -3,6 +3,7 @@ package session
 import (
 	"bytes"
 	"log"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -181,6 +182,59 @@ func TestTheHoldLogCountsEachLegacyMarkOnItsOwn(t *testing.T) {
 			}
 			if want := "alive seats with no recorded token path: " + tc.want; !strings.Contains(buf.String(), want) {
 				t.Errorf("the log does not say %q; it reads %q", want, buf.String())
+			}
+		})
+	}
+}
+
+// Two starts. On the first start the sweep is held (the seat has no recorded
+// token path), then adopt runs the restore pass, whose markLegacy records the
+// key-derived paths and marks the seat legacy-path. On the second start the
+// record names a token path, but the pane still holds its own 32-hex file that no
+// record names, so the sweep must still be held and leave it. A one-start test
+// let this through (marvel#1664 review).
+func TestTheHoldSurvivesTheRestartThatMarkedTheSeat(t *testing.T) {
+	mgr, dir := sweepManagerNoRecords(t)
+	legacyDirs(t, mgr)
+	sess := legacySeat(t, mgr, "")
+	key := sess.Key()
+	panes := sweepFile(t, dir, sweepA)
+
+	if n := mgr.SweepSecretFiles(); n != 0 || !exists(panes) {
+		t.Errorf("first start: removals %d, the pane's file present %v, want the sweep held", n, exists(panes))
+	}
+	// Put the file back, so the second start is judged on its own whatever the
+	// first did.
+	panes = sweepFile(t, dir, sweepA)
+	mgr.restoreSecretFilesFor(storedOf(t, mgr, key))
+	marked := storedOf(t, mgr, key)
+	if marked.LegacyPath != markLegacy || marked.TokenPath == "" {
+		t.Fatalf("after adopt the record has mark %q and token path %q, want the seat marked legacy-path with a recorded path", marked.LegacyPath, marked.TokenPath)
+	}
+
+	n := mgr.SweepSecretFiles()
+
+	if n != 0 || !exists(panes) {
+		t.Errorf("second start: removals %d, the pane's file present %v; the marked seat's file was swept", n, exists(panes))
+	}
+}
+
+// The hold counts a session that counts as alive, takes its token by file, and
+// has an empty TokenPath or a non-empty LegacyPath, whatever its TokenPath
+// (director ruling on aae-orc-n0sjw).
+func TestAnAliveSeatWithALegacyMarkHoldsTheSweepWhateverItsTokenPath(t *testing.T) {
+	for _, mark := range []string{markLegacy, markUnknown, markUnconfirmed} {
+		t.Run(mark, func(t *testing.T) {
+			mgr, dir := sweepManagerNoRecords(t)
+			aliveWithoutTokenPath(t, mgr, api.SessionRunning)
+			recorded := filepath.Join(dir, ".recorded-by-key")
+			updateStored(t, mgr, mgr.store.ListSessions()[0].Key(), func(s *api.Session) {
+				s.LegacyPath, s.TokenPath = mark, recorded
+			})
+			file := sweepFile(t, dir, sweepA)
+
+			if n := mgr.SweepSecretFiles(); n != 0 || !exists(file) {
+				t.Errorf("a live %s seat with a recorded token path did not hold the sweep: removals %d, file present %v", mark, n, exists(file))
 			}
 		})
 	}
