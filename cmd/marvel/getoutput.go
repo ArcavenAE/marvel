@@ -7,6 +7,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/arcavenae/marvel/internal/admission"
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/daemonrpc"
 )
@@ -135,9 +136,9 @@ func renderGetOutput(doc any, format string) (string, error) {
 // request reaches the daemon. buildGetOutput and renderGetOutput trust it.
 func checkGetOutput(resource, format string) error {
 	switch strings.TrimSuffix(resource, "s") {
-	case "team", "workspace", "session":
+	case "team", "workspace", "session", "budget":
 	default:
-		return fmt.Errorf("-o applies to team, workspace and sessions only, not %q", resource)
+		return fmt.Errorf("-o applies to team, workspace, sessions and budgets only, not %q", resource)
 	}
 	if format != "json" && format != "yaml" {
 		return fmt.Errorf("unknown output format %q: use json or yaml", format)
@@ -164,6 +165,18 @@ func fetchGet(resourceType string, out any) error {
 func getWithOutput(resource, format string) error {
 	if err := checkGetOutput(resource, format); err != nil {
 		return err
+	}
+	if strings.TrimSuffix(resource, "s") == "budget" {
+		var rows []admission.Row
+		if err := fetchGet("budgets", &rows); err != nil {
+			return err
+		}
+		out, err := renderBudgetsOutput(rows, format)
+		if err != nil {
+			return err
+		}
+		fmt.Print(out)
+		return nil
 	}
 	if strings.TrimSuffix(resource, "s") == "session" {
 		sessions := []api.Session{}
@@ -206,4 +219,14 @@ func getWithOutput(resource, format string) error {
 	}
 	fmt.Print(out)
 	return nil
+}
+
+// renderBudgetsOutput prints the budget rows as the daemon sent them, as json
+// or yaml, so a tool reads resets_at (RFC3339) and reading_age_seconds without
+// parsing a table. An empty set is [].
+func renderBudgetsOutput(rows []admission.Row, format string) (string, error) {
+	if rows == nil {
+		rows = []admission.Row{}
+	}
+	return renderGetOutput(rows, format)
 }

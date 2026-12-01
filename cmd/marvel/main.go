@@ -1582,7 +1582,7 @@ under ? sort, ? lists every key, q quits.`,
 		"sessions columns, comma-separated and in order (overrides display.session_columns); names: "+validColumnNames())
 	cmd.Flags().BoolVar(&header, "header", false,
 		"print the daemon header above the sessions table even when stdout is not a terminal")
-	cmd.Flags().StringVarP(&output, "output", "o", "", "print get team or get workspace as json or yaml (desired and observed sections), or get sessions as json or yaml (a list; with a cluster set, {clusters, sessions})")
+	cmd.Flags().StringVarP(&output, "output", "o", "", "print get team or get workspace as json or yaml (desired and observed sections), get budgets as a list of rows with resets_at and reading_age_seconds, or get sessions as json or yaml (a list; with a cluster set, {clusters, sessions})")
 	return cmd
 }
 
@@ -4424,7 +4424,7 @@ func renderBudgetTable(rows []admission.Row) string {
 	var tally undrawTally
 	var buf bytes.Buffer
 	w := tabwriter.NewWriter(&buf, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintf(w, "WORKSPACE\tTEAM\tDIMENSION\tLIMIT\tOBSERVED\tHEADROOM\tSTATE\tWINDOW\tNOTE\n")
+	_, _ = fmt.Fprintf(w, "WORKSPACE\tTEAM\tDIMENSION\tLIMIT\tOBSERVED\tHEADROOM\tSTATE\tWINDOW\tAGE\tRESETS\tNOTE\n")
 	for _, r := range rows {
 		if r.Reading != "" {
 			writeAccountRow(w, r, &tally)
@@ -4434,7 +4434,7 @@ func renderBudgetTable(rows []admission.Row) string {
 		if note == "" {
 			note = "-"
 		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\t%s\n",
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\t-\t-\t%s\n",
 			tally.key(r.Workspace), tally.key(r.Team), r.Dimension, r.Limit, r.Observed, r.Headroom,
 			tally.draw(r.State), formatWindow(r.Window), tally.draw(note))
 	}
@@ -4464,16 +4464,24 @@ func writeAccountRow(w io.Writer, r admission.Row, tally *undrawTally) {
 	case r.Reading == "stale" && r.ReadingAgeSeconds > 0:
 		observed = fmt.Sprintf("%s (%s ago)", value, formatUntil(time.Duration(r.ReadingAgeSeconds)*time.Second))
 	}
+	if r.State == "reset-passed" && (r.Reading == "fresh" || r.Reading == "stale") {
+		observed = "last " + value
+	}
+	// RESETS is the time itself in UTC, never a countdown read at view time.
 	resets := "-"
 	if r.ResetsAt != nil {
-		resets = formatUntil(time.Until(*r.ResetsAt))
+		resets = r.ResetsAt.UTC().Format(time.RFC3339)
+	}
+	age := "-"
+	if r.Reading == "fresh" || r.Reading == "stale" {
+		age = formatUntil(time.Duration(r.ReadingAgeSeconds) * time.Second)
 	}
 	state := r.State
 	if state == "" {
 		state = "-"
 	}
-	_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t-\t%s\t-\t%s\t%s\t%s %s; %s\n",
-		tally.key(r.Workspace), tally.key(r.Team), r.Dimension, observed, tally.draw(state), resets, tally.draw(r.Account), tally.draw(r.AccountWindow), tally.draw(r.Note))
+	_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t-\t%s\t-\t%s\t-\t%s\t%s\t%s %s; %s\n",
+		tally.key(r.Workspace), tally.key(r.Team), r.Dimension, observed, tally.draw(state), age, resets, tally.draw(r.Account), tally.draw(r.AccountWindow), tally.draw(r.Note))
 }
 
 // floorOneDecimal prints v with one decimal, dropping the rest instead of

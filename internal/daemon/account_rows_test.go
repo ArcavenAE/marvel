@@ -109,8 +109,8 @@ func TestAccountRowsStaleIsNeverNearLimitAndNoneHasNoAge(t *testing.T) {
 		}
 	}
 	for _, r := range accountRows(api.NewAccountReadings(), []api.Session{accountSession("b", "claude")}, acctT0) {
-		if r.ReadingAgeSeconds != 0 || r.Observed != 0 || r.State != "-" {
-			t.Errorf("a none row = %+v, want no value, no age, STATE -", r)
+		if r.ReadingAgeSeconds != 0 || r.Observed != 0 || r.State != "unknown" {
+			t.Errorf("a none row = %+v, want no value, no age, STATE unknown", r)
 		}
 	}
 }
