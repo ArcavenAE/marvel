@@ -277,6 +277,10 @@ type Daemon struct {
 	// accountWarn reports an account window reaching the cluster's warning
 	// level, once per window (marvel#1340).
 	accountWarn *accountWarner
+	// accountEvents emits the account window events (aae-orc-pugqi).
+	accountEvents     *accountEvents
+	accountEventsMu   sync.Mutex
+	accountEventsLast time.Time
 	// logins is the login expiry service, nil until the daemon builds it
 	// (docs/design/native-checks.md section 2).
 	logins           *loginService
@@ -735,13 +739,18 @@ func (d *Daemon) Start(socketPath string) (err error) {
 	// root: one that lost the lock above never reaches it. Readings that cannot
 	// be kept are not worth refusing to start over; the series still answers
 	// from memory.
+	eventsDir := ""
 	if d.accountSeriesDir != "" {
 		if err := d.accountSeries.Attach(d.accountSeriesDir, d.accountSeriesRetention, time.Now()); err != nil {
 			log.Printf("warning: account series not persisted: %v", err)
 		} else {
 			d.seedAccountReadings(time.Now().UTC())
+			eventsDir = d.accountSeriesDir
 		}
 	}
+	// The account window events remember what they said beside the series, so a
+	// restart does not say a crossing again.
+	d.accountEvents = newAccountEvents(d.events, eventsDir)
 
 	// Refuse to start if a pid file already points at a live process.
 	if d.pidFile != "" {
