@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/arcavenae/marvel/internal/api"
 )
 
 // The senders fill the generic window (I-690 AL9). The fields are read through
@@ -83,6 +85,9 @@ func TestTheCodexDurationReadsInHoursAndDays(t *testing.T) {
 		{1440, "24h"},
 		{43200, "30d"},
 		{45, "45m"},
+		{90, "90m"},       // not a whole hour: stays in minutes
+		{10100, "10100m"}, // past a week but not a whole day or hour
+		{10140, "169h"},   // past a week, a whole hour, not a whole day
 	} {
 		ws := codexWindows(t, tc.minutes)
 		if len(ws) != 1 {
@@ -94,7 +99,8 @@ func TestTheCodexDurationReadsInHoursAndDays(t *testing.T) {
 }
 
 // A rollout that declares no length gives no duration: an absent length is not
-// guessed from the slot.
+// guessed from the slot. The duration half passes before the change (a control);
+// the source half is the red part.
 func TestACodexWindowWithNoLengthGetsNoDuration(t *testing.T) {
 	t.Parallel()
 	ws := codexWindows(t, 0)
@@ -135,24 +141,52 @@ func TestTheStatuslineSpendLimitIsLiftedAsAWindowInDollars(t *testing.T) {
 	wantField(t, "spend_limit", m, "duration", "month")
 	wantField(t, "spend_limit", m, "kind", "fixed")
 	wantField(t, "spend_limit", m, "source", "statusline")
-	// The stores keep a window only with a percentage, so one is derived from
-	// the two figures: 12.5 of 50.
-	wantField(t, "spend_limit", m, "used_percent", 25.0)
+	// No percentage is derived from the two figures (director ruling
+	// 01M8SN5CPT): a dollar window does not bind, gate or alert.
+	if _, ok := m["used_percent"]; ok {
+		t.Errorf("spend_limit carries a percentage: %v", m)
+	}
 }
 
+// A spend limit that is not a reading is left out. This is a control: it passes
+// before the change, since nothing lifts a spend_limit yet, and must keep
+// passing after it.
 func TestASpendLimitThatIsNotAReadingIsLeftOut(t *testing.T) {
 	t.Parallel()
 	for name, body := range map[string]string{
-		"no limit":       `{"rate_limits":{"spend_limit":{"used_usd":5,"period":"month"}}}`,
-		"zero limit":     `{"rate_limits":{"spend_limit":{"used_usd":5,"limit_usd":0,"period":"month"}}}`,
-		"negative limit": `{"rate_limits":{"spend_limit":{"used_usd":5,"limit_usd":-1,"period":"month"}}}`,
 		"no used":        `{"rate_limits":{"spend_limit":{"limit_usd":50,"period":"month"}}}`,
-		"negative used":  `{"rate_limits":{"spend_limit":{"used_usd":-5,"limit_usd":50}}}`,
+		"negative used":  `{"rate_limits":{"spend_limit":{"used_usd":-5,"limit_usd":50,"period":"month"}}}`,
 		"null block":     `{"rate_limits":{"spend_limit":null}}`,
 		"string figures": `{"rate_limits":{"spend_limit":{"used_usd":"5","limit_usd":"50"}}}`,
 	} {
 		if got := claudeAccountWindows([]byte(body)); len(got) != 0 {
 			t.Errorf("%s: windows = %+v, want none", name, got)
+		}
+	}
+}
+
+// The design allows a window with no limit: the figure is the reading. A limit
+// that cannot be one (zero or negative) is treated as absent, not guessed at,
+// and the used figure still stands.
+func TestASpendLimitWithNoUsableLimitKeepsTheUsedFigureOnly(t *testing.T) {
+	t.Parallel()
+	for name, body := range map[string]string{
+		"no limit":       `{"rate_limits":{"spend_limit":{"used_usd":5,"period":"month"}}}`,
+		"zero limit":     `{"rate_limits":{"spend_limit":{"used_usd":5,"limit_usd":0,"period":"month"}}}`,
+		"negative limit": `{"rate_limits":{"spend_limit":{"used_usd":5,"limit_usd":-1,"period":"month"}}}`,
+	} {
+		got := claudeAccountWindows([]byte(body))
+		if len(got) != 1 {
+			t.Errorf("%s: windows = %+v, want one", name, got)
+			continue
+		}
+		m := windowMap(t, got[0])
+		wantField(t, name, m, "used", 5.0)
+		wantField(t, name, m, "unit", "usd")
+		for _, k := range []string{"limit", "used_percent"} {
+			if _, ok := m[k]; ok {
+				t.Errorf("%s: %s present: %v", name, k, m)
+			}
 		}
 	}
 }
@@ -186,5 +220,24 @@ func TestASpendLimitBesideTheTwoWindowsIsLiftedWithThem(t *testing.T) {
 	}
 	if len(got) != 3 || !names["five_hour"] || !names["seven_day"] || !names["spend_limit"] {
 		t.Fatalf("windows = %+v, want five_hour, seven_day and spend_limit", got)
+	}
+}
+
+// The observation stamp keys on the figure. Two dollar readings that differ
+// only in the used figure are two figures, or an old stamp would stand for a
+// new reading.
+func TestTheFigureOfADollarReadingChangesWithTheUsedFigure(t *testing.T) {
+	t.Parallel()
+	one := `{"name":"spend_limit","unit":"usd","used":5,"limit":50}`
+	two := `{"name":"spend_limit","unit":"usd","used":6,"limit":50}`
+	figure := func(text string) string {
+		var w api.AccountWindow
+		if err := json.Unmarshal([]byte(text), &w); err != nil {
+			t.Fatal(err)
+		}
+		return figureOf([]api.AccountWindow{w})
+	}
+	if figure(one) == figure(two) {
+		t.Fatal("two different used figures fingerprint alike")
 	}
 }
