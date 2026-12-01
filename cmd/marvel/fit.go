@@ -55,6 +55,10 @@ type fitOptions struct {
 	// lead columns print first and are never cut by the fit: the KEY column
 	// of a view that reads several clusters.
 	lead []sessionColumn
+	// sticky, in a watch, holds the default columns already drawn: one stays drawn
+	// when its cells go blank, and the fit adds each column it draws. Nil outside
+	// a watch.
+	sticky map[string]bool
 }
 
 type fitResult struct {
@@ -221,7 +225,7 @@ func fitSessionTable(sessions []api.Session, cols []sessionColumn, o fitOptions)
 
 	cands, blank := tierColumns(o.width), map[string]bool(nil)
 	if hideBlankColumns {
-		cands, blank = dropBlankColumns(sessions, cands)
+		cands, blank = dropBlankColumns(sessions, cands, o.sticky)
 	}
 	fitted := append(append([]sessionColumn(nil), o.lead...), cands...)
 	table := renderTrimmed(sessions, fitted, o)
@@ -236,6 +240,9 @@ func fitSessionTable(sessions []api.Session, cols []sessionColumn, o fitOptions)
 	shown := make(map[string]bool, len(fitted))
 	for _, c := range fitted {
 		shown[c.name] = true
+		if o.sticky != nil {
+			o.sticky[c.name] = true
+		}
 	}
 	hidden := 0
 	for _, c := range namedColumns(fitPriority) {
@@ -260,7 +267,7 @@ var keepWhenBlank = map[string]bool{"workspace": true, "name": true, "state": tr
 // every column when there are no rows, and the columns in keepWhenBlank. The
 // names it dropped are returned, so the hidden-columns note does not count them
 // as cut by the width. A named column list never comes here.
-func dropBlankColumns(sessions []api.Session, cols []sessionColumn) ([]sessionColumn, map[string]bool) {
+func dropBlankColumns(sessions []api.Session, cols []sessionColumn, sticky map[string]bool) ([]sessionColumn, map[string]bool) {
 	if len(sessions) == 0 {
 		return cols, nil
 	}
@@ -272,7 +279,7 @@ func dropBlankColumns(sessions []api.Session, cols []sessionColumn) ([]sessionCo
 	var kept []sessionColumn
 	dropped := map[string]bool{}
 	for _, c := range cols {
-		blank := !keepWhenBlank[c.name]
+		blank := !keepWhenBlank[c.name] && !sticky[c.name]
 		for _, r := range rows {
 			if cell := strings.TrimSpace(c.pick(r)); cell != "" && cell != "-" {
 				blank = false

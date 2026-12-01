@@ -402,6 +402,7 @@ func renderFanFrame(ws *watchSort, cfg fanWatchConfig, states []*fanState, now t
 	ws.reconcileSelection()
 	sortSessions(ws.lastSessions, ws)
 	fit := fitOptions{
+		sticky:   ws.stickyColumns(),
 		width:    terminalWidth(),
 		explicit: ws.explicit,
 		noTrunc:  ws.noTrunc,

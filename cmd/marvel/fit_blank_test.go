@@ -86,3 +86,37 @@ func TestAnEmptyTableAndANamedListKeepTheirColumns(t *testing.T) {
 		t.Errorf("a column the operator named stays even when blank:\n%s", table)
 	}
 }
+
+// In a watch, a column that has been drawn stays drawn for the life of that
+// watch: a column with a value on one frame and blank on the next is still
+// there, so the layout does not shift between redraws.
+func TestAColumnTheWatchHasShownStaysShown(t *testing.T) {
+	withRateClock(t)
+	setWidth(t, 200)
+	cols, explicit, err := loadSessionColumnsSel("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	headerOf := func(ws *watchSort, sessions []api.Session) string {
+		ws.explicit = explicit
+		ws.lastSessions = sessions
+		frame := ws.sessionsViewTotals(sessions, "", fitOptions{width: 200, explicit: explicit, sticky: ws.stickyColumns()}, "", nil)
+		return strings.SplitN(frame, "\n", 2)[0]
+	}
+	withValue := blankFixture() // mCPU and RSS have values
+	blank := []api.Session{plain("seat-0"), plain("seat-1")}
+
+	ws := newWatchState(cols)
+	if h := headerOf(ws, withValue); !strings.Contains(h, "mCPU") {
+		t.Fatalf("fixture: mCPU should be drawn while it has values:\n%s", h)
+	}
+	if h := headerOf(ws, blank); !strings.Contains(h, "mCPU") || !strings.Contains(h, "RSS") {
+		t.Errorf("a column the watch has shown must stay drawn when its cells go blank:\n%s", h)
+	}
+
+	// A watch that never saw a value does not draw the blank column.
+	fresh := newWatchState(cols)
+	if h := headerOf(fresh, blank); strings.Contains(h, "mCPU") {
+		t.Errorf("control: a watch that has not shown mCPU leaves it out while it is blank:\n%s", h)
+	}
+}
