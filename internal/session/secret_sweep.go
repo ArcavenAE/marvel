@@ -73,7 +73,8 @@ func (m *Manager) SweepSecretFiles() int {
 		log.Printf("secret sweep: %s is not a private directory of this user; not swept", dir)
 		return 0
 	}
-	// A live seat that takes its token by file but records no TokenPath may own a
+	// A live seat that takes its token by file but records no TokenPath, or carries
+	// a legacy mark, may own a
 	// file in this directory that no record names: after a downgrade across the
 	// recorded-path change and an upgrade, the sweep would read that file as
 	// unrecorded and remove it, and the seat's next beat would be refused. The
@@ -106,14 +107,18 @@ type holdCounts struct{ legacy, unknown, unconfirmed, other int }
 func (c holdCounts) total() int { return c.legacy + c.unknown + c.unconfirmed + c.other }
 
 // aliveWithoutTokenPath counts the sessions whose state counts as alive, that
-// take the heartbeat token by file, and whose record names no TokenPath, by the
-// legacy mark each carries. Any non-empty mark counts on the legacy side; a mark
-// this build does not know is counted with legacy-path-unknown.
+// take the heartbeat token by file, and that either name no TokenPath or carry a
+// legacy mark, whatever their TokenPath, by the mark each carries. The mark
+// counts because adopt records the key-derived paths when it marks a seat, so on
+// the next start the record names a path while the pane still holds its own file
+// that no record names. Only re-casting the seat ends the hold. Any non-empty
+// mark counts on the legacy side; a mark this build does not know is counted
+// with legacy-path-unknown.
 func (m *Manager) aliveWithoutTokenPath() holdCounts {
 	var c holdCounts
 	for _, s := range m.store.ListSessions() {
 		rec := s
-		if !rec.State.CountsAsAlive() || rec.TokenPath != "" || !m.byFile(&rec) {
+		if !rec.State.CountsAsAlive() || (rec.TokenPath != "" && rec.LegacyPath == "") || !m.byFile(&rec) {
 			continue
 		}
 		switch rec.LegacyPath {

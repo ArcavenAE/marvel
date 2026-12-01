@@ -154,8 +154,10 @@ this change.
   path after a downgrade and an upgrade): its file is named by no record, so
   the sweep would remove it. One log line counts the alive seats by mark (legacy-path,
   legacy-path-unknown, legacy-path-unconfirmed) and those with none ("other"). The legacy mark is set in the restore pass, after the sweep, so on
-  the first start after S6 such a seat counts as "other". The sweep is inert on
-  a host until those seats are re-cast (marvel#1663).
+  the first start after S6 such a seat counts as "other". A seat that carries a legacy mark holds the sweep whatever its
+  recorded `TokenPath`, because adopt records the key-derived paths when it marks
+  the seat. The sweep is inert on a host until those seats are re-cast, which is
+  the only thing that ends the hold (marvel#1663).
   Under a `MARVEL_TOKEN_DIR` override that names a directory other than the
   layout's secrets dir (compared as resolved paths), nothing is swept, and stale
   files there are the operator's to remove; nor is anything swept when the
