@@ -289,15 +289,17 @@ func (m *Manager) commitRepair(rec *api.Session, f secretFile, cause repairCause
 // goes with no restore to say so.
 func (m *Manager) setRepairFailed(key string, rec *api.Session, class, detail string, wrote bool) {
 	var before string
+	changed := false
 	err := m.store.UpdateSession(key, func(live *api.Session) error {
 		if !samePaths(live, rec) || live.SecretRepairFailed == class {
 			return api.ErrUnchanged
 		}
 		before = live.SecretRepairFailed
 		live.SecretRepairFailed = class
+		changed = true
 		return nil
 	})
-	if err != nil || before == class {
+	if err != nil || !changed {
 		return
 	}
 	switch {
