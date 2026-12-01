@@ -158,7 +158,7 @@ func TestADayFileWrittenBeforeTheGenericFieldsStillLoads(t *testing.T) {
 	}
 	s := attachedSeries(t, dir, seriesT0.Add(time.Minute))
 	got := s.Samples(seriesKey(), "five_hour", time.Time{}, time.Time{})
-	if len(got) != 1 || got[0].UsedPercent != 10 {
+	if len(got) != 1 || pctOf(got[0]) != 10 {
 		t.Fatalf("samples = %+v, want the one pre-AL9 reading", got)
 	}
 }
@@ -325,5 +325,37 @@ func TestTwoDollarReadingsThatDifferInUsedAreNotARepeat(t *testing.T) {
 	s.Append(k, []AccountWindow{windowOf(t, later)}, "ws/a", seriesT0.Add(10*time.Second))
 	if got := s.Samples(k, "spend_limit", time.Time{}, time.Time{}); len(got) != 2 {
 		t.Fatalf("samples = %d, want 2", len(got))
+	}
+}
+
+// Known limit, pinned so it is read as a hazard and not as a guarantee: an old
+// client decodes a sample that has no percentage into a float64 field, which
+// reads 0. A dollar window therefore shows 0% to a client or a daemon from
+// before this change (a downgrade, or an older CLI) until the sample ages out
+// of the series. It does not bind: binding needs 100 or more, and no ruling
+// covers spend.
+func TestAnOldClientReadsADollarSampleAsZeroPercent(t *testing.T) {
+	t.Parallel()
+	s := NewAccountSeries("kinu", DefaultSeriesRetention)
+	k := seriesKey()
+	s.Append(k, []AccountWindow{windowOf(t, spendWindowJSON)}, "ws/a", seriesT0)
+	got := s.Samples(k, "spend_limit", time.Time{}, time.Time{})
+	if len(got) != 1 {
+		t.Fatalf("samples = %d, want 1", len(got))
+	}
+	b, err := json.Marshal(got[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	type legacySample struct {
+		Window      string  `json:"window"`
+		UsedPercent float64 `json:"used_percent"`
+	}
+	var old legacySample
+	if err := json.Unmarshal(b, &old); err != nil {
+		t.Fatalf("old client decode: %v", err)
+	}
+	if old.Window != "spend_limit" || old.UsedPercent != 0 {
+		t.Fatalf("old client read %+v, want the window with 0 percent", old)
 	}
 }

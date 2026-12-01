@@ -47,7 +47,7 @@ func TestDaemonKeepsAccountSeriesAcrossARestart(t *testing.T) {
 	}
 	t.Cleanup(second.Stop)
 	got := second.accountSeries.Samples(key, "five_hour", time.Time{}, time.Time{})
-	if len(got) != 1 || got[0].UsedPercent != 12 {
+	if len(got) != 1 || pctOf(got[0]) != 12 {
 		t.Fatalf("series after the restart = %+v, want the one reading the first daemon took", got)
 	}
 }
