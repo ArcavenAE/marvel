@@ -628,3 +628,16 @@ func TestTapesRenderTheM3Tape(t *testing.T) {
 		}
 	}
 }
+
+// The E2 tape (a killed worker replaced, a scribe read and typed into) is
+// rendered and compared beside E1 and M3.
+func TestTapesRenderTheE2Tape(t *testing.T) {
+	t.Parallel()
+	w, _ := loadTapes(t)
+	for _, job := range []string{"render", "drift"} {
+		got := tapesJobNamed(t, w, job).Strategy.Matrix.Tape
+		if !slices.Contains(got, "e2") {
+			t.Errorf("the %s job covers tapes %v, want e2 as well", job, got)
+		}
+	}
+}
