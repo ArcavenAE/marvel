@@ -430,6 +430,7 @@ func TestTotalsFollowTheDrawnColumnsThroughTheFit(t *testing.T) {
 // what the table drew, so it carries a field for each of those, and none for a
 // column the width dropped (design section 2.1).
 func TestTotalsCarryEveryDrawnColumnOnTheDefaultView(t *testing.T) {
+	keepBlankColumns(t)
 	a := sampled("a1", api.SessionRunning, 10, 1<<20)
 	a.SpendOut = tokens(1000)
 	for _, c := range []struct {
