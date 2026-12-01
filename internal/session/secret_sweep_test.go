@@ -395,6 +395,11 @@ func TestTheSweepStillSweepsAnOverrideThatResolvesToTheLayoutDir(t *testing.T) {
 
 	t.Run("a relative override", func(t *testing.T) {
 		more := sweepFile(t, layoutDir, sweepC)
+		// The first subtest's link is gone with its temp dir; the record now names
+		// the kept file by the layout's own path.
+		for _, sess := range mgr.store.ListSessions() {
+			updateStored(t, mgr, sess.Key(), func(s *api.Session) { s.TokenPath = kept })
+		}
 		resolved, err := filepath.EvalSymlinks(layoutDir)
 		if err != nil {
 			t.Fatal(err)
