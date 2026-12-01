@@ -29,7 +29,7 @@ var e2Beats = []string{
 	"marvel kill " + e2Worker,
 	"marvel get sessions",
 	"marvel capture " + e2Scribe,
-	"marvel inject " + e2Scribe + " `back from lunch` --key Enter",
+	"marvel inject " + e2Scribe + " 'back from lunch' --key Enter",
 	"marvel capture " + e2Scribe,
 }
 
@@ -65,13 +65,8 @@ func TestE2TapeShowsTheBeatsInOrder(t *testing.T) {
 
 func TestE2TranscriptShowsTheTapesCommandsInOrder(t *testing.T) {
 	got := e1TranscriptCommands(readE1File(t, "e2.txt"))
-	// The transcript writes the inject line with the quotes a shell would take.
-	want := make([]string, len(e2Beats))
-	for i, b := range e2Beats {
-		want[i] = strings.ReplaceAll(b, "`", "'")
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("e2.txt runs %q, want %q", got, want)
+	if !slices.Equal(got, e2Beats) {
+		t.Errorf("e2.txt runs %q, want %q", got, e2Beats)
 	}
 }
 
@@ -204,5 +199,35 @@ func TestE2ManifestAsksForThreeSessionsAndAKeptScribe(t *testing.T) {
 	}
 	if size != 3 {
 		t.Errorf("examples/e2.toml asks for %d sessions, want 3 (two workers and a scribe)", size)
+	}
+}
+
+// The replacement keeps generation 1 and takes a new replica index, which is what
+// the page says; a rolling shift would show g2.
+func TestE2TranscriptListingsAreAllGenerationOne(t *testing.T) {
+	rows := 0
+	for _, line := range strings.Split(readE1File(t, "e2.txt"), "\n") {
+		f := strings.Fields(line)
+		for i, w := range f {
+			if strings.HasPrefix(w, "crew-") && i > 0 && slices.Contains(f[i:], "running") {
+				rows++
+				if f[i-1] != "1" {
+					t.Errorf("row %q reads generation %q, want 1", line, f[i-1])
+				}
+			}
+		}
+	}
+	if rows != 6 {
+		t.Errorf("e2.txt holds %d session rows, want 6 (two listings of three)", rows)
+	}
+}
+
+func TestE2ManifestSaysRestartAlwaysOnEveryRole(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "examples", "e2.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(data), `restart_policy = "always"`); got != 2 {
+		t.Errorf("examples/e2.toml says restart_policy = \"always\" %d times, want once on each of its 2 roles", got)
 	}
 }
