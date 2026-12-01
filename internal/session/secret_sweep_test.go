@@ -239,11 +239,9 @@ func TestTheSweepFollowsNoLink(t *testing.T) {
 	})
 }
 
-// A record that is neither alive nor marked legacy does not make its pattern
-// file a keeper for ever: only a live record names a file for the sweep. The
-// design removes the recorded legacy files of an ended seat; it names no other
-// kind of ended seat, so the file of an unmarked ended seat is left for the
-// seat's own delete path, which removes it at the recorded path.
+// Any record that names a pattern file keeps it; only the legacy files of an
+// ended seat go. The file of an unmarked ended seat is left for the seat's own
+// delete path, which removes it at the recorded path.
 func TestARecordedPatternFileOfAnUnmarkedEndedSeatSurvivesTheSweep(t *testing.T) {
 	mgr, dir := sweepManager(t)
 	sess := legacySeat(t, mgr, "squad")
