@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"time"
 
@@ -49,13 +50,63 @@ func claudeAccountWindows(raw []byte) []api.AccountWindow {
 		if !ok {
 			continue
 		}
-		aw := api.AccountWindow{Name: w.name, UsedPercent: &pct}
+		aw := api.AccountWindow{Name: w.name, UsedPercent: &pct, Source: api.SourceStatusline}
 		if w.window.ResetsAt.Valid {
 			aw.ResetsAt = w.window.ResetsAt.Time
 		}
 		out = append(out, aw)
 	}
+	if sw, ok := spendLimitWindow(p.RateLimits.SpendLimit); ok {
+		out = append(out, sw)
+	}
 	return out
+}
+
+// spendLimitWindow lifts the gateway's spend limit as a window in dollars. It
+// is a reading with a used figure that is a number from zero up. The limit is
+// carried when it is positive, and left out otherwise, so a window with no
+// limit stands on its used figure. No percentage is derived from the two: a
+// dollar window does not bind, gate or alert (director ruling 01M8SN5CPT).
+// Binding on spend would be a behavior change with thresholds of its own. The
+// period gives a duration, and kind fixed, only when it is a calendar period
+// this build knows; any other is left out and not guessed.
+func spendLimitWindow(s *spendLimit) (api.AccountWindow, bool) {
+	if s == nil || s.UsedUSD == nil {
+		return api.AccountWindow{}, false
+	}
+	used := *s.UsedUSD
+	if math.IsNaN(used) || math.IsInf(used, 0) || used < 0 {
+		return api.AccountWindow{}, false
+	}
+	w := api.AccountWindow{Name: "spend_limit", Unit: "usd", Used: &used, Source: api.SourceStatusline}
+	if s.LimitUSD != nil {
+		if limit := *s.LimitUSD; limit > 0 && !math.IsInf(limit, 0) {
+			w.Limit = &limit
+		}
+	}
+	switch s.Period {
+	case "day", "week", "month":
+		w.Duration, w.Kind = s.Period, api.KindFixed
+	}
+	return w, true
+}
+
+// windowDuration writes a window length given in minutes the way the design
+// does: minutes below an hour, hours below a week, days from a week up, and
+// only whole units, so 90 minutes stays "90m". Zero or less is no length. In
+// these strings "m" always means minutes; a calendar month is the word "month"
+// (see spendLimitWindow), never "1m".
+func windowDuration(minutes int) string {
+	switch {
+	case minutes <= 0:
+		return ""
+	case minutes >= 7*24*60 && minutes%(24*60) == 0:
+		return fmt.Sprintf("%dd", minutes/(24*60))
+	case minutes%60 == 0:
+		return fmt.Sprintf("%dh", minutes/60)
+	default:
+		return fmt.Sprintf("%dm", minutes)
+	}
 }
 
 // codexAccountWindows lifts the usable windows out of the rollout a codex hook
@@ -79,7 +130,12 @@ func codexAccountWindows(raw []byte, now time.Time) ([]api.AccountWindow, time.T
 		if !ok || (!w.ResetsAt.IsZero() && !w.ResetsAt.After(now)) {
 			continue
 		}
-		out = append(out, api.AccountWindow{Name: w.Name, UsedPercent: &pct, ResetsAt: w.ResetsAt})
+		aw := api.AccountWindow{Name: w.Name, UsedPercent: &pct, ResetsAt: w.ResetsAt, Source: api.SourceRollout}
+		if d := windowDuration(w.Minutes); d != "" {
+			// codex documents the length as a rolling window.
+			aw.Duration, aw.Kind = d, api.KindRolling
+		}
+		out = append(out, aw)
 	}
 	if len(out) == 0 {
 		return nil, time.Time{}

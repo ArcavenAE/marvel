@@ -44,8 +44,11 @@ func (s *AccountSeries) Newest() []NewestReading {
 			if head.At.Sub(last.At) > ReadingMaxAge {
 				continue
 			}
-			used := last.UsedPercent
-			r.Windows = append(r.Windows, AccountWindow{Name: sk.window, UsedPercent: &used, ResetsAt: last.ResetsAt})
+			r.Windows = append(r.Windows, AccountWindow{
+				Name: sk.window, UsedPercent: cloneFloat(last.UsedPercent), ResetsAt: last.ResetsAt,
+				Duration: last.Duration, Kind: last.Kind, Unit: last.Unit,
+				Used: cloneFloat(last.Used), Limit: cloneFloat(last.Limit), Source: last.Source,
+			})
 		}
 		sort.Slice(r.Windows, func(i, j int) bool { return r.Windows[i].Name < r.Windows[j].Name })
 		out = append(out, r)

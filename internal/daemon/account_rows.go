@@ -97,6 +97,11 @@ func accountRowsAt(readings *api.AccountReadings, sessions []api.Session, now ti
 		wins := append([]api.AccountWindow(nil), reading.Windows...)
 		sort.Slice(wins, func(i, j int) bool { return wins[i].Name < wins[j].Name })
 		for _, w := range wins {
+			if w.UsedPercent == nil {
+				// A window with no percentage (a dollar window) has no row here: a
+				// row would print it as 0%. It is read from the readings store.
+				continue
+			}
 			r := base
 			r.AccountWindow = w.Name
 			if !w.ResetsAt.IsZero() {
