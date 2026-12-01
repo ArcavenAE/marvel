@@ -42,6 +42,12 @@ type Row struct {
 	EmptyCCExits    Cell `json:"empty_c_c_exits"`
 	BusPublishScope Cell `json:"bus.publish_scope"`
 
+	// The mail cells (R17). They are not rendered or listed until the
+	// change that fills them.
+	MailOldestAge Cell `json:"mail.oldest_age"`
+	MailLastAckAt Cell `json:"mail.last_ack_at"`
+	MailSource    Cell `json:"mail.source"`
+
 	// Duties holds one cell for each duty the seat's role declares, keyed by
 	// the full cell name, "duty." plus the duty name, the key ReadinessCells
 	// uses. A bare duty name is never a key.

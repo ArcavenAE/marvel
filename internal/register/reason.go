@@ -28,3 +28,13 @@ func Reasons() []string { return slices.Clone(reasons) }
 // ValidReason reports whether s is in the vocabulary. It matches the whole
 // string, so a code with a space or a newline around it is not one.
 func ValidReason(s string) bool { return slices.Contains(reasons, s) }
+
+// The codes the mail cells carry (docs/design/watcher-mail-age-first-slice.md
+// section 2.4). They join the vocabulary in the change that emits them.
+const (
+	ReasonWatcherOff          = "watcher-off"
+	ReasonWatcherNotRun       = "watcher-not-run"
+	ReasonNoManagedBus        = "no-managed-bus"
+	ReasonMailUnknown         = "mail-unknown"
+	ReasonGlobalTierUngranted = "global-tier-ungranted"
+)

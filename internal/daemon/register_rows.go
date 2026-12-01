@@ -3,6 +3,7 @@ package daemon
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/config"
@@ -32,6 +33,7 @@ func (d *Daemon) registerRowFor(s api.Session) register.Row {
 		Seat:           s.Key(),
 		Duties:         config.ResolvedDuties(d.roleOfSession(s)),
 		ObservedDuties: d.observedDuties(s.Key()),
+		Mail:           d.mailInput(s, time.Now().UTC()),
 	})
 }
 

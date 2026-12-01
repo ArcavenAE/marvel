@@ -34,6 +34,7 @@ import (
 	"github.com/arcavenae/marvel/internal/hostvitals"
 	"github.com/arcavenae/marvel/internal/limitmenu"
 	"github.com/arcavenae/marvel/internal/logbuf"
+	"github.com/arcavenae/marvel/internal/mail"
 	"github.com/arcavenae/marvel/internal/panemenu"
 	"github.com/arcavenae/marvel/internal/paths"
 	"github.com/arcavenae/marvel/internal/pidfile"
@@ -48,6 +49,7 @@ import (
 	"github.com/arcavenae/marvel/internal/tmux"
 	"github.com/arcavenae/marvel/internal/usage"
 	"github.com/arcavenae/marvel/internal/view"
+	"github.com/arcavenae/marvel/internal/watcher"
 )
 
 const (
@@ -100,6 +102,19 @@ type Daemon struct {
 	// registerDir is where the register's pull file is written each pass.
 	// Empty when the layout cannot be resolved, which turns the pass off.
 	registerDir string
+
+	// The watcher (docs/design/watcher-mail-age-first-slice.md). watch is nil
+	// while none runs; watchMode is the configured mode and watchCode the
+	// register code every mail cell reads while no watcher runs.
+	watch     *watcher.Watcher
+	watchMode string
+	watchCode string
+	// watcherReader, watcherNow and watcherInterval are seams a test sets;
+	// openJS dials the managed broker.
+	watcherReader   mail.MailReader
+	watcherNow      func() time.Time
+	watcherInterval time.Duration
+	openJS          func(ctx context.Context, url, user, password string) (bus.JetStream, func(), error)
 	// scheduleHistoryMax is the cluster's ceiling on a scheduled role's
 	// schedule.history; zero means the default.
 	scheduleHistoryMax int

@@ -15,6 +15,9 @@ type Input struct {
 	// Duties and ignores every other key, so a reading for a duty the role no
 	// longer declares, or for another cell family, never reaches the row.
 	ObservedDuties map[string]Cell
+	// Mail is the watcher's reading of the seat's mail; nil leaves the mail
+	// cells unmeasured.
+	Mail *MailInput
 }
 
 // Declared is the build-derived values of a row (design section 4): the
@@ -40,6 +43,7 @@ func Build(in Input) Row {
 		Alive: unmeasured(), PaneAlive: unmeasured(),
 		HarnessVersion: unmeasured(), HarnessCovered: unmeasured(), HarnessReader: unmeasured(),
 		InterruptKey: unmeasured(), EmptyCCExits: unmeasured(), BusPublishScope: unmeasured(),
+		MailOldestAge: unmeasured(), MailLastAckAt: unmeasured(), MailSource: unmeasured(),
 	}
 	row.HarnessReader = in.Declared.cell(in.Declared.HarnessReader)
 	row.InterruptKey = in.Declared.cell(in.Declared.InterruptKey)
