@@ -152,7 +152,7 @@ func TestAnOldClientStillReadsANewWindow(t *testing.T) {
 func TestADayFileWrittenBeforeTheGenericFieldsStillLoads(t *testing.T) {
 	dir := t.TempDir()
 	day := seriesT0.UTC().Format(seriesDayLayout) + seriesDaySuffix
-	line := `{"key":{"Harness":"claude","Backend":"` + BackendDefaultName + `"},"sample":{"cluster":"kinu","account":"x","window":"five_hour","used_percent":10,"at":"2026-11-10T12:00:00Z","session":"ws/a"}}` + "\n"
+	line := `{"key":{"harness":"claude","backend":"` + BackendDefaultName + `"},"sample":{"cluster":"kinu","account":"x","window":"five_hour","used_percent":10,"at":"2026-11-10T12:00:00Z","session":"ws/a"}}` + "\n"
 	if err := os.WriteFile(filepath.Join(dir, day), []byte(line), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -160,5 +160,170 @@ func TestADayFileWrittenBeforeTheGenericFieldsStillLoads(t *testing.T) {
 	got := s.Samples(seriesKey(), "five_hour", time.Time{}, time.Time{})
 	if len(got) != 1 || got[0].UsedPercent != 10 {
 		t.Fatalf("samples = %+v, want the one pre-AL9 reading", got)
+	}
+}
+
+// A window in dollars carries used and limit and no percentage (director ruling
+// 01M8SN5CPT: no derived percent). The stores keep it, since a window is kept
+// for what it says. A percentage that is absent is absent, never zero.
+
+const spendWindowJSON = `{"name":"spend_limit","duration":"month","kind":"fixed","unit":"usd","used":12.5,"limit":50,"source":"statusline"}`
+
+const spendNoLimitJSON = `{"name":"spend_limit","unit":"usd","used":12.5,"source":"statusline"}`
+
+func windowOf(t *testing.T, text string) AccountWindow {
+	t.Helper()
+	var w AccountWindow
+	if err := json.Unmarshal([]byte(text), &w); err != nil {
+		t.Fatalf("decode window: %v", err)
+	}
+	return w
+}
+
+func wantNoKey(t *testing.T, where string, m map[string]any, keys ...string) {
+	t.Helper()
+	for _, k := range keys {
+		if v, ok := m[k]; ok {
+			t.Errorf("%s: %s = %v, want it absent (record %v)", where, k, v, m)
+		}
+	}
+}
+
+func TestTheReadingStoreKeepsADollarWindowWithNoPercent(t *testing.T) {
+	t.Parallel()
+	a := NewAccountReadings()
+	k := seriesKey()
+	if !a.Record(k, []AccountWindow{windowOf(t, spendWindowJSON)}, "ws/a", seriesT0) {
+		t.Fatal("a window with used and limit and no percent was not stored")
+	}
+	r, _ := a.Reading(k, seriesT0)
+	if len(r.Windows) != 1 {
+		t.Fatalf("windows = %+v, want the spend window", r.Windows)
+	}
+	m := asMap(t, r.Windows[0])
+	if m["used"] != 12.5 || m["limit"] != 50.0 || m["unit"] != "usd" {
+		t.Errorf("stored window = %v", m)
+	}
+	wantNoKey(t, "stored window", m, "used_percent")
+}
+
+func TestTheReadingStoreKeepsADollarWindowWithNoLimit(t *testing.T) {
+	t.Parallel()
+	a := NewAccountReadings()
+	k := seriesKey()
+	if !a.Record(k, []AccountWindow{windowOf(t, spendNoLimitJSON)}, "ws/a", seriesT0) {
+		t.Fatal("a window with used and no limit was not stored")
+	}
+	r, _ := a.Reading(k, seriesT0)
+	if len(r.Windows) != 1 {
+		t.Fatalf("windows = %+v, want the spend window", r.Windows)
+	}
+	m := asMap(t, r.Windows[0])
+	if m["used"] != 12.5 {
+		t.Errorf("stored window = %v", m)
+	}
+	wantNoKey(t, "stored window", m, "used_percent", "limit")
+}
+
+func TestTheUnstampedStoreKeepsADollarWindowToo(t *testing.T) {
+	t.Parallel()
+	a := NewAccountReadings()
+	if !a.RecordUnstamped(seriesKey(), []AccountWindow{windowOf(t, spendWindowJSON)}, "ws/a", seriesT0) {
+		t.Fatal("an unstamped dollar window was not stored")
+	}
+}
+
+// Control: a window that says nothing, no percent and no used figure, is still
+// not a reading. A limit alone says nothing either.
+func TestAWindowWithNeitherPercentNorUsedIsStillDropped(t *testing.T) {
+	t.Parallel()
+	a := NewAccountReadings()
+	for _, text := range []string{`{"name":"x"}`, `{"name":"x","unit":"usd","limit":50}`, `{"name":"x","used":-1}`} {
+		if a.Record(seriesKey(), []AccountWindow{windowOf(t, text)}, "ws/a", seriesT0) {
+			t.Errorf("%s was stored", text)
+		}
+	}
+}
+
+// A dollar window never binds: bindingWindow needs a percentage at or over 100.
+// Like the delta test below, it passes before the change (nothing is stored
+// yet) and guards the change that makes the store keep the window.
+func TestADollarWindowAtItsLimitDoesNotBindTheAccount(t *testing.T) {
+	t.Parallel()
+	a := NewAccountReadings()
+	k := seriesKey()
+	over := `{"name":"spend_limit","unit":"usd","used":60,"limit":50,"source":"statusline","resets_at":"2026-11-10T20:00:00Z"}`
+	a.Record(k, []AccountWindow{windowOf(t, over)}, "ws/a", seriesT0)
+	r, state := a.Reading(k, seriesT0)
+	if prov, change, _ := EvaluateLimit(nil, k, r, state, seriesT0); prov != nil || change != LimitUnchanged {
+		t.Fatalf("a spend window past its limit changed the account: %+v %v", prov, change)
+	}
+}
+
+func TestTheSeriesKeepsADollarSampleWithNoPercent(t *testing.T) {
+	t.Parallel()
+	s := NewAccountSeries("kinu", DefaultSeriesRetention)
+	k := seriesKey()
+	s.Append(k, []AccountWindow{windowOf(t, spendWindowJSON)}, "ws/a", seriesT0)
+	got := s.Samples(k, "spend_limit", time.Time{}, time.Time{})
+	if len(got) != 1 {
+		t.Fatalf("samples = %d, want 1", len(got))
+	}
+	m := asMap(t, got[0])
+	if m["used"] != 12.5 || m["limit"] != 50.0 {
+		t.Errorf("sample = %v", m)
+	}
+	wantNoKey(t, "sample", m, "used_percent")
+}
+
+func TestADollarSampleWithNoPercentSurvivesARestartAndRebuildsTheReading(t *testing.T) {
+	dir := t.TempDir()
+	k := seriesKey()
+	before := attachedSeries(t, dir, seriesT0)
+	before.Append(k, []AccountWindow{windowOf(t, spendWindowJSON)}, "ws/a", seriesT0)
+
+	after := attachedSeries(t, dir, seriesT0.Add(time.Hour))
+	got := after.Samples(k, "spend_limit", time.Time{}, time.Time{})
+	if len(got) != 1 {
+		t.Fatalf("samples after a restart = %d, want 1", len(got))
+	}
+	wantNoKey(t, "sample after a restart", asMap(t, got[0]), "used_percent")
+	newest := after.Newest()
+	if len(newest) != 1 || len(newest[0].Windows) != 1 {
+		t.Fatalf("newest = %+v", newest)
+	}
+	m := asMap(t, newest[0].Windows[0])
+	if m["used"] != 12.5 {
+		t.Errorf("rebuilt window = %v", m)
+	}
+	wantNoKey(t, "rebuilt window", m, "used_percent")
+}
+
+// A sample with no percent is not an end of a run's delta: the difference is
+// unknown, and no percent is invented for either end.
+func TestADeltaOverADollarWindowIsUnknown(t *testing.T) {
+	t.Parallel()
+	s := NewAccountSeries("kinu", DefaultSeriesRetention)
+	k := seriesKey()
+	s.Append(k, []AccountWindow{windowOf(t, spendWindowJSON)}, "ws/a", seriesT0)
+	later := `{"name":"spend_limit","unit":"usd","used":20,"limit":50,"source":"statusline"}`
+	s.Append(k, []AccountWindow{windowOf(t, later)}, "ws/a", seriesT0.Add(10*time.Minute))
+	d := s.Delta(k, "spend_limit", seriesT0, seriesT0.Add(10*time.Minute))
+	if d.Delta != nil || d.StartPercent != nil || d.EndPercent != nil {
+		t.Fatalf("delta over a window with no percent = %+v, want all unknown", d)
+	}
+}
+
+// Two dollar readings that differ only in the figure are two readings, not the
+// repeat the series drops within a minute.
+func TestTwoDollarReadingsThatDifferInUsedAreNotARepeat(t *testing.T) {
+	t.Parallel()
+	s := NewAccountSeries("kinu", DefaultSeriesRetention)
+	k := seriesKey()
+	s.Append(k, []AccountWindow{windowOf(t, spendWindowJSON)}, "ws/a", seriesT0)
+	later := `{"name":"spend_limit","unit":"usd","used":13,"limit":50,"source":"statusline"}`
+	s.Append(k, []AccountWindow{windowOf(t, later)}, "ws/a", seriesT0.Add(10*time.Second))
+	if got := s.Samples(k, "spend_limit", time.Time{}, time.Time{}); len(got) != 2 {
+		t.Fatalf("samples = %d, want 2", len(got))
 	}
 }

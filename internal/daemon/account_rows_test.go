@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -463,5 +464,27 @@ func TestAccountRowsEdgeOfTheLevelKeepsTheRawValue(t *testing.T) {
 		if rows[0].State != c.state {
 			t.Errorf("%.1f against level 80: STATE %q, want %q", c.pct, rows[0].State, c.state)
 		}
+	}
+}
+
+// A dollar window has no percentage, so it has no row in `get budgets` (its
+// own view is AL13): a row would print it as 0%, and absent is not zero. It
+// passes before the change only because the store drops the window; it guards
+// the change that makes the store keep it.
+func TestAccountRowsLeaveOutAWindowWithNoPercent(t *testing.T) {
+	t.Parallel()
+	rd := api.NewAccountReadings()
+	key := api.AccountKeyOf(accountSession("a", "claude"))
+	var spend api.AccountWindow
+	if err := json.Unmarshal([]byte(`{"name":"spend_limit","unit":"usd","used":12.5,"limit":50,"source":"statusline"}`), &spend); err != nil {
+		t.Fatal(err)
+	}
+	rd.Record(key, []api.AccountWindow{
+		{Name: "five_hour", UsedPercent: acctPct(12), ResetsAt: acctT0.Add(time.Hour)},
+		spend,
+	}, "ws/a", acctT0)
+	rows := accountRows(rd, []api.Session{accountSession("a", "claude")}, acctT0.Add(time.Minute))
+	if len(rows) != 1 || rows[0].AccountWindow != "five_hour" {
+		t.Fatalf("rows = %+v, want the five_hour row only", rows)
 	}
 }
