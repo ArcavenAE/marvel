@@ -25,11 +25,12 @@ const (
 	sweepC = "cccccccccccccccccccccccccccccccc"
 )
 
-// sweepManager is a manager whose secrets directory is the layout's own
+// sweepManagerNoRecords is a manager whose secrets directory is the layout's own
 // (<marvel home>/run/launch-secrets, with MARVEL_HOME pointing at a short scratch
-// home), private and existing, and whose store is backed by a state file. It
-// returns the directory. Its sweep lock is released when the test ends.
-func sweepManager(t *testing.T) (*Manager, string) {
+// home), private and existing, and whose store is backed by a freshly created
+// state file holding no session record. It returns the directory. Its sweep lock
+// is released when the test ends.
+func sweepManagerNoRecords(t *testing.T) (*Manager, string) {
 	t.Helper()
 	home := shortHome(t)
 	t.Setenv(paths.HomeEnv, home)
@@ -44,6 +45,20 @@ func sweepManager(t *testing.T) (*Manager, string) {
 	}
 	t.Cleanup(func() { _ = mgr.store.CloseBolt() })
 	t.Cleanup(mgr.releaseSweepLock)
+	return mgr, dir
+}
+
+// sweepManager is sweepManagerNoRecords with one running session on record that
+// names no file, so the store is not empty and the sweep may run.
+func sweepManager(t *testing.T) (*Manager, string) {
+	t.Helper()
+	mgr, dir := sweepManagerNoRecords(t)
+	anchor := seat("plain", "claude")
+	anchor.Name = "squad-plain-g9-0"
+	anchor.State, anchor.PaneID = api.SessionRunning, "%9"
+	if err := mgr.store.CreateSession(anchor); err != nil {
+		t.Fatal(err)
+	}
 	return mgr, dir
 }
 
@@ -445,5 +460,22 @@ func TestTheSweepDoesNothingForAStoreWithNoStateFile(t *testing.T) {
 
 	if n != 0 || !exists(live) {
 		t.Errorf("SweepSecretFiles() = %d and %s survives = %v, want 0 and true: an empty in-memory store names nothing", n, live, exists(live))
+	}
+}
+
+// A state file that was deleted, or is new, is created empty by bolt's open, so
+// the store has a state file behind it and still names no seat. Every file would
+// look unowned. A store holding no session record sweeps nothing (director ruling
+// 01M8QQ7RQM). The daemon calls the sweep once at start, and until adoption ends
+// only read methods and resume answer, so no record can be written before it and
+// no "created at this start" mark is kept.
+func TestTheSweepDoesNothingForAStoreHoldingNoSessionRecords(t *testing.T) {
+	mgr, dir := sweepManagerNoRecords(t)
+	live := sweepFile(t, dir, sweepA)
+
+	n := mgr.SweepSecretFiles()
+
+	if n != 0 || !exists(live) {
+		t.Errorf("SweepSecretFiles() = %d and %s survives = %v, want 0 and true: a store with no session record names no file", n, live, exists(live))
 	}
 }
