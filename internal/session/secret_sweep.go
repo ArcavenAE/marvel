@@ -29,8 +29,8 @@ const sweepLockName = ".sweep.lock"
 // stays, whatever the state of that seat. A directory it cannot lock is left
 // alone and a line says so. It returns how many files it removed. The daemon
 // calls it once, before it adopts panes or spawns, so no launch is writing a file
-// whose record is not yet in the store; each removal is re-checked against the
-// store just before it is made.
+// whose record is not yet in the store; the record set is read again after the
+// listing.
 func (m *Manager) SweepSecretFiles() int {
 	dir := m.secretsDir()
 	if dir == "" || m.TokenDir == "" {
