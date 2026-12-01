@@ -611,6 +611,10 @@ type Session struct {
 	// LegacyPath marks a seat cast before the recorded-path change: "legacy-path",
 	// "legacy-path-unknown" or "legacy-path-unconfirmed". Status only, never a secret.
 	LegacyPath string `json:"legacy_path,omitempty" toml:"-"`
+	// LegacyConfirmedBy names the beat that confirmed a legacy-path seat's
+	// in-place password restore: "bus-beat" or "heartbeat". A reader must not take
+	// the weaker proof for the stronger one.
+	LegacyConfirmedBy string `json:"legacy_confirmed_by,omitempty" toml:"-"`
 	// BackendRedirection is the spawn-time verdict on whether this session
 	// reaches the model vendor's direct API or has been redirected off it
 	// (Bedrock, Vertex, a proxy — finding-016 axis 4). The window resolver
