@@ -21,6 +21,8 @@
 # artifact transcript-<tape>. The render and drift jobs are skipped on that run,
 # and nothing is published: the job holds the read token only. Commit the
 # artifact as docs/media/<tape>.txt, then add the tape to the matrix lists.
+# The bootstrap job runs on ubuntu only, so a Mac-only tape (C3's kind) cannot
+# use it.
 name: Tapes
 
 on:
@@ -51,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tape: [e1, e2, m3]
+        tape: [c1, e1, e2, m3]
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
@@ -131,7 +133,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tape: [e1, e2, m3]
+        tape: [c1, e1, e2, m3]
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
