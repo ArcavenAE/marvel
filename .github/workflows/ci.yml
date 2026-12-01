@@ -247,10 +247,6 @@ jobs:
         # the default with nothing hung. A hung test still fails, at 20m.
         env:
           MARVEL_REQUIRED_TOOLS: nats-server,tmux
-          # A hung test at the 20m timeout printed only the blocked waiters, not
-          # the stack of the test that hung (run 46244321459). "all" prints every
-          # goroutine, so the next hang names its cause. A diagnostic only.
-          GOTRACEBACK: all
         run: |
           set +e
           go test -json -count=1 -race -timeout 20m \
