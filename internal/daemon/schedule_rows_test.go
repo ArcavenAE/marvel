@@ -159,8 +159,15 @@ func TestScheduleRowPausedMarksNextFireUncertain(t *testing.T) {
 // status yet reads pending with no zero time, and the kind is in the table.
 func TestHandleGetSchedulesAnswersOneRowPerScheduledRole(t *testing.T) {
 	d := newHandlerDaemon(t)
-	seedSchedule(t, d, "sa")
-	seedSchedule(t, d, "sb")
+	ka := seedSchedule(t, d, "sa")
+	kb := seedSchedule(t, d, "sb")
+	// Apply may have recorded a status for each role; this test is of a role
+	// with none, so clear both just before the read.
+	for _, k := range []string{ka, kb} {
+		if err := d.store.DeleteScheduleStatus(k); err != nil {
+			t.Fatal(err)
+		}
+	}
 	resp := d.handleGet(mustMarshal(t, map[string]string{"resource_type": "schedules"}))
 	if resp.Error != "" {
 		t.Fatalf("get schedules: %s", resp.Error)

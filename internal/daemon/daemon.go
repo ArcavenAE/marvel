@@ -1928,6 +1928,8 @@ func (d *Daemon) handleGet(params json.RawMessage) daemonrpc.Response {
 		result = d.accountLogins(time.Now().UTC())
 	case "account-readings":
 		result = d.accountReadingRows(p.Account, p.SinceSeconds, time.Now().UTC())
+	case "schedules":
+		result = d.scheduleRows(time.Now().UTC())
 	default:
 		// A kind in the table with no producer here: a table edit that forgot
 		// the daemon. TestHandleGetAnswersTableKinds catches it.

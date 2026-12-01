@@ -72,7 +72,7 @@ func TestRenderScheduleTableMarksAnUncertainNextFire(t *testing.T) {
 // get schedules reads the daemon and prints the table; with no scheduled role
 // it says so instead of printing a bare header.
 func TestGetSchedulesPrintsTheTable(t *testing.T) {
-	cannedDaemon(t, map[string]any{"schedules": []api.ScheduleRow{
+	cannedDaemon(t, map[string]any{"schedule": []api.ScheduleRow{
 		{Workspace: "ws", Team: "t", Role: "r", Cron: "17 6 * * *", Timezone: "Etc/UTC", State: "waiting", NextFireAt: time.Now().Add(time.Hour)},
 	}})
 	out, err := runGet(t, "schedules")
@@ -82,7 +82,7 @@ func TestGetSchedulesPrintsTheTable(t *testing.T) {
 	if !strings.HasPrefix(out, "WORKSPACE") || !strings.Contains(out, "waiting") {
 		t.Errorf("get schedules printed %q, want the table", out)
 	}
-	cannedDaemon(t, map[string]any{"schedules": []api.ScheduleRow{}})
+	cannedDaemon(t, map[string]any{"schedule": []api.ScheduleRow{}})
 	out, err = runGet(t, "schedules")
 	if err != nil || !strings.Contains(out, "no scheduled roles") {
 		t.Errorf("empty get schedules = %q, %v, want a line saying no scheduled roles", out, err)

@@ -1668,6 +1668,8 @@ func getResources(resourceType string, cols []sessionColumn, header string, fit 
 		return printCredentials(resp.Result)
 	case "budgets", "budget":
 		return printBudgets(resp.Result)
+	case "schedules", "schedule":
+		return printSchedules(resp.Result)
 	case "register", "registers":
 		// A table for register is a later ticket (aae-orc-isz15); until then
 		// it prints the rows as the daemon sent them.
