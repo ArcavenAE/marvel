@@ -140,8 +140,6 @@ func TestDaemonReadyReaderReadsWhatItClaims(t *testing.T) {
 }
 
 func TestTranscriptScriptsWaitForTheDaemonToFinishAdopting(t *testing.T) {
-	// c1 is not here: its recording runs a scratch bus and the director-mcp shim and
-	// starts no marvel daemon, so there is no adoption to wait for.
 	for _, name := range []string{"c3", "e1", "e2", "m3"} {
 		for _, p := range daemonReadyProblems(daemonReadyCode(t, name)) {
 			t.Errorf("scripts/%s-transcript.sh: %s", name, p)

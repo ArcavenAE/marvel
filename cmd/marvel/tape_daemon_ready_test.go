@@ -143,11 +143,6 @@ func TestTapeDaemonReadyReaderReadsWhatItClaims(t *testing.T) {
 
 func TestTapesWaitForTheDaemonToFinishAdopting(t *testing.T) {
 	for _, name := range hiddenTapes {
-		if name == "c1" {
-			// C1 runs a scratch bus and the director-mcp shim and starts no marvel
-			// daemon, so there is no adoption to wait for.
-			continue
-		}
 		t.Run(name, func(t *testing.T) {
 			for _, p := range tapeReadyProblems(hiddenCommands(readHiddenTape(t, name))) {
 				t.Errorf("%s.tape %s", name, p)

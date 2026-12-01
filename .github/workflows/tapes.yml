@@ -51,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tape: [c1, e1, e2, m3]
+        tape: [e1, e2, m3]
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
@@ -131,7 +131,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tape: [c1, e1, e2, m3]
+        tape: [e1, e2, m3]
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
@@ -161,23 +161,9 @@ jobs:
           TAPE: ${{ matrix.tape }}
         run: |
           set -euo pipefail
-          if [[ -f "docs/media/${TAPE}.txt" ]]; then
-            cp "docs/media/${TAPE}.txt" "${RUNNER_TEMP}/${TAPE}.txt"
-          else
-            # A tape added before its transcript is committed: compare with nothing.
-            : >"${RUNNER_TEMP}/${TAPE}.txt"
-          fi
+          cp "docs/media/${TAPE}.txt" "${RUNNER_TEMP}/${TAPE}.txt"
           "scripts/${TAPE}-transcript.sh"
           scripts/tape-drift.sh "${RUNNER_TEMP}/${TAPE}.txt" "docs/media/${TAPE}.txt" >>"${GITHUB_STEP_SUMMARY}"
-
-      - name: Keep the transcript
-        # The transcript the script just wrote, so a seat can commit it when the
-        # tape is new and no committed copy exists yet.
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: transcript-${{ matrix.tape }}
-          path: docs/media/${{ matrix.tape }}.txt
-          if-no-files-found: error
 
   render-macos:
     name: Render tapes (macOS)
