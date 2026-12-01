@@ -300,8 +300,11 @@ func TestScheduleRecoveryRunsAtMostOnce(t *testing.T) {
 }
 
 // recoveryTickBudget is the wall-clock time the recovery tick of a week-old
-// minutely schedule may take.
-const recoveryTickBudget = time.Second
+// minutely schedule may take. The walk it guards against costs about eight
+// seconds on an idle host and only more on a loaded one, so half of that still
+// fails it on any host, while a tick that took 1.58s in a loaded race run
+// passes.
+const recoveryTickBudget = 4 * time.Second
 
 // recoveryWithinBudget reports whether a measured recovery tick met the budget.
 func recoveryWithinBudget(took time.Duration) bool { return took <= recoveryTickBudget }
@@ -323,8 +326,8 @@ func TestRecoveryTickBudgetLeavesRoomForASlowHost(t *testing.T) {
 // TestRecoveryOfAMinutelyScheduleIsQuick is review finding 1 on #650: the
 // recovery walk runs under the store lock, so it must not cost one
 // NextFiring per missed due time. A week down is 10,079 missed minutes,
-// about eight seconds of forward walking; the tick must take well under a
-// second and still report the exact count.
+// about eight seconds of forward walking; the tick must finish within
+// recoveryTickBudget, half of that, and still report the exact count.
 func TestRecoveryOfAMinutelyScheduleIsQuick(t *testing.T) {
 	start := time.Date(2026, 10, 1, 6, 0, 0, 0, time.UTC)
 	minutely := func(p *api.SchedulePolicy) { p.Cron = "* * * * *" }
