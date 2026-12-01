@@ -71,6 +71,11 @@ type Controller struct {
 	// handoffProbes runs the max-age handoff marker reads (shift_handoff.go).
 	handoffProbes handoffProbes
 
+	// replaceStuck latches the replacements whose stuck event was emitted, by
+	// predecessor key, so one is said once. In memory: a restart says it again.
+	// Guarded by mu.
+	replaceStuck map[string]bool
+
 	// handoffDirs is the handoff directory held open for each pending request
 	// (handoff_dirs.go). Guarded by mu.
 	handoffDirs handoffDirs
@@ -2314,7 +2319,7 @@ func (c *Controller) initiateShiftLocked(teamKey, role string) error {
 			if live.Shift.HandoffRequests == nil {
 				live.Shift.HandoffRequests = make(map[string]api.ShiftRequest)
 			}
-			live.Shift.HandoffRequests[req.Role] = req
+			live.Shift.HandoffRequests[key] = req
 			delete(live.ShiftRequests, key)
 			c.handoffProbes.forget(req.Session)
 			delete(c.missingEmitted, req.Session)
@@ -2734,7 +2739,6 @@ func (c *Controller) shiftLaunch(t *api.Team, role *api.Role) {
 		predecessors := aliveSessions(sessionsOutsideGeneration(
 			c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role.Name), t.Generation))
 		sortNewestFirst(predecessors)
-		req := t.Shift.HandoffRequests[role.Name]
 		// Create remaining new-gen sessions. nextIndex counts all states,
 		// so a dead row keeps its index and the replacement gets a fresh,
 		// non-colliding one.
@@ -2752,7 +2756,7 @@ func (c *Controller) shiftLaunch(t *api.Team, role *api.Role) {
 			}
 			if i < len(predecessors) {
 				sess.Predecessor = predecessors[len(predecessors)-1-i].Key()
-				if req.Session == sess.Predecessor {
+				if req, ok := t.Shift.HandoffRequests[sess.Predecessor]; ok {
 					sess.HandoffRequestedAt = req.RequestedAt
 				}
 			}

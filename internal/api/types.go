@@ -1334,8 +1334,8 @@ type ShiftState struct {
 	// to bolt with the shift and resets to nil when the shift clears. See
 	// aae-orc-094e.
 	Drained map[string]int
-	// HandoffRequests carries, per role, the handoff request marvel made of
-	// the role's departing seat, so that seat's successor can be told when
+	// HandoffRequests carries, per session key, the handoff request marvel made
+	// of a departing seat, so that seat's successor can be told when
 	// (MARVEL_HANDOFF_REQUESTED_AT). Moved here from Team.ShiftRequests when
 	// the shift starts; clears with the shift.
 	HandoffRequests map[string]ShiftRequest

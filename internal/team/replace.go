@@ -203,6 +203,22 @@ func (c *Controller) startReplacement(t *api.Team, role *api.Role, pred api.Sess
 	}
 	t.Replacements[pred.Key()] = e
 	log.Printf("replace: %s: replacing %s with %s (cause %s, reason %s)", t.Key(), pred.Key(), e.Successor, cause, reason)
+	if len(standing) > 0 {
+		// D7's exception: a context-pressure replacement beside one that stands.
+		events.Emit(c.Events, events.Event{
+			Kind:       events.KindShiftReplaceSecondSlot,
+			Severity:   events.SeverityInfo,
+			Workspace:  t.Workspace,
+			Team:       t.Name,
+			Role:       role.Name,
+			Session:    pred.Key(),
+			Peer:       standing[0].Predecessor,
+			Generation: pred.Generation,
+			Cause:      cause,
+			Message: fmt.Sprintf("cause=%s: the replacement of %s started beside the one of %s, the role's second slot of %d",
+				cause, pred.Key(), standing[0].Predecessor, maxPressureReplacementsPerRole),
+		})
+	}
 	c.makeSuccessor(t, role, e)
 	return nil
 }
@@ -390,8 +406,13 @@ func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Repla
 	predAlive := perr == nil && pred.State.CountsAsAlive()
 	succAlive := serr == nil && succ.State.CountsAsAlive()
 
-	// D6: past the shift timeout the successor goes, the predecessor stays.
-	if now.Sub(e.StartedAt) > c.shiftTimeout() {
+	overdue := now.Sub(e.StartedAt) > c.shiftTimeout()
+	ready := succAlive && c.allReady([]api.Session{succ}, role)
+
+	// D6: past the shift timeout an unready successor goes and the predecessor
+	// stays. A ready pair is past that point: it stays with D2's retry of the
+	// delete, and is escalated, deleting nothing (noteReplaceStuck).
+	if overdue && !ready {
 		if serr == nil {
 			if err := c.removeSeat(e.Successor); err != nil {
 				log.Printf("replace: %s: delete successor %s at the deadline: %v", t.Key(), e.Successor, err)
@@ -412,8 +433,19 @@ func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Repla
 			// keeps it Failed (F10). Retry; the entry clears when it is gone.
 			if err := c.removeSeat(e.Predecessor); err != nil {
 				log.Printf("replace: %s: delete predecessor %s: %v", t.Key(), e.Predecessor, err)
+				c.noteReplaceStuck(t, e, pred, overdue)
+				return
 			}
-		case succAlive && c.allReady([]api.Session{succ}, role):
+			if _, err := c.store.GetSession(e.Predecessor); err == nil {
+				c.noteReplaceStuck(t, e, pred, overdue)
+				return
+			}
+			if ready {
+				// The retried kill worked: this is the entry's own drain.
+				c.emitSeatDrained(t, role, e, pred, e.Reason, fmt.Sprintf("handoff_present_at_drain=%t", c.markerPresent(role, pred)))
+				c.clearReplacement(t, e)
+			}
+		case ready:
 			// D4: the predecessor went (a health restart, a crash) with a ready
 			// successor. The replacement is complete and nothing is recreated.
 			c.emitSeatDrained(t, role, e, pred, replaceReasonSeatGone, "")
@@ -439,7 +471,7 @@ func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Repla
 		c.makeSuccessor(t, role, e)
 		return
 	}
-	if !c.allReady([]api.Session{succ}, role) {
+	if !ready {
 		return
 	}
 
@@ -447,13 +479,31 @@ func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Repla
 	present := c.markerPresent(role, pred)
 	if err := c.removeSeat(e.Predecessor); err != nil {
 		log.Printf("replace: %s: delete predecessor %s: %v", t.Key(), e.Predecessor, err)
+		c.noteReplaceStuck(t, e, pred, overdue)
 		return
 	}
 	if _, err := c.store.GetSession(e.Predecessor); err == nil {
-		return // the row is still there; the entry stands and the delete is retried
+		c.noteReplaceStuck(t, e, pred, overdue) // the row is still there; the entry stands and the delete is retried
+		return
 	}
 	c.emitSeatDrained(t, role, e, pred, e.Reason, fmt.Sprintf("handoff_present_at_drain=%t", present))
 	c.clearReplacement(t, e)
+}
+
+// noteReplaceStuck says once that a ready pair stands past the shift timeout
+// with its predecessor still not deleted, so the team's supervisor knows the
+// kill keeps failing. It deletes nothing and clears nothing: the retry goes on.
+func (c *Controller) noteReplaceStuck(t *api.Team, e api.Replacement, pred api.Session, overdue bool) {
+	if !overdue || c.replaceStuck[e.Predecessor] {
+		return
+	}
+	if c.replaceStuck == nil {
+		c.replaceStuck = make(map[string]bool)
+	}
+	c.replaceStuck[e.Predecessor] = true
+	c.emitReplaceEvent(t, e, pred, events.KindShiftReplaceStuck, events.SeverityWarning,
+		fmt.Sprintf("cause=%s: the successor %s is ready but %s is still not deleted after %s; the delete is retried each tick and nothing else is touched",
+			e.Cause, e.Successor, e.Predecessor, c.shiftTimeout()))
 }
 
 // renameSuccessor chooses the next free index for an entry whose successor
@@ -498,6 +548,7 @@ func (c *Controller) clearReplacement(t *api.Team, e api.Replacement) {
 		return
 	}
 	delete(t.Replacements, e.Predecessor)
+	delete(c.replaceStuck, e.Predecessor)
 }
 
 func (c *Controller) emitSeatDrained(t *api.Team, role *api.Role, e api.Replacement, pred api.Session, reason, note string) {

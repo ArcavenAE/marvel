@@ -87,8 +87,8 @@ func TestManualShiftProceedsWhenTheMarkerArrives(t *testing.T) {
 	if got.Shift.Phase != api.ShiftLaunching {
 		t.Fatalf("phase = %q, want launching once the marker is the last line", got.Shift.Phase)
 	}
-	if req := got.Shift.HandoffRequests[testShiftRole]; req.Session != s.Key() {
-		t.Fatalf("Shift.HandoffRequests[%s] = %+v, want the request for %s moved into the shift", testShiftRole, req, s.Key())
+	if req := got.Shift.HandoffRequests[s.Key()]; req.Session != s.Key() {
+		t.Fatalf("Shift.HandoffRequests[%s] = %+v, want the request for %s moved into the shift", s.Key(), req, s.Key())
 	}
 }
 
