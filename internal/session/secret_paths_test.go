@@ -295,10 +295,15 @@ func TestARecordWithNoRecordedPathUsesTheOverrideDirWhenSet(t *testing.T) {
 	sess, tokenPath, passPath := liveSeat(t, mgr, true)
 	purge(t, tokenPath, passPath)
 
-	if n := mgr.RestoreSecretFiles(); n != 2 {
-		t.Errorf("RestoreSecretFiles() = %d, want 2", n)
+	// The seat has no recorded path, so it is a legacy seat (I-872 S6): its
+	// password is restored in place at the derived name under the override
+	// directory, and its token, which the daemon holds, is not.
+	if n := mgr.RestoreSecretFiles(); n != 1 {
+		t.Errorf("RestoreSecretFiles() = %d, want 1", n)
 	}
-	assertPrivateFile(t, tokenPath, testToken)
+	if _, err := os.Stat(tokenPath); !os.IsNotExist(err) {
+		t.Errorf("the token file of a legacy seat was written in place (stat err = %v)", err)
+	}
 	assertPrivateFile(t, passPath, testBusPass)
 	mgr.removeTokenFile(*sess)
 

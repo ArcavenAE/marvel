@@ -207,11 +207,18 @@ is not recorded, and a record no legacy class matches is marked
 `legacy-path-unknown`. The path guard accepts the layout's own legacy
 dirs only for a marked record. Per ruling R2 it shows `legacy-path` in
 HEALTH, restores the legacy password file in place with a confirmation step,
-and recommends a re-cast, corporate's seats first. The confirmation step:
-the restore is confirmed by the seat's next
-admitted beat, and if none comes within a few passes the record is marked
-`legacy-path-unconfirmed` and the daemon stops writing there. A relaunch
-moves the seat to the new layout.
+and recommends a re-cast, seats cast before S1 first. The confirmation step:
+the restore is confirmed by an admitted beat that arrives after it. For a role
+on `HealthCheckBus` that beat is the bus beat (`LastBusBeat`), because only it
+shows the restored bus password works; for any other role it is the next
+admitted heartbeat, and the record's `LegacyConfirmedBy` says which of the two
+confirmed it, so a heartbeat is not read as proof of the bus password (director
+ruling 01M8QHWCXS). If no such beat arrives within a window, one minute by default
+(`Manager.LegacyConfirmWindow`) and never shorter than the role's own health
+check timeout, the record is
+marked `legacy-path-unconfirmed` and the daemon stops writing there. A count of
+passes is not used: a pass runs about every 2 s and a seat beats about every
+30 s. A relaunch moves the seat to the new layout.
 
 ## 10. Exposure
 

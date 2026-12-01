@@ -3835,7 +3835,13 @@ func newSessionRow(s api.Session, homes serviceHomes) sessionRow {
 	// A secret file the daemon could not restore stays here until a restore
 	// succeeds (token-not-held after a restart, write-failed). Same rule as
 	// the refusal suffix: every healthcheck type, running sessions only.
-	if s.State == api.SessionRunning && s.SecretRepairFailed != "" {
+	// A seat cast before the recorded-path change reads its legacy mark here in
+	// place of token-not-held: the daemon cannot restore its token in place, and
+	// the remedy is the re-cast that describe recommends (I-872 S6).
+	if s.State == api.SessionRunning && s.LegacyPath != "" {
+		health += " (" + s.LegacyPath + ")"
+	}
+	if s.State == api.SessionRunning && s.SecretRepairFailed != "" && (s.LegacyPath == "" || s.SecretRepairFailed != "token-not-held") {
 		health += " (repair failed: " + s.SecretRepairFailed + ")"
 	}
 	// The harness-state watchdog's verdict (docs/design/harness-state-
