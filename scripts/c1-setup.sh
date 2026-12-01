@@ -24,12 +24,17 @@ for tool in curl python3 sha256sum tar; do
 done
 
 # director-mcp: the alpha release, by tag. Its checksums.txt lists the same
-# sha256 for director-mcp-linux-amd64.
+# sha256 for director-mcp-linux-amd64, and the downloaded file hashes to it.
 shim_tag=director-mcp-alpha-20261128-212850-79f537e
 shim_sha=43355d25089f87312b1ff132dbe094e16136627515815ba74a7fc5a6246cd077
 
-# director-tape-bus: read at the commit the release above was built from.
-bus_commit=79f537e201afb0413730992c3b883365161db1e3
+# director-tape-bus: read at director commit 4fb0391b, the merge of #782 that
+# added the file (2026-11-29). It is later than the release above (built from
+# 79f537e, 2026-11-28), where the file does not exist. The script drives only
+# nats-server and the nats CLI; the director-mcp sources are unchanged between
+# the two commits, so the release shim is the one this script was written for.
+# The sha256 is that of the file fetched from the URL below.
+bus_commit=4fb0391b36c17f17b38de1dd7ea33d43fb20b065
 bus_sha=17424cf260be7e6f0cb775ff212efdb2a76d0f56a06b14ed873f858847e8f807
 
 # nats-server and the nats CLI: tagged releases, sha256 from their SHA256SUMS.
