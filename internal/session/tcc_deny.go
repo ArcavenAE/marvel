@@ -184,3 +184,6 @@ func (m *Manager) wrapTCCOnly(sess *api.Session, plan *launchPlan) {
 	}
 	plan.command = shellQuote(m.sandboxExecPath()) + " -f " + shellQuote(sb.copyPath) + " " + plan.command
 }
+
+// TCCDenyProfile is a stub: it renders nothing.
+func TCCDenyProfile() (string, error) { return "", nil }
