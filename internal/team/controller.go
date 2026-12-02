@@ -74,7 +74,7 @@ type Controller struct {
 	// replaceStuck latches the replacements whose stuck event was emitted, by
 	// predecessor key, so one is said once. In memory: a restart says it again.
 	// Guarded by mu.
-	replaceStuck map[string]bool
+	replaceStuck map[string]uint8
 
 	// handoffDirs is the handoff directory held open for each pending request
 	// (handoff_dirs.go). Guarded by mu.
