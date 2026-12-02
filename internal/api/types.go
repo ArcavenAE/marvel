@@ -425,8 +425,9 @@ type Session struct {
 	// predecessor: a seat new to its team, a replica added by a scale-up, a
 	// new role, or a seat re-created after a delete. A shift, wake, crash repair
 	// and health restart name a predecessor, and a scheduled run is outside it.
-	// Exported as DIRECTOR_START (MS1, aae-orc-x2qbc).
-	DirectorStart string `toml:"-"`
+	// Exported as DIRECTOR_START (MS1, aae-orc-x2qbc). It matters only at
+	// launch, so it stays off the wire and out of the stored row.
+	DirectorStart string `json:"-" toml:"-"`
 	// ExitStatus is what tmux reported when the pane's process ended, as
 	// pane_dead_status formats it: a decimal exit code, or empty when the
 	// process died by signal or tmux lost the status (indistinguishable
