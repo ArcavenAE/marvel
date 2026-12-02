@@ -18,8 +18,9 @@ import (
 // the deny cannot run those tests: every pane exits 71 at once. These tests
 // cover the probe that lets such a test skip, with its reason in the output,
 // where it cannot run (the same skip internal/session makes in
-// run_real_exec_darwin_test.go). CI is not inside a profile, so the probe finds
-// the program usable there and the tests run.
+// run_real_exec_darwin_test.go). CI runs these tests on Linux, where no session
+// is wrapped in sandbox-exec, so the probe has nothing to refuse. The wrapped
+// launch path runs only on a mac that is outside any profile.
 
 // fakeRun stands in for running sandbox-exec, so the probe is tested without it.
 func fakeRun(out string, err error) func(string, ...string) ([]byte, error) {
@@ -95,7 +96,8 @@ var (
 
 // requireSandboxExec skips the test where a session started by a daemon built
 // with New cannot run, and says why in the test output. The probe runs once per
-// test binary. CI is not inside a profile, so the tests run there.
+// test binary. It skips nothing off darwin, since no session is wrapped there;
+// on a mac outside any profile the probe passes and the tests run wrapped.
 func requireSandboxExec(t *testing.T) {
 	t.Helper()
 	sandboxProbeOnce.Do(func() {
