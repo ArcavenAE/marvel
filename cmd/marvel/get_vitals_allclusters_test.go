@@ -221,7 +221,7 @@ func TestAllClustersStillRefusedForOtherReads(t *testing.T) {
 		if code != 1 {
 			t.Errorf("get %s --all-clusters: exit = %d, want 1\n%s", res, code, stderr)
 		}
-		if want := "apply to get sessions and get vitals only"; !strings.Contains(stderr, want) {
+		if want := "apply to get sessions, get schedules and get vitals only"; !strings.Contains(stderr, want) {
 			t.Errorf("get %s --all-clusters: stderr lacks the intended refusal %q:\n%s", res, want, stderr)
 		}
 	}
