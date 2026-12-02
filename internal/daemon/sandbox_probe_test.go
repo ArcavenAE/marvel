@@ -2,10 +2,16 @@ package daemon
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/arcavenae/marvel/internal/session"
 )
 
 // Daemon tests that start a session run it under /usr/bin/sandbox-exec, because
@@ -106,15 +112,53 @@ func TestSandboxExecRefusalIsEmptyWhereSessionsCanRun(t *testing.T) {
 	}
 }
 
-// sandboxExecRefusal is a stub: it reports no refusal and runs nothing.
-func sandboxExecRefusal(_, _, _ string, _ func(string, ...string) ([]byte, error)) string {
-	return ""
+// sandboxExecRefusal says why a session cannot start under the sandbox-exec at
+// path, or "" when it can, or when no session would be wrapped in it: off darwin
+// the privacy deny is not applied, and a missing sandbox-exec is left out of the
+// launch. The probe applies profile, the one the sessions apply, so a refusal
+// means the caller holds a different profile, not that this one was wrong.
+func sandboxExecRefusal(goos, path, profile string, run func(string, ...string) ([]byte, error)) string {
+	if goos != "darwin" {
+		return ""
+	}
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	out, err := run(path, "-p", profile, "/usr/bin/true")
+	if err == nil {
+		return ""
+	}
+	return fmt.Sprintf("%v: %q", err, out)
 }
 
-// sandboxSkipReason is a stub: it returns an empty reason.
-func sandboxSkipReason(_ string) string { return "" }
+// sandboxSkipReason is the text a skipped test prints: what was refused, and
+// that a relaunch under the current profile is the way out.
+func sandboxSkipReason(refusal string) string {
+	return "sandbox-exec refused the privacy-deny profile the sessions apply, so this seat holds a different profile; relaunch it under the current one: " + refusal
+}
 
-// requireSandboxExec is a stub: it skips nothing.
+var (
+	sandboxProbeOnce   sync.Once
+	sandboxProbeReason string
+)
+
+// requireSandboxExec skips the test where a session started by a daemon built
+// with New cannot run, and says why in the test output. The probe runs once per
+// test binary. It skips nothing off darwin, since no session is wrapped there;
+// on a mac outside any profile the probe passes and the tests run wrapped.
 func requireSandboxExec(t *testing.T) {
 	t.Helper()
+	sandboxProbeOnce.Do(func() {
+		profile, err := session.TCCDenyProfile()
+		if err != nil {
+			return
+		}
+		sandboxProbeReason = sandboxExecRefusal(runtime.GOOS, "/usr/bin/sandbox-exec", profile,
+			func(path string, args ...string) ([]byte, error) {
+				return exec.Command(path, args...).CombinedOutput()
+			})
+	})
+	if sandboxProbeReason != "" {
+		t.Skip(sandboxSkipReason(sandboxProbeReason))
+	}
 }

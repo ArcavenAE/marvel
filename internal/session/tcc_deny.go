@@ -158,7 +158,7 @@ func (m *Manager) stageTCCOnly(sess *api.Session) *sandboxPlan {
 		log.Printf("session %s: privacy-folder deny not applied: %v", sess.Key(), err)
 		return nil
 	}
-	plan, fail := m.writeSandboxCopy(sess, []byte("(version 1)\n(allow default)\n"+block), func(format string, a ...any) *sandboxFailure {
+	plan, fail := m.writeSandboxCopy(sess, []byte(tccOnlyProfile(block)), func(format string, a ...any) *sandboxFailure {
 		return &sandboxFailure{reason: RefusalSandboxProfile, msg: fmt.Sprintf(format, a...)}
 	})
 	if fail != nil {
@@ -185,5 +185,21 @@ func (m *Manager) wrapTCCOnly(sess *api.Session, plan *launchPlan) {
 	plan.command = shellQuote(m.sandboxExecPath()) + " -f " + shellQuote(sb.copyPath) + " " + plan.command
 }
 
-// TCCDenyProfile is a stub: it renders nothing.
-func TCCDenyProfile() (string, error) { return "", nil }
+// tccOnlyProfile is the profile staged for a seat that names none of its own:
+// everything allowed, then the deny block.
+func tccOnlyProfile(block string) string {
+	return "(version 1)\n(allow default)\n" + block
+}
+
+// TCCDenyProfile renders the profile a daemon built by New stages for a seat
+// with no profile of its own, less the work-directory carve-out: the deny block
+// for the real home and the network mounts the host holds now. A caller that
+// needs to know whether a process can apply the profile its sessions apply, as
+// the daemon's tests do before they start one, probes with this text.
+func TCCDenyProfile() (string, error) {
+	home, err := currentHome()
+	if err != nil || !filepath.IsAbs(home) {
+		return "", fmt.Errorf("the home of the user marvel runs as is not known")
+	}
+	return tccOnlyProfile(tccDenyBlock(home, networkMounts(), nil)), nil
+}
