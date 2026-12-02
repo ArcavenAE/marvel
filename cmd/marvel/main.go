@@ -1481,6 +1481,9 @@ under ? sort, ? lists every key, q quits.`,
 			if fan && args[0] == "vitals" {
 				return runFanOutVitals(cmd, names, output, cmd.Flags().Changed("output"), watching, columns, load)
 			}
+			if fan && kind.Name == "teams" {
+				return runFanOutTeams(cmd, names, output, cmd.Flags().Changed("output"), columns, load)
+			}
 			if fan && kind.Name == "schedules" {
 				return runFanOutSchedules(cmd, names, output, cmd.Flags().Changed("output"), columns, load)
 			}
@@ -1580,7 +1583,7 @@ under ? sort, ? lists every key, q quits.`,
 			return getResources(args[0], cols, headerText, fitOptions{width: terminalWidth(), explicit: explicit, noTrunc: noTrunc})
 		},
 	}
-	cmd.Flags().BoolVar(&allClusters, "all-clusters", false, "with get sessions, get schedules or get vitals: read every cluster in the client config, in parallel, each under its own 10 s timer")
+	cmd.Flags().BoolVar(&allClusters, "all-clusters", false, "with get sessions, get teams, get schedules or get vitals: read every cluster in the client config, in parallel, each under its own 10 s timer")
 	cmd.Flags().StringVar(&account, "account", "", "with get account-readings: keep the accounts whose key contains this text")
 	cmd.Flags().DurationVar(&since, "since", 0, "with get account-readings: keep readings no older than this, as 1h or 90m, at least 1s (default: every reading held)")
 	cmd.Flags().BoolVar(&load, "load", false, "with get teams: one row per team with seats, mean ACTIVE% and limited seats")
@@ -4312,10 +4315,7 @@ func printTeams(data json.RawMessage) error {
 	_, _ = fmt.Fprintf(w, "WORKSPACE\tTEAM\tROLE\tREPLICAS\tRUNTIME\n")
 	for _, t := range teams {
 		for _, r := range t.Roles {
-			rt := r.Runtime.Name
-			if rt == "" {
-				rt = r.Runtime.Command
-			}
+			rt := roleRuntime(r)
 			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", tally.key(t.Workspace), tally.key(t.Name), tally.draw(r.Name), r.Replicas, tally.draw(rt))
 		}
 	}
