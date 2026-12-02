@@ -33,6 +33,7 @@ func newHandlerDaemon(t *testing.T) *Daemon {
 
 func applyManifest(t *testing.T, d *Daemon, manifest string) daemonrpc.Response {
 	t.Helper()
+	requireSandboxExec(t)
 	params, err := json.Marshal(map[string]any{"manifest_data": []byte(manifest)})
 	if err != nil {
 		t.Fatalf("marshal apply params: %v", err)

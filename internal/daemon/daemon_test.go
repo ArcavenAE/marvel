@@ -31,6 +31,7 @@ func mustMarshal(t *testing.T, v any) json.RawMessage {
 
 func TestDaemonLifecycle(t *testing.T) {
 	skipIfNoTmux(t)
+	requireSandboxExec(t)
 
 	d, err := New()
 	if err != nil {
@@ -327,6 +328,7 @@ name = "squad"
 func startTestDaemon(t *testing.T, workspace string) (sessionKey, sock string, teardown func()) {
 	t.Helper()
 	skipIfNoTmux(t)
+	requireSandboxExec(t)
 
 	d, err := New()
 	if err != nil {
@@ -615,6 +617,7 @@ func TestDaemonRefusesTCP(t *testing.T) {
 // ever be reached by killing the daemon ungracefully.
 func TestDetachThenRestartAdoptsSessions(t *testing.T) {
 	skipIfNoTmux(t)
+	requireSandboxExec(t)
 
 	boltPath := filepath.Join(t.TempDir(), "marvel.bolt")
 	ws := "test-detach-adopt"
@@ -842,6 +845,7 @@ name = "squad"
 // at the instant the real exec would fire.
 func TestReexecCheckpointsStateBeforeExec(t *testing.T) {
 	skipIfNoTmux(t)
+	requireSandboxExec(t)
 
 	boltPath := filepath.Join(t.TempDir(), "marvel.bolt")
 	ws := "test-reexec-checkpoint"
@@ -935,6 +939,7 @@ func TestReexecCheckpointsStateBeforeExec(t *testing.T) {
 // detach/adopt recovery contract driven by Reexec rather than Detach.
 func TestReexecLeavesPanesForSuccessorToAdopt(t *testing.T) {
 	skipIfNoTmux(t)
+	requireSandboxExec(t)
 
 	boltPath := filepath.Join(t.TempDir(), "marvel.bolt")
 	ws := "test-reexec-adopt"
