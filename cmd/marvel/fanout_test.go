@@ -101,6 +101,7 @@ func startFake(t *testing.T, mode fakeMode, rows any) *fakeCluster {
 				}
 				f.mu.Lock()
 				f.got = append(f.got, req.Method)
+				f.asked = append(f.asked, req.Params)
 				f.mu.Unlock()
 				data, _ := json.Marshal(rows)
 				var resp daemonrpc.Response

@@ -152,3 +152,19 @@ func TestGetFanOutSchedulesRefusals(t *testing.T) {
 		t.Errorf("%d connections made by refused commands, want 0", n)
 	}
 }
+
+// A schedule row comes from another daemon, so a cell holding an escape or a
+// bidi control is drawn as the placeholder, as get sessions draws a remote
+// name.
+func TestGetFanOutSchedulesDrawsRemoteText(t *testing.T) {
+	rows := scheduleFixture()
+	rows[0].Role = "n\x1b[2Jight\u202ely"
+	a := startFake(t, fakeAnswers, rows)
+	b := startFake(t, fakeAnswers, scheduleFixture())
+	clusterConfig(t, config.Cluster{Name: "a", Socket: a.sock}, config.Cluster{Name: "b", Socket: b.sock})
+	code, stdout, stderr := runFanGet(t, "get", "schedules", "--cluster", "a,b")
+	if code != 0 {
+		t.Fatalf("exit = %d\n%s", code, stderr)
+	}
+	drawnClean(t, "the schedules fan-out table", stdout)
+}

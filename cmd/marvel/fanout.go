@@ -160,25 +160,30 @@ func nextStep(o outcome) string {
 	return ""
 }
 
-// readCluster reads one cluster's sessions under the timer. The third result
-// is the fingerprint of the host key the dial verified, empty when it verified
-// none (a unix socket, or a dial that failed first). The timer is a parameter,
-// not a read of fanOutTimeout, because a watch fetch can outlive its loop and
-// a test restores that variable when it ends (#1093).
-func readCluster(t clusterTarget, params json.RawMessage, timer time.Duration) (clusterRecord, []api.Session, string) {
+// finishRecord stamps a record that ended without rows: when it was read, and
+// the next step for an outcome that has one.
+func finishRecord(rec *clusterRecord) {
+	rec.AsOf = time.Now().UTC().Format(time.RFC3339)
+	if rec.Outcome != outcomeAnswered && rec.Outcome != outcomeStarting && rec.Next == "" {
+		rec.Next = nextStep(rec.Outcome)
+	}
+}
+
+// callClusterGet sends one get to one cluster under the timer and sorts how it
+// ended. A nil response means the cluster gave no result and the record is
+// finished; otherwise the record names the cluster only, and the caller reads
+// the result and finishes it. The timer is a parameter, not a read of
+// fanOutTimeout, because a watch fetch can outlive its loop and a test restores
+// that variable when it ends (#1093). The last result is the fingerprint of the
+// host key the dial verified, empty when it verified none (a unix socket, or a
+// dial that failed first).
+func callClusterGet(t clusterTarget, params json.RawMessage, timer time.Duration) (clusterRecord, *daemonrpc.Response, time.Duration, string) {
 	rec := clusterRecord{Cluster: t.Name}
 	// The host key callback runs on the dial's goroutine, which can outlive the
 	// timer, so the fingerprint is guarded.
 	var fpMu sync.Mutex
 	var fp string
 	fingerprint := func() string { fpMu.Lock(); defer fpMu.Unlock(); return fp }
-	finish := func() (clusterRecord, []api.Session, string) {
-		rec.AsOf = time.Now().UTC().Format(time.RFC3339)
-		if rec.Outcome != outcomeAnswered && rec.Outcome != outcomeStarting && rec.Next == "" {
-			rec.Next = nextStep(rec.Outcome)
-		}
-		return rec, nil, fingerprint()
-	}
 	opts := t.Opts
 	opts.StrictHostKey = true
 	opts.OfferOneKey = true
@@ -198,7 +203,8 @@ func readCluster(t clusterTarget, params json.RawMessage, timer time.Duration) (
 		if errors.As(err, &noID) {
 			rec.Next = "no key could be loaded, so no dial was made; give the entry an identity or run 'marvel keys generate'"
 		}
-		return finish()
+		finishRecord(&rec)
+		return rec, nil, rtt, fingerprint()
 	}
 	if resp.Error != "" {
 		rec.Cause = resp.Error
@@ -206,12 +212,24 @@ func readCluster(t clusterTarget, params json.RawMessage, timer time.Duration) (
 		if resp.Starting {
 			rec.Outcome = outcomeStarting
 		}
-		return finish()
+		finishRecord(&rec)
+		return rec, nil, rtt, fingerprint()
+	}
+	return rec, resp, rtt, fingerprint()
+}
+
+// readCluster reads one cluster's sessions under the timer. The third result
+// is the fingerprint of the host key the dial verified.
+func readCluster(t clusterTarget, params json.RawMessage, timer time.Duration) (clusterRecord, []api.Session, string) {
+	rec, resp, rtt, fp := callClusterGet(t, params, timer)
+	if resp == nil {
+		return rec, nil, fp
 	}
 	var rows []api.Session
 	if err := json.Unmarshal(resp.Result, &rows); err != nil {
 		rec.Outcome, rec.Cause = outcomeBadReply, "the reply did not parse as a list of sessions"
-		return finish()
+		finishRecord(&rec)
+		return rec, nil, fp
 	}
 	for i := range rows {
 		rows[i].Cluster = t.Name
@@ -226,7 +244,7 @@ func readCluster(t clusterTarget, params json.RawMessage, timer time.Duration) (
 	rec.Cause = fmt.Sprintf("%d sessions", n)
 	rec.AsOf = time.Now().UTC().Format(time.RFC3339)
 	rec.Next = nextStep(rec.Outcome)
-	return rec, rows, fingerprint()
+	return rec, rows, fp
 }
 
 // collectFanOut resolves every named cluster from its own config entry, then
@@ -335,6 +353,14 @@ func fanOutKeyColumn() sessionColumn {
 	return c
 }
 
+// joinAnd is a list in words: "a", "a and b", "a, b and c".
+func joinAnd(items []string) string {
+	if len(items) < 2 {
+		return strings.Join(items, "")
+	}
+	return strings.Join(items[:len(items)-1], ", ") + " and " + items[len(items)-1]
+}
+
 // clusterSet reads the cluster flags of get. It returns the clusters the
 // command names and whether it is a cluster set (a fan-out): --all-clusters,
 // or --cluster with two or more names. A single --cluster is not a set and
@@ -347,7 +373,7 @@ func clusterSet(resource string, all bool) (names []string, fan bool, err error)
 		for _, name := range daemonrpc.FanOutKindNames() {
 			fanning = append(fanning, "get "+name)
 		}
-		return nil, false, fmt.Errorf("--cluster with a list and --all-clusters apply to %s only; name one cluster", strings.Join(fanning, " and "))
+		return nil, false, fmt.Errorf("--cluster with a list and --all-clusters apply to %s only; name one cluster", joinAnd(fanning))
 	}
 	if all && clusterFlagGiven {
 		return nil, false, errors.New("--all-clusters and --cluster cannot be combined")

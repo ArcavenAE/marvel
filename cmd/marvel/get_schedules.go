@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -24,25 +25,35 @@ func printSchedules(data json.RawMessage) error {
 	return nil
 }
 
+// scheduleHeader is the get schedules header, one cell per column of
+// scheduleCells.
+var scheduleHeader = []string{"WORKSPACE", "TEAM", "ROLE", "CRON", "TZ", "STATE", "NEXT-FIRE", "LAST-RUN", "OUTCOME", "LAST-OK", "STALE"}
+
+// scheduleCells is one scheduled role's row of the table. A time the role has
+// not reached or not recorded prints a dash, never a zero time.
+func scheduleCells(r api.ScheduleRow, now time.Time) []string {
+	next := scheduleWhen(now, r.NextFireAt)
+	if r.NextFireUncertain && next != "-" {
+		next += "?"
+	}
+	stale := "no"
+	if r.Stale {
+		stale = "yes"
+	}
+	return []string{
+		r.Workspace, r.Team, r.Role, r.Cron, r.Timezone, r.State, next,
+		scheduleWhen(now, r.LastRunAt), orDash(r.Outcome), scheduleWhen(now, r.LastSucceededAt), stale,
+	}
+}
+
 // renderScheduleTable is the get schedules table, one row per scheduled role.
-// It is pure, split out so its cells can be asserted without a daemon. A time
-// the role has not reached or not recorded prints a dash, never a zero time.
+// It is pure, split out so its cells can be asserted without a daemon.
 func renderScheduleTable(rows []api.ScheduleRow, now time.Time) string {
 	var buf bytes.Buffer
 	w := tabwriter.NewWriter(&buf, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "WORKSPACE\tTEAM\tROLE\tCRON\tTZ\tSTATE\tNEXT-FIRE\tLAST-RUN\tOUTCOME\tLAST-OK\tSTALE")
+	_, _ = fmt.Fprintln(w, strings.Join(scheduleHeader, "\t"))
 	for _, r := range rows {
-		next := scheduleWhen(now, r.NextFireAt)
-		if r.NextFireUncertain && next != "-" {
-			next += "?"
-		}
-		stale := "no"
-		if r.Stale {
-			stale = "yes"
-		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			r.Workspace, r.Team, r.Role, r.Cron, r.Timezone, r.State, next,
-			scheduleWhen(now, r.LastRunAt), orDash(r.Outcome), scheduleWhen(now, r.LastSucceededAt), stale)
+		_, _ = fmt.Fprintln(w, strings.Join(scheduleCells(r, now), "\t"))
 	}
 	_ = w.Flush()
 	return buf.String()
