@@ -2471,10 +2471,11 @@ roles:
 // role the old key named is kept on the request. Caller holds c.mu.
 func (c *Controller) normalizeShiftRequests(t *api.Team) {
 	stale := false
-	for key, req := range t.ShiftRequests {
-		if key != req.Session {
-			stale = true
-			break
+	for _, m := range []map[string]api.ShiftRequest{t.ShiftRequests, t.Shift.HandoffRequests} {
+		for key, req := range m {
+			if key != req.Session {
+				stale = true
+			}
 		}
 	}
 	if !stale {
@@ -2494,12 +2495,14 @@ func (c *Controller) normalizeShiftRequests(t *api.Team) {
 	}
 	if err := c.store.UpdateTeam(t.Key(), func(live *api.Team) error {
 		fix(live.ShiftRequests)
+		fix(live.Shift.HandoffRequests)
 		return nil
 	}); err != nil {
 		log.Printf("shift: %s: rekey handoff requests: %v", t.Key(), err)
 		return
 	}
 	fix(t.ShiftRequests)
+	fix(t.Shift.HandoffRequests)
 }
 
 func hasCondition(conds []api.ShiftCondition, on string) bool {
