@@ -965,4 +965,10 @@ func TestNormalizeRekeysAShiftInFlightsRequests(t *testing.T) {
 	if _, old := got.Shift.HandoffRequests[testShiftRole]; !ok || old || !req.RequestedAt.Equal(asked) || req.Role != testShiftRole {
 		t.Fatalf("Shift.HandoffRequests = %+v, want one entry keyed %s with role %s and the original time", got.Shift.HandoffRequests, s.Key(), testShiftRole)
 	}
+	// reconcileShift runs on the team value passed in, in the same tick, and
+	// shiftLaunch reads the stamp from it: that copy is rekeyed too.
+	mem, ok := team.Shift.HandoffRequests[s.Key()]
+	if _, old := team.Shift.HandoffRequests[testShiftRole]; !ok || old || !mem.RequestedAt.Equal(asked) {
+		t.Fatalf("in-memory Shift.HandoffRequests = %+v, want one entry keyed %s with the original time", team.Shift.HandoffRequests, s.Key())
+	}
 }
