@@ -46,7 +46,16 @@ type fakeCluster struct {
 	sock string
 	mu   sync.Mutex
 	got  []string
-	n    int
+	// asked is the params of each request, so a test can say which resource a
+	// fan-out read asked for.
+	asked []json.RawMessage
+	n     int
+}
+
+func (f *fakeCluster) params() []json.RawMessage {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]json.RawMessage(nil), f.asked...)
 }
 
 func (f *fakeCluster) methods() []string {
@@ -61,7 +70,7 @@ func (f *fakeCluster) conns() int {
 	return f.n
 }
 
-func startFake(t *testing.T, mode fakeMode, rows []api.Session) *fakeCluster {
+func startFake(t *testing.T, mode fakeMode, rows any) *fakeCluster {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "fo")
 	if err != nil {
