@@ -34,6 +34,7 @@ while IFS= read -r line; do echo "got:$line"; done
 // runtime name (read only at launch, so safe after it) and returns its key.
 func verifySeat(t *testing.T, d *Daemon, script, runtimeName, wait string) string {
 	t.Helper()
+	requireSandboxExec(t)
 	path := filepath.Join(t.TempDir(), "seat.sh")
 	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
 		t.Fatal(err)

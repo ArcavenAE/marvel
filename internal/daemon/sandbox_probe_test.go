@@ -2,9 +2,13 @@ package daemon
 
 import (
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -65,8 +69,42 @@ func TestSandboxExecRefusalIsEmptyWhereSessionsCanRun(t *testing.T) {
 	}
 }
 
-// sandboxExecRefusal is declared here so the tests above compile. It has no body
-// yet: it reports no refusal, so no test skips.
-func sandboxExecRefusal(_, _ string, _ func(string, ...string) ([]byte, error)) string {
-	return ""
+// sandboxExecRefusal says why a session cannot start under the sandbox-exec at
+// path, or "" when it can, or when no session would be wrapped in it: off darwin
+// the privacy deny is not applied, and a missing sandbox-exec is left out of the
+// launch. The probe applies the loosest profile there is, so a refusal means the
+// caller is already inside a profile, not that the profile was wrong.
+func sandboxExecRefusal(goos, path string, run func(string, ...string) ([]byte, error)) string {
+	if goos != "darwin" {
+		return ""
+	}
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	out, err := run(path, "-p", "(version 1)(allow default)", "/usr/bin/true")
+	if err == nil {
+		return ""
+	}
+	return fmt.Sprintf("%v: %q", err, out)
+}
+
+var (
+	sandboxProbeOnce   sync.Once
+	sandboxProbeReason string
+)
+
+// requireSandboxExec skips the test where a session started by a daemon built
+// with New cannot run, and says why in the test output. The probe runs once per
+// test binary. CI is not inside a profile, so the tests run there.
+func requireSandboxExec(t *testing.T) {
+	t.Helper()
+	sandboxProbeOnce.Do(func() {
+		sandboxProbeReason = sandboxExecRefusal(runtime.GOOS, "/usr/bin/sandbox-exec",
+			func(path string, args ...string) ([]byte, error) {
+				return exec.Command(path, args...).CombinedOutput()
+			})
+	})
+	if sandboxProbeReason != "" {
+		t.Skipf("sandbox-exec cannot start from here (already inside a profile?): %s", sandboxProbeReason)
+	}
 }

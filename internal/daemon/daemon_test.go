@@ -327,6 +327,7 @@ name = "squad"
 func startTestDaemon(t *testing.T, workspace string) (sessionKey, sock string, teardown func()) {
 	t.Helper()
 	skipIfNoTmux(t)
+	requireSandboxExec(t)
 
 	d, err := New()
 	if err != nil {
