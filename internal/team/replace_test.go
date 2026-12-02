@@ -936,3 +936,33 @@ func TestReplaceNeverReusesAReservedSuccessorName(t *testing.T) {
 		}
 	}
 }
+
+// A shift in flight across an upgrade carries its requests keyed by role. The
+// rekey that moves Team.ShiftRequests to session keys must move them too, or
+// shiftLaunch misses the request and the successor loses its stamp once.
+func TestNormalizeRekeysAShiftInFlightsRequests(t *testing.T) {
+	f := newListFixture(t, "test-rekey-flight", shiftTriggerRole())
+	s := f.seed(time.Hour, time.Hour, 0, 0)
+	asked := f.clock.Now().Add(-time.Minute)
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+		live.Shift.HandoffRequests = map[string]api.ShiftRequest{
+			testShiftRole: {Session: s.Key(), RequestedAt: asked},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	team, err := f.store.GetTeam(f.teamKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.ctrl.normalizeShiftRequests(&team)
+	got, err := f.store.GetTeam(f.teamKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, ok := got.Shift.HandoffRequests[s.Key()]
+	if _, old := got.Shift.HandoffRequests[testShiftRole]; !ok || old || !req.RequestedAt.Equal(asked) || req.Role != testShiftRole {
+		t.Fatalf("Shift.HandoffRequests = %+v, want one entry keyed %s with role %s and the original time", got.Shift.HandoffRequests, s.Key(), testShiftRole)
+	}
+}
