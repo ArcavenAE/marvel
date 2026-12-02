@@ -32,6 +32,7 @@ teams:
 // applyWithRoot posts a manifest with the workspace_root param the CLI sends.
 func applyWithRoot(t *testing.T, d *Daemon, manifest, root string) daemonrpc.Response {
 	t.Helper()
+	requireSandboxExec(t)
 	m := map[string]any{"manifest_data": []byte(manifest)}
 	if root != "" {
 		m["workspace_root"] = root
