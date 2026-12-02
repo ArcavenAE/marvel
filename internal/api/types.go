@@ -419,6 +419,14 @@ type Session struct {
 	// HandoffRequestedAt is when marvel asked the predecessor for a
 	// handoff, zero when it did not. Exported as MARVEL_HANDOFF_REQUESTED_AT.
 	HandoffRequestedAt time.Time `toml:"-"`
+	// DirectorStart is where marvel asks director to start this seat's mail,
+	// empty when marvel says nothing and director infers it from the lineage.
+	// The reconciler sets it to DirectorStartHead on a spawn that names no
+	// predecessor: a seat new to its team, a replica added by a scale-up, a
+	// new role, or a seat re-created after a delete. A shift, wake, crash repair
+	// and health restart name a predecessor, and a scheduled run is outside it.
+	// Exported as DIRECTOR_START (MS1, aae-orc-x2qbc).
+	DirectorStart string `toml:"-"`
 	// ExitStatus is what tmux reported when the pane's process ended, as
 	// pane_dead_status formats it: a decimal exit code, or empty when the
 	// process died by signal or tmux lost the status (indistinguishable
@@ -1175,6 +1183,10 @@ func (p *ShiftPolicy) HandoffRepeatGap(delivered int) time.Duration {
 const (
 	PredecessorEnv        = "MARVEL_PREDECESSOR"
 	HandoffRequestedAtEnv = "MARVEL_HANDOFF_REQUESTED_AT"
+	// DirectorStartEnv names the variable director reads to choose where a new
+	// durable starts, and DirectorStartHead is the one value marvel passes.
+	DirectorStartEnv  = "DIRECTOR_START"
+	DirectorStartHead = "head"
 	// HandoffPathEnv is the handoff file marvel watches for the seat's role,
 	// {session} filled in, set only when the role declares a handoff. A seat
 	// that writes on its own threshold, before any notice, finds the path here

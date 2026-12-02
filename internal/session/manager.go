@@ -2883,6 +2883,9 @@ func (m *Manager) directCommand(sess *api.Session) (string, map[string]string) {
 	if sess.Predecessor != "" {
 		envs[api.PredecessorEnv] = sess.Predecessor
 	}
+	if sess.DirectorStart != "" {
+		envs[api.DirectorStartEnv] = sess.DirectorStart
+	}
 	if !sess.HandoffRequestedAt.IsZero() {
 		envs[api.HandoffRequestedAtEnv] = sess.HandoffRequestedAt.UTC().Format(time.RFC3339)
 	}

@@ -343,3 +343,36 @@ func TestOperatorDirectorStartIsNotOverwritten(t *testing.T) {
 	}
 	wantStart(t, dir, got[0].Name, nil, "all")
 }
+
+// A scheduled run is a firing of its role, not a seat joining its team, so
+// marvel says nothing about where its mail starts.
+func TestScheduledRunLaunchesWithNoStart(t *testing.T) {
+	dir := realDir(t)
+	rt := api.Runtime{
+		Name: "sh", Command: "sh", Mode: api.RuntimeModeHeadless,
+		Args: []string{"-c", `env > "$0/run.env"`, dir},
+	}
+	r := newClockRig(t, "test-ms1-sched", time.Date(2026, 10, 1, 6, 0, 0, 0, time.UTC),
+		clockRole("Etc/UTC", rt, nil))
+	r.ctrl.ReconcileOnce()
+	r.clock.Advance(17*time.Minute + 30*time.Second)
+	r.ctrl.ReconcileOnce()
+	if ss := r.sessions(); len(ss) != 1 || ss[0].Firing == "" {
+		t.Fatalf("at the due time: sessions %+v, want one run of a firing", summarize(ss))
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		raw, err := os.ReadFile(filepath.Join(dir, "run.env"))
+		if err == nil && strings.Contains(string(raw), "MARVEL_SESSION=") {
+			if strings.Contains(string(raw), "DIRECTOR_START=") {
+				t.Errorf("a scheduled run has DIRECTOR_START in its environment, want it absent")
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the scheduled run wrote no environment to %s", dir)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

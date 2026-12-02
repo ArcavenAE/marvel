@@ -1579,6 +1579,12 @@ func (c *Controller) applyRolePlan(t *api.Team, role *api.Role, plan RolePlan) {
 			if i < len(preds) {
 				sess.Predecessor = preds[i]
 			}
+			// A seat that names no predecessor has no mail it is owed, so
+			// director starts it at the head. A scheduled run is not asked:
+			// each firing is a run, not a seat joining its team (MS1).
+			if sess.Predecessor == "" && plan.Firing == "" {
+				sess.DirectorStart = api.DirectorStartHead
+			}
 			// A seat whose views are still building waits for a later tick: the
 			// build runs in the background, never under this lock.
 			if !c.sessMgr.PrepareViews(sess, role) {
