@@ -270,3 +270,76 @@ func TestWakeSeatLaunchesWithNoStart(t *testing.T) {
 	}
 	wantStart(t, dir, got[0].Name, nil, "")
 }
+
+// A role added to a team that is already running has no predecessor either:
+// its seats start at the head.
+func TestNewRoleInARunningTeamLaunchesAtTheHead(t *testing.T) {
+	skipIfNoTmux(t)
+	store, _, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	dir := realDir(t)
+	createTeamFixture(t, store, "test-ms1-role", "squad", []api.Role{startEnvRole(dir, "worker", 1)})
+	ctrl.ReconcileOnce()
+
+	if err := store.UpdateTeam("test-ms1-role/squad", func(live *api.Team) error {
+		live.Roles = append(live.Roles, startEnvRole(dir, "extra", 1))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctrl.ReconcileOnce()
+
+	got := store.ListSessionsByTeamRole("test-ms1-role", "squad", "extra")
+	if len(got) != 1 {
+		t.Fatalf("seats of the new role = %d, want 1", len(got))
+	}
+	wantStart(t, dir, got[0].Name, nil, "head")
+}
+
+// A seat the reconciler re-creates after it was deleted names no predecessor,
+// so it starts at the head. Director reads the start only when it creates a
+// durable, so a seat whose durable survived does not move (director#796,
+// TestStartIgnoredForExistingDurable).
+func TestRecreatedSeatLaunchesAtTheHead(t *testing.T) {
+	skipIfNoTmux(t)
+	store, mgr, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	dir := realDir(t)
+	createTeamFixture(t, store, "test-ms1-redo", "squad", []api.Role{startEnvRole(dir, "worker", 1)})
+	ctrl.ReconcileOnce()
+	first := store.ListSessionsByTeamRole("test-ms1-redo", "squad", "worker")
+	if len(first) != 1 {
+		t.Fatalf("setup: seats = %d, want 1", len(first))
+	}
+	known := envFiles(dir, first[0].Name)
+	if err := mgr.Delete(first[0].Key()); err != nil {
+		t.Fatal(err)
+	}
+	ctrl.ReconcileOnce()
+
+	got := store.ListSessionsByTeamRole("test-ms1-redo", "squad", "worker")
+	if len(got) != 1 || got[0].Predecessor != "" {
+		t.Fatalf("after the delete: seats = %+v, want one re-created seat with no predecessor", got)
+	}
+	wantStart(t, dir, got[0].Name, known, "head")
+}
+
+// A DIRECTOR_START the operator set in the role's env is the operator's choice,
+// and marvel does not replace it.
+func TestOperatorDirectorStartIsNotOverwritten(t *testing.T) {
+	skipIfNoTmux(t)
+	store, _, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	dir := realDir(t)
+	role := startEnvRole(dir, "worker", 1)
+	role.Runtime.Env = map[string]string{"DIRECTOR_START": "all"}
+	createTeamFixture(t, store, "test-ms1-own", "squad", []api.Role{role})
+
+	ctrl.ReconcileOnce()
+
+	got := store.ListSessionsByTeamRole("test-ms1-own", "squad", "worker")
+	if len(got) != 1 {
+		t.Fatalf("seats = %d, want 1", len(got))
+	}
+	wantStart(t, dir, got[0].Name, nil, "all")
+}
