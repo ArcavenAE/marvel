@@ -120,8 +120,8 @@ func runFanOutSchedules(cmd *cobra.Command, names []string, format string, hasOu
 	if _, err := fmt.Fprint(cmd.OutOrStdout(), renderFanOutScheduleTable(records, rowSets, time.Now())); err != nil {
 		return err
 	}
-	// The table leads; the status line of every cluster that did not answer
-	// follows it on stderr, as get sessions prints it.
+	// The table leads; a status line follows it on stderr for each cluster
+	// that did not answer.
 	for _, r := range records {
 		if r.Outcome != outcomeAnswered {
 			_, _ = fmt.Fprintln(cmd.ErrOrStderr(), r.statusLine())

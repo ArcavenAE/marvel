@@ -56,6 +56,9 @@ func TestGetFanOutDeadClusterPrintsOutcomeRow(t *testing.T) {
 	if len(head) == 0 || head[0] != "CLUSTER" {
 		t.Fatalf("the table does not start with a CLUSTER column:\n%s", stdout)
 	}
+	if last := head[len(head)-1]; last != "READ" {
+		t.Errorf("the table's last column = %q, want READ (OUTCOME is the last run of a role)\n%s", last, stdout)
+	}
 	live := schedClusterRow(stdout, "a")
 	if live == nil || !strings.Contains(strings.Join(live, " "), "nightly") {
 		t.Errorf("the live cluster's schedule row is missing:\n%s", stdout)
@@ -65,7 +68,7 @@ func TestGetFanOutDeadClusterPrintsOutcomeRow(t *testing.T) {
 		t.Fatalf("no row for the dead cluster:\n%s", stdout)
 	}
 	if got := dead[len(dead)-1]; got != "unreachable" {
-		t.Errorf("the dead cluster's outcome cell = %q, want unreachable\n%s", got, stdout)
+		t.Errorf("the dead cluster's read cell = %q, want unreachable\n%s", got, stdout)
 	}
 	if !strings.Contains(stderr, "marvel: cluster b: unreachable") {
 		t.Errorf("the status line for the dead cluster is missing from stderr:\n%s", stderr)
@@ -89,7 +92,7 @@ func TestGetFanOutAllDeadPrintsOutcomeRows(t *testing.T) {
 			continue
 		}
 		if got := r[len(r)-1]; got != "unreachable" {
-			t.Errorf("cluster %s outcome cell = %q, want unreachable", name, got)
+			t.Errorf("cluster %s read cell = %q, want unreachable", name, got)
 		}
 	}
 	if strings.Contains(stdout, "no scheduled roles") {
@@ -110,7 +113,7 @@ func TestGetFanOutAnsweringClusterWithNoSchedulesStillHasARow(t *testing.T) {
 		t.Fatalf("a cluster that answered with no scheduled roles has no row:\n%s", stdout)
 	}
 	if got := r[len(r)-1]; got != "answered" {
-		t.Errorf("outcome cell = %q, want answered", got)
+		t.Errorf("read cell = %q, want answered", got)
 	}
 }
 
