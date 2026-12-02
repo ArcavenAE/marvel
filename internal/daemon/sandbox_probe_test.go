@@ -19,8 +19,10 @@ import (
 // cover the probe that lets such a test skip, with its reason in the output,
 // where it cannot run (the same skip internal/session makes in
 // run_real_exec_darwin_test.go). CI runs these tests on Linux, where no session
-// is wrapped in sandbox-exec, so the probe has nothing to refuse. The wrapped
-// launch path runs only on a mac that is outside any profile.
+// is wrapped in sandbox-exec, so the probe has nothing to refuse. CI also runs
+// them on macOS, in the restructure-macos job (Restructure tests (macOS)),
+// outside any profile: there the probe passes, the tests run wrapped, and a
+// skip fails the job, because that job's gate fails on a test that skips.
 
 // fakeRun stands in for running sandbox-exec, so the probe is tested without it.
 func fakeRun(out string, err error) func(string, ...string) ([]byte, error) {
