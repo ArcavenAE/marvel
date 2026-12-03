@@ -4,7 +4,7 @@
 parts of it may contradict each other.**
 
 Captured: 2026-12-03
-Source: operator ask I-1024, recorded by director.
+Source: operator asks I-1024 and I-1025, recorded by director.
 Tags: [atelier]
 Subject: marvel. The store, the attach and the session digest are marvel's,
 and without marvel there is no idea to file. Sideshow (the install target) and
@@ -28,6 +28,19 @@ Five properties are in that sentence:
 3. the content is durable;
 4. a seat cannot edit it;
 5. it is what an agent is initialized from, and it is versioned.
+
+A second ask the same day (I-1025), verbatim: "we would need some kind of
+design that injexts read only files onto seats, workspaces, in some way that
+can be used by a seat, a team or across them, that can use different versions,
+even at the same time, then direct which files are referenced/used at agent
+init time".
+
+It adds four more:
+
+6. the files are injected onto seats and workspaces, not only held in a store;
+7. the scope of an injection is a seat, a team, or several teams;
+8. different versions are in use at the same time;
+9. something directs which files an agent reads at init.
 
 ## What exists today
 
@@ -64,26 +77,36 @@ A store marvel owns, addressed by content:
 
 ```
 <marvel home>/packs/<pack name>/<version or digest>/...   read-only
-<marvel home>/packs/<pack name>/current                   a link to one digest, switched by one rename
 ```
+
+There is no single "current" link: property 8 rules it out. Which version a
+seat gets is decided by a declaration, per scope, at spawn.
 
 - **Inject.** Sideshow gains a marvel install target ("sideshow becomes
   marvel-aware with a direct install target" is ADR-008's phase-later
   sentence). Sideshow verifies the signature and composition, then hands
   marvel a tree; marvel records the digest, the pack name and version, and
   who injected it and when.
-- **Declare.** A team manifest names the packs a role needs, by name and
-  version or digest. This is ADR-008's phase next ("marvel manifests describe
-  which packs a workspace needs").
-- **Attach.** At spawn marvel resolves the declaration to a directory and
-  gives the seat a read-only view of it, with the path in the seat's
-  environment. The launcher reads the role from that path, not from the
-  user's home.
+- **Declare, by scope.** A pack can be named at three levels: the workspace
+  (every team in it), the team, and the role or seat. The narrowest
+  declaration wins, so one team can run a newer version of a pack while the
+  team beside it stays on the old one, and one seat can trial a version its
+  own team does not yet use. This is ADR-008's phase next ("marvel manifests
+  describe which packs a workspace needs"), with the scopes added.
+- **Select.** A declaration names more than a pack: it says which files in it
+  the seat's init reads (this role, this identity, these fragments, this
+  overlay). Marvel resolves the declarations into one list per seat, the
+  seat's bill of materials: pack, digest, and the paths init will read.
+- **Attach.** At spawn marvel gives the seat a read-only view of exactly the
+  trees on its list, at paths named in the seat's environment. The launcher
+  reads the role from those paths, not from the user's home. Two seats side
+  by side can hold different digests of the same pack, because each view
+  points at its own digest directory and nothing is copied or switched.
 - **Record.** The session record carries the digest of every pack the seat
   was started from. `marvel describe session` then answers "which wardrobe is
   this seat running" on any host, which today takes a login to that host.
-- **Roll back.** Old digests stay. Rolling back is pointing `current` at the
-  earlier one; a running seat keeps what it was started with.
+- **Roll back.** Old digests stay. Rolling back is changing a declaration to
+  the earlier digest; a running seat keeps what it was started with.
 
 ## The hard part: "not editable by seats"
 
@@ -142,6 +165,17 @@ these the operator means by "not editable" is an open question.
    chain stay on the digest it started with until someone says otherwise?
 6. Does "structured" mean more than name and version: a declared layout that
    marvel validates (roles here, fragments there), or just a tree?
+
+7. When two scopes declare the same pack at different versions, the narrowest
+   wins. Is that always right, or can a workspace pin a floor (a safety pack
+   no team may replace with an older one)?
+8. Is the list of files init reads a thing a manifest author writes, or does
+   the pack state its own entry points and the manifest only pick among them?
+9. How does a seat see its view: a directory per seat made of links into the
+   store, a read-only mount, or only environment variables naming store
+   paths? ADR-008 rules out union and overlay mounts.
+10. Does anything need to be shared across clusters, or is "across teams"
+    always within one host's store?
 
 ## Smallest probe
 
