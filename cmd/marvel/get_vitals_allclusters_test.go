@@ -216,12 +216,12 @@ func TestAllClustersStillRefusedForOtherReads(t *testing.T) {
 	if code, _, stderr := runFanGet(t, "get", "vitals", "--all-clusters"); code != 0 {
 		t.Fatalf("control, get vitals --all-clusters: exit = %d, want 0\n%s", code, stderr)
 	}
-	for _, res := range []string{"workspaces", "endpoints", "policies"} {
+	for _, res := range []string{"endpoints", "policies", "credentials"} {
 		code, _, stderr := runFanGet(t, "get", res, "--all-clusters")
 		if code != 1 {
 			t.Errorf("get %s --all-clusters: exit = %d, want 1\n%s", res, code, stderr)
 		}
-		if want := "apply to get sessions, get teams, get schedules and get vitals only"; !strings.Contains(stderr, want) {
+		if want := "apply to get sessions, get teams, get workspaces, get schedules and get vitals only"; !strings.Contains(stderr, want) {
 			t.Errorf("get %s --all-clusters: stderr lacks the intended refusal %q:\n%s", res, want, stderr)
 		}
 	}

@@ -86,9 +86,9 @@ func TestGetEveryPlainTableKindHasAPrinter(t *testing.T) {
 // A kind with no fan-out refuses --all-clusters before any dial, and the
 // refusal names the kinds that have it.
 func TestGetFanOutRefusesNonFanOutKind(t *testing.T) {
-	err := runGetBounded(t, "workspaces", "--all-clusters")
+	err := runGetBounded(t, "endpoints", "--all-clusters")
 	if err == nil {
-		t.Fatal("get workspaces --all-clusters succeeded, want a refusal")
+		t.Fatal("get endpoints --all-clusters succeeded, want a refusal")
 	}
 	for _, name := range daemonrpc.FanOutKindNames() {
 		if !strings.Contains(err.Error(), name) {
