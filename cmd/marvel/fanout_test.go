@@ -491,7 +491,7 @@ func TestClusterSetFlagRules(t *testing.T) {
 		args []string
 	}{
 		{"comma list on a write", []string{"scale", "w/t", "--role", "r", "--replicas", "1", "--cluster", "a,b"}},
-		{"comma list on another read", []string{"get", "workspaces", "--cluster", "a,b"}},
+		{"comma list on another read", []string{"get", "endpoints", "--cluster", "a,b"}},
 		{"identity with a set", []string{"get", "sessions", "--cluster", "a,b", "--identity", "/nonexistent"}},
 		{"socket with a set", []string{"get", "sessions", "--cluster", "a,b", "--socket", "/nonexistent"}},
 		{"socket with all", []string{"get", "sessions", "--all-clusters", "--socket", "/nonexistent"}},
@@ -499,7 +499,7 @@ func TestClusterSetFlagRules(t *testing.T) {
 		{"unknown cluster in a set", []string{"get", "sessions", "--cluster", "a,nope"}},
 		{"duplicate in a set", []string{"get", "sessions", "--cluster", "a,a"}},
 		{"empty member", []string{"get", "sessions", "--cluster", "a,"}},
-		{"all-clusters on workspaces", []string{"get", "workspaces", "--all-clusters"}},
+		{"all-clusters on endpoints", []string{"get", "endpoints", "--all-clusters"}},
 	}
 	for _, c := range cases {
 		code, _, stderr := runFanGet(t, c.args...)

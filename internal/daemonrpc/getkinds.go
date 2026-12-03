@@ -25,7 +25,7 @@ type GetKind struct {
 	// Watch is true when `-w` applies to the kind.
 	Watch bool
 	// FanOut is true when `--cluster a,b` and `--all-clusters` apply to the
-	// kind. It records what main does: sessions, teams, schedules and vitals. Each later
+	// kind. It records what main does: sessions, teams, workspaces, schedules and vitals. Each later
 	// ticket that adds a kind's fan-out flips its column (R11, aae-orc-f6y69).
 	FanOut bool
 }
@@ -34,7 +34,7 @@ type GetKind struct {
 var GetKinds = []GetKind{
 	{Name: "sessions", Aliases: []string{"session"}, Method: MethodGet, Output: true, Watch: true, FanOut: true},
 	{Name: "teams", Aliases: []string{"team"}, Method: MethodGet, Output: true, FanOut: true},
-	{Name: "workspaces", Aliases: []string{"workspace"}, Method: MethodGet, Output: true},
+	{Name: "workspaces", Aliases: []string{"workspace"}, Method: MethodGet, Output: true, FanOut: true},
 	{Name: "endpoints", Aliases: []string{"endpoint"}, Method: MethodGet},
 	{Name: "policies", Aliases: []string{"policy"}, Method: MethodGet},
 	{Name: "credentials", Aliases: []string{"credential"}, Method: MethodGet},

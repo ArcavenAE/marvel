@@ -1484,6 +1484,9 @@ under ? sort, ? lists every key, q quits.`,
 			if fan && kind.Name == "teams" {
 				return runFanOutTeams(cmd, names, output, cmd.Flags().Changed("output"), columns, load)
 			}
+			if fan && kind.Name == "workspaces" {
+				return runFanOutWorkspaces(cmd, names, output, cmd.Flags().Changed("output"), columns, load)
+			}
 			if fan && kind.Name == "schedules" {
 				return runFanOutSchedules(cmd, names, output, cmd.Flags().Changed("output"), columns, load)
 			}
@@ -1583,7 +1586,7 @@ under ? sort, ? lists every key, q quits.`,
 			return getResources(args[0], cols, headerText, fitOptions{width: terminalWidth(), explicit: explicit, noTrunc: noTrunc})
 		},
 	}
-	cmd.Flags().BoolVar(&allClusters, "all-clusters", false, "with get sessions, get teams, get schedules or get vitals: read every cluster in the client config, in parallel, each under its own 10 s timer")
+	cmd.Flags().BoolVar(&allClusters, "all-clusters", false, "with get sessions, get teams, get workspaces, get schedules or get vitals: read every cluster in the client config, in parallel, each under its own 10 s timer")
 	cmd.Flags().StringVar(&account, "account", "", "with get account-readings: keep the accounts whose key contains this text")
 	cmd.Flags().DurationVar(&since, "since", 0, "with get account-readings: keep readings no older than this, as 1h or 90m, at least 1s (default: every reading held)")
 	cmd.Flags().BoolVar(&load, "load", false, "with get teams: one row per team with seats, mean ACTIVE% and limited seats")
@@ -4331,11 +4334,8 @@ func printWorkspaces(data json.RawMessage) error {
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintf(w, "NAME\tAGE\n")
 	for _, ws := range workspaces {
-		age := "unknown"
-		if !ws.CreatedAt.IsZero() {
-			age = strings.TrimSuffix(fmt.Sprintf("%v", ws.CreatedAt.Format("2006-01-02 15:04")), " ")
-		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\n", tally.key(ws.Name), age)
+		cells := workspaceCells(ws)
+		_, _ = fmt.Fprintf(w, "%s\t%s\n", tally.key(ws.Name), cells[1])
 	}
 	return flushWithNote(w, os.Stdout, &tally)
 }
