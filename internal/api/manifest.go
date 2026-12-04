@@ -62,6 +62,9 @@ type Manifest struct {
 	// Accounts names the logins the cluster knows about (I-690 AL4, design
 	// docs/design/account-failover-policy.md section 2).
 	Accounts []ManifestAccount `toml:"account" yaml:"accounts"`
+	// Failovers says when a team moves between accounts (I-1076 FO3). Parsed,
+	// validated and stored; nothing acts on it yet.
+	Failovers []ManifestFailover `toml:"failover" yaml:"failovers"`
 }
 
 // ManifestPolicy is a policy section of a manifest — a named Claude Code
@@ -490,6 +493,9 @@ func validateManifest(m *Manifest) (*Manifest, error) {
 		}
 	}
 	if err := validateAccounts(m.Accounts); err != nil {
+		return nil, err
+	}
+	if err := validateFailovers(m); err != nil {
 		return nil, err
 	}
 	teamNames := make(map[string]bool, len(m.Teams))
