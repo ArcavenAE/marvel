@@ -249,6 +249,62 @@ func TestUsageReadingWithAFailedProofIsRefusedWithOneAnomaly(t *testing.T) {
 	}
 }
 
+// A proof that names no login proves nothing: with an expected home of "" and
+// both proofs reporting "", the homes agree only because both are empty, and a
+// digest of "" on both sides agrees only because nothing was read. Each is
+// refused as its own reason, with one anomaly and nothing stored (review
+// 6185536694 on marvel#1704, finding F1).
+func TestUsageReadingRefusesAnIdentityThatComparedNothing(t *testing.T) {
+	raw := readUsageFixture(t, "get_usage-weekly-scoped.json")
+	for _, c := range []struct {
+		name          string
+		expected      string
+		before, after usageProof
+		reason        string
+	}{
+		{"an empty expected home with both proofs empty", "", proof("", true, "d1"), proof("", true, "d1"), "no-expected-home"},
+		{"an empty expected home and proofs that name a home", "", proof("/h/mike", true, "d1"), proof("/h/mike", true, "d1"), "no-expected-home"},
+		{"both digests empty", "/h/mike", proof("/h/mike", true, ""), proof("/h/mike", true, ""), "no-digest"},
+		{"the digest before is empty", "/h/mike", proof("/h/mike", true, ""), proof("/h/mike", true, "d1"), "no-digest"},
+		{"the digest after is empty", "/h/mike", proof("/h/mike", true, "d1"), proof("/h/mike", true, ""), "no-digest"},
+	} {
+		ws, an, err := checkUsageReading(raw, c.expected, c.before, c.after)
+		if err != nil {
+			t.Errorf("%s: error %v", c.name, err)
+			continue
+		}
+		if len(ws) != 0 {
+			t.Errorf("%s: stored %d windows, want nothing stored", c.name, len(ws))
+		}
+		if an == nil {
+			t.Errorf("%s: no anomaly, want reason %q", c.name, c.reason)
+			continue
+		}
+		if an.Reason != c.reason || an.ExpectedHome != c.expected || an.Before != c.before || an.After != c.after {
+			t.Errorf("%s: anomaly = %+v, want reason %q with expected home %q and both proofs", c.name, an, c.reason, c.expected)
+		}
+	}
+}
+
+// Control: proofs that report an empty home against a named expected home are
+// still a home mismatch, and logged out still comes first.
+func TestUsageReadingKeepsItsOrderForEmptyProofHomes(t *testing.T) {
+	raw := readUsageFixture(t, "get_usage-weekly-scoped.json")
+	for _, c := range []struct {
+		name          string
+		before, after usageProof
+		reason        string
+	}{
+		{"proofs with no home against a named one", proof("", true, "d1"), proof("", true, "d1"), "home-mismatch"},
+		{"logged out is reported before an empty digest", proof("/h/mike", false, ""), proof("/h/mike", false, ""), "not-logged-in"},
+	} {
+		_, an, err := checkUsageReading(raw, "/h/mike", c.before, c.after)
+		if err != nil || an == nil || an.Reason != c.reason {
+			t.Errorf("%s: anomaly %+v err %v, want reason %q", c.name, an, err, c.reason)
+		}
+	}
+}
+
 // A body that cannot be read at all is an error, not an anomaly, and the
 // proofs are not consulted for it.
 func TestUsageReadingOfUnreadableTextIsAnErrorNotAnAnomaly(t *testing.T) {
