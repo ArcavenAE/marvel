@@ -262,7 +262,11 @@ func TestApplyUpdatesAPolicyAndLeavesOmittedOnesStored(t *testing.T) {
 	if err := mustFailovers(t, goodPolicy).Apply(s); err != nil {
 		t.Fatalf("first apply: %v", err)
 	}
-	first := s.ListFailovers()[0].CreatedAt
+	stored := s.ListFailovers()
+	if len(stored) != 1 {
+		t.Fatalf("after the first apply = %+v, want one policy", stored)
+	}
+	first := stored[0].CreatedAt
 	if err := mustFailovers(t, goodPolicy+"  cooldown: 6h\n").Apply(s); err != nil {
 		t.Fatalf("second apply: %v", err)
 	}
