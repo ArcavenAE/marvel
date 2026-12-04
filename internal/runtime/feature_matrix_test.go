@@ -269,10 +269,17 @@ func TestMatrixCellSaysNoIgnoresCase(t *testing.T) {
 // adapters that map permissions: maps reports whether the named adapter does.
 func matrixLaunchFlagRowProblems(label string, cells map[string]string, maps func(name string) bool) []string {
 	var problems []string
+	mappers := 0
 	for _, name := range matrixAdapters {
+		if maps(name) {
+			mappers++
+		}
 		if maps(name) && matrixCellSaysNo(cells[name]) {
 			problems = append(problems, fmt.Sprintf("adapter %q implements PermissionMapper, so the row %q cannot read %q for it (docs/feature-matrix.md)", name, label, cells[name]))
 		}
+	}
+	if mappers == 0 {
+		problems = append(problems, fmt.Sprintf("no adapter implements PermissionMapper, so the row %q was not checked", label))
 	}
 	return problems
 }
