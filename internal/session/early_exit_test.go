@@ -144,6 +144,34 @@ func TestEarlyInteractiveExitTailIsCappedAndScrubbed(t *testing.T) {
 	}
 }
 
+// A line wider than the pane is wrapped by tmux into several lines, and read
+// without the join flag each piece is scrubbed on its own: the piece that has
+// the name is replaced, and the rest of the value, which has no name and is too
+// short or too uniform for the opaque rule, would be stored as written. The
+// tail is read joined, so the scrub sees the whole line.
+func TestEarlyInteractiveExitTailScrubsASecretThatWrapped(t *testing.T) {
+	h := newEarlyExitHarness(t, "test-early-exit-wrap")
+	// 150 characters of lower-case hex: wider than an 80-column pane, and in
+	// no piece mixed-case, so only the name on the first piece marks it.
+	secret := strings.Repeat("0123456789abcdef", 10)[:150]
+	sess := h.create(t, "wrapper", "sleep 1; echo 'token="+secret+"'; echo 'final line: gave up'; exit 3")
+	h.waitEnded(t, sess.PaneID, 3*time.Second)
+
+	msg := h.crashedMessage(t, sess.Key())
+	// Pieces from the middle and the end of the value, past the first line.
+	for _, piece := range []string{secret[100:120], secret[130:150]} {
+		if strings.Contains(msg, piece) {
+			t.Errorf("session.crashed message carries part of a wrapped secret %q: %q", piece, msg)
+		}
+	}
+	if !strings.Contains(msg, "token="+redacted) {
+		t.Errorf("session.crashed message = %q, want the named value replaced as one piece", msg)
+	}
+	if !strings.Contains(msg, "final line: gave up") {
+		t.Errorf("session.crashed message = %q, want the final line kept", msg)
+	}
+}
+
 // Control: a seat that has run past the early-exit window ends as it always
 // did. The window closes on exit, so the event says "window closed" and the
 // stored session carries no status. This passes before the change and must
