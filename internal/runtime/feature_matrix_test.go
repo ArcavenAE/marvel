@@ -246,7 +246,7 @@ func matrixRowCells(t *testing.T, doc, label string) map[string]string {
 // an adapter does not do the thing. "none" is a different word (the Needs
 // column) and is not "no".
 func matrixCellSaysNo(cell string) bool {
-	return strings.TrimSpace(cell) == "no"
+	return strings.EqualFold(strings.TrimSpace(cell), "no")
 }
 
 func TestMatrixCellSaysNoIgnoresCase(t *testing.T) {
