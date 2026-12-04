@@ -238,3 +238,55 @@ func TestDeltaBetweenAStampedAndAnUnstampedResetIsUnknown(t *testing.T) {
 		t.Fatalf("delta = %+v, want unknown", d)
 	}
 }
+
+// resets_at jitters by up to a second across reads of one window. A repeat of
+// the same figure with the reset one second off is still a repeat, and is not
+// kept inside the repeat gap; two seconds off is a different reset.
+func TestSeriesDoesNotKeepARepeatWhoseResetJitteredByASecond(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		jitter time.Duration
+		want   int
+	}{
+		{"a second later", time.Second, 1},
+		{"a second earlier", -time.Second, 1},
+		{"a second and a millisecond later", time.Second + time.Millisecond, 2},
+		{"two seconds later", 2 * time.Second, 2},
+	} {
+		s := NewAccountSeries("kinu", DefaultSeriesRetention)
+		k := seriesKey()
+		reset := seriesT0.Add(time.Hour)
+		s.Append(k, []AccountWindow{pctWin("five_hour", 30, reset)}, "ws/a", seriesT0)
+		s.Append(k, []AccountWindow{pctWin("five_hour", 30, reset.Add(c.jitter))}, "ws/a", seriesT0.Add(10*time.Second))
+		if n := len(s.Samples(k, "five_hour", time.Time{}, time.Time{})); n != c.want {
+			t.Errorf("%s: samples = %d, want %d", c.name, n, c.want)
+		}
+	}
+}
+
+// A reset one second off between two readings is the same window: the run
+// delta is the difference, not unknown. A reset two seconds off is a rollover.
+func TestDeltaTreatsAOneSecondResetJitterAsOneWindow(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		jitter   time.Duration
+		rollover bool
+	}{
+		{"a second later", time.Second, false},
+		{"a second earlier", -time.Second, false},
+		{"two seconds later", 2 * time.Second, true},
+	} {
+		s := NewAccountSeries("kinu", DefaultSeriesRetention)
+		k := seriesKey()
+		reset := seriesT0.Add(3 * time.Hour)
+		s.Append(k, []AccountWindow{pctWin("five_hour", 10, reset)}, "ws/a", seriesT0)
+		s.Append(k, []AccountWindow{pctWin("five_hour", 15, reset.Add(c.jitter))}, "ws/a", seriesT0.Add(20*time.Minute))
+		d := s.Delta(k, "five_hour", seriesT0, seriesT0.Add(20*time.Minute))
+		if d.Rollover != c.rollover {
+			t.Errorf("%s: Rollover = %v, want %v (note %q)", c.name, d.Rollover, c.rollover, d.Note)
+		}
+		if !c.rollover && (d.Delta == nil || *d.Delta != 5) {
+			t.Errorf("%s: Delta = %v, want 5", c.name, d.Delta)
+		}
+	}
+}
