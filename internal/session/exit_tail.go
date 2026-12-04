@@ -38,11 +38,19 @@ var (
 	// NAME=value or NAME: value where the name says it holds a secret. The
 	// name stays and the value goes. A closing quote may sit between the name
 	// and the colon, as in a JSON dump, and a value that opens with a quote
-	// ends at the closing one, so the brace after it stays.
-	secretAssignRE = regexp.MustCompile(`(?i)([A-Za-z0-9_.-]*(?:token|secret|passw(?:or)?d|[_.-]pass\b|api[_-]?key|credential|private[_-]?key)[A-Za-z0-9_.-]*"?\s*[=:]\s*)(?:"[^"]*"?|\S+)`)
+	// ends at the closing one, so the brace after it stays. A name whose only
+	// keyword is "tokens" counts something (tokens_used, max_tokens) and is
+	// left alone by secretName.
+	secretAssignRE = regexp.MustCompile(`(?i)(([A-Za-z0-9_.-]*(?:token|secret|passw(?:or)?d|[_.-]pass\b|api[_-]?key|credential|private[_-]?key)[A-Za-z0-9_.-]*)"?\s*[=:]\s*)(?:"[^"]*"?|\S+)`)
+	// A secret keyword other than "token", for a name that also holds "tokens".
+	secretOtherRE = regexp.MustCompile(`(?i)secret|passw(?:or)?d|[_.-]pass\b|api[_-]?key|credential|private[_-]?key|token[^s]|token$`)
 	// The password in the userinfo of a URL, scheme://user:password@host. The
-	// scheme, the user and the host stay so the line still says what failed.
-	urlUserinfoRE = regexp.MustCompile(`(\b[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]+:)[^@\s/]+(@)`)
+	// user may be empty, and the password runs to the last "@" before
+	// whitespace, so a "/" or an "@" inside it does not end it. The scheme, the
+	// user and the host stay so the line still says what failed. The cost: a
+	// URL with a port and a later "@" in the same word, http://host:8080/a@b,
+	// reads as a password and loses "8080/a".
+	urlUserinfoRE = regexp.MustCompile(`(\b[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]*:)\S+(@)`)
 	// A flag that takes a secret after a space or an equals sign: --password x,
 	// --token=x. A longer flag such as --token-file is not one.
 	secretFlagRE = regexp.MustCompile(`(?i)(--(?:password|passwd|token|secret|api[-_]?key)(?:\s+|=))\S+`)
@@ -68,12 +76,29 @@ func mixedOpaque(s string) bool {
 	return upper && lower && digit
 }
 
+// secretName reports whether a name matched by secretAssignRE holds a secret.
+// A name that holds "tokens" and no other keyword, tokens_used or max_tokens,
+// counts something and does not.
+func secretName(name string) bool {
+	lower := strings.ToLower(name)
+	if !strings.Contains(lower, "tokens") {
+		return true
+	}
+	return secretOtherRE.MatchString(strings.ReplaceAll(lower, "tokens", ""))
+}
+
 // scrubCredentials replaces what reads as a credential in one line.
 func scrubCredentials(line string) string {
 	line = bearerRE.ReplaceAllString(line, "Bearer "+redacted)
 	line = urlUserinfoRE.ReplaceAllString(line, "${1}"+redacted+"${2}")
 	line = secretFlagRE.ReplaceAllString(line, "${1}"+redacted)
-	line = secretAssignRE.ReplaceAllString(line, "${1}"+redacted)
+	line = secretAssignRE.ReplaceAllStringFunc(line, func(m string) string {
+		sub := secretAssignRE.FindStringSubmatch(m)
+		if !secretName(sub[2]) {
+			return m
+		}
+		return sub[1] + redacted
+	})
 	line = secretPrefixRE.ReplaceAllString(line, redacted)
 	line = jwtRE.ReplaceAllString(line, redacted)
 	return opaqueRE.ReplaceAllStringFunc(line, func(m string) string {
