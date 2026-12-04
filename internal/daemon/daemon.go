@@ -1286,8 +1286,9 @@ var signalPID = func(pid int) error {
 
 func (d *Daemon) handleConn(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
-	// The local unix socket is the daemon owner, so it is admin.
-	d.handleRWCAs(conn, localCaller())
+	// The local unix socket is the daemon owner, so it is admin. The peer uid
+	// rides on the caller for the verbs that admit only the daemon's own user.
+	d.handleRWCAs(conn, localCallerFor(conn))
 }
 
 // handleRWC processes one request on rwc as the local admin caller. The SSH
