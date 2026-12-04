@@ -290,3 +290,27 @@ func TestDeltaTreatsAOneSecondResetJitterAsOneWindow(t *testing.T) {
 		}
 	}
 }
+
+// A window with no reset time at all, such as a monthly spend limit, read twice
+// is one window: two missing resets are the same reset, as they were under
+// Equal. Without it a repeat is kept and a run delta reads as a rollover.
+func TestSeriesTreatsTwoMissingResetsAsOneWindow(t *testing.T) {
+	k := seriesKey()
+	spent, limit := 16105.94, 35000.0
+	dollars := AccountWindow{Name: "monthly_spend", Used: &spent, Limit: &limit, Unit: "usd", Kind: KindFixed}
+
+	s := NewAccountSeries("kinu", DefaultSeriesRetention)
+	s.Append(k, []AccountWindow{dollars}, "ws/a", seriesT0)
+	s.Append(k, []AccountWindow{dollars}, "ws/a", seriesT0.Add(10*time.Second))
+	if n := len(s.Samples(k, "monthly_spend", time.Time{}, time.Time{})); n != 1 {
+		t.Errorf("a dollar window with no reset, read twice inside the repeat gap: samples = %d, want 1", n)
+	}
+
+	p := NewAccountSeries("kinu", DefaultSeriesRetention)
+	p.Append(k, []AccountWindow{pctWin("monthly_spend", 10, time.Time{})}, "ws/a", seriesT0)
+	p.Append(k, []AccountWindow{pctWin("monthly_spend", 15, time.Time{})}, "ws/a", seriesT0.Add(20*time.Minute))
+	d := p.Delta(k, "monthly_spend", seriesT0, seriesT0.Add(20*time.Minute))
+	if d.Rollover || d.Delta == nil || *d.Delta != 5 {
+		t.Errorf("a percent window with no reset: Delta = %v, Rollover = %v, want 5 and no rollover", d.Delta, d.Rollover)
+	}
+}
