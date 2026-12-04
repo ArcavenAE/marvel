@@ -35,6 +35,51 @@ func TestScrubCredentialsReplacesWhatReadsAsACredential(t *testing.T) {
 	}
 }
 
+// A launcher's dying words most often carry a credential in one of three
+// shapes: the userinfo of a URL it failed to dial, a quoted name in a JSON dump
+// of its config or an OAuth reply, and its own argv with a flag that takes the
+// secret. The name or the host stays so the line still says what failed.
+func TestScrubCredentialsReplacesUserinfoQuotedNamesAndFlags(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, line, gone, keep string }{
+		{"url userinfo", "dial nats://seat:Hunter2pass@nats.example:4222 refused", "Hunter2pass", "nats.example:4222"},
+		{"url userinfo with a path", "connect postgres://app:s3cr3tpw@db/x failed", "s3cr3tpw", "@db/x"},
+		{"json quoted password", `{"password": "hunter2hunter2"}`, "hunter2hunter2", `"password"`},
+		{"json quoted token with no space", `{"access_token":"ya29.a0AfB_byCabc123def456"}`, "ya29.a0AfB_byCabc123def456", `"access_token"`},
+		{"flag password and a space", "run --password hunter2 --verbose", "hunter2", "--verbose"},
+		{"flag token and a space", "run --token abcdef123456 --verbose", "abcdef123456", "--verbose"},
+		{"flag token and an equals sign", "start --token=abcdef123456 now", "abcdef123456", "now"},
+		{"flag api key", "start --api-key k3y-v4lue-here now", "k3y-v4lue-here", "now"},
+	} {
+		got := scrubCredentials(tc.line)
+		if strings.Contains(got, tc.gone) {
+			t.Errorf("%s: scrubCredentials(%q) = %q, want %q replaced", tc.name, tc.line, got, tc.gone)
+		}
+		if !strings.Contains(got, tc.keep) {
+			t.Errorf("%s: scrubCredentials(%q) = %q, want %q kept so the line still says what failed", tc.name, tc.line, got, tc.keep)
+		}
+	}
+}
+
+// The controls for the three shapes above: text that looks near a credential
+// and is not one stays as written. A bare 40-hex run is a git sha as often as
+// a secret, so it is left to the named-value rules and is not a rule of its own.
+func TestScrubCredentialsLeavesNearMissesAlone(t *testing.T) {
+	t.Parallel()
+	for _, line := range []string{
+		"fetch https://example.com:8443/path?x=1 ok",
+		"clone git@github.com:ArcavenAE/marvel.git ok",
+		"at commit 0123456789abcdef0123456789abcdef01234567 the build broke",
+		"pass --token-file /etc/marvel/token to the launcher",
+		"usage: tool --help [--verbose]",
+		`{"name": "launcher", "retries": 3}`,
+	} {
+		if got := scrubCredentials(line); got != line {
+			t.Errorf("scrubCredentials(%q) = %q, want it unchanged", line, got)
+		}
+	}
+}
+
 func TestExitTailKeepsTheLastLinesAndDropsTmuxsDeadNotice(t *testing.T) {
 	t.Parallel()
 	var b strings.Builder
