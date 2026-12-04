@@ -267,7 +267,7 @@ func failbackDue(p Failover, accounts map[string]Account, readings ReadingSource
 func failbackDecision(p Failover, st FailoverState, current, primary string, now time.Time) FailoverDecision {
 	switch {
 	case st.HeldAccounts[primary]:
-		return holdOf("held", "the primary account "+primary+" is held")
+		return holdOf("no-target", "the primary account "+primary+" is held")
 	case inCooldown(p, st, false, now):
 		return holdOf("cooldown", "")
 	case st.Fault != "":
