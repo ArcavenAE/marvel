@@ -58,3 +58,36 @@ func TestExitTailKeepsTheLastLinesAndDropsTmuxsDeadNotice(t *testing.T) {
 		t.Error("a capture with only tmux's notice must give an empty tail")
 	}
 }
+
+// The caps were pinned after the green, each by a case the other cap cannot
+// satisfy: ten lines of about 150 bytes pass the per-line cap and break the
+// total, and one long line breaks the per-line cap alone.
+func TestExitTailTotalIsCappedAtTheEnd(t *testing.T) {
+	t.Parallel()
+	var b strings.Builder
+	for i := 0; i < exitTailLines; i++ {
+		b.WriteString("row ")
+		b.WriteString(string(rune('a' + i)))
+		b.WriteString(" ")
+		b.WriteString(strings.Repeat("x", 146))
+		b.WriteString("\n")
+	}
+	got := exitTail(b.String())
+	if len(got) > exitTailBytes {
+		t.Errorf("exitTail is %d bytes, want at most %d", len(got), exitTailBytes)
+	}
+	if !strings.Contains(got, "row j ") {
+		t.Errorf("exitTail = %q, want the end of the output kept", got)
+	}
+}
+
+func TestExitTailCutsALongLine(t *testing.T) {
+	t.Parallel()
+	got := exitTail("start " + strings.Repeat("y", 300) + "\n")
+	if len(got) != exitTailLineBytes {
+		t.Errorf("a 306 byte line kept as %d bytes, want %d", len(got), exitTailLineBytes)
+	}
+	if !strings.HasPrefix(got, "start ") {
+		t.Errorf("exitTail = %q, want the line cut at its end", got)
+	}
+}
