@@ -38,9 +38,9 @@ var (
 	// NAME=value or NAME: value where the name says it holds a secret. The
 	// name stays and the value goes. A closing quote may sit between the name
 	// and the colon, as in a JSON dump, and a value that opens with a quote
-	// ends at the closing one, so the brace after it stays. A name whose only
-	// keyword is "tokens" counts something (tokens_used, max_tokens) and is
-	// left alone by secretName.
+	// ends at the closing one, so the brace after it stays. A name that pairs
+	// "tokens" with a counter word (tokens_used, max_tokens) is left alone by
+	// secretName.
 	secretAssignRE = regexp.MustCompile(`(?i)(([A-Za-z0-9_.-]*(?:token|secret|passw(?:or)?d|[_.-]pass\b|api[_-]?key|credential|private[_-]?key)[A-Za-z0-9_.-]*)"?\s*[=:]\s*)(?:"[^"]*"?|\S+)`)
 	// A secret keyword other than "token", for a name that also holds "tokens".
 	secretOtherRE = regexp.MustCompile(`(?i)secret|passw(?:or)?d|[_.-]pass\b|api[_-]?key|credential|private[_-]?key|token[^s]|token$`)
@@ -76,15 +76,32 @@ func mixedOpaque(s string) bool {
 	return upper && lower && digit
 }
 
+// counterWords are the words that make a "tokens" name a counter: tokens_used,
+// max_tokens, total_tokens, api_tokens_count.
+var counterWords = map[string]bool{
+	"used": true, "max": true, "total": true, "count": true, "limit": true,
+	"remaining": true, "input": true, "output": true, "prompt": true, "completion": true,
+}
+
 // secretName reports whether a name matched by secretAssignRE holds a secret.
-// A name that holds "tokens" and no other keyword, tokens_used or max_tokens,
-// counts something and does not.
+// A name with no "tokens" in it does. A name that holds "tokens" does not only
+// when it pairs it with a counter word and holds no other secret keyword, so
+// access_tokens and tokens_used_secret are scrubbed and tokens_used is not.
 func secretName(name string) bool {
 	lower := strings.ToLower(name)
 	if !strings.Contains(lower, "tokens") {
 		return true
 	}
-	return secretOtherRE.MatchString(strings.ReplaceAll(lower, "tokens", ""))
+	rest := strings.ReplaceAll(lower, "tokens", "")
+	if secretOtherRE.MatchString(rest) {
+		return true
+	}
+	for _, w := range strings.FieldsFunc(rest, func(r rune) bool { return r == '_' || r == '.' || r == '-' }) {
+		if counterWords[w] {
+			return false
+		}
+	}
+	return true
 }
 
 // scrubCredentials replaces what reads as a credential in one line.
