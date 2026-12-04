@@ -59,7 +59,10 @@ var (
 	// bucketAccounts is new in a schema-compatible way: OpenBolt creates a
 	// missing bucket, so an older database opens unchanged, and an older binary
 	// leaves the bucket alone.
-	bucketAccounts   = []byte("accounts")
+	bucketAccounts = []byte("accounts")
+	// bucketFailovers holds the stored failover policies (I-1076 FO3), new in
+	// the same schema-compatible way as bucketAccounts.
+	bucketFailovers  = []byte("failovers")
 	bucketRoleHealth = []byte("role_health")
 	// bucketScheduleStatus is new in a schema-compatible way: OpenBolt
 	// creates a missing bucket, so an older database opens unchanged.
@@ -92,6 +95,7 @@ var allBuckets = [][]byte{
 	bucketEndpoints,
 	bucketPolicies,
 	bucketAccounts,
+	bucketFailovers,
 	bucketRoleHealth,
 	bucketScheduleStatus,
 	bucketCadenceStatus,
@@ -380,6 +384,21 @@ func (s *Store) rehydrate() error {
 				return nil
 			}
 			s.accounts[a.Name] = &a
+			return nil
+		}); err != nil {
+			return err
+		}
+		// Failover policies
+		if err := tx.Bucket(bucketFailovers).ForEach(func(_, v []byte) error {
+			var f Failover
+			if err := json.Unmarshal(v, &f); err != nil {
+				return fmt.Errorf("unmarshal failover: %w", err)
+			}
+			if err := ValidateName("failover", f.Name); err != nil {
+				s.skipRehydrated(fmt.Errorf("failovers %q: %w", f.Name, err))
+				return nil
+			}
+			s.failovers[f.Key()] = &f
 			return nil
 		}); err != nil {
 			return err

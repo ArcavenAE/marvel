@@ -1286,7 +1286,7 @@ func getCmd() *cobra.Command {
 	var since time.Duration
 	cmd := &cobra.Command{
 		Use:   "get <resource-type>",
-		Short: "List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, account-readings, account-logins, vitals)",
+		Short: "List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, failovers, account-readings, account-logins, vitals)",
 		Long: `List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, vitals).
 
 get account-readings lists the stamped readings of each account window the daemon holds: the percent
@@ -1666,6 +1666,8 @@ func getResources(resourceType string, cols []sessionColumn, header string, fit 
 		return printCredentials(resp.Result)
 	case "budgets", "budget":
 		return printBudgets(resp.Result)
+	case "failovers", "failover":
+		return printFailovers(resp.Result)
 	default:
 		fmt.Println(string(resp.Result))
 	}

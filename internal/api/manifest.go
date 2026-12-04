@@ -1150,6 +1150,15 @@ func (m *Manifest) Apply(store *Store) error {
 // sweep under one lock hold, after the team loop succeeds.
 func (m *Manifest) ApplyFrom(store *Store, source string) error {
 	now := time.Now().UTC()
+	// A policy whose scope meets a stored one of another name is refused
+	// before anything is written.
+	failovers, err := m.resolveFailovers()
+	if err != nil {
+		return err
+	}
+	if err := store.refuseOverlap(failovers); err != nil {
+		return err
+	}
 	named := map[string]bool{}
 
 	ws := &Workspace{Name: m.Workspace.Name, Root: m.Workspace.Root, Placement: Placement(m.Workspace.Placement), Scope: m.Workspace.Scope, CreatedAt: now}
@@ -1212,6 +1221,15 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 			}
 		} else if err := store.CreatePolicy(policy); err != nil {
 			return fmt.Errorf("apply policy %s: %w", mp.Name, err)
+		}
+	}
+
+	// A failover policy the manifest omits stays stored, as a declared account
+	// does (there is no delete path yet).
+	for i := range failovers {
+		failovers[i].CreatedAt = now
+		if err := store.PutFailover(&failovers[i]); err != nil {
+			return fmt.Errorf("apply failover %s: %w", failovers[i].Name, err)
 		}
 	}
 

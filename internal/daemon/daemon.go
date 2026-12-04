@@ -1925,6 +1925,8 @@ func (d *Daemon) handleGet(params json.RawMessage) daemonrpc.Response {
 		result = d.store.ListCredentials()
 	case "budgets", "budget":
 		result = d.budgetRows()
+	case "failovers", "failover":
+		result = d.store.ListFailovers()
 	case "account-logins":
 		result = d.accountLogins(time.Now().UTC())
 	case "account-readings":

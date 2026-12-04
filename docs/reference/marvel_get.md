@@ -1,6 +1,6 @@
 ## marvel get
 
-List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, account-readings, account-logins, vitals)
+List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, failovers, account-readings, account-logins, vitals)
 
 ### Synopsis
 
