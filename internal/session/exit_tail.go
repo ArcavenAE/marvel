@@ -36,8 +36,16 @@ var (
 	// A JWT standing alone.
 	jwtRE = regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]+)*`)
 	// NAME=value or NAME: value where the name says it holds a secret. The
-	// name stays and the value goes.
-	secretAssignRE = regexp.MustCompile(`(?i)([A-Za-z0-9_.-]*(?:token|secret|passw(?:or)?d|[_.-]pass\b|api[_-]?key|credential|private[_-]?key)[A-Za-z0-9_.-]*\s*[=:]\s*)\S+`)
+	// name stays and the value goes. A closing quote may sit between the name
+	// and the colon, as in a JSON dump, and a value that opens with a quote
+	// ends at the closing one, so the brace after it stays.
+	secretAssignRE = regexp.MustCompile(`(?i)([A-Za-z0-9_.-]*(?:token|secret|passw(?:or)?d|[_.-]pass\b|api[_-]?key|credential|private[_-]?key)[A-Za-z0-9_.-]*"?\s*[=:]\s*)(?:"[^"]*"?|\S+)`)
+	// The password in the userinfo of a URL, scheme://user:password@host. The
+	// scheme, the user and the host stay so the line still says what failed.
+	urlUserinfoRE = regexp.MustCompile(`(\b[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@]+:)[^@\s/]+(@)`)
+	// A flag that takes a secret after a space or an equals sign: --password x,
+	// --token=x. A longer flag such as --token-file is not one.
+	secretFlagRE = regexp.MustCompile(`(?i)(--(?:password|passwd|token|secret|api[-_]?key)(?:\s+|=))\S+`)
 	// A long run of base64-like characters. Checked by mixedOpaque so that a
 	// seat name or a file name made of lower-case words is left alone.
 	opaqueRE = regexp.MustCompile(`[A-Za-z0-9+/_=-]{40,}`)
@@ -63,6 +71,8 @@ func mixedOpaque(s string) bool {
 // scrubCredentials replaces what reads as a credential in one line.
 func scrubCredentials(line string) string {
 	line = bearerRE.ReplaceAllString(line, "Bearer "+redacted)
+	line = urlUserinfoRE.ReplaceAllString(line, "${1}"+redacted+"${2}")
+	line = secretFlagRE.ReplaceAllString(line, "${1}"+redacted)
 	line = secretAssignRE.ReplaceAllString(line, "${1}"+redacted)
 	line = secretPrefixRE.ReplaceAllString(line, redacted)
 	line = jwtRE.ReplaceAllString(line, redacted)
