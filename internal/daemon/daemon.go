@@ -2112,6 +2112,12 @@ func (d *Daemon) handleScale(params json.RawMessage) daemonrpc.Response {
 	if t.Shift.Phase != "" {
 		return daemonrpc.Response{Error: fmt.Sprintf("team %s: shift in progress, cannot scale", p.TeamKey)}
 	}
+	// A standing per-seat replacement means the role's row count is not its
+	// replica count, so a scale would shed or spawn against the wrong number
+	// (docs/design/per-seat-replace.md D5).
+	if why, ok := team.ReplacementRefusal(&t); ok {
+		return daemonrpc.Response{Error: fmt.Sprintf("team %s: %s; cannot scale", p.TeamKey, why)}
+	}
 
 	if p.Role == "" {
 		var names []string
@@ -2582,6 +2588,9 @@ func (d *Daemon) handleShift(params json.RawMessage) daemonrpc.Response {
 		return daemonrpc.Response{Error: fmt.Sprintf("bad params: %v", err)}
 	}
 
+	if p.Session != "" {
+		return d.handleReplaceSession(p)
+	}
 	if err := d.teamCtrl.InitiateShiftOpts(p.TeamKey, p.Role, team.ShiftOpts{NoHandoff: p.NoHandoff}); err != nil {
 		return daemonrpc.Response{Error: fmt.Sprintf("initiate shift: %v", err)}
 	}
@@ -2594,8 +2603,10 @@ func (d *Daemon) handleShift(params json.RawMessage) daemonrpc.Response {
 	status := "shift_initiated"
 	if p.Role != "" {
 		if t, err := d.store.GetTeam(p.TeamKey); err == nil && t.Shift.Phase == api.ShiftNone {
-			if req, ok := t.ShiftRequests[p.Role]; ok && req.Cause == api.HandoffCauseManual {
-				status = "handoff_requested"
+			for _, req := range t.ShiftRequests {
+				if req.Role == p.Role && req.Cause == api.HandoffCauseManual && !req.Replace {
+					status = "handoff_requested"
+				}
 			}
 		}
 	}
@@ -2603,6 +2614,26 @@ func (d *Daemon) handleShift(params json.RawMessage) daemonrpc.Response {
 		"status": status,
 		"team":   p.TeamKey,
 	})
+}
+
+// handleReplaceSession is `marvel shift --session`: it replaces one seat and
+// leaves its siblings running. A role that declares a handoff is asked for it
+// first, and the replacement follows on the marker.
+func (d *Daemon) handleReplaceSession(p daemonrpc.ShiftParams) daemonrpc.Response {
+	if p.Role != "" {
+		return daemonrpc.Response{Error: "--session and --role are exclusive: --role shifts the whole role, --session replaces one seat"}
+	}
+	if err := d.teamCtrl.ReplaceSession(p.TeamKey, p.Session, team.ShiftOpts{NoHandoff: p.NoHandoff}); err != nil {
+		return daemonrpc.Response{Error: fmt.Sprintf("replace session: %v", err)}
+	}
+	d.teamCtrl.ReconcileOnce()
+	status := "replacement_started"
+	if t, err := d.store.GetTeam(p.TeamKey); err == nil {
+		if _, ok := t.ShiftRequests[p.Session]; ok {
+			status = "handoff_requested"
+		}
+	}
+	return respond(map[string]string{"status": status, "team": p.TeamKey, "session": p.Session})
 }
 
 // handleResetHealth clears a single role's accumulated restart count and

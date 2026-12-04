@@ -192,7 +192,7 @@ func (f *deliverFixture) escalate() api.Team {
 	f.clock.Advance(time.Second)
 	got := f.evaluate()
 	f.ctrl.handoffProbes.wait()
-	if !got.ShiftRequests[testShiftRole].Escalated {
+	if !soleRequest(got).Escalated {
 		f.t.Fatalf("setup: request not escalated: %+v", got.ShiftRequests)
 	}
 	return got
@@ -324,14 +324,14 @@ func TestRepeatKeepsTheCorrelationIdAndAdvancesTheDedupeId(t *testing.T) {
 	if !strings.HasSuffix(a.msgID, "/0") || !strings.HasSuffix(b.msgID, "/1") {
 		t.Fatalf("dedupe ids %q, %q, want suffixes /0 and /1", a.msgID, b.msgID)
 	}
-	req := got.ShiftRequests[testShiftRole]
+	req := soleRequest(got)
 	if age := f.clock.Now().Sub(req.LastDeliveredAt); req.DeliveredCount != 2 || age < 0 || age > 5*time.Second {
 		t.Fatalf("request = count %d last %v, want 2 and a send just now (%v)", req.DeliveredCount, req.LastDeliveredAt, f.clock.Now())
 	}
 
 	// A shift ends the request; no further envelope follows.
 	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
-		delete(live.ShiftRequests, testShiftRole)
+		delete(live.ShiftRequests, soleRequest(*live).Session)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -405,7 +405,7 @@ func TestRestartDoesNotProduceAnExtraEnvelope(t *testing.T) {
 	f := newDeliverFixture(t, "test-deliver-restart", true, true)
 	f.seed(testMaxAge+time.Hour, 10*time.Minute, 0, 0)
 	got := f.escalate()
-	req := got.ShiftRequests[testShiftRole]
+	req := soleRequest(got)
 	if req.DeliveredCount != 1 || req.LastDeliveredAt.IsZero() {
 		t.Fatalf("request = count %d last %v, want 1 and a time", req.DeliveredCount, req.LastDeliveredAt)
 	}
@@ -440,7 +440,7 @@ func TestFailedSendIsNotCountedAndRetriesWithTheSameDedupeId(t *testing.T) {
 	f.pub.set(errors.New("nats: connection closed"), false)
 	f.seed(testMaxAge+time.Hour, 10*time.Minute, 0, 0)
 	got := f.escalate()
-	if c := got.ShiftRequests[testShiftRole].DeliveredCount; c != 0 {
+	if c := soleRequest(got).DeliveredCount; c != 0 {
 		t.Fatalf("DeliveredCount = %d after a failed send, want 0", c)
 	}
 	if f.pub.attempts() != 1 {
@@ -507,7 +507,7 @@ func TestBusDownDoesNotBlockTheTickAndRecovers(t *testing.T) {
 	if n := len(f.pub.delivered()); n != 1 {
 		t.Fatalf("delivered %d envelopes 35s after the bus returned, want 1", n)
 	}
-	if c := got.ShiftRequests[testShiftRole].DeliveredCount; c != 1 {
+	if c := soleRequest(got).DeliveredCount; c != 1 {
 		t.Fatalf("DeliveredCount = %d, want 1", c)
 	}
 }

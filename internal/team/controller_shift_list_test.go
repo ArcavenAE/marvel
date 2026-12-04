@@ -68,6 +68,16 @@ func newListFixture(t *testing.T, ws string, role api.Role) *listFixture {
 		return nil
 	}
 	createTeamFixture(t, store, ws, "squad", []api.Role{role})
+	// A replacement a marker starts creates and deletes seats through these, so
+	// no test here reaches a real pane.
+	ctrl.seats = seatOps{
+		create: func(s *api.Session) error {
+			s.State = api.SessionPending
+			s.CreatedAt = f.clock.Now()
+			return store.CreateSession(s)
+		},
+		remove: store.DeleteSession,
+	}
 	return f
 }
 
@@ -134,7 +144,7 @@ func TestMaxAgeRequestsHandoffThenShiftsOnMarker(t *testing.T) {
 	if len(f.notices) != 1 || !strings.Contains(f.notices[0], "write your handoff now") {
 		t.Fatalf("notices = %q, want one handoff request", f.notices)
 	}
-	req, ok := got.ShiftRequests[testShiftRole]
+	req, ok := soleRequestOK(got)
 	if !ok || req.Session != s.Key() || !req.RequestedAt.Equal(listEpoch) || req.Cause != api.ShiftTriggerMaxAge {
 		t.Fatalf("ShiftRequests = %+v, want a max-age request for %s at %v", got.ShiftRequests, s.Key(), listEpoch)
 	}
@@ -167,11 +177,11 @@ func TestMaxAgeRequestsHandoffThenShiftsOnMarker(t *testing.T) {
 	f.ctrl.handoffProbes.wait()
 	f.clock.Advance(time.Minute)
 	got = f.evaluate()
-	if got.Shift.Phase != api.ShiftLaunching {
-		t.Fatalf("phase = %q, want launching once the marker is the last line", got.Shift.Phase)
+	if len(got.Replacements) != 1 || got.Shift.Phase != api.ShiftNone {
+		t.Fatalf("replacements = %+v, phase = %q, want one replacement and no shift once the marker is the last line", got.Replacements, got.Shift.Phase)
 	}
-	if _, pending := got.ShiftRequests[testShiftRole]; pending {
-		t.Fatal("the request should move into the shift when it starts")
+	if _, pending := soleRequestOK(got); pending {
+		t.Fatal("the request should be consumed by the replacement when it starts")
 	}
 	f.ctrl.handoffProbes.mu.Lock()
 	held := len(f.ctrl.handoffProbes.done) + len(f.ctrl.handoffProbes.inflight)
@@ -179,8 +189,8 @@ func TestMaxAgeRequestsHandoffThenShiftsOnMarker(t *testing.T) {
 	if held != 0 {
 		t.Fatalf("handoff probes still hold %d entries after the shift started", held)
 	}
-	if req := got.Shift.HandoffRequests[testShiftRole]; req.Session != s.Key() || !req.RequestedAt.Equal(listEpoch) {
-		t.Fatalf("Shift.HandoffRequests[%s] = %+v, want %s at %v", testShiftRole, req, s.Key(), listEpoch)
+	if e := got.Replacements[s.Key()]; e.Predecessor != s.Key() || !e.HandoffRequestedAt.Equal(listEpoch) || e.Cause != api.ShiftTriggerMaxAge {
+		t.Fatalf("Replacements[%s] = %+v, want a max-age replacement asked at %v", s.Key(), e, listEpoch)
 	}
 	evs := f.ring.Snapshot(events.Filter{Kind: events.KindShiftAutoTriggered}, 0)
 	if len(evs) != 1 || !strings.Contains(evs[0].Message, "cause=max-age") {
@@ -209,7 +219,7 @@ func TestMaxAgeEscalatesWithoutMarker(t *testing.T) {
 	if n := f.count(events.KindShiftHandoffMissing); n != 1 {
 		t.Fatalf("handoff-missing events = %d, want 1", n)
 	}
-	if !got.ShiftRequests[testShiftRole].Escalated {
+	if !soleRequest(got).Escalated {
 		t.Fatal("request should be marked escalated")
 	}
 	// The escalation tick started a read; let it finish so it cannot be in
@@ -235,7 +245,7 @@ func TestMaxAgeEscalatesWithoutMarker(t *testing.T) {
 		t.Fatalf("after a window: phase=%q notices=%d missing=%d, want none, 1, 2",
 			got.Shift.Phase, len(f.notices), f.count(events.KindShiftHandoffMissing))
 	}
-	if !got.ShiftRequests[testShiftRole].Escalated {
+	if !soleRequest(got).Escalated {
 		t.Fatal("the request should stay escalated")
 	}
 }
@@ -441,7 +451,7 @@ func TestMaxAgeHealthRestartResetsAgeAndDropsRequest(t *testing.T) {
 	f.seed(0, 0, 0, 0) // same name, recreated now
 	f.clock.Advance(api.DefaultShiftHandoffWindow + time.Second)
 	got := f.evaluate()
-	if _, pending := got.ShiftRequests[testShiftRole]; pending {
+	if _, pending := soleRequestOK(got); pending {
 		t.Fatalf("ShiftRequests = %+v, want the stale request dropped", got.ShiftRequests)
 	}
 	if f.count(events.KindShiftHandoffMissing) != 0 || len(f.notices) != 1 {
@@ -486,7 +496,7 @@ func TestShiftStampsPredecessorOnSuccessor(t *testing.T) {
 
 	asked := time.Date(2026, 10, 2, 9, 0, 0, 0, time.UTC)
 	if err := store.UpdateTeam("test-shift-lineage/squad", func(live *api.Team) error {
-		live.ShiftRequests = map[string]api.ShiftRequest{"crew": {Session: first[0].Key(), Cause: api.ShiftTriggerMaxAge, RequestedAt: asked}}
+		live.ShiftRequests = map[string]api.ShiftRequest{first[0].Key(): {Session: first[0].Key(), Role: "crew", Cause: api.ShiftTriggerMaxAge, RequestedAt: asked}}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -528,7 +538,7 @@ func TestContextPressureWaitsForAPendingMaxAgeRequest(t *testing.T) {
 	f.ctrl.handoffProbes.wait()
 	f.clock.Advance(time.Second)
 	escalated := f.evaluate()
-	if !escalated.ShiftRequests[testShiftRole].Escalated {
+	if !soleRequest(escalated).Escalated {
 		t.Fatalf("ShiftRequests = %+v, want an escalated request", escalated.ShiftRequests)
 	}
 	f.ctrl.handoffProbes.wait()
@@ -539,7 +549,7 @@ func TestContextPressureWaitsForAPendingMaxAgeRequest(t *testing.T) {
 	if got.Shift.Phase != api.ShiftNone {
 		t.Fatalf("phase = %q, want none: pressure waits for the slot and never shifts", got.Shift.Phase)
 	}
-	if got.ShiftRequests[testShiftRole] != escalated.ShiftRequests[testShiftRole] {
+	if soleRequest(got) != soleRequest(escalated) {
 		t.Fatalf("ShiftRequests = %+v, want the escalated request unchanged (was %+v)", got.ShiftRequests, escalated.ShiftRequests)
 	}
 	if len(f.notices) != asked || f.count(events.KindShiftHandoffMissing) != missing {
@@ -562,12 +572,12 @@ func TestMaxAgeWaitsForAPendingPressureRequest(t *testing.T) {
 	f := newListFixture(t, "test-pressure-then-maxage", role)
 	f.seed(time.Hour, 10*time.Minute, 900_000, 1_000_000)
 	first := f.evaluate()
-	if r := first.ShiftRequests[testShiftRole]; r.Cause != api.ShiftTriggerContextPressure {
+	if r := soleRequest(first); r.Cause != api.ShiftTriggerContextPressure {
 		t.Fatalf("ShiftRequests = %+v, want a pressure request", first.ShiftRequests)
 	}
 	f.clock.Advance(testMaxAge)
 	got := f.evaluate()
-	if got.ShiftRequests[testShiftRole] != first.ShiftRequests[testShiftRole] || len(f.notices) != 1 {
+	if soleRequest(got) != soleRequest(first) || len(f.notices) != 1 {
 		t.Fatalf("ShiftRequests = %+v, notices = %d, want the pressure request kept and no second ask", got.ShiftRequests, len(f.notices))
 	}
 }
@@ -707,8 +717,8 @@ func TestHandoffReadRunsOffTheLock(t *testing.T) {
 	close(release)
 	f.ctrl.handoffProbes.wait()
 	f.clock.Advance(time.Minute)
-	if got = f.evaluate(); got.Shift.Phase != api.ShiftLaunching {
-		t.Fatalf("phase = %q, want launching: the finished read applies on the next tick", got.Shift.Phase)
+	if got = f.evaluate(); len(got.Replacements) != 1 {
+		t.Fatalf("replacements = %+v, want one: the finished read applies on the next tick", got.Replacements)
 	}
 }
 
@@ -731,12 +741,12 @@ func TestMaxAgeDoesNotEscalateOnAReadThatPredatesTheDeadline(t *testing.T) {
 	f.clock.Advance(2 * time.Second) // the deadline
 	got := f.evaluate()
 	f.ctrl.handoffProbes.wait()
-	if got.ShiftRequests[testShiftRole].Escalated || f.count(events.KindShiftHandoffMissing) != 0 {
+	if soleRequest(got).Escalated || f.count(events.KindShiftHandoffMissing) != 0 {
 		t.Fatal("escalated at the deadline on a read that began before it, though the marker was written in time")
 	}
 	f.clock.Advance(time.Second)
-	if got = f.evaluate(); got.Shift.Phase != api.ShiftLaunching {
-		t.Fatalf("phase = %q, want launching: the marker was written inside the window", got.Shift.Phase)
+	if got = f.evaluate(); len(got.Replacements) != 1 {
+		t.Fatalf("replacements = %+v, want one: the marker was written inside the window", got.Replacements)
 	}
 }
 
@@ -760,7 +770,7 @@ func TestMaxAgeDoesNotEscalateOnAReadInFlightAtTheDeadline(t *testing.T) {
 	got := f.evaluate()
 	close(release)
 	f.ctrl.handoffProbes.wait()
-	if got.ShiftRequests[testShiftRole].Escalated || f.count(events.KindShiftHandoffMissing) != 0 {
+	if soleRequest(got).Escalated || f.count(events.KindShiftHandoffMissing) != 0 {
 		t.Fatal("escalated past the deadline while a read that began before it was still in flight")
 	}
 }
@@ -800,8 +810,8 @@ func TestMaxAgeRepeatReportsALateMarker(t *testing.T) {
 	if msg := evs[1].Message; strings.Contains(msg, "no regular file") || !strings.Contains(msg, "marker is now present") {
 		t.Fatalf("repeat = %q, want it to say the marker is now present", msg)
 	}
-	if got.Shift.Phase != api.ShiftNone || !got.ShiftRequests[testShiftRole].Escalated {
-		t.Fatalf("phase=%q escalated=%v, want none and still escalated: the supervisor decides", got.Shift.Phase, got.ShiftRequests[testShiftRole].Escalated)
+	if got.Shift.Phase != api.ShiftNone || !soleRequest(got).Escalated {
+		t.Fatalf("phase=%q escalated=%v, want none and still escalated: the supervisor decides", got.Shift.Phase, soleRequest(got).Escalated)
 	}
 }
 
@@ -820,7 +830,7 @@ func TestMaxAgeAsksSeatAtAnOlderGeneration(t *testing.T) {
 	}
 
 	got := f.evaluate()
-	req, ok := got.ShiftRequests[testShiftRole]
+	req, ok := soleRequestOK(got)
 	if !ok || req.Session != s.Key() {
 		t.Fatalf("ShiftRequests = %+v, want a request for %s: the seat is at generation 1 on a team at 4", got.ShiftRequests, s.Key())
 	}

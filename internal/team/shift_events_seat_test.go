@@ -124,7 +124,7 @@ func (f *listFixture) ctrlRequest() api.ShiftRequest {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return team.ShiftRequests[testShiftRole]
+	return soleRequest(team)
 }
 
 // D9 part A: a request that stops holding the role's slot without a shift says

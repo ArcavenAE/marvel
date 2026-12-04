@@ -50,6 +50,8 @@ type handoffAsk struct {
 	notice string
 	origin string
 	detail string
+	// replace marks a manual ask whose marker starts a per-seat replacement.
+	replace bool
 }
 
 // maxHandoffTail bounds how much of a handoff file marvel reads to find its
@@ -83,7 +85,7 @@ func (c *Controller) firstSessionOverAge(t *api.Team, role *api.Role, cond api.S
 		maxDefer = api.DefaultShiftMaxDefer
 	}
 	for _, s := range c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role.Name) {
-		if s.State != api.SessionRunning || s.CreatedAt.IsZero() || isRetiring(t, s.Key()) {
+		if s.State != api.SessionRunning || s.CreatedAt.IsZero() || isRetiring(t, s.Key()) || seatBusy(t, s.Key()) {
 			continue
 		}
 		// Age leaves out the time a fleet suspend held the seat still: a design
@@ -133,12 +135,12 @@ func (c *Controller) requestHandoff(t *api.Team, role *api.Role, cond api.ShiftC
 		delivery = fmt.Sprintf("not delivered (%s)", undelivered)
 	}
 
-	req := api.ShiftRequest{Session: sess.Key(), Cause: cond.On, RequestedAt: now, NoticeUndelivered: undelivered, DirError: dirError, DirDev: dirDev, DirIno: dirIno}
+	req := api.ShiftRequest{Session: sess.Key(), Role: role.Name, Replace: ask.replace, Cause: cond.On, RequestedAt: now, NoticeUndelivered: undelivered, DirError: dirError, DirDev: dirDev, DirIno: dirIno}
 	if err := c.store.UpdateTeam(t.Key(), func(live *api.Team) error {
 		if live.ShiftRequests == nil {
 			live.ShiftRequests = make(map[string]api.ShiftRequest)
 		}
-		live.ShiftRequests[role.Name] = req
+		live.ShiftRequests[sess.Key()] = req
 		return nil
 	}); err != nil {
 		log.Printf("shift: %s role %s: record handoff request: %v", t.Key(), role.Name, err)
@@ -147,11 +149,11 @@ func (c *Controller) requestHandoff(t *api.Team, role *api.Role, cond api.ShiftC
 		}
 		return
 	}
-	c.adoptHandoffDir(t.Key(), role.Name, req, heldDir)
+	c.adoptHandoffDir(t.Key(), req, heldDir)
 	if t.ShiftRequests == nil {
 		t.ShiftRequests = make(map[string]api.ShiftRequest)
 	}
-	t.ShiftRequests[role.Name] = req
+	t.ShiftRequests[sess.Key()] = req
 
 	dirNote := ""
 	if dirError != "" {
@@ -232,7 +234,7 @@ func (c *Controller) advanceShiftRequest(t *api.Team, role *api.Role, req api.Sh
 		// same name (a session created at or after the request cannot be the
 		// one asked, which was past its max age): the new session starts its
 		// age over, so the request does not carry to it.
-		c.dropShiftRequest(t, role.Name, holdReasonSeatGone)
+		c.dropShiftRequest(t, req.Session, holdReasonSeatGone)
 		return false
 	}
 	c.noteStuckRequest(t, role, req, sess, now)
@@ -253,11 +255,22 @@ func (c *Controller) advanceShiftRequest(t *api.Team, role *api.Role, req api.Sh
 	if path != "" && pathErr == nil {
 		read, haveRead = c.handoffProbes.complete(sess.Key(), path, role.Shift.HandoffMarker, req.RequestedAt.Truncate(time.Second), now)
 		if haveRead && read.complete {
-			if c.autoShiftsThisTick >= maxAutoShiftsPerTick {
+			// An automatic request, and a manual one made by --session, replaces
+			// the one seat that was asked; a manual --role request shifts the
+			// role (docs/design/per-seat-replace.md D1, D10).
+			replacing := req.Cause != api.HandoffCauseManual || req.Replace
+			if req.Cause != api.HandoffCauseManual && c.autoShiftsThisTick >= maxAutoShiftsPerTick {
+				return false // the marker stays; a later tick starts the replacement
+			}
+			if !replacing && c.autoShiftsThisTick >= maxAutoShiftsPerTick {
 				return false // the marker stays; a later tick starts the shift
 			}
 			msg := fmt.Sprintf("cause=%s: session %s wrote its handoff (%s ends in the marker), requested %s",
 				req.Cause, sess.Key(), path, req.RequestedAt.Format(time.RFC3339))
+			if replacing {
+				c.autoReplace(t, role, sess, req, msg)
+				return false
+			}
 			c.handoffProbes.forget(sess.Key())
 			return c.autoShift(t, role, sess.Key(), req.Cause, msg)
 		}
@@ -280,15 +293,15 @@ func (c *Controller) advanceShiftRequest(t *api.Team, role *api.Role, req api.Sh
 		if live.ShiftRequests == nil {
 			live.ShiftRequests = make(map[string]api.ShiftRequest)
 		}
-		live.ShiftRequests[role.Name] = req
+		live.ShiftRequests[req.Session] = req
 		return nil
 	}); err != nil {
 		log.Printf("shift: %s role %s: record escalation: %v", t.Key(), role.Name, err)
 		return false
 	}
-	t.ShiftRequests[role.Name] = req
+	t.ShiftRequests[req.Session] = req
 	c.deliverHandoffMissing(t, role, sess, now)
-	c.emitHandoffMissing(t, role, sess, t.ShiftRequests[role.Name], now, false, false)
+	c.emitHandoffMissing(t, role, sess, t.ShiftRequests[req.Session], now, false, false)
 	return false
 }
 
@@ -453,10 +466,10 @@ func (c *Controller) repeatHandoffMissing(t *api.Team, role *api.Role, sess api.
 	c.emitHandoffMissing(t, role, sess, req, now, true, present)
 }
 
-func (c *Controller) dropShiftRequest(t *api.Team, role, reason string) {
-	if req, ok := t.ShiftRequests[role]; ok {
+func (c *Controller) dropShiftRequest(t *api.Team, key, reason string) {
+	if req, ok := t.ShiftRequests[key]; ok {
 		if reason != "" {
-			c.emitHoldReleased(t, role, req, reason)
+			c.emitHoldReleased(t, req.Role, req, reason)
 		}
 		c.handoffProbes.forget(req.Session)
 		delete(c.missingEmitted, req.Session)
@@ -465,13 +478,13 @@ func (c *Controller) dropShiftRequest(t *api.Team, role, reason string) {
 		delete(c.publishRecords, req.Session)
 	}
 	if err := c.store.UpdateTeam(t.Key(), func(live *api.Team) error {
-		delete(live.ShiftRequests, role)
+		delete(live.ShiftRequests, key)
 		return nil
 	}); err != nil {
-		log.Printf("shift: %s role %s: drop handoff request: %v", t.Key(), role, err)
+		log.Printf("shift: %s session %s: drop handoff request: %v", t.Key(), key, err)
 		return
 	}
-	delete(t.ShiftRequests, role)
+	delete(t.ShiftRequests, key)
 }
 
 // handoffPath fills the declared template for one session: {session} is the
@@ -622,6 +635,7 @@ func (p *handoffProbes) wait() { p.wg.Wait() }
 const (
 	holdReasonSeatGone      = "seat-gone"
 	holdReasonPolicyRemoved = "policy-removed"
+	holdReasonOperator      = "operator"
 )
 
 // shiftEventCause is the Cause an event names for a request's cause. Only the

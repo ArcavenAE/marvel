@@ -2282,7 +2282,7 @@ func killCmd() *cobra.Command {
 }
 
 func shiftCmd() *cobra.Command {
-	var role string
+	var role, session string
 	var noHandoff bool
 	cmd := &cobra.Command{
 		Use:   "shift <workspace/team>",
@@ -2295,12 +2295,19 @@ the marker, and the shift starts when it arrives. If the window ends without it,
 the seat keeps running and marvel emits team.shift-handoff-missing; run the shift
 again with --no-handoff to proceed without one. A shift of the whole team that
 covers such a role is refused until you name the role with --role or pass
---no-handoff. A role that declares no handoff shifts at once.`,
+--no-handoff. A role that declares no handoff shifts at once.
+
+With --session <key>, only that one seat is replaced: a successor starts at the
+seat's own generation, and the seat is deleted once the successor is ready. Its
+siblings keep running and the team's generation does not change. A role that
+declares a handoff is asked for it first, as above. --session and --role are
+exclusive.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			params, _ := json.Marshal(map[string]any{
 				"team_key":   args[0],
 				"role":       role,
+				"session":    session,
 				"no_handoff": noHandoff,
 			})
 			resp, err := send(daemonrpc.Request{
@@ -2317,6 +2324,15 @@ covers such a role is refused until you name the role with --role or pass
 				Status string `json:"status"`
 			}
 			_ = json.Unmarshal(resp.Result, &out)
+			if session != "" {
+				if out.Status == "handoff_requested" {
+					fmt.Printf("handoff requested from session/%s; the replacement starts when the seat writes it (marvel shift %s --session %s --no-handoff replaces it without one)%s\n",
+						session, args[0], session, actedOn())
+					return nil
+				}
+				fmt.Printf("replacement started for session/%s%s\n", session, actedOn())
+				return nil
+			}
 			if out.Status == "handoff_requested" {
 				fmt.Printf("handoff requested from team/%s role/%s; the shift starts when the seat writes it (marvel shift %s --role %s --no-handoff shifts without one)%s\n",
 					args[0], role, args[0], role, actedOn())
@@ -2331,6 +2347,7 @@ covers such a role is refused until you name the role with --role or pass
 		},
 	}
 	cmd.Flags().StringVar(&role, "role", "", "shift only this role (default: all roles)")
+	cmd.Flags().StringVar(&session, "session", "", "replace only this session, leaving its siblings running (excludes --role)")
 	cmd.Flags().BoolVar(&noHandoff, "no-handoff", false, "shift without asking a role that declares a handoff for it")
 	return cmd
 }

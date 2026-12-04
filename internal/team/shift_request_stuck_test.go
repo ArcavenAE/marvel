@@ -99,7 +99,7 @@ func TestStuckRequestStaysQuietOnceAnEscalationIsDelivered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ShiftRequests[testShiftRole].DeliveredCount == 0 {
+	if soleRequest(got).DeliveredCount == 0 {
 		t.Fatal("setup: the escalation was not delivered to the running supervisor")
 	}
 	f.clock.Advance(stuckDefer + time.Hour)
@@ -141,7 +141,7 @@ func windowFixture(t *testing.T, ws string, withSupervisor bool, window time.Dur
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := got.ShiftRequests[testShiftRole]; !ok {
+	if _, ok := soleRequestOK(got); !ok {
 		t.Fatal("setup: no request was made")
 	}
 	return f
@@ -166,7 +166,7 @@ func TestStuckRequestStaysQuietThroughALongerWindowWhenTheBusDelivers(t *testing
 	for i := 0; i < 3; i++ {
 		got = f.tick(time.Minute)
 	}
-	if got.ShiftRequests[testShiftRole].DeliveredCount == 0 {
+	if soleRequest(got).DeliveredCount == 0 {
 		t.Fatalf("setup: nothing was delivered to the running supervisor: %+v", got.ShiftRequests)
 	}
 	if n := f.count(events.KindShiftRequestStuck); n != 0 {
@@ -185,7 +185,7 @@ func TestStuckRequestWithNoRecipientFiresOnceEscalatedPastALongerWindow(t *testi
 		t.Fatalf("stuck events before the request escalated = %d, want 0", n)
 	}
 	got := f.tick(time.Second) // the escalation: nobody to deliver to
-	if !got.ShiftRequests[testShiftRole].Escalated {
+	if !soleRequest(got).Escalated {
 		t.Fatalf("setup: the request did not escalate: %+v", got.ShiftRequests)
 	}
 	f.tick(time.Second) // the tick after it, which sees the escalation and no delivery
@@ -211,7 +211,7 @@ func TestStuckRequestThatNeverEscalatesIsReportedAfterTheWindowPlusMaxDefer(t *t
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := got.ShiftRequests[testShiftRole]
+	req := soleRequest(got)
 	role := got.Roles[0]
 	for _, r := range got.Roles {
 		if r.Name == testShiftRole {

@@ -181,13 +181,12 @@ const (
 	KindShiftCompleted    Kind = "team.shift-completed"
 	KindShiftTimedOut     Kind = "team.shift-timed-out"
 	// KindShiftAutoTriggered records that a role's automatic shift policy
-	// fired and marvel initiated a shift the operator did not request: a live
+	// fired and marvel acted on it, which the operator did not request: a live
 	// session crossed its context-pressure remainder, or a seat past its max
-	// age wrote the handoff it was asked for. It precedes the ordinary
-	// KindShiftStarted for the same shift, and its Message opens with
-	// cause=<trigger> and carries the deciding session, so the "why" of an
-	// unattended shift is legible without reconstructing it. See
-	// api.ShiftPolicy.
+	// age wrote the handoff it was asked for. It starts the replacement of that
+	// one seat; its Message opens with cause=<trigger> and carries the deciding
+	// session, so the "why" of an unattended replacement is legible without
+	// reconstructing it. See api.ShiftPolicy.
 	KindShiftAutoTriggered Kind = "team.shift-autotriggered"
 	// KindShiftHandoffRequested records that a seat was asked for a handoff
 	// (design D5 step 1), past its max age or near the end of its context
@@ -221,6 +220,24 @@ const (
 	// the role's policy no longer declares the condition. Reason names which
 	// (docs/design/per-seat-replace.md D9).
 	KindShiftHoldReleased Kind = "team.shift-hold-released"
+	// KindShiftSeatDrained records that one seat's replacement finished: the
+	// successor was ready and the predecessor is gone, or the predecessor was
+	// gone first (Reason seat-gone). Session is the predecessor, Peer the
+	// successor, and Generation the predecessor's own (per-seat-replace.md D9).
+	KindShiftSeatDrained Kind = "team.shift-seat-drained"
+	// KindShiftReplaceAborted records that a replacement stood past the shift
+	// timeout: the successor was deleted, the predecessor kept and the entry
+	// cleared (per-seat-replace.md D6).
+	KindShiftReplaceAborted Kind = "team.shift-replace-aborted"
+	// KindShiftReplaceStuck records that a replacement whose successor is ready
+	// stood past the shift timeout with its predecessor still not deleted. It
+	// escalates to the team's supervisor and deletes nothing: the delete is
+	// retried each tick (per-seat-replace.md D2, D6).
+	KindShiftReplaceStuck Kind = "team.shift-replace-stuck"
+	// KindShiftReplaceSecondSlot records that a context-pressure replacement
+	// started beside another of the same role, the second slot of D7's cap of
+	// two.
+	KindShiftReplaceSecondSlot Kind = "team.shift-replace-second-slot"
 	// KindShiftRequestStuck records, once per request, that a max-age handoff
 	// request passed its max_defer with no escalation delivered to the team's
 	// supervisor, so the seat may never have been asked and nobody was told
@@ -637,6 +654,10 @@ var allKinds = []Kind{
 	KindTeamWoken,
 	KindShiftHandoffUndelivered,
 	KindShiftHoldReleased,
+	KindShiftSeatDrained,
+	KindShiftReplaceAborted,
+	KindShiftReplaceStuck,
+	KindShiftReplaceSecondSlot,
 	KindShiftRequestStuck,
 	KindHandoffPut,
 	KindHandoffPutRefused,
@@ -808,6 +829,10 @@ type Event struct {
 	// window-expired, seat-gone or policy-removed. Empty where the event has
 	// no reason word.
 	Reason string `json:"reason,omitempty"`
+	// Peer names the other seat of a replacement: the successor on the
+	// predecessor's events, the predecessor on the successor's own. Empty on an
+	// event with no peer.
+	Peer string `json:"peer,omitempty"`
 	// Since is when the state the event reports was entered (RFC3339, UTC),
 	// set on bus.leaf.up and bus.leaf.down (aae-orc-x2wz4).
 	Since string `json:"since,omitempty"`

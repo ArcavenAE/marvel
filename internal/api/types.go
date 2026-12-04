@@ -1197,15 +1197,20 @@ const (
 
 // ShiftRequest is a pending handoff request on one role: marvel asked a seat
 // past its max age for a handoff and is waiting for the marker (design D5).
-// It is per role, not per seat: while one replica's request is pending or
-// escalated, max age asks no other replica of that role. Context pressure
-// still applies to all of them. Slice 1 accepts this; per-seat requests can
-// follow if a multi-replica role needs them.
+// It is per seat: Team.ShiftRequests is keyed by the session key, and a role
+// may hold several (docs/design/per-seat-replace.md D8).
 // Status, not spec. It persists with the team so a daemon restart inside the
 // window resumes it.
 type ShiftRequest struct {
 	// Session is the key of the session asked.
 	Session string
+	// Role is the session's role, kept so a request for a seat that is gone
+	// can still be released against its role.
+	Role string
+	// Replace marks a manual request made by `marvel shift --session`: its
+	// marker starts a per-seat replacement, where a manual request without it
+	// starts a role shift. Automatic causes always replace one seat.
+	Replace bool
 	// Cause names the condition that fired: ShiftTriggerMaxAge or
 	// ShiftTriggerContextPressure. Both are set from the condition in
 	// Controller.requestHandoff.
@@ -1255,6 +1260,27 @@ type ShiftRequest struct {
 	// EscalatedAt is when Escalated was set, zero until then. It is stored with
 	// the request, so it survives a restart.
 	EscalatedAt time.Time
+}
+
+// Replacement is one standing per-seat replacement: the seat being replaced,
+// the successor whose name was chosen before it was created, why, and when it
+// began. The entry is written before the successor exists and clears only when
+// the predecessor's row is gone (docs/design/per-seat-replace.md D2).
+type Replacement struct {
+	// Predecessor and Successor are session keys.
+	Predecessor string
+	Successor   string
+	// Cause is max-age, context-pressure or operator; Reason is marker or
+	// operator.
+	Cause  string
+	Reason string
+	// Role is the role both seats belong to.
+	Role      string
+	StartedAt time.Time
+	// HandoffRequestedAt is when the predecessor was asked for its handoff,
+	// zero when it was not asked. A recreated successor carries it, as the
+	// first one did (MARVEL_HANDOFF_REQUESTED_AT).
+	HandoffRequestedAt time.Time
 }
 
 // ViewNotice is the told-or-not state of one seat's view. A refresh that moves
@@ -1321,8 +1347,8 @@ type ShiftState struct {
 	// to bolt with the shift and resets to nil when the shift clears. See
 	// aae-orc-094e.
 	Drained map[string]int
-	// HandoffRequests carries, per role, the handoff request marvel made of
-	// the role's departing seat, so that seat's successor can be told when
+	// HandoffRequests carries, per session key, the handoff request marvel made
+	// of a departing seat, so that seat's successor can be told when
 	// (MARVEL_HANDOFF_REQUESTED_AT). Moved here from Team.ShiftRequests when
 	// the shift starts; clears with the shift.
 	HandoffRequests map[string]ShiftRequest
@@ -1347,9 +1373,13 @@ type Team struct {
 	Budget     Budget     `toml:"budget,omitempty"`
 	Generation int64      `toml:"-"`
 	Shift      ShiftState `toml:"-"`
-	// ShiftRequests holds the pending handoff request per role name, if any.
+	// ShiftRequests holds the pending handoff requests, keyed by session key.
 	// Status, not spec, persisted like Shift. See ShiftRequest.
 	ShiftRequests map[string]ShiftRequest `toml:"-"`
+	// Replacements holds the standing per-seat replacements, keyed by the
+	// predecessor's session key (docs/design/per-seat-replace.md D2). Status,
+	// not spec, persisted like ShiftRequests, so a restart resumes each one.
+	Replacements map[string]Replacement `toml:"-"`
 	// ViewNotices holds, per "<session key>/<view name>", the notice that the
 	// view moved: pending until delivered, then the delivery time and the start
 	// of the re-entry grace. Status, not spec, persisted like ShiftRequests
