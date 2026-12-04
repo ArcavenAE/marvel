@@ -30,6 +30,11 @@ const (
 	anomalyNotLoggedIn   = "not-logged-in"
 	anomalyHomeMismatch  = "home-mismatch"
 	anomalyProofMismatch = "proof-mismatch"
+	// anomalyNoExpectedHome and anomalyNoDigest refuse a reading whose identity
+	// compared nothing: an empty home or digest agrees with another empty one
+	// only because neither was read.
+	anomalyNoExpectedHome = "no-expected-home"
+	anomalyNoDigest       = "no-digest"
 )
 
 // usageProof is what one `claude auth status --json` run says about the login
@@ -230,8 +235,9 @@ func resetsAgree(a, b time.Time) bool {
 // checkUsageReading returns the windows of a reply only when the login it was
 // read under is the one expected: logged in before and after, under the exact
 // config-home spelling the login was made under, with the same auth status at
-// both ends. Any failure gives one anomaly and stores nothing. An unreadable
-// reply is an error, and the proofs are not consulted for it.
+// both ends, none of them empty. Any failure gives one anomaly and stores
+// nothing. An unreadable reply is an error, and the proofs are not consulted
+// for it.
 func checkUsageReading(raw []byte, expectedHome string, before, after usageProof) ([]api.AccountWindow, *readingAnomaly, error) {
 	ws, err := windowsFromUsage(raw)
 	if err != nil {
@@ -241,8 +247,12 @@ func checkUsageReading(raw []byte, expectedHome string, before, after usageProof
 	switch {
 	case !before.LoggedIn || !after.LoggedIn:
 		reason = anomalyNotLoggedIn
+	case expectedHome == "":
+		reason = anomalyNoExpectedHome
 	case before.Home != expectedHome || after.Home != expectedHome:
 		reason = anomalyHomeMismatch
+	case before.Digest == "" || after.Digest == "":
+		reason = anomalyNoDigest
 	case before.Digest != after.Digest:
 		reason = anomalyProofMismatch
 	}
