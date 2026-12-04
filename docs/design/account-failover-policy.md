@@ -156,7 +156,7 @@ The daemon evaluates every enabled policy on a timer (default each minute) and o
 | `hold: below` | Fresh, below `at_or_above`. |
 | `hold: near-reset` | Fresh, at or above the bar, reset within `reset_more_than`: ride it out. |
 | `hold: cooldown` | The last move was less than `cooldown` ago, or `max_moves_per_window` is used. |
-| `hold: no-target` | No later account is eligible: a metered target needs a fresh reading below `failback.below` (or below 80% when failback is not `below`); an unmetered target is eligible unless its last move ended in a fault. |
+| `hold: no-target` | No later account is eligible, or the target of a failback (the primary) is held. Eligible means a metered target needs a fresh reading below `failback.below` (or below 80% when failback is not `below`); an unmetered target is eligible unless its last move ended in a fault. |
 | `hold: failback-wait` | The scope is off its primary, and the failback is not due: `failback.mode` is `none`, or `when` is not met yet (`reset` not come, or the primary's fresh reading not below `below`, or no fresh reading of it). |
 | `hold: fault` | A fault state holds (below). |
 | `hold: busy` | A shift, a move or an apply is in progress in the scope. |
