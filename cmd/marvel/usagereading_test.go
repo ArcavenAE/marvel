@@ -122,7 +122,9 @@ func TestUsageResetJitterLandsOnOneSecond(t *testing.T) {
 	}
 }
 
-func TestResetsAgreeWithinOneSecond(t *testing.T) {
+// The proof check compares resets through the one shared definition, so a
+// reading that read the reset a second apart is still one window.
+func TestUsageResetsAreComparedByTheSharedDefinition(t *testing.T) {
 	base := mustTime(t, "2026-11-25T02:00:00Z")
 	for _, c := range []struct {
 		name string
@@ -131,17 +133,12 @@ func TestResetsAgreeWithinOneSecond(t *testing.T) {
 	}{
 		{"same", base, true},
 		{"900ms apart", base.Add(900 * time.Millisecond), true},
-		{"900ms before", base.Add(-900 * time.Millisecond), true},
 		{"exactly one second", base.Add(time.Second), true},
 		{"one second and a bit", base.Add(1100 * time.Millisecond), false},
-		{"a week apart", base.Add(7 * 24 * time.Hour), false},
 	} {
-		if got := resetsAgree(base, c.b); got != c.want {
-			t.Errorf("%s: resetsAgree = %v, want %v", c.name, got, c.want)
+		if got := api.ResetsAgree(base, c.b); got != c.want {
+			t.Errorf("%s: api.ResetsAgree = %v, want %v", c.name, got, c.want)
 		}
-	}
-	if resetsAgree(time.Time{}, base) || resetsAgree(base, time.Time{}) {
-		t.Errorf("a missing reset agreed with a real one")
 	}
 }
 

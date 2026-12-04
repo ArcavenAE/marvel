@@ -20,11 +20,6 @@ import (
 // get_usage control request.
 const sourceControlRequest = "control-request"
 
-// resetTolerance is how far two reads of one reset instant may sit apart and
-// still be one instant: resets_at jitters by up to a second across reads of one
-// window (finding-marvel-s8ej).
-const resetTolerance = time.Second
-
 // Why a reading is refused.
 const (
 	anomalyNotLoggedIn   = "not-logged-in"
@@ -209,27 +204,14 @@ func windowSlug(parts []string) string {
 	return strings.Join(words, "_")
 }
 
-// roundReset lands a reset instant on the nearest second, so the jitter of
-// reads of one window is not read as a rollover by the series, which compares
-// resets with Equal. An unreadable instant stays absent.
+// roundReset lands a reset instant on the nearest second, so the reads of one
+// window start from the same instant before the series compares them within
+// one second (api.ResetsAgree). An unreadable instant stays absent.
 func roundReset(r resetInstant) time.Time {
 	if !r.Valid {
 		return time.Time{}
 	}
 	return r.Time.Round(time.Second)
-}
-
-// resetsAgree reports whether two reset instants are one, within the jitter
-// tolerance. A missing instant agrees with nothing.
-func resetsAgree(a, b time.Time) bool {
-	if a.IsZero() || b.IsZero() {
-		return false
-	}
-	d := a.Sub(b)
-	if d < 0 {
-		d = -d
-	}
-	return d <= resetTolerance
 }
 
 // checkUsageReading returns the windows of a reply only when the login it was
