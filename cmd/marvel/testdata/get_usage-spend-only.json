@@ -1,0 +1,33 @@
+{
+  "session_total_cost_usd": 0,
+  "subscription_type": "enterprise",
+  "rate_limits_available": true,
+  "five_hour": null,
+  "seven_day": null,
+  "extra_usage": {
+    "is_enabled": true,
+    "monthly_limit": 2500000,
+    "used_credits": 1234567,
+    "utilization": 49.38268,
+    "currency": "USD",
+    "disabled_reason": null,
+    "decimal_places": 2,
+    "user_disabled": false,
+    "spend_limit_reached": false,
+    "credits_can_pay": "unknown",
+    "credits_ever_enabled": true,
+    "daily": null,
+    "weekly": null
+  },
+  "limits": [],
+  "spend": {
+    "used": {"amount_minor": 1234567, "currency": "USD", "exponent": 2},
+    "limit": {"amount_minor": 2500000, "currency": "USD", "exponent": 2},
+    "percent": 49,
+    "enabled": true,
+    "disabled_reason": null,
+    "balance": null,
+    "auto_reload": null,
+    "can_purchase_credits": false
+  }
+}
