@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -693,13 +694,52 @@ func TestPaneStatusCarriesExitStatusForKeptWindow(t *testing.T) {
 // crash record of a seat (aae-orc-2t0sg: internal/team failed under load, only
 // in a package run longer than the window).
 func TestEarlyExitSwitchDoesNotReachAPaneOfALaterServer(t *testing.T) {
+	earlyExitSwitchStaysInItsServer(t, "marvel-test-early-switch", func(t *testing.T, d *Driver) {
+		if err := d.KillServer(); err != nil {
+			t.Fatalf("kill server one: %v", err)
+		}
+	})
+}
+
+// The same, when server one ends without cleaning up after itself: a crash or
+// an outside kill -9 leaves the run-shell job running as an orphan, and the
+// orphan still holds the socket path of the server that spawned it. A later
+// server on that path would answer it.
+func TestEarlyExitSwitchDoesNotReachAPaneOfALaterServerAfterAKill9(t *testing.T) {
+	earlyExitSwitchStaysInItsServer(t, "marvel-test-early-kill9", func(t *testing.T, d *Driver) {
+		out, err := d.cmd("display-message", "-p", "#{pid}").Output()
+		if err != nil {
+			t.Fatalf("read server one's pid: %v", err)
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+		if err != nil || pid <= 1 {
+			t.Fatalf("server one's pid = %q (%v)", strings.TrimSpace(string(out)), err)
+		}
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+			t.Fatalf("kill -9 server one (%d): %v", pid, err)
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for syscall.Kill(pid, 0) == nil {
+			if time.Now().After(deadline) {
+				t.Fatalf("server one (%d) still alive after kill -9", pid)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+}
+
+// earlyExitSwitchStaysInItsServer runs the case both tests share: an
+// interactive pane in server one whose switch is due in one second, server one
+// ended by end, then server two on the same socket with a kept pane of the same
+// id, and a wait past the window.
+func earlyExitSwitchStaysInItsServer(t *testing.T, session string, end func(*testing.T, *Driver)) {
+	t.Helper()
 	skipIfNoTmux(t)
 	d, err := NewDriver()
 	if err != nil {
 		t.Fatalf("new driver: %v", err)
 	}
 	d.earlyExitWindow = time.Second
-	session := "marvel-test-early-switch"
 	t.Cleanup(func() { _ = d.KillServer() })
 
 	// Server one: an interactive pane, whose switch is due in one second.
@@ -710,9 +750,7 @@ func TestEarlyExitSwitchDoesNotReachAPaneOfALaterServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new pane (server one): %v", err)
 	}
-	if err := d.KillServer(); err != nil {
-		t.Fatalf("kill server one: %v", err)
-	}
+	end(t, d)
 
 	// Server two, same socket and the same steps, so the same pane id. A kept
 	// pane takes no switch of its own: whatever turns its option off came from
