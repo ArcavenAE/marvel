@@ -255,8 +255,8 @@ func TestAPolicyShowsDisabledDryRunOrEnabled(t *testing.T) {
 }
 
 // A later apply of the same name updates it and keeps its creation time; an
-// apply that omits it leaves it stored (there is no delete path yet).
-func TestApplyUpdatesAPolicyAndLeavesOmittedOnesStored(t *testing.T) {
+// apply that omits it keeps it stored, as disabled, so it stays visible.
+func TestApplyUpdatesAPolicyAndMarksOmittedOnesDisabled(t *testing.T) {
 	t.Parallel()
 	s := NewStore()
 	if err := mustFailovers(t, goodPolicy).Apply(s); err != nil {
@@ -277,8 +277,12 @@ func TestApplyUpdatesAPolicyAndLeavesOmittedOnesStored(t *testing.T) {
 	if err := mustFailovers(t, "").Apply(s); err != nil {
 		t.Fatalf("apply with no failovers: %v", err)
 	}
-	if got := s.ListFailovers(); len(got) != 1 {
+	got = s.ListFailovers()
+	if len(got) != 1 {
 		t.Fatalf("an apply that omitted the policy dropped it: %+v", got)
+	}
+	if got[0].Status() != "disabled" || got[0].Cooldown != 6*time.Hour || !got[0].CreatedAt.Equal(first) {
+		t.Fatalf("an omitted policy = %+v, want it stored as disabled with its settings and creation time kept", got[0])
 	}
 }
 
