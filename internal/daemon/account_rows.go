@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/admission"
@@ -55,7 +56,17 @@ func accountRows(readings *api.AccountReadings, sessions []api.Session, now time
 // accountRowsAt is accountRows with the cluster's warning level: a fresh
 // window at or over it reads near-limit in STATE. Level 0 is off.
 func accountRowsAt(readings *api.AccountReadings, sessions []api.Session, now time.Time, warnLevel int) []admission.Row {
+	return accountRowsWith(readings, sessions, nil, now, warnLevel)
+}
+
+// accountRowsWith is accountRowsAt with the declared accounts (I-690 AL4). A
+// declared account is in the set of accounts whether or not a seat or a reading
+// is on it, so its row never vanishes with its last seat. Its key is the key a
+// seat on the same login has, so the two share one row, and a row with no
+// reading names the declared account in its note.
+func accountRowsWith(readings *api.AccountReadings, sessions []api.Session, declared []api.Account, now time.Time, warnLevel int) []admission.Row {
 	seen := map[api.AccountKey]bool{}
+	names := map[api.AccountKey][]string{}
 	unverified := map[api.AccountKey]bool{}
 	var keys []api.AccountKey
 	add := func(k api.AccountKey) {
@@ -66,6 +77,15 @@ func accountRowsAt(readings *api.AccountReadings, sessions []api.Session, now ti
 	}
 	for _, k := range readings.Keys() {
 		add(k)
+	}
+	for _, a := range declared {
+		k := a.AccountKey()
+		add(k)
+		label := a.Name
+		if !a.Metered {
+			label += " (not metered)"
+		}
+		names[k] = append(names[k], label)
 	}
 	for i := range sessions {
 		if _, harness := harnessRuntimes[sessions[i].Runtime.Name]; harness && sessions[i].State.CountsAsAlive() {
@@ -90,6 +110,10 @@ func accountRowsAt(readings *api.AccountReadings, sessions []api.Session, now ti
 			base.Note = noteNoReading
 			if unverified[k] {
 				base.Note = noteUnverifiedSrc
+			}
+			if declared := names[k]; len(declared) > 0 {
+				sort.Strings(declared)
+				base.Note = "declared account " + strings.Join(declared, ", ") + ": " + base.Note
 			}
 			out = append(out, base)
 			continue

@@ -41,6 +41,7 @@ type Store struct {
 	teams      map[string]*Team
 	endpoints  map[string]*Endpoint
 	policies   map[string]*Policy
+	accounts   map[string]*Account
 	// tasks indexes Session.Task by session key for TaskOf, which reads it
 	// without mu. Written under mu by CreateSession, rehydrate and DeleteSession.
 	tasks sync.Map
@@ -148,6 +149,7 @@ func NewStore() *Store {
 		teams:       make(map[string]*Team),
 		endpoints:   make(map[string]*Endpoint),
 		policies:    make(map[string]*Policy),
+		accounts:    make(map[string]*Account),
 		credentials: make(map[string]*Credential),
 
 		scheduleStatus: make(map[string]*ScheduleStatus),
