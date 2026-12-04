@@ -265,15 +265,34 @@ func TestMatrixCellSaysNoIgnoresCase(t *testing.T) {
 // must not read "no" in the row that says whether the flag is injected. codex
 // maps plan, auto and workspaceNetwork and refuses the rest, so its cell is
 // partial, and the Evidence bullet under the table says which modes.
+// matrixLaunchFlagRowProblems checks the launch-flag row's cells against the
+// adapters that map permissions: maps reports whether the named adapter does.
+func matrixLaunchFlagRowProblems(label string, cells map[string]string, maps func(name string) bool) []string {
+	var problems []string
+	for _, name := range matrixAdapters {
+		if maps(name) && matrixCellSaysNo(cells[name]) {
+			problems = append(problems, fmt.Sprintf("adapter %q implements PermissionMapper, so the row %q cannot read %q for it (docs/feature-matrix.md)", name, label, cells[name]))
+		}
+	}
+	return problems
+}
+
+func TestMatrixLaunchFlagRowCheckNeedsAMapper(t *testing.T) {
+	t.Parallel()
+	cells := map[string]string{"claude": "yes", "codex": "no"}
+	problems := matrixLaunchFlagRowProblems("row", cells, func(string) bool { return false })
+	if len(problems) != 1 || !strings.Contains(problems[0], "no adapter implements PermissionMapper") {
+		t.Errorf("with no adapter implementing PermissionMapper the check must say the row was not checked, got %q", problems)
+	}
+}
+
 func TestFeatureMatrixLaunchFlagRowAgreesWithPermissionMapper(t *testing.T) {
 	t.Parallel()
 	const label = "role `permissions` injected as a launch flag"
 	cells := matrixRowCells(t, readMatrixDoc(t), label)
 	reg := NewRegistry()
-	for _, name := range matrixAdapters {
-		_, maps := reg.Resolve(name).(PermissionMapper)
-		if maps && matrixCellSaysNo(cells[name]) {
-			t.Errorf("adapter %q implements PermissionMapper, so the row %q cannot read %q for it (docs/feature-matrix.md)", name, label, cells[name])
-		}
+	maps := func(name string) bool { _, ok := reg.Resolve(name).(PermissionMapper); return ok }
+	for _, p := range matrixLaunchFlagRowProblems(label, cells, maps) {
+		t.Error(p)
 	}
 }
