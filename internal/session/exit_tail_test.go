@@ -81,14 +81,16 @@ func TestScrubCredentialsTakesTheWholeURLPassword(t *testing.T) {
 	}
 }
 
-// A name that holds the word "tokens" counts something, and its value is a
-// number. A name that holds a secret keeps going, with or without a counter
-// beside it.
+// A name that pairs "tokens" with a counter word (used, max, total, count,
+// limit, remaining, input, output, prompt, completion) counts something, and its
+// value is a number. A plural token name with no counter word still holds
+// secrets, and so does a counter name that also holds another secret keyword.
 func TestScrubCredentialsLeavesACounterOfTokensAlone(t *testing.T) {
 	t.Parallel()
 	for _, line := range []string{
 		`{"tokens_used": 1234}`,
 		`usage max_tokens=4096 total_tokens: 99`,
+		`{"api_tokens_count": 7, "prompt_tokens": 12, "completion_tokens": 30}`,
 	} {
 		if got := scrubCredentials(line); got != line {
 			t.Errorf("scrubCredentials(%q) = %q, want it unchanged", line, got)
@@ -97,6 +99,10 @@ func TestScrubCredentialsLeavesACounterOfTokensAlone(t *testing.T) {
 	for _, tc := range []struct{ line, gone string }{
 		{`{"tokens_used": 1234, "access_token": "ya29.abc123def456"}`, "ya29.abc123def456"},
 		{"tokens_secret=hunter2hunter2", "hunter2hunter2"},
+		{"tokens_used_secret=hunter2hunter2", "hunter2hunter2"},
+		{`{"access_tokens": ["ya29.abc123def456"]}`, "ya29.abc123def456"},
+		{"refresh_tokens=rt-abc123def456", "rt-abc123def456"},
+		{`{"id_tokens": "idt-abc123def456"}`, "idt-abc123def456"},
 	} {
 		got := scrubCredentials(tc.line)
 		if strings.Contains(got, tc.gone) {
