@@ -37,3 +37,28 @@ func TestResetsAgreeWithinOneSecond(t *testing.T) {
 		t.Error("a missing reset agreed with something")
 	}
 }
+
+// Instants hundreds of years apart are not one window, whichever way round
+// they are asked. A garbled reset (milliseconds read as seconds, say) can sit
+// that far from a real one, and it must not hide a rollover.
+func TestResetsAgreeNeverAgreesFarApartInstantsInEitherOrder(t *testing.T) {
+	t.Parallel()
+	real := time.Date(2026, 11, 25, 2, 0, 0, 0, time.UTC)
+	for _, far := range []time.Time{
+		time.Date(1700, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2400, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(1, 1, 1, 0, 0, 1, 0, time.UTC),
+		time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC),
+	} {
+		if ResetsAgree(real, far) {
+			t.Errorf("ResetsAgree(%v, %v) = true, want false", real, far)
+		}
+		if ResetsAgree(far, real) {
+			t.Errorf("ResetsAgree(%v, %v) = true, want false", far, real)
+		}
+	}
+	// The control: two seconds apart is not one window, in either order.
+	if ResetsAgree(real, real.Add(2*time.Second)) || ResetsAgree(real.Add(2*time.Second), real) {
+		t.Error("two seconds apart agreed")
+	}
+}
