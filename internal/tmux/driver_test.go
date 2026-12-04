@@ -777,6 +777,24 @@ func earlyExitSwitchStaysInItsServer(t *testing.T, session string, end func(*tes
 	}
 }
 
+// The job's command line goes through tmux's format expansion and then the
+// shell. A # in the binary path must reach the shell as a #, a quote must stay
+// quoted, and the pid guard must be the one expansion that is meant to happen.
+func TestEarlyExitSwitchScriptSurvivesFormatExpansionAndQuoting(t *testing.T) {
+	d := &Driver{binary: "/o'dd #dir/tmux", earlyExitWindow: 1500 * time.Millisecond}
+	got := d.earlyExitSwitchScript("%7")
+	for _, want := range []string{
+		"sleep 1.500; ",
+		`'/o'\''dd ##dir/tmux' display-message -p '##{pid}'`,
+		`= '#{pid}' ]`,
+		`&& '/o'\''dd ##dir/tmux' set-option -t '%7' remain-on-exit off`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("script = %q, want it to contain %q", got, want)
+		}
+	}
+}
+
 // tmuxLosesExitStatus reports whether the installed tmux is older than 3.5,
 // where a finished pane's pane_dead_status can be lost for good (the
 // PaneStatus type comment; 30 of 100 runs on 3.4, marvel#424). A version it

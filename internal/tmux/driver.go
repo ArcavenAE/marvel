@@ -719,15 +719,29 @@ func (d *Driver) NewPaneAt(session, command, title, dir string, envs map[string]
 
 // earlyExitSwitchScript is the shell command a delayed run-shell job runs to
 // turn remain-on-exit off for one pane once the early-exit window has passed.
-// tmux hands a job the TMUX variable of its own server, so the inner call
-// needs no socket name. Output and the exit status are dropped: a pane that
-// has already closed makes set-option fail, which is the expected end of a
-// seat that outlived the window, and a failing job would otherwise print its
-// status into a pane.
+// tmux hands a job the TMUX variable of its own server, so the inner calls need
+// no socket name. Output and the exit status are dropped: a pane that has
+// already closed makes set-option fail, which is the expected end of a seat
+// that outlived the window, and a failing job would otherwise print its status
+// into a pane.
+//
+// tmux expands formats in a run-shell command before the shell sees it: #{pid}
+// is the pid of the server that queued the job, and ##{pid} reaches the shell
+// as the text #{pid}, which display-message then expands in whichever server
+// answers. The two agree only when the server is still the one that queued the
+// job. A server that ended without cleaning up (kill -9, a crash) leaves the job
+// running, and the socket path it holds is then answered by the next server,
+// whose pane with the same id the job would otherwise switch. Every # in the
+// binary path or the pane id is doubled so it survives the expansion.
 func (d *Driver) earlyExitSwitchScript(paneID string) string {
-	return fmt.Sprintf("sleep %.3f; %s set-option -t %s remain-on-exit off >/dev/null 2>&1; true",
-		d.earlyWindow().Seconds(), shellWord(d.binary), shellWord(paneID))
+	bin, pane := formatLiteral(shellWord(d.binary)), formatLiteral(shellWord(paneID))
+	return fmt.Sprintf("sleep %.3f; [ \"$(%s display-message -p '##{pid}')\" = '#{pid}' ] && %s set-option -t %s remain-on-exit off >/dev/null 2>&1; true",
+		d.earlyWindow().Seconds(), bin, bin, pane)
 }
+
+// formatLiteral doubles every # so tmux's format expansion leaves the text as it
+// is.
+func formatLiteral(s string) string { return strings.ReplaceAll(s, "#", "##") }
 
 // shellWord single-quotes one argument of a shell command line.
 func shellWord(s string) string {
