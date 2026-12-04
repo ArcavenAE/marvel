@@ -14,11 +14,10 @@ func ResetsAgree(a, b time.Time) bool {
 	if a.IsZero() || b.IsZero() {
 		return false
 	}
-	d := a.Sub(b)
-	if d < 0 {
-		d = -d
-	}
-	return d <= ResetJitter
+	// Compare instants, never subtract them: Sub saturates for instants about
+	// 292 years apart, and negating the saturated minimum overflows back to it,
+	// so a difference test agrees in one argument order and not the other.
+	return !b.Before(a.Add(-ResetJitter)) && !b.After(a.Add(ResetJitter))
 }
 
 // sameReset is ResetsAgree for a window that may carry no reset time at all:
