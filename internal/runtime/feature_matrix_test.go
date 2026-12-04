@@ -242,6 +242,25 @@ func matrixRowCells(t *testing.T, doc, label string) map[string]string {
 	return nil
 }
 
+// matrixCellSaysNo reports whether a table cell reads "no", the value that says
+// an adapter does not do the thing. "none" is a different word (the Needs
+// column) and is not "no".
+func matrixCellSaysNo(cell string) bool {
+	return strings.TrimSpace(cell) == "no"
+}
+
+func TestMatrixCellSaysNoIgnoresCase(t *testing.T) {
+	t.Parallel()
+	for cell, want := range map[string]bool{
+		"no": true, " no ": true, "No": true, "NO": true, "nO": true,
+		"none": false, "None": false, "partial": false, "yes": false, "": false,
+	} {
+		if got := matrixCellSaysNo(cell); got != want {
+			t.Errorf("matrixCellSaysNo(%q) = %v, want %v", cell, got, want)
+		}
+	}
+}
+
 // An adapter that maps a role's permissions to launch flags (PermissionMapper)
 // must not read "no" in the row that says whether the flag is injected. codex
 // maps plan, auto and workspaceNetwork and refuses the rest, so its cell is
@@ -253,7 +272,7 @@ func TestFeatureMatrixLaunchFlagRowAgreesWithPermissionMapper(t *testing.T) {
 	reg := NewRegistry()
 	for _, name := range matrixAdapters {
 		_, maps := reg.Resolve(name).(PermissionMapper)
-		if maps && cells[name] == "no" {
+		if maps && matrixCellSaysNo(cells[name]) {
 			t.Errorf("adapter %q implements PermissionMapper, so the row %q cannot read %q for it (docs/feature-matrix.md)", name, label, cells[name])
 		}
 	}
