@@ -571,3 +571,19 @@ func TestADueFailbackBeatsAFailoverFromAMiddleAccount(t *testing.T) {
 		t.Errorf("decision = %q from %q to %q, want propose: failback from ultra-b to ultra-a", d.String(), d.From, d.To)
 	}
 }
+
+// A policy whose primary is not metered has no reading to trigger on: it holds
+// as no-reading, and the Detail says the account is not metered, so a person
+// does not look for a missing reading.
+func TestAnUnmeteredPrimaryHoldsAsNoReading(t *testing.T) {
+	t.Parallel()
+	p := evalPolicy()
+	p.Accounts = []string{"enterprise", "ultra-a"}
+	d := eval(p, NewAccountReadings(), FailoverState{})
+	if d.String() != "hold: no-reading" {
+		t.Errorf("decision = %q, want hold: no-reading", d.String())
+	}
+	if !strings.Contains(d.Detail, "not metered") {
+		t.Errorf("Detail = %q, want it to say the account is not metered", d.Detail)
+	}
+}
