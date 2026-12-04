@@ -471,22 +471,29 @@ func TestNoResetTimeIsLabeledInTheDetail(t *testing.T) {
 	}
 }
 
-// A failback onto a held primary does not run. Section 2.1 reads two ways on
-// whether a hold on an account stops a move onto it only as a failover target
-// or as a failback target too; the chosen reading is the conservative one: no
-// move onto a held account, failback included, shown as `hold: held`.
-func TestFailbackOntoAHeldPrimaryIsHeld(t *testing.T) {
+// A failback onto an account-held primary does not run. Section 2.1 reads two
+// ways on whether a hold on an account stops a move onto it only as a failover
+// target or as a failback target too; the chosen reading is the conservative
+// one: no move onto a held account, failback included. It shows as
+// `hold: no-target`, the label 2.1 gives an account hold, and `hold: held` is
+// kept for a hold on the policy.
+func TestFailbackOntoAnAccountHeldPrimaryIsNoTarget(t *testing.T) {
 	t.Parallel()
 	st := FailoverState{
 		Current: "enterprise", RecordedResetAt: evalNow.Add(-time.Minute),
 		HeldAccounts: map[string]bool{"ultra-a": true},
 	}
-	if got := eval(evalPolicy(), NewAccountReadings(), st).String(); got != "hold: held" {
-		t.Errorf("failback onto a held primary: decision = %q, want hold: held", got)
+	if got := eval(evalPolicy(), NewAccountReadings(), st).String(); got != "hold: no-target" {
+		t.Errorf("failback onto a held primary: decision = %q, want hold: no-target", got)
 	}
 	st.HeldAccounts = map[string]bool{"ultra-b": true}
 	if got := eval(evalPolicy(), NewAccountReadings(), st).String(); got != "propose: failback" {
 		t.Errorf("a hold on an account the failback does not touch: decision = %q, want propose: failback", got)
+	}
+	st.HeldAccounts = nil
+	st.Held = true
+	if got := eval(evalPolicy(), NewAccountReadings(), st).String(); got != "hold: held" {
+		t.Errorf("a hold on the policy: decision = %q, want hold: held", got)
 	}
 }
 
