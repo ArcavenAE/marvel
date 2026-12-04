@@ -207,9 +207,9 @@ func windowSlug(parts []string) string {
 	return strings.Join(words, "_")
 }
 
-// roundReset lands a reset instant on the nearest second, so the jitter of
-// reads of one window is not read as a rollover by the series, which compares
-// resets with Equal. An unreadable instant stays absent.
+// roundReset lands a reset instant on the nearest second, so the reads of one
+// window start from the same instant before the series compares them within
+// one second (api.ResetsAgree). An unreadable instant stays absent.
 func roundReset(r ResetInstant) time.Time {
 	if !r.Valid {
 		return time.Time{}
