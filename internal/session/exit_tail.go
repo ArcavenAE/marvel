@@ -84,17 +84,26 @@ func scrubCredentials(line string) string {
 	})
 }
 
-// paneRanger is the part of the real driver that reads scrollback. The
-// session driver interface does not carry it, and a fake that lacks it is
-// read by its visible area.
+// paneJoinedRanger and paneRanger are the parts of the real driver that read
+// scrollback. The session driver interface carries neither, and a fake that
+// lacks both is read by its visible area.
+type paneJoinedRanger interface {
+	CapturePaneRangeJoined(paneID string, start, end int) (string, error)
+}
+
 type paneRanger interface {
 	CapturePaneRange(paneID string, start, end int) (string, error)
 }
 
 // capturePaneTail reads a dead pane with its scrollback. tmux writes its own
 // "Pane is dead" line over the visible area of a kept pane, so the visible
-// area alone can miss the launcher's last words.
+// area alone can miss the launcher's last words. The read joins lines the
+// terminal wrapped, so a value wider than the pane reaches the scrub as one
+// line and is not split into pieces that no name marks.
 func capturePaneTail(d TmuxDriver, paneID string) (string, error) {
+	if r, ok := d.(paneJoinedRanger); ok {
+		return r.CapturePaneRangeJoined(paneID, -exitTailHistory, exitTailScreenEnd)
+	}
 	if r, ok := d.(paneRanger); ok {
 		return r.CapturePaneRange(paneID, -exitTailHistory, exitTailScreenEnd)
 	}

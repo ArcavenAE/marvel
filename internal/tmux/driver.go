@@ -1089,6 +1089,19 @@ func (d *Driver) CapturePaneJoined(paneID string) (string, error) {
 	return string(out), nil
 }
 
+// CapturePaneRangeJoined is CapturePaneRange with wrapped lines joined
+// (capture-pane -J), for a reader that scrubs or matches a line as a whole: a
+// value the terminal wrapped at the pane's edge is one line, not several.
+func (d *Driver) CapturePaneRangeJoined(paneID string, start, end int) (string, error) {
+	out, err := d.cmd("capture-pane", "-t", paneID, "-p", "-J",
+		"-S", fmt.Sprintf("%d", start),
+		"-E", fmt.Sprintf("%d", end)).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("capture-pane %s [%d:%d]: %s: %w", paneID, start, end, strings.TrimSpace(string(out)), err)
+	}
+	return string(out), nil
+}
+
 // CapturePaneEscapes is CapturePane with the terminal's escape sequences kept
 // (capture-pane -e), for a reader that tells text apart by its attributes.
 func (d *Driver) CapturePaneEscapes(paneID string) (string, error) {

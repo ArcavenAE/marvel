@@ -795,6 +795,48 @@ func TestEarlyExitSwitchScriptSurvivesFormatExpansionAndQuoting(t *testing.T) {
 	}
 }
 
+// A line wider than the pane wraps. The plain ranged read returns it as
+// several lines; the joined read returns it as one.
+func TestCapturePaneRangeJoinedReturnsAWrappedLineWhole(t *testing.T) {
+	skipIfNoTmux(t)
+	d, err := NewDriver()
+	if err != nil {
+		t.Fatalf("new driver: %v", err)
+	}
+	session := "marvel-test-capture-joined"
+	t.Cleanup(func() { _ = d.KillSession(session) })
+	if err := d.NewSession(session); err != nil {
+		t.Fatalf("new session: %v", err)
+	}
+	long := strings.Repeat("0123456789abcdefghij", 10) // 200 characters
+	paneID, err := d.NewPane(session, "printf '%s\\n' "+long+"; sleep 30", "wide", nil, true)
+	if err != nil {
+		t.Fatalf("new pane: %v", err)
+	}
+	var plain, joined string
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		plain, err = d.CapturePaneRange(paneID, -100, 100)
+		if err == nil && strings.Contains(plain, long[len(long)-20:]) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !strings.Contains(plain, long[len(long)-20:]) {
+		t.Fatalf("the pane never printed the long line: %q (%v)", plain, err)
+	}
+	joined, err = d.CapturePaneRangeJoined(paneID, -100, 100)
+	if err != nil {
+		t.Fatalf("joined capture: %v", err)
+	}
+	if strings.Contains(plain, long) {
+		t.Fatalf("the plain read already holds the whole line, so the pane is wider than the case needs: %q", plain)
+	}
+	if !strings.Contains(joined, long) {
+		t.Errorf("joined read = %q, want the 200-character line whole", joined)
+	}
+}
+
 // tmuxLosesExitStatus reports whether the installed tmux is older than 3.5,
 // where a finished pane's pane_dead_status can be lost for good (the
 // PaneStatus type comment; 30 of 100 runs on 3.4, marvel#424). A version it
