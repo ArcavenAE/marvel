@@ -1150,13 +1150,11 @@ func (m *Manifest) Apply(store *Store) error {
 // sweep under one lock hold, after the team loop succeeds.
 func (m *Manifest) ApplyFrom(store *Store, source string) error {
 	now := time.Now().UTC()
-	// A policy whose scope meets a stored one of another name is refused
-	// before anything is written.
+	// A policy whose scope meets another of the same manifest is refused
+	// before anything is written. A stored policy the manifest omits is
+	// disabled below and holds no scope, so no stored policy can overlap.
 	failovers, err := m.resolveFailovers()
 	if err != nil {
-		return err
-	}
-	if err := store.refuseOverlap(failovers); err != nil {
 		return err
 	}
 	named := map[string]bool{}
@@ -1224,13 +1222,19 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 		}
 	}
 
-	// A failover policy the manifest omits stays stored, as a declared account
-	// does (there is no delete path yet).
+	// A failover policy the manifest omits is stored as disabled: it stays
+	// listed, holds no scope and cannot act, and an apply that names it again
+	// enables it. There is no delete path yet.
+	namedFailovers := make(map[string]bool, len(failovers))
 	for i := range failovers {
 		failovers[i].CreatedAt = now
 		if err := store.PutFailover(&failovers[i]); err != nil {
 			return fmt.Errorf("apply failover %s: %w", failovers[i].Name, err)
 		}
+		namedFailovers[failovers[i].Name] = true
+	}
+	if err := store.DisableOmittedFailovers(m.Workspace.Name, namedFailovers); err != nil {
+		return fmt.Errorf("apply failovers: %w", err)
 	}
 
 	// Declared accounts are cluster-wide: a name replaces the stored one, and an

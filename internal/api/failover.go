@@ -441,17 +441,23 @@ func (s *Store) ListFailovers() []Failover {
 	return out
 }
 
-// refuseOverlap reports the stored policy, of another name, whose scope meets
-// one of fs. A policy of the same name is the one being replaced.
-func (s *Store) refuseOverlap(fs []Failover) error {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	for _, f := range fs {
-		for _, held := range s.failovers {
-			if held.Name != f.Name && failoverScopesOverlap(*held, f) {
-				return fmt.Errorf("apply failover %s: scope overlaps the stored policy %q: one role may be moved by one policy only", f.Name, held.Name)
-			}
+// DisableOmittedFailovers stores as disabled every policy of workspace ws that
+// the latest apply did not name. The policy stays listed with its settings and
+// creation time, holds no scope, and is enabled again by an apply that names
+// it. Policies of other workspaces are not touched.
+func (s *Store) DisableOmittedFailovers(ws string, named map[string]bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, held := range s.failovers {
+		if held.Workspace != ws || named[held.Name] || !held.Enabled {
+			continue
 		}
+		c := cloneFailover(held)
+		c.Enabled = false
+		if err := s.persistPut(bucketFailovers, c.Key(), c); err != nil {
+			return err
+		}
+		s.failovers[c.Key()] = &c
 	}
 	return nil
 }
