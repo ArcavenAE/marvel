@@ -61,6 +61,50 @@ func TestScrubCredentialsReplacesUserinfoQuotedNamesAndFlags(t *testing.T) {
 	}
 }
 
+// A URL password may hold "/" and "@", and a URL may have no user. The scrub
+// takes the password to the last "@" before whitespace and keeps the scheme,
+// the user and the host.
+func TestScrubCredentialsTakesTheWholeURLPassword(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, line, gone, keepA, keepB string }{
+		{"a slash and a plus in the password", "dial postgres://app:Ab/cD+ef0123==@db failed", "Ab/cD+ef0123==", "postgres://app:", "@db"},
+		{"an at sign in the password", "dial nats://seat:p@ss@nats failed", "@ss", "nats://seat:", "@nats"},
+		{"no user", "dial redis://:onlypass@cache failed", "onlypass", "redis://:", "@cache"},
+	} {
+		got := scrubCredentials(tc.line)
+		if strings.Contains(got, tc.gone) {
+			t.Errorf("%s: scrubCredentials(%q) = %q, want %q replaced", tc.name, tc.line, got, tc.gone)
+		}
+		if !strings.Contains(got, tc.keepA+redacted+tc.keepB) {
+			t.Errorf("%s: scrubCredentials(%q) = %q, want %q kept around the replaced password", tc.name, tc.line, got, tc.keepA+redacted+tc.keepB)
+		}
+	}
+}
+
+// A name that holds the word "tokens" counts something, and its value is a
+// number. A name that holds a secret keeps going, with or without a counter
+// beside it.
+func TestScrubCredentialsLeavesACounterOfTokensAlone(t *testing.T) {
+	t.Parallel()
+	for _, line := range []string{
+		`{"tokens_used": 1234}`,
+		`usage max_tokens=4096 total_tokens: 99`,
+	} {
+		if got := scrubCredentials(line); got != line {
+			t.Errorf("scrubCredentials(%q) = %q, want it unchanged", line, got)
+		}
+	}
+	for _, tc := range []struct{ line, gone string }{
+		{`{"tokens_used": 1234, "access_token": "ya29.abc123def456"}`, "ya29.abc123def456"},
+		{"tokens_secret=hunter2hunter2", "hunter2hunter2"},
+	} {
+		got := scrubCredentials(tc.line)
+		if strings.Contains(got, tc.gone) {
+			t.Errorf("scrubCredentials(%q) = %q, want %q replaced", tc.line, got, tc.gone)
+		}
+	}
+}
+
 // The controls for the three shapes above: text that looks near a credential
 // and is not one stays as written. A bare 40-hex run is a git sha as often as
 // a secret, so it is left to the named-value rules and is not a rule of its own.
