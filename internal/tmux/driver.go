@@ -699,12 +699,13 @@ func (d *Driver) NewPaneAt(session, command, title, dir string, envs map[string]
 		// ReapDead to record (aae-orc-2t0sg, I-1074). Headless windows keep
 		// the global default throughout so their exit status survives.
 		//
-		// A daemon that restarts inside the window never runs the switch for
-		// that pane, so the pane keeps the default. Its death is then read
-		// and reclaimed by ReapDead like an early one, which loses nothing.
-		time.AfterFunc(d.earlyWindow(), func() {
-			_ = d.cmd("set-option", "-t", paneID, "remain-on-exit", "off").Run()
-		})
+		// The switch runs inside the tmux server, as a delayed run-shell job,
+		// not as a timer in this process. It then belongs to the server that
+		// owns the pane: a server that ends takes the job with it, so a later
+		// server on the same socket, whose panes are numbered from %0 again,
+		// is never reached by it. A daemon that restarts inside the window
+		// does not lose it either; the job fires on time without the daemon.
+		_ = d.cmd("run-shell", "-b", d.earlyExitSwitchScript(paneID)).Run()
 	}
 
 	// Mark the pane as marvel's. Every destructive path checks this, so a
@@ -714,6 +715,23 @@ func (d *Driver) NewPaneAt(session, command, title, dir string, envs map[string]
 	_ = d.cmd("set-option", "-p", "-t", paneID, PaneMarker, paneMarkerValue).Run()
 
 	return paneID, nil
+}
+
+// earlyExitSwitchScript is the shell command a delayed run-shell job runs to
+// turn remain-on-exit off for one pane once the early-exit window has passed.
+// tmux hands a job the TMUX variable of its own server, so the inner call
+// needs no socket name. Output and the exit status are dropped: a pane that
+// has already closed makes set-option fail, which is the expected end of a
+// seat that outlived the window, and a failing job would otherwise print its
+// status into a pane.
+func (d *Driver) earlyExitSwitchScript(paneID string) string {
+	return fmt.Sprintf("sleep %.3f; %s set-option -t %s remain-on-exit off >/dev/null 2>&1; true",
+		d.earlyWindow().Seconds(), shellWord(d.binary), shellWord(paneID))
+}
+
+// shellWord single-quotes one argument of a shell command line.
+func shellWord(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // earlyWindow is the early-exit window in force.
