@@ -470,3 +470,79 @@ func TestNoResetTimeIsLabeledInTheDetail(t *testing.T) {
 		t.Errorf("a reading with no trigger window: Detail = %q, want its own label", b.Detail)
 	}
 }
+
+// A failback onto a held primary does not run. Section 2.1 reads two ways on
+// whether a hold on an account stops a move onto it only as a failover target
+// or as a failback target too; the chosen reading is the conservative one: no
+// move onto a held account, failback included, shown as `hold: held`.
+func TestFailbackOntoAHeldPrimaryIsHeld(t *testing.T) {
+	t.Parallel()
+	st := FailoverState{
+		Current: "enterprise", RecordedResetAt: evalNow.Add(-time.Minute),
+		HeldAccounts: map[string]bool{"ultra-a": true},
+	}
+	if got := eval(evalPolicy(), NewAccountReadings(), st).String(); got != "hold: held" {
+		t.Errorf("failback onto a held primary: decision = %q, want hold: held", got)
+	}
+	st.HeldAccounts = map[string]bool{"ultra-b": true}
+	if got := eval(evalPolicy(), NewAccountReadings(), st).String(); got != "propose: failback" {
+		t.Errorf("a hold on an account the failback does not touch: decision = %q, want propose: failback", got)
+	}
+}
+
+// When two reasons hold at once in a failback, the row read first wins, in the
+// order failover reads its rows: whether the failback is due (failback-wait),
+// then the cooldown, then a fault, then a move in progress.
+func TestFailbackRowOrder(t *testing.T) {
+	t.Parallel()
+	due := evalNow.Add(-time.Minute)
+	notDue := evalNow.Add(time.Hour)
+	inCooldown := evalNow.Add(-time.Hour)
+	for _, c := range []struct {
+		name  string
+		state FailoverState
+		want  string
+	}{
+		{"cooldown and not due", FailoverState{Current: "enterprise", RecordedResetAt: notDue, LastMoveAt: inCooldown}, "hold: failback-wait"},
+		{"cooldown and a fault", FailoverState{Current: "enterprise", RecordedResetAt: due, LastMoveAt: inCooldown, Fault: "a move left part done"}, "hold: cooldown"},
+		{"not due and a fault", FailoverState{Current: "enterprise", RecordedResetAt: notDue, Fault: "a move left part done"}, "hold: failback-wait"},
+		{"a fault and a move in progress", FailoverState{Current: "enterprise", RecordedResetAt: due, Fault: "a move left part done", Busy: true}, "hold: fault"},
+		{"a hold on the policy and every other reason", FailoverState{Current: "enterprise", RecordedResetAt: notDue, LastMoveAt: inCooldown, Fault: "x", Busy: true, Held: true}, "hold: held"},
+	} {
+		if got := eval(evalPolicy(), NewAccountReadings(), c.state).String(); got != c.want {
+			t.Errorf("%s: decision = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// A second failover, from the account the first one moved to onward, is a
+// move away from the primary too and counts against max_moves_per_window.
+func TestASecondFailoverCountsAgainstTheMoveBudget(t *testing.T) {
+	t.Parallel()
+	far := evalNow.Add(3 * 24 * time.Hour)
+	for _, c := range []struct {
+		name  string
+		max   int
+		moves int
+		want  string
+		to    string
+	}{
+		{"one move allowed, one made", 1, 1, "hold: cooldown", ""},
+		{"two moves allowed, one made", 2, 1, "propose: failover", "enterprise"},
+		{"two moves allowed, two made", 2, 2, "hold: cooldown", ""},
+	} {
+		p := evalPolicy()
+		p.Accounts = []string{"ultra-a", "ultra-b", "enterprise"}
+		p.MaxMovesPerWindow = c.max
+		r := NewAccountReadings()
+		put(t, r, evalAccounts()["ultra-b"], "seven_day", 95, far, time.Minute)
+		st := FailoverState{Current: "ultra-b", LastMoveAt: evalNow.Add(-48 * time.Hour), MovesInWindow: c.moves}
+		d := eval(p, r, st)
+		if d.String() != c.want || d.To != c.to {
+			t.Errorf("%s: decision = %q to %q, want %q to %q", c.name, d.String(), d.To, c.want, c.to)
+		}
+		if c.want == "propose: failover" && d.From != "ultra-b" {
+			t.Errorf("%s: moves from %q, want ultra-b", c.name, d.From)
+		}
+	}
+}
