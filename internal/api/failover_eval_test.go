@@ -546,3 +546,21 @@ func TestASecondFailoverCountsAgainstTheMoveBudget(t *testing.T) {
 		}
 	}
 }
+
+// A failback that is due is read before the failover rows of a scope on a
+// middle account: with accounts [ultra-a, ultra-b, enterprise] on ultra-b over
+// the bar, a reset recorded a minute ago moves the scope back to the primary,
+// not forward to enterprise.
+func TestADueFailbackBeatsAFailoverFromAMiddleAccount(t *testing.T) {
+	t.Parallel()
+	far := evalNow.Add(3 * 24 * time.Hour)
+	p := evalPolicy()
+	p.Accounts = []string{"ultra-a", "ultra-b", "enterprise"}
+	r := NewAccountReadings()
+	put(t, r, evalAccounts()["ultra-b"], "seven_day", 95, far, time.Minute)
+	st := FailoverState{Current: "ultra-b", RecordedResetAt: evalNow.Add(-time.Minute)}
+	d := eval(p, r, st)
+	if d.String() != "propose: failback" || d.From != "ultra-b" || d.To != "ultra-a" {
+		t.Errorf("decision = %q from %q to %q, want propose: failback from ultra-b to ultra-a", d.String(), d.From, d.To)
+	}
+}
