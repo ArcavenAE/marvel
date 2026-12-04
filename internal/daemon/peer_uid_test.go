@@ -1,10 +1,15 @@
 package daemon
 
 import (
+	"encoding/json"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/arcavenae/marvel/internal/daemonrpc"
+	"github.com/arcavenae/marvel/internal/events"
 )
 
 // unixPair is the accepted end of a connection on a real unix socket in a short path (the
@@ -105,5 +110,59 @@ func TestSameUserLocal(t *testing.T) {
 		if got := c.c.sameUserLocal(); got != c.want {
 			t.Errorf("%s: sameUserLocal = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// The live connection is what carries the peer uid: a request served through
+// handleConn on a real unix socket reaches its handler with the peer known and
+// the daemon's own user recognised. A handleConn that built the caller without
+// reading the peer (localCaller) leaves peerKnown false and fails here.
+func TestHandleConnCarriesThePeerUIDToTheHandler(t *testing.T) {
+	const method = "test.peer-uid-probe"
+	got := make(chan caller, 1)
+	methodTable[method] = methodSpec{Handle: func(_ *Daemon, _ json.RawMessage, c caller) daemonrpc.Response {
+		got <- c
+		return respond(map[string]bool{"ok": true})
+	}}
+	t.Cleanup(func() { delete(methodTable, method) })
+
+	dir, err := os.MkdirTemp("", "pu")
+	if err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	ln, err := net.Listen("unix", filepath.Join(dir, "s"))
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	d := &Daemon{home: "/h", events: events.NewRing(10)}
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		d.handleConn(conn)
+	}()
+
+	client, err := net.Dial("unix", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	if err := json.NewEncoder(client).Encode(daemonrpc.Request{Method: method}); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	var c caller
+	select {
+	case c = <-got:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the handler was not reached")
+	}
+	if !c.peerKnown {
+		t.Error("the caller handleConn built has no peer uid: peerKnown is false")
+	}
+	if !c.sameUserLocal() {
+		t.Errorf("sameUserLocal = false for a connection from this process (caller %+v)", c)
 	}
 }
