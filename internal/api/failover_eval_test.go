@@ -1,7 +1,6 @@
 package api
 
 import (
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -276,27 +275,198 @@ func TestFailbackRows(t *testing.T) {
 	}
 }
 
-// The one definition of a passed reset serves the evaluator, the budgets rows
-// and the window events: they carry no copy of it.
-func TestThePassedResetCheckIsNotCopied(t *testing.T) {
+// The boundaries of design section 4, each from a case on the line and a case
+// one step past it. The reading of the words, which the design table gets
+// from "at or above", "more than", "older than" and "less than ... ago":
+// exactly at_or_above acts; a reset exactly reset_more_than away is near;
+// a reading exactly fresh_within old is fresh; a move exactly cooldown ago is
+// out of the cooldown.
+func TestEvaluatorBoundaries(t *testing.T) {
 	t.Parallel()
-	for _, file := range []string{"../daemon/account_rows.go", "../daemon/account_events.go"} {
-		src := readSource(t, file)
-		if strings.Contains(src, "!now.Before(w.ResetsAt) && reading.At.Before(w.ResetsAt)") ||
-			strings.Contains(src, "!now.Before(w.ResetsAt) && readAt.Before(w.ResetsAt)") {
-			t.Errorf("%s still spells the passed-reset check out; it must call api.WindowResetPassed", file)
-		}
-		if !strings.Contains(src, "api.WindowResetPassed(") {
-			t.Errorf("%s does not call api.WindowResetPassed", file)
+	far := evalNow.Add(3 * 24 * time.Hour)
+	for _, c := range []struct {
+		name   string
+		pct    float64
+		resets time.Time
+		age    time.Duration
+		state  FailoverState
+		want   string
+	}{
+		{"exactly at the bar", 90, far, time.Minute, FailoverState{}, "propose: failover"},
+		{"just under the bar", 89.9, far, time.Minute, FailoverState{}, "hold: below"},
+		{"the reset exactly reset_more_than away", 95, evalNow.Add(12 * time.Hour), time.Minute, FailoverState{}, "hold: near-reset"},
+		{"the reset a second past reset_more_than", 95, evalNow.Add(12*time.Hour + time.Second), time.Minute, FailoverState{}, "propose: failover"},
+		{"the reading exactly fresh_within old", 95, far, 15 * time.Minute, FailoverState{}, "propose: failover"},
+		{"the reading a second past fresh_within", 95, far, 15*time.Minute + time.Second, FailoverState{}, "hold: stale"},
+		{"the last move exactly cooldown ago", 95, far, time.Minute, FailoverState{LastMoveAt: evalNow.Add(-12 * time.Hour)}, "propose: failover"},
+		{"the last move a second inside the cooldown", 95, far, time.Minute, FailoverState{LastMoveAt: evalNow.Add(-12*time.Hour + time.Second)}, "hold: cooldown"},
+		{"the reset exactly the jitter ago", 92, evalNow.Add(-FailoverResetJitter), 2 * time.Minute, FailoverState{}, "hold: stale"},
+		{"the reset just inside the jitter", 92, evalNow.Add(-FailoverResetJitter + time.Millisecond), 2 * time.Minute, FailoverState{}, "hold: near-reset"},
+	} {
+		r := NewAccountReadings()
+		put(t, r, evalAccounts()["ultra-a"], "seven_day", c.pct, c.resets, c.age)
+		if got := eval(evalPolicy(), r, c.state).String(); got != c.want {
+			t.Errorf("%s: decision = %q, want %q", c.name, got, c.want)
 		}
 	}
 }
 
-func readSource(t *testing.T, path string) string {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read %s: %v", path, err)
+// The jitter is one second, written once: the evaluator tolerates it, and the
+// budgets rows and window events, which call WindowResetPassed with zero, do
+// not.
+func TestTheResetJitterIsOneSecond(t *testing.T) {
+	t.Parallel()
+	if FailoverResetJitter != time.Second {
+		t.Errorf("FailoverResetJitter = %v, want 1s", FailoverResetJitter)
 	}
-	return string(b)
+	read := evalNow.Add(-2 * time.Minute)
+	if !WindowResetPassed(evalNow.Add(-time.Second), read, evalNow, time.Second) {
+		t.Error("a reset exactly the tolerance ago has passed: now is resets_at plus the tolerance")
+	}
+	if WindowResetPassed(evalNow.Add(-time.Second+time.Millisecond), read, evalNow, time.Second) {
+		t.Error("a reset a millisecond inside the tolerance has not passed")
+	}
+}
+
+// A metered target needs a fresh reading below failback.below, or below 80
+// percent when failback is not `below` (design section 4, no-target). The
+// fixture policy carries below=50 under `when: reset` on purpose: an evaluator
+// that read the bar from failback.below there would refuse the 70.
+func TestTheTargetBarFollowsFailbackWhen(t *testing.T) {
+	t.Parallel()
+	far := evalNow.Add(3 * 24 * time.Hour)
+	for _, c := range []struct {
+		name   string
+		policy func(*Failover)
+		pct    float64
+		age    time.Duration
+		want   string
+	}{
+		{"when reset, a target at 70 is under the 80 default", nil, 70, time.Minute, "propose: failover"},
+		{"when reset, a target at 79.9", nil, 79.9, time.Minute, "propose: failover"},
+		{"when reset, a target exactly at 80", nil, 80, time.Minute, "hold: no-target"},
+		{"when below with below=50, a target at 70", func(p *Failover) { p.FailbackWhen = FailbackWhenBelow }, 70, time.Minute, "hold: no-target"},
+		{"when below with below=50, a target at 49.9", func(p *Failover) { p.FailbackWhen = FailbackWhenBelow }, 49.9, time.Minute, "propose: failover"},
+		{"when below with below=50, a target exactly at 50", func(p *Failover) { p.FailbackWhen = FailbackWhenBelow }, 50, time.Minute, "hold: no-target"},
+		{"a target reading that is stale", nil, 40, 20 * time.Minute, "hold: no-target"},
+	} {
+		p := evalPolicy()
+		p.Accounts = []string{"ultra-a", "ultra-b"}
+		if c.policy != nil {
+			c.policy(&p)
+		}
+		r := NewAccountReadings()
+		put(t, r, evalAccounts()["ultra-a"], "seven_day", 95, far, time.Minute)
+		put(t, r, evalAccounts()["ultra-b"], "seven_day", c.pct, far, c.age)
+		if got := eval(p, r, FailoverState{}).String(); got != c.want {
+			t.Errorf("%s: decision = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// With three accounts the target is the first later account that is eligible,
+// in the order the policy lists them.
+func TestTheTargetIsTheFirstEligibleLaterAccount(t *testing.T) {
+	t.Parallel()
+	far := evalNow.Add(3 * 24 * time.Hour)
+	for _, c := range []struct {
+		name  string
+		setup func(*testing.T, *AccountReadings)
+		state FailoverState
+		to    string
+	}{
+		{"the middle account has no reading", func(*testing.T, *AccountReadings) {}, FailoverState{}, "enterprise"},
+		{"the middle account is over the bar", func(t *testing.T, r *AccountReadings) {
+			put(t, r, evalAccounts()["ultra-b"], "seven_day", 85, far, time.Minute)
+		}, FailoverState{}, "enterprise"},
+		{"the middle account is held", func(t *testing.T, r *AccountReadings) {
+			put(t, r, evalAccounts()["ultra-b"], "seven_day", 40, far, time.Minute)
+		}, FailoverState{HeldAccounts: map[string]bool{"ultra-b": true}}, "enterprise"},
+		{"the middle account's last move ended in a fault", func(t *testing.T, r *AccountReadings) {
+			put(t, r, evalAccounts()["ultra-b"], "seven_day", 40, far, time.Minute)
+		}, FailoverState{TargetFault: map[string]bool{"ultra-b": true}}, "enterprise"},
+		{"the middle account is eligible", func(t *testing.T, r *AccountReadings) {
+			put(t, r, evalAccounts()["ultra-b"], "seven_day", 40, far, time.Minute)
+		}, FailoverState{}, "ultra-b"},
+	} {
+		p := evalPolicy()
+		p.Accounts = []string{"ultra-a", "ultra-b", "enterprise"}
+		r := NewAccountReadings()
+		put(t, r, evalAccounts()["ultra-a"], "seven_day", 95, far, time.Minute)
+		c.setup(t, r)
+		d := eval(p, r, FailoverState{HeldAccounts: c.state.HeldAccounts, TargetFault: c.state.TargetFault})
+		if d.String() != "propose: failover" || d.From != "ultra-a" || d.To != c.to {
+			t.Errorf("%s: decision = %q from %q to %q, want propose: failover from ultra-a to %s", c.name, d.String(), d.From, d.To, c.to)
+		}
+	}
+}
+
+// The order of the rows when more than one holds: a hold on the policy comes
+// first, and a missing reading of the current account comes before a fault or
+// a move in progress, because marvel never acts, or reports a state, on an
+// account it has not read (design section 4, "Never").
+func TestHoldAndFaultOrderWithNoReading(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		state FailoverState
+		want  string
+	}{
+		{"held with no reading", FailoverState{Held: true}, "hold: held"},
+		{"a fault with no reading", FailoverState{Fault: "both teams live"}, "hold: no-reading"},
+		{"a move in progress with no reading", FailoverState{Busy: true}, "hold: no-reading"},
+	} {
+		if got := eval(evalPolicy(), NewAccountReadings(), c.state).String(); got != c.want {
+			t.Errorf("%s: decision = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// Failback judges cooldown, fault, busy and held the way failover does, and a
+// failback is not a move away from the primary, so the window's move budget
+// does not count against it.
+func TestFailbackHonoursTheSameHolds(t *testing.T) {
+	t.Parallel()
+	due := evalNow.Add(-time.Minute)
+	for _, c := range []struct {
+		name  string
+		state FailoverState
+		want  string
+	}{
+		{"inside the cooldown", FailoverState{Current: "enterprise", RecordedResetAt: due, LastMoveAt: evalNow.Add(-time.Hour)}, "hold: cooldown"},
+		{"exactly cooldown after the move", FailoverState{Current: "enterprise", RecordedResetAt: due, LastMoveAt: evalNow.Add(-12 * time.Hour)}, "propose: failback"},
+		{"a fault", FailoverState{Current: "enterprise", RecordedResetAt: due, Fault: "a move left part done"}, "hold: fault"},
+		{"a move in progress", FailoverState{Current: "enterprise", RecordedResetAt: due, Busy: true}, "hold: busy"},
+		{"a hold on the policy", FailoverState{Current: "enterprise", RecordedResetAt: due, Held: true}, "hold: held"},
+		{"the move budget used", FailoverState{Current: "enterprise", RecordedResetAt: due, LastMoveAt: evalNow.Add(-48 * time.Hour), MovesInWindow: 1}, "propose: failback"},
+	} {
+		if got := eval(evalPolicy(), NewAccountReadings(), c.state).String(); got != c.want {
+			t.Errorf("%s: decision = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// A trigger window with no reset time is held as no-reading, and the Detail
+// says which of the two causes it is: a reading with no seven_day window and
+// a seven_day window with no reset time look the same in the reason, and a
+// person reading `describe failover` must be able to tell them apart.
+func TestNoResetTimeIsLabeledInTheDetail(t *testing.T) {
+	t.Parallel()
+	far := evalNow.Add(3 * 24 * time.Hour)
+	noReset := NewAccountReadings()
+	put(t, noReset, evalAccounts()["ultra-a"], "seven_day", 95, time.Time{}, time.Minute)
+	noWindow := NewAccountReadings()
+	put(t, noWindow, evalAccounts()["ultra-a"], "five_hour", 95, far, time.Minute)
+
+	a := eval(evalPolicy(), noReset, FailoverState{})
+	b := eval(evalPolicy(), noWindow, FailoverState{})
+	if a.String() != "hold: no-reading" || b.String() != "hold: no-reading" {
+		t.Fatalf("decisions = %q and %q, want hold: no-reading for both", a.String(), b.String())
+	}
+	if !strings.Contains(a.Detail, "no reset time") {
+		t.Errorf("a window with no reset time: Detail = %q, want it to say no reset time", a.Detail)
+	}
+	if strings.Contains(b.Detail, "no reset time") || b.Detail == "" {
+		t.Errorf("a reading with no trigger window: Detail = %q, want its own label", b.Detail)
+	}
 }

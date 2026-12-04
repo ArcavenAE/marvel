@@ -67,6 +67,10 @@ func EvaluateFailover(p Failover, accounts map[string]Account, readings ReadingS
 	return FailoverDecision{}
 }
 
+// FailoverResetJitter is the tolerance the evaluator gives WindowResetPassed:
+// resets_at jitters by up to a second across reads. The stub is zero.
+const FailoverResetJitter time.Duration = 0
+
 // WindowResetPassed reports whether a window's reset time has come since the
 // reading was taken: the reading is of the window before the reset, so its
 // figure is never current. tolerance absorbs the one-second jitter of
