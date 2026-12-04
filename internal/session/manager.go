@@ -3140,6 +3140,16 @@ func (m *Manager) ReapDead() []ReapedSession {
 		// reclaim the window so the store, not tmux, carries the marker.
 		// Only for panes marvel made: the fence from finding-014 holds on
 		// this path too, and a foreign dead pane is left for its owner.
+		//
+		// An interactive pane that died inside the early-exit window is read
+		// first: its last output goes on the crash record with its exit
+		// status (aae-orc-2t0sg), because nothing else keeps it.
+		earlyTail := ""
+		if st.Exists && st.Dead && st.Created && sess.Runtime.Mode != api.RuntimeModeHeadless {
+			if out, cerr := capturePaneTail(m.driver, lostPane); cerr == nil {
+				earlyTail = exitTail(out)
+			}
+		}
 		if st.Exists && st.Dead && st.Created {
 			if kerr := m.driver.KillPane(lostPane); kerr != nil {
 				log.Printf("warning: session %s: reclaim dead pane %s: %v", sess.Key(), lostPane, kerr)
@@ -3215,7 +3225,11 @@ func (m *Manager) ReapDead() []ReapedSession {
 			continue
 		}
 
-		log.Printf("session %s: pane %s gone (%s), marking crashed", sess.Key(), lostPane, describeExit(st))
+		gone := fmt.Sprintf("pane %s gone (%s)", lostPane, describeExit(st))
+		if earlyTail != "" {
+			gone += ": last output: " + earlyTail
+		}
+		log.Printf("session %s: %s, marking crashed", sess.Key(), gone)
 		m.clearStaleCrashed(sessions, marked, sess.Workspace, sess.Team, sess.Role, sess.Key())
 		if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
 			live.State = api.SessionCrashed
@@ -3247,7 +3261,7 @@ func (m *Manager) ReapDead() []ReapedSession {
 			Team:      sess.Team,
 			Role:      sess.Role,
 			Session:   sess.Key(),
-			Message:   fmt.Sprintf("pane %s gone (%s)", lostPane, describeExit(st)),
+			Message:   gone,
 		})
 		m.recordScheduledRun(sess, api.RunFailed, st.ExitStatus, tail)
 	}
