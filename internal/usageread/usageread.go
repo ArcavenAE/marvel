@@ -1,4 +1,7 @@
-package main
+// Package usageread reads a get_usage control reply into account windows and
+// checks that it was read under the login it was meant for. It holds no
+// credential and runs nothing: the callers supply the reply and the proofs.
+package usageread
 
 import (
 	"encoding/json"
@@ -32,30 +35,30 @@ const (
 	anomalyNoDigest       = "no-digest"
 )
 
-// usageProof is what one `claude auth status --json` run says about the login
+// UsageProof is what one `claude auth status --json` run says about the login
 // a reading was taken under: the exact config-home string the harness ran
 // with, whether it was logged in, and a digest of the output.
-type usageProof struct {
+type UsageProof struct {
 	Home     string
 	LoggedIn bool
 	Digest   string
 }
 
-// readingAnomaly is the account.reading-anomaly a refused reading raises: the
+// ReadingAnomaly is the account.reading-anomaly a refused reading raises: the
 // reason and the two proofs. Slice 1 returns the value; emitting the event is
 // a later slice.
-type readingAnomaly struct {
+type ReadingAnomaly struct {
 	Reason       string
 	ExpectedHome string
-	Before       usageProof
-	After        usageProof
+	Before       UsageProof
+	After        UsageProof
 }
 
 // usageWindowBlock is a five_hour or seven_day block. utilization is already
 // 0 to 100 here, unlike the statusline's pre-scaled used_percentage.
 type usageWindowBlock struct {
 	Utilization *float64     `json:"utilization"`
-	ResetsAt    resetInstant `json:"resets_at"`
+	ResetsAt    ResetInstant `json:"resets_at"`
 }
 
 type usageExtra struct {
@@ -69,18 +72,18 @@ type usageExtra struct {
 type usageLimit struct {
 	Kind     string       `json:"kind"`
 	Percent  *float64     `json:"percent"`
-	ResetsAt resetInstant `json:"resets_at"`
+	ResetsAt ResetInstant `json:"resets_at"`
 	Scope    *struct {
 		Model   json.RawMessage `json:"model"`
 		Surface json.RawMessage `json:"surface"`
 	} `json:"scope"`
 }
 
-// windowsFromUsage lifts the windows out of a get_usage reply body. A block of
+// WindowsFromUsage lifts the windows out of a get_usage reply body. A block of
 // an unfamiliar shape costs only its own window, and no reader requires
 // seven_day_breakdown or window_started_at: the block dropped out after a reset
 // and was back on the next read.
-func windowsFromUsage(raw []byte) ([]api.AccountWindow, error) {
+func WindowsFromUsage(raw []byte) ([]api.AccountWindow, error) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &top); err != nil {
 		return nil, fmt.Errorf("read get_usage reply: %w", err)
@@ -102,7 +105,7 @@ func windowsFromUsage(raw []byte) ([]api.AccountWindow, error) {
 		if json.Unmarshal(top[b.key], &blk) != nil || blk.Utilization == nil {
 			continue
 		}
-		pct, ok := accountPercent(*blk.Utilization)
+		pct, ok := AccountPercent(*blk.Utilization)
 		if !ok {
 			continue
 		}
@@ -164,7 +167,7 @@ func scopedLimitWindow(l usageLimit) (api.AccountWindow, bool) {
 	if l.Kind == "" || l.Percent == nil {
 		return api.AccountWindow{}, false
 	}
-	pct, ok := accountPercent(*l.Percent)
+	pct, ok := AccountPercent(*l.Percent)
 	if !ok {
 		return api.AccountWindow{}, false
 	}
@@ -207,21 +210,21 @@ func windowSlug(parts []string) string {
 // roundReset lands a reset instant on the nearest second, so the jitter of
 // reads of one window is not read as a rollover by the series, which compares
 // resets with Equal. An unreadable instant stays absent.
-func roundReset(r resetInstant) time.Time {
+func roundReset(r ResetInstant) time.Time {
 	if !r.Valid {
 		return time.Time{}
 	}
 	return r.Time.Round(time.Second)
 }
 
-// checkUsageReading returns the windows of a reply only when the login it was
+// CheckUsageReading returns the windows of a reply only when the login it was
 // read under is the one expected: logged in before and after, under the exact
 // config-home spelling the login was made under, with the same auth status at
 // both ends, none of them empty. Any failure gives one anomaly and stores
 // nothing. An unreadable reply is an error, and the proofs are not consulted
 // for it.
-func checkUsageReading(raw []byte, expectedHome string, before, after usageProof) ([]api.AccountWindow, *readingAnomaly, error) {
-	ws, err := windowsFromUsage(raw)
+func CheckUsageReading(raw []byte, expectedHome string, before, after UsageProof) ([]api.AccountWindow, *ReadingAnomaly, error) {
+	ws, err := WindowsFromUsage(raw)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -239,7 +242,7 @@ func checkUsageReading(raw []byte, expectedHome string, before, after usageProof
 		reason = anomalyProofMismatch
 	}
 	if reason != "" {
-		return nil, &readingAnomaly{Reason: reason, ExpectedHome: expectedHome, Before: before, After: after}, nil
+		return nil, &ReadingAnomaly{Reason: reason, ExpectedHome: expectedHome, Before: before, After: after}, nil
 	}
 	return ws, nil, nil
 }
