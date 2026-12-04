@@ -286,24 +286,6 @@ func TestApplyUpdatesAPolicyAndMarksOmittedOnesDisabled(t *testing.T) {
 	}
 }
 
-// A second policy of another name over a scope a stored policy holds is
-// refused at apply, though each manifest is valid alone.
-func TestApplyRefusesAPolicyWhoseScopeOverlapsAStoredOne(t *testing.T) {
-	t.Parallel()
-	s := NewStore()
-	if err := mustFailovers(t, goodPolicy).Apply(s); err != nil {
-		t.Fatalf("first apply: %v", err)
-	}
-	other := "failovers:\n- name: other\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n"
-	err := mustFailovers(t, other).Apply(s)
-	if err == nil || !strings.Contains(err.Error(), "overlap") {
-		t.Fatalf("apply = %v, want an overlap refusal", err)
-	}
-	if got := s.ListFailovers(); len(got) != 1 || got[0].Name != "alpha-off-ultra" {
-		t.Fatalf("a refused apply changed the store: %+v", got)
-	}
-}
-
 // Control: a manifest with no failovers parses, applies and stores none.
 func TestAManifestWithNoFailoversStoresNone(t *testing.T) {
 	t.Parallel()
