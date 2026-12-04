@@ -60,6 +60,10 @@ type Driver struct {
 
 	// execTimeout bounds each tmux invocation; zero means DefaultExecTimeout.
 	execTimeout time.Duration
+
+	// earlyExitWindow is how long an interactive pane keeps its status after
+	// spawn; zero means DefaultEarlyExitWindow. Tests shorten it.
+	earlyExitWindow time.Duration
 	// pathPrepend and seatPrefix are the cluster's seat_env (SetSeatEnv). Zero
 	// values leave a pane as it always was.
 	pathPrepend []string
@@ -624,6 +628,12 @@ func (d *Driver) NewPane(session, command, title string, envs map[string]string,
 	return d.NewPaneAt(session, command, title, "", envs, keepOnExit)
 }
 
+// DefaultEarlyExitWindow is how long an interactive window keeps a dead pane
+// after spawn. A seat that dies inside it leaves its exit status and last
+// output for the reap pass to record; one that dies later closes with its
+// window, as interactive windows always did.
+const DefaultEarlyExitWindow = 30 * time.Second
+
 // secretValueKeys are the environment names whose value is a secret. Their
 // *_FILE companions carry only a path and are allowed.
 var secretValueKeys = []string{seatenv.HeartbeatTokenEnv, "DIRECTOR_NATS_PASS"}
@@ -683,9 +693,18 @@ func (d *Driver) NewPaneAt(session, command, title, dir string, envs map[string]
 
 	if !keepOnExit {
 		// Interactive contract: the window closes when the command exits
-		// (no orphaned dead panes). Headless windows keep the global
-		// default so their exit status survives for ReapDead.
-		_ = d.cmd("set-option", "-t", paneID, "remain-on-exit", "off").Run()
+		// (no orphaned dead panes), once the seat has run past the early-exit
+		// window. Inside it the window keeps the global default, so a seat
+		// that dies at once leaves its exit status and last output for
+		// ReapDead to record (aae-orc-2t0sg, I-1074). Headless windows keep
+		// the global default throughout so their exit status survives.
+		//
+		// A daemon that restarts inside the window never runs the switch for
+		// that pane, so the pane keeps the default. Its death is then read
+		// and reclaimed by ReapDead like an early one, which loses nothing.
+		time.AfterFunc(d.earlyWindow(), func() {
+			_ = d.cmd("set-option", "-t", paneID, "remain-on-exit", "off").Run()
+		})
 	}
 
 	// Mark the pane as marvel's. Every destructive path checks this, so a
@@ -695,6 +714,14 @@ func (d *Driver) NewPaneAt(session, command, title, dir string, envs map[string]
 	_ = d.cmd("set-option", "-p", "-t", paneID, PaneMarker, paneMarkerValue).Run()
 
 	return paneID, nil
+}
+
+// earlyWindow is the early-exit window in force.
+func (d *Driver) earlyWindow() time.Duration {
+	if d.earlyExitWindow > 0 {
+		return d.earlyExitWindow
+	}
+	return DefaultEarlyExitWindow
 }
 
 // HasPane checks if a tmux pane still exists.

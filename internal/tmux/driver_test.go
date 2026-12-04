@@ -657,10 +657,10 @@ func TestPaneStatusCarriesExitStatusForKeptWindow(t *testing.T) {
 		t.Fatalf("HasPane(%s) = true for a dead pane; liveness must read pane_dead", kept)
 	}
 
-	// Closed window: gone entirely, no status to read. The window is
-	// switched back to close-on-exit after new-window returns, so an
-	// instant exit can land inside that gap and persist dead (consequence
-	// 4, benign direction); the sleep keeps this case on the closed path.
+	// Closed window: gone entirely, no status to read. An interactive window
+	// keeps a dead pane only inside the early-exit window (aae-orc-2t0sg), so
+	// the window is shortened and the command outlives it.
+	d.earlyExitWindow = 300 * time.Millisecond
 	closed, err := d.NewPane(sessionName, "sh -c 'sleep 1; exit 3' > /dev/null < /dev/null", "closed", nil, false)
 	if err != nil {
 		t.Fatalf("new pane (closed): %v", err)
