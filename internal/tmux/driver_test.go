@@ -684,6 +684,61 @@ func TestPaneStatusCarriesExitStatusForKeptWindow(t *testing.T) {
 	}
 }
 
+// The switch that closes an interactive window after the early-exit window
+// must not outlive its server. The socket name is the process's, so every
+// server the process starts after one ends shares it, and tmux numbers panes
+// from %0 again in the new server. A switch left over from the old server then
+// lands on whichever pane of the new server has the same id and turns its
+// remain-on-exit off, which loses the exit status of a headless job and the
+// crash record of a seat (aae-orc-2t0sg: internal/team failed under load, only
+// in a package run longer than the window).
+func TestEarlyExitSwitchDoesNotReachAPaneOfALaterServer(t *testing.T) {
+	skipIfNoTmux(t)
+	d, err := NewDriver()
+	if err != nil {
+		t.Fatalf("new driver: %v", err)
+	}
+	d.earlyExitWindow = time.Second
+	session := "marvel-test-early-switch"
+	t.Cleanup(func() { _ = d.KillServer() })
+
+	// Server one: an interactive pane, whose switch is due in one second.
+	if err := d.NewSession(session); err != nil {
+		t.Fatalf("new session (server one): %v", err)
+	}
+	first, err := d.NewPane(session, "sleep 60", "first", nil, false)
+	if err != nil {
+		t.Fatalf("new pane (server one): %v", err)
+	}
+	if err := d.KillServer(); err != nil {
+		t.Fatalf("kill server one: %v", err)
+	}
+
+	// Server two, same socket and the same steps, so the same pane id. A kept
+	// pane takes no switch of its own: whatever turns its option off came from
+	// server one.
+	if err := d.NewSession(session); err != nil {
+		t.Fatalf("new session (server two): %v", err)
+	}
+	second, err := d.NewPane(session, "sleep 60", "second", nil, true)
+	if err != nil {
+		t.Fatalf("new pane (server two): %v", err)
+	}
+	if second != first {
+		t.Fatalf("server two's pane = %s, server one's = %s: the case needs the same id", second, first)
+	}
+
+	time.Sleep(2 * time.Second) // past the window server one's pane was given
+
+	got, err := d.cmd("show-options", "-p", "-A", "-v", "-t", second, "remain-on-exit").Output()
+	if err != nil {
+		t.Fatalf("show remain-on-exit of %s: %v", second, err)
+	}
+	if v := strings.TrimSpace(string(got)); v != "on" {
+		t.Errorf("remain-on-exit of server two's pane %s = %q after server one's window passed, want on", second, v)
+	}
+}
+
 // tmuxLosesExitStatus reports whether the installed tmux is older than 3.5,
 // where a finished pane's pane_dead_status can be lost for good (the
 // PaneStatus type comment; 30 of 100 runs on 3.4, marvel#424). A version it
