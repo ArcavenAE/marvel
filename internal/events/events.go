@@ -208,6 +208,11 @@ const (
 	// team's supervisor roles may spawn (section 6, step 1). Message carries
 	// the checks that were skipped, if any.
 	KindTeamWaking Kind = "team.waking"
+	// KindFailoverHeld and KindFailoverReleased record a person's hold or
+	// release of a failover policy or of an account as a failover target
+	// (docs/design/account-failover-policy.md section 2.1).
+	KindFailoverHeld     Kind = "failover.held"
+	KindFailoverReleased Kind = "failover.released"
 	// KindTeamWoken records that a woken team's last seat started and the
 	// hibernate mark cleared (section 6, step 4). Message names the seats
 	// started fresh, and the supervisors not up by their health timeout.
@@ -634,6 +639,8 @@ var allKinds = []Kind{
 	KindShiftHandoffMissing,
 	KindTeamHibernated,
 	KindTeamWaking,
+	KindFailoverHeld,
+	KindFailoverReleased,
 	KindTeamWoken,
 	KindShiftHandoffUndelivered,
 	KindShiftHoldReleased,

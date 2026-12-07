@@ -52,5 +52,8 @@ const (
 	MethodSuspendStatus     = "suspend.status"
 	MethodTeamHibernate     = "team.hibernate"
 	MethodTeamWake          = "team.wake"
+	MethodFailoverHold      = "failover.hold"
+	MethodFailoverRelease   = "failover.release"
+	MethodFailoverClear     = "failover.clear"
 	MethodViewRefresh       = "view.refresh"
 )
