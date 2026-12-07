@@ -184,3 +184,21 @@ func TestTheFailoverMethodsAreLocalOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestGetFailoversCarriesTheHold(t *testing.T) {
+	d := failoverDaemon(t)
+	if e := failoverCall(t, d.handleFailoverHold, daemonrpc.FailoverParams{Policy: "demo/alpha-off-ultra", By: "mike"}); e != "" {
+		t.Fatal(e)
+	}
+	resp := d.handleGet(mustMarshal(t, map[string]any{"resource_type": "failovers"}))
+	if resp.Error != "" {
+		t.Fatal(resp.Error)
+	}
+	var rows []api.FailoverView
+	if err := json.Unmarshal(resp.Result, &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Name != "alpha-off-ultra" || rows[0].Hold == nil || rows[0].Hold.By != "mike" {
+		t.Errorf("get failovers = %+v, want the policy with mike's hold", rows)
+	}
+}

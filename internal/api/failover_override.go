@@ -69,3 +69,14 @@ func (s *Store) ListFailoverHolds() []FailoverHold { return nil }
 // override puts it on, the reset recorded then, the hold on the policy and the
 // held accounts.
 func (s *Store) FailoverStateFor(p Failover) FailoverState { return FailoverState{} }
+
+// FailoverView is a stored policy as get failovers shows it: the policy, the
+// hold on it, and the holds on the accounts it lists.
+type FailoverView struct {
+	Failover
+	Hold         *FailoverHold  `json:"hold,omitempty"`
+	HeldAccounts []FailoverHold `json:"held_accounts,omitempty"`
+}
+
+// ListFailoverViews returns a view per stored policy, sorted by key.
+func (s *Store) ListFailoverViews() []FailoverView { return nil }

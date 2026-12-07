@@ -45,3 +45,60 @@ func TestPrintFailoversFiltersWhatItPrints(t *testing.T) {
 		t.Errorf("output carries a control sequence: %q", out)
 	}
 }
+
+// HOLD says who holds the policy and which of its accounts are held, and when
+// (design section 2.1: "a hold is shown in get failovers with who set it and
+// when"). No hold prints a dash.
+func TestPrintFailoversShowsTheHoldColumn(t *testing.T) {
+	at := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	data, _ := json.Marshal([]api.FailoverView{
+		{
+			Failover: api.Failover{Workspace: "demo", Name: "held-one", Enabled: true, Mode: api.FailoverModeDryRun, Team: "alpha", Accounts: []string{"ultra-a", "ultra-b"}, Action: api.FailoverActionRelogin},
+			Hold:     &api.FailoverHold{Kind: api.FailoverHoldPolicy, Workspace: "demo", Name: "held-one", By: "mike", At: at},
+		},
+		{
+			Failover:     api.Failover{Workspace: "demo", Name: "target-held", Enabled: true, Mode: api.FailoverModeDryRun, Team: "beta", Accounts: []string{"ultra-a", "ultra-b"}, Action: api.FailoverActionRelogin},
+			HeldAccounts: []api.FailoverHold{{Kind: api.FailoverHoldAccount, Name: "ultra-b", By: "sam", At: at}},
+		},
+		{Failover: api.Failover{Workspace: "demo", Name: "free", Enabled: true, Mode: api.FailoverModeDryRun, Team: "gamma", Accounts: []string{"ultra-a", "ultra-b"}, Action: api.FailoverActionRelogin}},
+	})
+	out := captureStdout(t, func() {
+		if err := printFailovers(data); err != nil {
+			t.Fatal(err)
+		}
+	})
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 4 || !strings.Contains(lines[0], "HOLD") {
+		t.Fatalf("want a header with HOLD and three rows:\n%s", out)
+	}
+	row := func(name string) string {
+		for _, l := range lines {
+			if strings.HasPrefix(l, name) {
+				return l
+			}
+		}
+		t.Fatalf("no row for %s:\n%s", name, out)
+		return ""
+	}
+	if l := row("held-one"); !strings.Contains(l, "mike") || !strings.Contains(l, "2026-12-07T12:00:00Z") {
+		t.Errorf("held-one row lacks who and when: %q", l)
+	}
+	if l := row("target-held"); !strings.Contains(l, "ultra-b") || !strings.Contains(l, "sam") {
+		t.Errorf("target-held row lacks the held account and who: %q", l)
+	}
+	if l := row("free"); strings.Contains(l, "mike") || strings.Contains(l, "sam") {
+		t.Errorf("free row shows a hold that is not its own: %q", l)
+	}
+}
+
+func TestPrintFailoversFiltersTheHoldersName(t *testing.T) {
+	esc := "x\x1b[2J\u202E"
+	data, _ := json.Marshal([]api.FailoverView{{
+		Failover: api.Failover{Workspace: "demo", Name: "p", Enabled: true, Mode: api.FailoverModeDryRun, Team: "alpha", Accounts: []string{"a", "b"}, Action: api.FailoverActionRelogin},
+		Hold:     &api.FailoverHold{Kind: api.FailoverHoldPolicy, Workspace: "demo", Name: "p", By: esc, At: time.Now().UTC()},
+	}})
+	out := captureStdout(t, func() { _ = printFailovers(data) })
+	if strings.ContainsAny(out, "\x1b\u202E") {
+		t.Errorf("output carries a control sequence from the holder's name: %q", out)
+	}
+}

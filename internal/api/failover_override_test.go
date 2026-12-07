@@ -313,3 +313,28 @@ func TestTheStateReadsTheOverrideAsTheCurrentAccount(t *testing.T) {
 		t.Errorf("state = %+v, want current ultra-b and the recorded reset", st)
 	}
 }
+
+func TestTheViewCarriesTheHoldOnThePolicyAndOnItsAccounts(t *testing.T) {
+	t.Parallel()
+	s := storeWithPolicy(t)
+	views := s.ListFailoverViews()
+	if len(views) != 1 || views[0].Name != "alpha-off-ultra" || views[0].Hold != nil || len(views[0].HeldAccounts) != 0 {
+		t.Fatalf("views with no hold = %+v", views)
+	}
+	for _, h := range []FailoverHold{
+		{Kind: FailoverHoldPolicy, Workspace: "demo", Name: "alpha-off-ultra", By: "mike", At: overrideAt},
+		{Kind: FailoverHoldAccount, Name: "enterprise", By: "sam", At: overrideAt},
+		{Kind: FailoverHoldAccount, Name: "codex-a", By: "sam", At: overrideAt}, // not in this policy
+	} {
+		if _, err := s.HoldFailover(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v := s.ListFailoverViews()[0]
+	if v.Hold == nil || v.Hold.By != "mike" || !v.Hold.At.Equal(overrideAt) {
+		t.Errorf("policy hold = %+v, want mike at the hold time", v.Hold)
+	}
+	if len(v.HeldAccounts) != 1 || v.HeldAccounts[0].Name != "enterprise" || v.HeldAccounts[0].By != "sam" {
+		t.Errorf("held accounts = %+v, want only enterprise, which the policy lists", v.HeldAccounts)
+	}
+}
