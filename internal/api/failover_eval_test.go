@@ -587,3 +587,36 @@ func TestAnUnmeteredPrimaryHoldsAsNoReading(t *testing.T) {
 		t.Errorf("Detail = %q, want it to say the account is not metered", d.Detail)
 	}
 }
+
+// Reading 6 of the design (section 4): a failback that is not due leaves the
+// failover rows in force when the current account is metered AND has a later
+// account, and otherwise shows hold: failback-wait. canFailOver joins the two
+// halves with an AND, so each half has its own case: the first has a metered
+// account with no later one, the second an unmetered account with a later one.
+
+// The current account is metered but is the last of the list, so there is
+// nowhere to fail over to and the decision is failback-wait. A reading of it at
+// 95%, fresh and far from its reset, must not change that.
+func TestFailbackWaitWhenTheCurrentAccountIsMeteredButLast(t *testing.T) {
+	t.Parallel()
+	p := evalPolicy()
+	p.Accounts = []string{"ultra-a", "ultra-b"}
+	r := NewAccountReadings()
+	put(t, r, evalAccounts()["ultra-b"], "seven_day", 95, evalNow.Add(3*24*time.Hour), time.Minute)
+	d := eval(p, r, FailoverState{Current: "ultra-b"})
+	if d.String() != "hold: failback-wait" {
+		t.Errorf("decision = %q, want hold: failback-wait: ultra-b is the last account, so it has no later one to move to", d.String())
+	}
+}
+
+// The current account has a later account but is not metered, so it sends no
+// reading to trigger on and the decision is failback-wait, not a failover row.
+func TestFailbackWaitWhenTheCurrentAccountHasALaterOneButIsNotMetered(t *testing.T) {
+	t.Parallel()
+	p := evalPolicy()
+	p.Accounts = []string{"ultra-a", "enterprise", "ultra-b"}
+	d := eval(p, NewAccountReadings(), FailoverState{Current: "enterprise"})
+	if d.String() != "hold: failback-wait" {
+		t.Errorf("decision = %q, want hold: failback-wait: enterprise is unmetered, so it has no trigger to read", d.String())
+	}
+}
