@@ -100,6 +100,9 @@ type Failover struct {
 	Cooldown          time.Duration `json:"cooldown"`
 	MaxMovesPerWindow int           `json:"max_moves_per_window"`
 	CreatedAt         time.Time     `json:"created_at"`
+	// Source is the manifest source ("<host>:<path>") that declared the policy;
+	// empty when the apply carried none.
+	Source string `json:"source,omitempty"`
 }
 
 // Status is what get failovers shows in its MODE column: disabled, dry-run or
