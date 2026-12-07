@@ -424,6 +424,9 @@ func (s *Store) PutFailover(f *Failover) error {
 	c := cloneFailover(f)
 	if held, ok := s.failovers[c.Key()]; ok {
 		c.CreatedAt = held.CreatedAt
+		if c.Source == "" {
+			c.Source = held.Source
+		}
 	}
 	if err := s.persistPut(bucketFailovers, c.Key(), c); err != nil {
 		return err
@@ -444,15 +447,48 @@ func (s *Store) ListFailovers() []Failover {
 	return out
 }
 
+// CheckFailoverSources refuses an apply of manifest source `source` that
+// would declare a policy name another source already declares, or a policy over
+// the scope of another source's enabled policy (director ruling 01M99DQVHE).
+// It reads and writes nothing else, so a refused apply changes nothing.
+//
+// A stored policy that is disabled holds neither its name nor its scope. A
+// stored policy of the same source is replaced or disabled by this apply, so it
+// never conflicts with it. An apply that carries no source, and a stored policy
+// that carries none, cannot be told from another source and never conflict.
+func (s *Store) CheckFailoverSources(workspace, source string, incoming []Failover) error {
+	if source == "" {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, f := range incoming {
+		for _, held := range s.failovers {
+			if held.Workspace != workspace || !held.Enabled || held.Source == "" || held.Source == source {
+				continue
+			}
+			if held.Name == f.Name {
+				return fmt.Errorf("apply failovers: policy %q is already declared by %s", f.Name, held.Source)
+			}
+			if failoverScopesOverlap(f, *held) {
+				return fmt.Errorf("apply failovers: policy %q has a scope that overlaps policy %q of %s: one role may be moved by one policy only", f.Name, held.Name, held.Source)
+			}
+		}
+	}
+	return nil
+}
+
 // DisableOmittedFailovers stores as disabled every policy of workspace ws that
-// the latest apply did not name. The policy stays listed with its settings and
-// creation time, holds no scope, and is enabled again by an apply that names
-// it. Policies of other workspaces are not touched.
-func (s *Store) DisableOmittedFailovers(ws string, named map[string]bool) error {
+// source declared before and the latest apply from it did not name. The policy
+// stays listed with its settings and creation time, holds no scope, and is
+// enabled again by an apply that names it. Policies of other sources and of
+// other workspaces are not touched; an empty source sweeps only the policies
+// that carry no source.
+func (s *Store) DisableOmittedFailovers(ws, source string, named map[string]bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, held := range s.failovers {
-		if held.Workspace != ws || named[held.Name] || !held.Enabled {
+		if held.Workspace != ws || held.Source != source || named[held.Name] || !held.Enabled {
 			continue
 		}
 		c := cloneFailover(held)

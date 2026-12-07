@@ -1150,11 +1150,19 @@ func (m *Manifest) Apply(store *Store) error {
 // sweep under one lock hold, after the team loop succeeds.
 func (m *Manifest) ApplyFrom(store *Store, source string) error {
 	now := time.Now().UTC()
-	// A policy whose scope meets another of the same manifest is refused
-	// before anything is written. A stored policy the manifest omits is
-	// disabled below and holds no scope, so no stored policy can overlap.
+	// A policy whose scope meets another of the same manifest is refused at
+	// parse, in validateFailovers. A policy that another manifest source
+	// declares or holds the scope of is refused here, before anything is
+	// written. A stored policy this source omits is disabled below and holds no
+	// scope.
 	failovers, err := m.resolveFailovers()
 	if err != nil {
+		return err
+	}
+	for i := range failovers {
+		failovers[i].Source = source
+	}
+	if err := store.CheckFailoverSources(m.Workspace.Name, source, failovers); err != nil {
 		return err
 	}
 	named := map[string]bool{}
@@ -1222,9 +1230,9 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 		}
 	}
 
-	// A failover policy the manifest omits is stored as disabled: it stays
-	// listed, holds no scope and cannot act, and an apply that names it again
-	// enables it. There is no delete path yet.
+	// A failover policy this manifest source omits is stored as disabled: it
+	// stays listed, holds no scope and cannot act, and an apply that names it
+	// again enables it. A sibling source's policies are not touched. There is no delete path yet.
 	namedFailovers := make(map[string]bool, len(failovers))
 	for i := range failovers {
 		failovers[i].CreatedAt = now
@@ -1233,7 +1241,7 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 		}
 		namedFailovers[failovers[i].Name] = true
 	}
-	if err := store.DisableOmittedFailovers(m.Workspace.Name, namedFailovers); err != nil {
+	if err := store.DisableOmittedFailovers(m.Workspace.Name, source, namedFailovers); err != nil {
 		return fmt.Errorf("apply failovers: %w", err)
 	}
 
