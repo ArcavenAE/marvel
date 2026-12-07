@@ -162,3 +162,95 @@ func TestAnApplyWithNoSourceNeitherConflictsNorSweepsASourcesPolicies(t *testing
 		t.Fatalf("an apply with no source naming A's policy was refused: %v", err)
 	}
 }
+
+// A policy of one source whose scope meets a stored enabled policy of another
+// source is refused, as design section 2 says apply refuses a second policy
+// over the same scope. Director ruling 01M99DQVHE (2026-12-07), reading 4.
+func TestAPolicyOverAnotherSourcesScopeIsRefused(t *testing.T) {
+	t.Parallel()
+	s := NewStore()
+	if err := applySrc(t, s, sourceA, policyA); err != nil { // team alpha, every role
+		t.Fatal(err)
+	}
+	narrower := "failovers:\n- name: other\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n"
+	err := applySrc(t, s, sourceB, narrower)
+	if err == nil {
+		t.Fatal("a policy over a scope another source's enabled policy holds was accepted")
+	}
+	if !strings.Contains(err.Error(), "other") || !strings.Contains(err.Error(), "alpha-off-ultra") {
+		t.Errorf("error = %q, want it to name both policies", err)
+	}
+	if got := policyStatuses(s); len(got) != 1 || got["alpha-off-ultra"] != "dry-run" {
+		t.Errorf("policies after the refusal = %v, want only A's, live", got)
+	}
+}
+
+func TestAPolicyOverADisabledPolicysScopeIsAccepted(t *testing.T) {
+	t.Parallel()
+	s := NewStore()
+	if err := applySrc(t, s, sourceA, policyA); err != nil {
+		t.Fatal(err)
+	}
+	if err := applySrc(t, s, sourceA, ""); err != nil { // A omits it: disabled, holds no scope
+		t.Fatal(err)
+	}
+	narrower := "failovers:\n- name: other\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n"
+	if err := applySrc(t, s, sourceB, narrower); err != nil {
+		t.Fatalf("a policy over a disabled policy's scope was refused: %v", err)
+	}
+	if got := policyStatuses(s); got["other"] != "dry-run" || got["alpha-off-ultra"] != "disabled" {
+		t.Errorf("statuses = %v", got)
+	}
+}
+
+// The source's own earlier policy, which this apply omits and so disables,
+// holds no scope against the apply that omits it.
+func TestASourceMayRedeclareItsOwnScopeUnderANewName(t *testing.T) {
+	t.Parallel()
+	s := NewStore()
+	if err := applySrc(t, s, sourceA, policyA); err != nil {
+		t.Fatal(err)
+	}
+	renamed := "failovers:\n- name: renamed\n  scope: {team: alpha}\n  accounts: [ultra-a, enterprise]\n"
+	if err := applySrc(t, s, sourceA, renamed); err != nil {
+		t.Fatalf("a source was refused its own scope under a new name: %v", err)
+	}
+	if got := policyStatuses(s); got["renamed"] != "dry-run" || got["alpha-off-ultra"] != "disabled" {
+		t.Errorf("statuses = %v", got)
+	}
+}
+
+// A refused apply writes nothing: not the policy that was refused, not a
+// sibling it named, and not the sweep that would have disabled the source's
+// own omitted policy.
+func TestARefusedApplyDoesNotSweepTheSourcesOwnPolicies(t *testing.T) {
+	t.Parallel()
+	for name, refused := range map[string]string{
+		"a name another source declares": "failovers:\n- name: alpha-off-ultra\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n",
+		"a scope another source holds":   "failovers:\n- name: other\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := NewStore()
+			if err := applySrc(t, s, sourceA, policyA); err != nil {
+				t.Fatal(err)
+			}
+			if err := applySrc(t, s, sourceB, policyB); err != nil {
+				t.Fatal(err)
+			}
+			// B now omits "second" and adds one policy that is refused.
+			if err := applySrc(t, s, sourceB, refused); err == nil {
+				t.Fatal("the apply was accepted")
+			}
+			got := policyStatuses(s)
+			if len(got) != 2 || got["alpha-off-ultra"] != "dry-run" || got["second"] != "dry-run" {
+				t.Errorf("after the refusal = %v, want A's and B's earlier policies untouched and live", got)
+			}
+			for _, f := range s.ListFailovers() {
+				if f.Name == "second" && f.Source != sourceB {
+					t.Errorf("second now carries source %q", f.Source)
+				}
+			}
+		})
+	}
+}
