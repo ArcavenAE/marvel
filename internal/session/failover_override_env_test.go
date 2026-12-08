@@ -113,3 +113,16 @@ func TestAWorkerWithNoOverrideIsUnchanged(t *testing.T) {
 		t.Errorf("CLAUDE_CONFIG_DIR = %q, want /role/own", got)
 	}
 }
+
+// An adapter may hand back a plan with no env at all. The account env must
+// still land, in a map the override makes, and not panic on a nil one.
+func TestAnOverrideOntoAPlanWithNoEnvMakesTheMap(t *testing.T) {
+	t.Parallel()
+	mgr := overrideManager(t)
+	putOverride(t, mgr, "worker")
+	plan := launchPlan{}
+	mgr.applyAccountOverride(sessionFor("worker", "claude"), &plan)
+	if plan.env["CLAUDE_CONFIG_DIR"] != "/logins/b" {
+		t.Errorf("env = %v, want CLAUDE_CONFIG_DIR=/logins/b in a map made for the plan", plan.env)
+	}
+}

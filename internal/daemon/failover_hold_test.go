@@ -202,3 +202,20 @@ func TestGetFailoversCarriesTheHold(t *testing.T) {
 		t.Errorf("get failovers = %+v, want the policy with mike's hold", rows)
 	}
 }
+
+// A hold from a client that names no one is still recorded, as "unknown", so
+// the HOLD column and the event always say who.
+func TestHoldWithNoByIsRecordedAsUnknown(t *testing.T) {
+	d := failoverDaemon(t)
+	if e := failoverCall(t, d.handleFailoverHold, daemonrpc.FailoverParams{Policy: "demo/alpha-off-ultra"}); e != "" {
+		t.Fatalf("hold: %s", e)
+	}
+	holds := d.store.ListFailoverHolds()
+	if len(holds) != 1 || holds[0].By != "unknown" {
+		t.Fatalf("holds = %+v, want one held by unknown", holds)
+	}
+	evs := failoverEvents(d, events.KindFailoverHeld)
+	if len(evs) != 1 || !strings.Contains(evs[0].Message, "held by unknown") {
+		t.Fatalf("failover.held events = %+v, want one saying held by unknown", evs)
+	}
+}

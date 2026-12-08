@@ -102,3 +102,11 @@ func TestPrintFailoversFiltersTheHoldersName(t *testing.T) {
 		t.Errorf("output carries a control sequence from the holder's name: %q", out)
 	}
 }
+
+// A policy nothing holds prints a bare dash in the HOLD cell.
+func TestHoldCellIsADashWhenNothingIsHeld(t *testing.T) {
+	var tally undrawTally
+	if got := holdCell(api.FailoverView{}, &tally); got != "-" {
+		t.Errorf("holdCell with no hold = %q, want %q", got, "-")
+	}
+}

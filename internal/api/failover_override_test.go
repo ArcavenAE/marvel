@@ -338,3 +338,23 @@ func TestTheViewCarriesTheHoldOnThePolicyAndOnItsAccounts(t *testing.T) {
 		t.Errorf("held accounts = %+v, want only enterprise, which the policy lists", v.HeldAccounts)
 	}
 }
+
+// The map a caller gets is its own: writing to it must not change the account
+// the store holds, or one seat's spawn would alter the env of the next.
+func TestAccountEnvForSeatReturnsACopyOfTheAccountEnv(t *testing.T) {
+	t.Parallel()
+	s := storeWithPolicy(t)
+	if err := s.PutFailoverOverride(alphaOverride()); err != nil {
+		t.Fatal(err)
+	}
+	got := s.AccountEnvForSeat("demo", "alpha", "builder")
+	if got["CLAUDE_CONFIG_DIR"] != "/logins/ultra-b" {
+		t.Fatalf("env = %v, want the ultra-b login", got)
+	}
+	got["CLAUDE_CONFIG_DIR"] = "/tampered"
+	got["EXTRA"] = "x"
+	again := s.AccountEnvForSeat("demo", "alpha", "builder")
+	if again["CLAUDE_CONFIG_DIR"] != "/logins/ultra-b" || again["EXTRA"] != "" {
+		t.Errorf("env after a caller wrote to its copy = %v, want the stored account env unchanged", again)
+	}
+}
