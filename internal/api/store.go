@@ -47,6 +47,9 @@ type Store struct {
 	// the holds a person set (I-1104 FO5), kept across apply and restart.
 	failoverOverrides map[string]*FailoverOverride
 	failoverHolds     map[string]*FailoverHold
+	// afterFailoverCheck is a test seam: called between the source check and the
+	// policy writes of an apply, so a test can show what stands between them.
+	afterFailoverCheck func()
 	// tasks indexes Session.Task by session key for TaskOf, which reads it
 	// without mu. Written under mu by CreateSession, rehydrate and DeleteSession.
 	tasks sync.Map
