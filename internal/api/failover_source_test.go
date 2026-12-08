@@ -254,3 +254,125 @@ func TestARefusedApplyDoesNotSweepTheSourcesOwnPolicies(t *testing.T) {
 		})
 	}
 }
+
+// The source check and the policy writes are one critical section of the store.
+// Two applies from different sources over one scope or name must leave exactly
+// one of them standing, whichever order the goroutines run in (director, review
+// of c7f568e6: 12 of 300 racing trials accepted both). The seam
+// afterFailoverCheck runs between the check and the writes. A seam that can
+// take the store lock there means the check no longer holds it.
+
+func TestTheSourceCheckHoldsTheStoreLockUntilThePoliciesAreWritten(t *testing.T) {
+	t.Parallel()
+	s := NewStore()
+	var lockFree bool
+	s.afterFailoverCheck = func() {
+		if s.mu.TryLock() {
+			s.mu.Unlock()
+			lockFree = true
+		}
+	}
+	if err := applySrc(t, s, sourceA, policyA); err != nil {
+		t.Fatal(err)
+	}
+	if lockFree {
+		t.Error("the store lock was free between the source check and the policy writes: a second apply can pass its own check in that gap")
+	}
+}
+
+// With the lock free in the gap, the second source's whole apply runs inside it
+// and passes its check, so both stand. With the lock held, the second apply
+// runs after the first and is refused.
+func TestTwoSourcesRacingOverOneScopeLeaveOneStanding(t *testing.T) {
+	t.Parallel()
+	rival := "failovers:\n- name: rival\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n"
+	s := NewStore()
+	var rivalErr error
+	rivalRan := false
+	s.afterFailoverCheck = func() {
+		if !s.mu.TryLock() {
+			return // the lock is held: the rival has to wait for this apply
+		}
+		s.mu.Unlock()
+		s.afterFailoverCheck = nil
+		rivalRan = true
+		rivalErr = applySrc(t, s, sourceB, rival)
+	}
+	if err := applySrc(t, s, sourceA, policyA); err != nil {
+		t.Fatal(err)
+	}
+	if !rivalRan {
+		rivalErr = applySrc(t, s, sourceB, rival)
+	}
+	if rivalErr == nil {
+		t.Errorf("both sources' policies over one scope were accepted: %v", policyStatuses(s))
+	}
+	if got := policyStatuses(s); len(got) != 1 || got["alpha-off-ultra"] != "dry-run" {
+		t.Errorf("policies = %v, want only the first source's, live", got)
+	}
+}
+
+func TestTwoSourcesRacingOverOneNameLeaveTheFirstsPolicyAlone(t *testing.T) {
+	t.Parallel()
+	clash := "failovers:\n- name: alpha-off-ultra\n  scope: {team: alpha-ent}\n  accounts: [ultra-b, enterprise]\n"
+	s := NewStore()
+	var rivalErr error
+	rivalRan := false
+	s.afterFailoverCheck = func() {
+		if !s.mu.TryLock() {
+			return
+		}
+		s.mu.Unlock()
+		s.afterFailoverCheck = nil
+		rivalRan = true
+		rivalErr = applySrc(t, s, sourceB, clash)
+	}
+	if err := applySrc(t, s, sourceA, policyA); err != nil {
+		t.Fatal(err)
+	}
+	if !rivalRan {
+		rivalErr = applySrc(t, s, sourceB, clash)
+	}
+	if rivalErr == nil {
+		t.Error("one name was declared by two sources")
+	}
+	got := s.ListFailovers()
+	if len(got) != 1 || got[0].Source != sourceA || got[0].Team != "alpha" {
+		t.Errorf("policies = %+v, want the first source's, unchanged", got)
+	}
+}
+
+// Controls for the no-source path (reviewer's surviving mutants).
+func TestAStoredPolicyWithNoSourceNeverConflictsWithASourcedApply(t *testing.T) {
+	t.Parallel()
+	s := NewStore()
+	if err := applySrc(t, s, "", policyA); err != nil {
+		t.Fatal(err)
+	}
+	// The same name, then an overlapping scope under a new name, both from a source.
+	if err := applySrc(t, s, sourceA, policyA); err != nil {
+		t.Fatalf("a sourced apply was refused a name a sourceless policy holds: %v", err)
+	}
+	other := "failovers:\n- name: other\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n"
+	s2 := NewStore()
+	if err := applySrc(t, s2, "", policyA); err != nil {
+		t.Fatal(err)
+	}
+	if err := applySrc(t, s2, sourceB, other); err != nil {
+		t.Fatalf("a sourced apply was refused a scope a sourceless policy holds: %v", err)
+	}
+}
+
+func TestASourcelessReapplyKeepsTheStoredSource(t *testing.T) {
+	t.Parallel()
+	s := NewStore()
+	if err := applySrc(t, s, sourceA, policyA); err != nil {
+		t.Fatal(err)
+	}
+	if err := applySrc(t, s, "", policyA); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.ListFailovers(); len(got) != 1 || got[0].Source != sourceA {
+		t.Errorf("policies = %+v, want the stored source %s kept", got, sourceA)
+	}
+}

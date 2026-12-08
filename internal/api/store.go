@@ -43,6 +43,9 @@ type Store struct {
 	policies   map[string]*Policy
 	accounts   map[string]*Account
 	failovers  map[string]*Failover
+	// afterFailoverCheck is a test seam: called between the source check and the
+	// policy writes of an apply, so a test can show what stands between them.
+	afterFailoverCheck func()
 	// tasks indexes Session.Task by session key for TaskOf, which reads it
 	// without mu. Written under mu by CreateSession, rehydrate and DeleteSession.
 	tasks sync.Map

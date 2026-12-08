@@ -1165,6 +1165,9 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 	if err := store.CheckFailoverSources(m.Workspace.Name, source, failovers); err != nil {
 		return err
 	}
+	if store.afterFailoverCheck != nil {
+		store.afterFailoverCheck()
+	}
 	named := map[string]bool{}
 
 	ws := &Workspace{Name: m.Workspace.Name, Root: m.Workspace.Root, Placement: Placement(m.Workspace.Placement), Scope: m.Workspace.Scope, CreatedAt: now}
