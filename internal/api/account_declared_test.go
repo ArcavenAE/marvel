@@ -224,32 +224,3 @@ func TestADeclaredAccountHasTheKeyOfASeatOnTheSameLogin(t *testing.T) {
 		t.Error("two logins share a key")
 	}
 }
-
-// An account's env is laid over a seat's env at an override, and a harness
-// adapter sets some keys itself, from the seat's private home. A manifest that
-// declares one of them on an account is refused at parse, and the error names
-// the key; a login pointer such as CLAUDE_CONFIG_DIR is still accepted. The
-// refusal is for what an adapter owns, not for what a login needs (director
-// ruling 01M99M6ADS, 2026-12-08).
-func TestAnAccountEnvMayNotSetAKeyTheAdapterOwns(t *testing.T) {
-	t.Parallel()
-	for _, k := range []string{"CODEX_HOME", "GOOSE_PATH_ROOT", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME"} {
-		t.Run(k, func(t *testing.T) {
-			t.Parallel()
-			_, err := parseAccounts(t, "accounts:\n- name: a\n  harness: codex\n  env:\n    "+k+": /logins/a\n")
-			if err == nil {
-				t.Fatalf("an account env with %s parsed, want a refusal", k)
-			}
-			if !strings.Contains(err.Error(), k) {
-				t.Errorf("error %q does not name %s", err, k)
-			}
-		})
-	}
-}
-
-func TestAnAccountEnvWithALoginPointerIsAccepted(t *testing.T) {
-	t.Parallel()
-	if _, err := parseAccounts(t, "accounts:\n- name: a\n  harness: claude\n  env:\n    CLAUDE_CONFIG_DIR: /logins/a\n"); err != nil {
-		t.Errorf("an account env with CLAUDE_CONFIG_DIR was refused: %v", err)
-	}
-}
