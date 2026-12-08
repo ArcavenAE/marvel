@@ -8,8 +8,7 @@ import (
 )
 
 // The failover override record and the holds (I-1104 FO5, aae-orc-yzukv):
-// design sections 2.1 and 5.1. These are declaration-only stubs for the red
-// tests; the green fills them in.
+// design sections 2.1 and 5.1.
 
 // FailoverOverride says a policy's scope runs on another account. It lives in
 // the daemon's store, not in the manifest, so an apply does not clear it.
