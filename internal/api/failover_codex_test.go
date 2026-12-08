@@ -60,6 +60,7 @@ func TestAPolicyNamingACodexRoleOrAccountIsRefusedAndSaysCodexIsNotDesigned(t *t
 		{"scope is a codex team", "failovers:\n- name: p\n  scope: {team: codex-team}\n  accounts: [codex-a, codex-b]\n"},
 		{"scope narrows to a codex role", "failovers:\n- name: p\n  scope: {team: mixed-team, roles: [coder]}\n  accounts: [codex-a, codex-b]\n"},
 		{"scope is a team that has a codex role", "failovers:\n- name: p\n  scope: {team: mixed-team}\n  accounts: [ultra-a, ultra-b]\n"},
+		{"a codex team lists claude accounts", "failovers:\n- name: p\n  scope: {team: codex-team}\n  accounts: [ultra-a, ultra-b]\n"},
 		{"a claude scope lists a codex account", "failovers:\n- name: p\n  scope: {team: claude-team}\n  accounts: [ultra-a, codex-a]\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
