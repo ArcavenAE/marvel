@@ -1153,8 +1153,8 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 	// A policy whose scope meets another of the same manifest is refused at
 	// parse, in validateFailovers. A policy that another manifest source
 	// declares or holds the scope of is refused here, before anything is
-	// written. A stored policy this source omits is disabled below and holds no
-	// scope.
+	// written. A stored policy this source omits is disabled in the same
+	// critical section and holds no scope. There is no delete path yet.
 	failovers, err := m.resolveFailovers()
 	if err != nil {
 		return err
@@ -1162,11 +1162,10 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 	for i := range failovers {
 		failovers[i].Source = source
 	}
-	if err := store.CheckFailoverSources(m.Workspace.Name, source, failovers); err != nil {
+	// The check and the writes are one critical section of the store, so a
+	// refused apply writes nothing and two sources cannot both pass the check.
+	if err := store.ApplyFailovers(m.Workspace.Name, source, failovers, now); err != nil {
 		return err
-	}
-	if store.afterFailoverCheck != nil {
-		store.afterFailoverCheck()
 	}
 	named := map[string]bool{}
 
@@ -1231,21 +1230,6 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 		} else if err := store.CreatePolicy(policy); err != nil {
 			return fmt.Errorf("apply policy %s: %w", mp.Name, err)
 		}
-	}
-
-	// A failover policy this manifest source omits is stored as disabled: it
-	// stays listed, holds no scope and cannot act, and an apply that names it
-	// again enables it. A sibling source's policies are not touched. There is no delete path yet.
-	namedFailovers := make(map[string]bool, len(failovers))
-	for i := range failovers {
-		failovers[i].CreatedAt = now
-		if err := store.PutFailover(&failovers[i]); err != nil {
-			return fmt.Errorf("apply failover %s: %w", failovers[i].Name, err)
-		}
-		namedFailovers[failovers[i].Name] = true
-	}
-	if err := store.DisableOmittedFailovers(m.Workspace.Name, source, namedFailovers); err != nil {
-		return fmt.Errorf("apply failovers: %w", err)
 	}
 
 	// Declared accounts are cluster-wide: a name replaces the stored one, and an

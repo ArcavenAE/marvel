@@ -417,10 +417,15 @@ func cloneFailover(f *Failover) Failover {
 }
 
 // PutFailover stores a policy, replacing one of the same workspace and name. A
-// replaced policy keeps its creation time.
+// replaced policy keeps its creation time, and keeps its stored source when the
+// new one carries none.
 func (s *Store) PutFailover(f *Failover) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.putFailoverLocked(f)
+}
+
+func (s *Store) putFailoverLocked(f *Failover) error {
 	c := cloneFailover(f)
 	if held, ok := s.failovers[c.Key()]; ok {
 		c.CreatedAt = held.CreatedAt
@@ -447,21 +452,45 @@ func (s *Store) ListFailovers() []Failover {
 	return out
 }
 
-// CheckFailoverSources refuses an apply of manifest source `source` that
-// would declare a policy name another source already declares, or a policy over
-// the scope of another source's enabled policy (director ruling 01M99DQVHE).
-// It reads and writes nothing else, so a refused apply changes nothing.
+// ApplyFailovers stores the policies an apply of manifest source `source`
+// declares and disables the ones that source omitted, in one critical section
+// of the store. It refuses, before writing anything, a policy name another
+// source declares while that policy is enabled, and a policy over the scope of
+// another source's enabled policy (director ruling 01M99DQVHE). Check and writes
+// share one lock hold, so two applies from different sources cannot both pass
+// the check and then both write.
 //
 // A stored policy that is disabled holds neither its name nor its scope. A
 // stored policy of the same source is replaced or disabled by this apply, so it
 // never conflicts with it. An apply that carries no source, and a stored policy
 // that carries none, cannot be told from another source and never conflict.
-func (s *Store) CheckFailoverSources(workspace, source string, incoming []Failover) error {
+func (s *Store) ApplyFailovers(workspace, source string, incoming []Failover, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkFailoverSourcesLocked(workspace, source, incoming); err != nil {
+		return err
+	}
+	if s.afterFailoverCheck != nil {
+		s.afterFailoverCheck()
+	}
+	named := make(map[string]bool, len(incoming))
+	for i := range incoming {
+		incoming[i].CreatedAt = now
+		if err := s.putFailoverLocked(&incoming[i]); err != nil {
+			return fmt.Errorf("apply failover %s: %w", incoming[i].Name, err)
+		}
+		named[incoming[i].Name] = true
+	}
+	if err := s.disableOmittedFailoversLocked(workspace, source, named); err != nil {
+		return fmt.Errorf("apply failovers: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) checkFailoverSourcesLocked(workspace, source string, incoming []Failover) error {
 	if source == "" {
 		return nil
 	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
 	for _, f := range incoming {
 		for _, held := range s.failovers {
 			if held.Workspace != workspace || !held.Enabled || held.Source == "" || held.Source == source {
@@ -487,6 +516,10 @@ func (s *Store) CheckFailoverSources(workspace, source string, incoming []Failov
 func (s *Store) DisableOmittedFailovers(ws, source string, named map[string]bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.disableOmittedFailoversLocked(ws, source, named)
+}
+
+func (s *Store) disableOmittedFailoversLocked(ws, source string, named map[string]bool) error {
 	for _, held := range s.failovers {
 		if held.Workspace != ws || held.Source != source || named[held.Name] || !held.Enabled {
 			continue
