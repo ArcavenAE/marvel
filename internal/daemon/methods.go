@@ -263,6 +263,20 @@ func init() {
 			Handle:    func(d *Daemon, p json.RawMessage, _ caller) daemonrpc.Response { return d.handleWake(p) },
 			LocalOnly: true,
 		},
+		// failover.hold, failover.release and failover.clear are local only like
+		// team.hibernate (docs/design/account-failover-policy.md section 2.1).
+		daemonrpc.MethodFailoverHold: {
+			Handle:    func(d *Daemon, p json.RawMessage, _ caller) daemonrpc.Response { return d.handleFailoverHold(p) },
+			LocalOnly: true,
+		},
+		daemonrpc.MethodFailoverRelease: {
+			Handle:    func(d *Daemon, p json.RawMessage, _ caller) daemonrpc.Response { return d.handleFailoverRelease(p) },
+			LocalOnly: true,
+		},
+		daemonrpc.MethodFailoverClear: {
+			Handle:    func(d *Daemon, p json.RawMessage, _ caller) daemonrpc.Response { return d.handleFailoverClear(p) },
+			LocalOnly: true,
+		},
 		daemonrpc.MethodVersion: {
 			Handle:   func(d *Daemon, p json.RawMessage, _ caller) daemonrpc.Response { return d.handleVersion() },
 			Starting: true,

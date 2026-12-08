@@ -279,6 +279,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(resumeCmd())
 	root.AddCommand(hibernateCmd())
 	root.AddCommand(wakeCmd())
+	root.AddCommand(failoverCmd())
 	root.AddCommand(doctorCmd())
 	root.AddCommand(credentialCmd())
 	root.AddCommand(busCmd())
