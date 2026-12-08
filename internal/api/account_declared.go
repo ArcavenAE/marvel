@@ -96,27 +96,6 @@ func (s *Store) ListAccounts() []Account {
 	return out
 }
 
-// adapterOwnedEnv are the keys a harness adapter sets itself, over whatever a
-// role declares: codex sets CODEX_HOME from the seat's private home, goose sets
-// its home, posture, telemetry and context-limit variables and a TMPDIR, opencode
-// sets the three XDG data, cache and state homes, and codex's seat stamp sets
-// OTEL_RESOURCE_ATTRIBUTES. An account's env is laid over a seat at an override,
-// so it may not name one, or the account's value would replace the adapter's.
-// api cannot read the runtime package, so the list is kept here, and
-// internal/runtime's TestAdapterOwnedEnvCoversWhatTheAdaptersSet fails when
-// codex, goose or opencode sets a key over the base env that this list lacks.
-var adapterOwnedEnv = []string{
-	"CODEX_HOME", "OTEL_RESOURCE_ATTRIBUTES",
-	"GOOSE_PATH_ROOT", "GOOSE_MODE", "GOOSE_TELEMETRY_ENABLED", "GOOSE_DISABLE_SESSION_NAMING", "GOOSE_CONTEXT_LIMIT", "OTEL_SDK_DISABLED", "TMPDIR",
-	"XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME",
-}
-
-// AdapterOwnedEnv reports whether k is a key an adapter sets itself
-// (adapterOwnedEnv).
-func AdapterOwnedEnv(k string) bool {
-	return slices.Contains(adapterOwnedEnv, k)
-}
-
 // validateAccounts checks the accounts section. The rules are structural, so
 // they may refuse an apply: a name in the address class and unique, a harness
 // marvel knows, and env keys that name something. Whether an env value is a
@@ -146,9 +125,6 @@ func validateAccounts(accounts []ManifestAccount) error {
 		for k := range a.Env {
 			if k == "" {
 				return fmt.Errorf("parse manifest: account[%d].env has an empty key", i)
-			}
-			if AdapterOwnedEnv(k) {
-				return fmt.Errorf("parse manifest: account[%d].env %q is set by the harness adapter and may not be declared on an account", i, k)
 			}
 		}
 	}
