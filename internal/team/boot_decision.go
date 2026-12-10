@@ -126,8 +126,10 @@ func resumeOnBoot(snap bootSnapshot, cfg resumeConfig, now time.Time) bootDecisi
 	if effective != api.PostureConverge {
 		return hold(bootNotRunning)
 	}
-	// 5. The store is fresh: the alive stamp is within the window of now.
-	if !snap.HaveStamp || now.Sub(snap.AliveStamp) > cfg.Window {
+	// 5. The store is fresh: the alive stamp is within the window of now. A
+	// stamp later than now (the host clock was set back) cannot be aged, so it
+	// holds here too.
+	if !snap.HaveStamp || snap.AliveStamp.After(now) || now.Sub(snap.AliveStamp) > cfg.Window {
 		return hold(bootStoreStale)
 	}
 	// 6. The team was live near the end: its latest presence is within the
