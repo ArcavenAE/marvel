@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -47,8 +48,11 @@ func TestValidateRefusesABadResumeOnBootWindow(t *testing.T) {
 		"name: local\nresume_on_boot_within: 0h\n",
 	} {
 		cfg := &Config{Clusters: []Cluster{clusterFrom(t, doc)}}
-		if err := cfg.Validate(); err == nil {
+		err := cfg.Validate()
+		if err == nil {
 			t.Errorf("Validate accepted %q, want an error naming resume_on_boot_within", doc)
+		} else if !strings.Contains(err.Error(), "resume_on_boot_within") {
+			t.Errorf("Validate error %q for %q does not name resume_on_boot_within", err, doc)
 		}
 	}
 	for _, doc := range []string{"name: local\n", "name: local\nresume_on_boot_within: 3d\n"} {
