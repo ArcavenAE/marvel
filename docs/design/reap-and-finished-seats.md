@@ -12,11 +12,11 @@ Two questions decide whether an operator can trust what marvel shows and what it
 - `--reclaim` makes the daemon start with `AdoptOrKill` instead of `AdoptOrLeave` (`internal/daemon/daemon.go:903-905`). `AdoptOrKill` runs `reconcilePrefix("marvel-", KillUnrecorded)` (`internal/session/manager.go:1163`). It kills a whole `marvel-*` tmux session whose workspace is not in this daemon's store (`:1263`), and a pane with the `@marvel_pane` marker that is not in the store (`:1336`). With no bolt store it kills every marked pane (`:1146-1150`).
 - `marvel reap` lists the same set without `--confirm` (`UnrecordedTmuxState`, `manager.go:1365-1408`). With `--confirm` it calls `AdoptOrKill` again (`daemon.go:3125-3127`), so the kill set is recomputed at confirm time, not taken from the list the operator saw. The listing already says "These may belong to another running daemon. Check before confirming." (`cmd/marvel/main.go:1026-1029`).
 - Neither path checks for a live foreign owner. The only tmux mark is `@marvel_pane=1` (`internal/tmux/driver.go:147`, `:715`), which says "marvel made this", not which daemon did. Session names are `marvel-<workspace>` (`manager.go:1131-1133`). The `MARVEL_*` variables stamped into a pane (`internal/runtime/adapter.go:476`, `:568-571`, `:655`) are never read by reconcile or reap.
-- Daemons are kept apart by their tmux server: each HOME gets its own server, named `marvel-` plus eight hex of sha256(HOME) (`internal/paths/paths.go:213-231`). The one way two daemons share a server is the `MARVEL_TMUX_SOCKET` override (`internal/tmux/driver.go:166`).
+- Daemons are kept apart by their tmux server: each marvel home (`$MARVEL_HOME`, or `~/.marvel` when it is unset; `internal/paths/paths.go:62-72`) gets its own server, named `marvel-` plus eight hex of sha256 of that home (`:213-231`). The one way two daemons share a server is the `MARVEL_TMUX_SOCKET` override (`internal/tmux/driver.go:166`).
 - A finished headless run is `succeeded` or `failed`, or `crashed` (`internal/api/types.go:17-37`). A succeeded headless run, or one that exited 78, keeps its replica slot (`internal/api/budget.go:252-268`), as ADR-010 rules.
 - What removes a finished row today:
   - The next firing of a scheduled role deletes earlier firings' finished rows (`internal/team/controller.go:1544-1555`).
-  - A crash replacement clears crashed rows (`:1540`).
+  - A crash replacement clears crashed rows (`:1543`).
   - A scale-down sheds the oldest rows first (`:1463-1479`).
   - `marvel delete` removes them (`daemon.go:2047-2085`).
 - Nothing removes a finished row by age. The searches for retention, ttl, prune, gc and expire found only account-series retention, `work --prune`, and the schedule's run-history cap of three succeeded and three failed runs (`internal/api/schedule.go:285-286`, `:324`). That cap trims run records, not session rows.
@@ -35,12 +35,16 @@ Not today: no session carries its creating daemon's identity. Under aae-orc-2cms
 The operator, I-720 (2026-11-23), verbatim: "the fleet has several "old" seats that are scripts run and no longer in service, how should these get reclaimed over time so they are not presented forever?"
 
 Three classes of finished row stay forever today:
-- **(a) The last firing of a schedule that stopped.** The role's replicas went to 0, or its schedule was removed, so no next firing ever comes to delete it.
+- **(a) Rows left after a role is scaled to 0.** The scale-down branch deletes rows when the slot count exceeds the desired count (`internal/team/controller.go:1463-1479`). For a role at `replicas = 0`, a succeeded or exit-78 row counts as a slot (`CountReplicaSlots`, `:1301`; for a scheduled role, only the current firing's rows, `:1302-1307`), so read as written, scale-down removes as many rows as there are such slots. A failed or crashed row holds no slot and adds nothing to the excess, so it can stay. The loop picks rows oldest first from all of the role's rows, not by kind (`:1472-1477`), so which rows go is by age. This is a reading of the code, not a run, and it was not traced for a scheduled role whose schedule was removed.
 - **(b) An unscheduled headless run that succeeded or exited 78.** It holds its slot by ADR-010, so the controller does not relaunch it. That is the design, not a leak, as long as the role is still declared.
 - **(c) The rows of a role removed from the manifest.** Whether a manifest apply deletes these was not verified here. The probe in section 4 settles it.
 
 Proposed:
-- **[P] R4. Retire a finished row whose role is no longer in service, after N days.** The controller deletes a finished row (succeeded, failed, crashed, or exit 78) older than N days since it ended, when its role is not declared with `replicas` above 0 and a live schedule (classes a and c). The row's run history keeps the record. A declared role's rows are never removed by age, so ADR-010's slot holding is unchanged (class b).
+- **[P] R4. Retire a finished row whose role is out of service, after N days.** The controller deletes a finished row older than N days since it ended in exactly two cases:
+  - its role is no longer declared in the team (class c);
+  - its role is declared at `replicas = 0` and the row holds no slot (a failed or crashed row that scale-down leaves, class a).
+
+  It never deletes by age a row of a role declared at `replicas` above 0, scheduled or not. There a succeeded or exit-78 row holds its slot by ADR-010, and deleting it would make the role run again (`internal/api/budget.go:252-257`, `controller.go:1301`). The next firing or a crash replacement handles the other rows. The run history keeps the record of every deleted row.
 - **[P] R5. Hide old finished rows by default.** `marvel get sessions` leaves out a finished row older than N days, with a count line ("4 finished sessions older than 7 days hidden; --all shows them"). This is display only, and slots are unchanged. It covers class (b) for the reader without touching the slot rule.
 - **N: recommended 7 days.** That is long enough to read a week's scheduled runs after the fact, and shorter than the bus's 8-day durable threshold, so a retired seat's mail record outlives its row. An operator who wants longer sets it per workspace.
 
@@ -49,7 +53,7 @@ Proposed:
 - R1: a session-manager test lists a set, adds one unrecorded session, and asserts `--confirm <old digest>` refuses with the difference printed and kills nothing.
 - R2: a test with `MARVEL_TMUX_SOCKET` set asserts `reap --confirm` and `--reclaim` refuse without `--include-shared` and proceed with it.
 - R3: a test with a fake attached client asserts `--reclaim` leaves that session and logs it.
-- R4: a controller test with a fake clock asserts a finished row of a role at `replicas: 0` is deleted after N days and not before, and that a finished row of a declared headless role is kept at any age.
+- R4: a controller test with a fake clock asserts a failed row of a role at `replicas = 0` and a row of a removed role are deleted after N days and not before. A succeeded row of an unscheduled headless role at `replicas = 1` is kept at any age.
 - R5: a CLI test asserts the hidden count line and `--all`.
 - Probe for class (c): apply a manifest without a role that has finished rows, then list sessions on a scratch daemon. This is Not yet measurable here, because no daemon was run for this note.
 
