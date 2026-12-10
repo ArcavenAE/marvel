@@ -19,8 +19,12 @@ func seedConvergedByOperator(t *testing.T, store *api.Store, key string, t0 time
 	stampPosture(t, store, key, api.PostureSourceOperator, t0)
 }
 
-func wantPrior(t *testing.T, store *api.Store, key string, posture api.ConvergencePosture, src api.PostureSource, at time.Time) {
+// wantPrior checks that team ws/a carries the given posture, set by the
+// operator at the given time, as its prior.
+func wantPrior(t *testing.T, store *api.Store, posture api.ConvergencePosture, at time.Time) {
+	const src = api.PostureSourceOperator
 	t.Helper()
+	const key = "ws/a"
 	tm, err := store.GetTeam(key)
 	if err != nil {
 		t.Fatalf("get %s: %v", key, err)
@@ -72,7 +76,7 @@ func TestColdStartCarriesThePriorPostureAcrossTwoStarts(t *testing.T) {
 		}
 		t.Logf("after start #%d", start)
 		wantNoPrior(t, store, "ws/b")
-		wantPrior(t, store, "ws/a", api.PostureConverge, api.PostureSourceOperator, t0)
+		wantPrior(t, store, api.PostureConverge, t0)
 	}
 }
 
@@ -88,7 +92,7 @@ func TestOperatorHoldClearsThePriorPosture(t *testing.T) {
 	if err := ctrl.InitConvergencePosture(); err != nil {
 		t.Fatalf("InitConvergencePosture: %v", err)
 	}
-	wantPrior(t, store, "ws/a", api.PostureConverge, api.PostureSourceOperator, t0)
+	wantPrior(t, store, api.PostureConverge, t0)
 
 	if _, err := ctrl.SetConvergencePosture("ws/a", api.PostureHold); err != nil {
 		t.Fatalf("SetConvergencePosture(hold): %v", err)
@@ -107,7 +111,7 @@ func TestOperatorConvergeClearsThePriorPosture(t *testing.T) {
 	if err := ctrl.InitConvergencePosture(); err != nil {
 		t.Fatalf("InitConvergencePosture: %v", err)
 	}
-	wantPrior(t, store, "ws/a", api.PostureConverge, api.PostureSourceOperator, t0)
+	wantPrior(t, store, api.PostureConverge, t0)
 	if _, err := ctrl.SetConvergencePosture("ws/a", api.PostureConverge); err != nil {
 		t.Fatalf("SetConvergencePosture(converge): %v", err)
 	}
@@ -127,4 +131,49 @@ func TestWakeClearsThePriorPosture(t *testing.T) {
 	}
 	f.wake()
 	wantNoPrior(t, f.store, "wk/squad")
+}
+
+// An operator hold, started with a surviving pane, becomes converge from start
+// and records the hold as its prior. A later cold start then derives hold from
+// a start-written converge, and must keep the operator's hold rather than
+// replace it with the start-written converge. This is the path that reaches the
+// keep-across-a-second-start branch: the two-start test above derives hold both
+// times and skips the team the second time.
+func TestSecondStartKeepsTheOperatorHoldItOverwroteFirst(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	store := api.NewStore()
+	ctrl := NewController(store, nil)
+	ctrl.now = newTestClock(t0.Add(24 * time.Hour)).Now
+	createPostureTeam(t, store, "a", api.PostureHold, []api.Role{sleepRole("w", 1)})
+	stampPosture(t, store, "ws/a", api.PostureSourceOperator, t0)
+	live := &api.Session{
+		Name: "a-w-g1-0", Workspace: "ws", Team: "a", Role: "w",
+		Generation: 1, State: api.SessionRunning, PaneID: "%1",
+	}
+	if err := store.CreateSession(live); err != nil {
+		t.Fatalf("seed a surviving seat: %v", err)
+	}
+
+	// Start 1: a pane survived, so the team derives converge and the operator's
+	// hold is what it overwrote.
+	if err := ctrl.InitConvergencePosture(); err != nil {
+		t.Fatalf("InitConvergencePosture #1: %v", err)
+	}
+	if tm, _ := store.GetTeam("ws/a"); tm.Posture() != api.PostureConverge || tm.PostureSource != api.PostureSourceStart {
+		t.Fatalf("start #1: posture %q from %q, want converge from start", tm.Posture(), tm.PostureSource)
+	}
+	wantPrior(t, store, api.PostureHold, t0)
+
+	// The seat is gone (a reboot) and the team starts cold.
+	if err := store.DeleteSession(live.Key()); err != nil {
+		t.Fatalf("remove the seat: %v", err)
+	}
+	if err := ctrl.InitConvergencePosture(); err != nil {
+		t.Fatalf("InitConvergencePosture #2: %v", err)
+	}
+	if tm, _ := store.GetTeam("ws/a"); tm.Posture() != api.PostureHold || tm.PostureSource != api.PostureSourceStart {
+		t.Fatalf("start #2: posture %q from %q, want hold from start", tm.Posture(), tm.PostureSource)
+	}
+	wantPrior(t, store, api.PostureHold, t0)
 }
