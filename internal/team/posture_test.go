@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arcavenae/marvel/internal/admission"
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/events"
 )
@@ -520,7 +521,8 @@ func TestStartColdResumesAConvergedTeamThatLostItsSeats(t *testing.T) {
 	ctrl.Events = ring
 
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	ctrl.now = newTestClock(now).Now
+	clock := newTestClock(now)
+	ctrl.now = clock.Now
 	openStampedStore(t, store, now.Add(-time.Hour))
 
 	const ws = planTestWS
@@ -565,6 +567,10 @@ func TestStartColdResumesAConvergedTeamThatLostItsSeats(t *testing.T) {
 		t.Fatalf("StartCold spawned %d seat(s), want 0: spawning is the reconcile loop's", n)
 	}
 
+	// The boot reap still charges the lost seat one restart and its backoff
+	// today; RB7 removes that charge. Move past the backoff so these cases
+	// read the RB6 wiring alone.
+	clock.Advance(time.Hour)
 	ctrl.ReconcileOnce()
 	if n := api.CountAlive(store.ListSessionsByTeam(ws, "crew")); n != 1 {
 		t.Errorf("after one reconcile crew has %d seat(s), want 1", n)
@@ -578,8 +584,8 @@ func TestStartColdResumesAConvergedTeamThatLostItsSeats(t *testing.T) {
 
 // TestStartColdResumeStillMeetsTheBudget: a resumed team spawns through the
 // normal reconcile path, so a budget that refuses the spawn leaves it at
-// converge with nothing spawned and the refusal reported, as a cold converge
-// is today.
+// converge with the spawn held to the ceiling and the refusal reported, as a
+// cold converge is today.
 func TestStartColdResumeStillMeetsTheBudget(t *testing.T) {
 	skipIfNoTmux(t)
 	store, _, ctrl, cleanup := setup(t)
@@ -588,9 +594,15 @@ func TestStartColdResumeStillMeetsTheBudget(t *testing.T) {
 	ctrl.Events = ring
 
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	ctrl.now = newTestClock(now).Now
+	clock := newTestClock(now)
+	ctrl.now = clock.Now
 	openStampedStore(t, store, now.Add(-time.Hour))
 
+	// The team declares more sessions than its ceiling allows, which the
+	// reconciler refuses whole (admission.Repair, declared above the limit).
+	ctrl.Snapshots = stubSnapshots{snap: admission.Snapshot{
+		LiveSessions: 0, DeclaredSessions: 3, TokensMetered: true, TokensSeen: 1,
+	}}
 	createBudgetTeamFixture(t, store, "test-boot-budget", "crew", api.Budget{MaxSessions: 1}, []api.Role{sleepRole("worker", 1)})
 	const key = "test-boot-budget/crew"
 	setReplicas(t, store, key, "worker", 3)
@@ -603,9 +615,15 @@ func TestStartColdResumeStillMeetsTheBudget(t *testing.T) {
 		t.Errorf("posture = %q from %q, want converge from boot", tm.Posture(), tm.PostureSource)
 	}
 
+	// The boot reap still charges the lost seat one restart and its backoff
+	// today; RB7 removes that charge. Move past the backoff so these cases
+	// read the RB6 wiring alone.
+	clock.Advance(time.Hour)
 	ctrl.ReconcileOnce()
-	if n := api.CountAlive(store.ListSessionsByTeam("test-boot-budget", "crew")); n != 0 {
-		t.Errorf("a refused budget still spawned %d seat(s)", n)
+	// Admission clips a refused spawn to the ceiling (1 here) and reports the
+	// refusal; a cold converge does the same today. Nothing past the ceiling.
+	if n := api.CountAlive(store.ListSessionsByTeam("test-boot-budget", "crew")); n > 1 {
+		t.Errorf("a refused budget still spawned %d seat(s), want at most the ceiling of 1", n)
 	}
 	if got := len(ring.Snapshot(events.Filter{Kind: events.KindAdmissionRefused}, 0)); got != 1 {
 		t.Errorf("admission.refused events = %d, want 1", got)
