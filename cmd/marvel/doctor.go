@@ -66,6 +66,10 @@ type doctorInput struct {
 	// Installs names the installed-copies records doctor reads. The zero
 	// value reads nothing.
 	Installs installSource
+	// Keychain asks the daemon whether its own macOS session can read the
+	// login keychain. It returns an error when no daemon answers. Nil means no
+	// read.
+	Keychain func() (api.KeychainAccess, error)
 }
 
 const (
@@ -109,6 +113,7 @@ func runDoctor(w io.Writer, in doctorInput) int {
 	checkTmux(r, in)
 	checkRuntimes(r, in)
 	checkLogins(r, in)
+	checkKeychain(r, in)
 	checkSocket(r, in)
 	checkNats(r, in)
 	checkShim(r, in)
@@ -270,6 +275,11 @@ func harnessOf(command string) (path, base string, ok bool) {
 	}
 	return "", "", false
 }
+
+// checkKeychain reports whether the daemon's session can read the login
+// keychain (finding-041). RB-free red state: declared so the tests compile; it
+// writes nothing until the green commit.
+func checkKeychain(r *doctorReport, in doctorInput) {}
 
 func checkLogins(r *doctorReport, in doctorInput) {
 	if in.Manifest == nil {

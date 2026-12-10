@@ -79,6 +79,7 @@ const DefaultLogBufferLines = 10000
 
 // Daemon is the marvel daemon.
 type Daemon struct {
+	keychainProbeState
 	// timing holds the timing histograms and the overrun throttle.
 	timing *timing.Registry
 	// adoptingSince is the unix-nano time the listener began serving ahead of
