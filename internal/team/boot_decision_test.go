@@ -240,6 +240,10 @@ func TestResumeOnBootGaps(t *testing.T) {
 			s.AliveStamp = bootNow.Add(-10 * day)
 			s.Seats = []bootSeat{{Role: "w", State: api.SessionRunning, PaneID: "%1", CreatedAt: s.AliveStamp.Add(-time.Hour)}}
 		}, true, bootResume, nil},
+		{"G1d a 14d window: presence 10 days before a fresh stamp is recent", func(s *bootSnapshot, c *resumeConfig) {
+			c.Window = 14 * day
+			s.Seats = []bootSeat{{Role: "w", State: api.SessionCrashLoopBackOff, CreatedAt: s.AliveStamp.Add(-10 * day)}}
+		}, true, bootResume, nil},
 		// G2: a heartbeat is presence.
 		{"G2a crashloop-backoff, created long ago, heartbeat an hour before the stamp", func(s *bootSnapshot, c *resumeConfig) {
 			oldBackoff(s, s.AliveStamp.Add(-time.Hour))
