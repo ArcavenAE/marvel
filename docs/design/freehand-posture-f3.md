@@ -1,78 +1,64 @@
-# Freehand posture: what contains a seat on a harness with no permission mode (F3)
+# Freehand posture: what limits a seat on a harness with no permission mode, with no sandbox (F3)
 
 - **Date:** 2026-12-10
-- **Status:** design for review, two readings side by side. Nothing is built, and no freehand run was made for it. The choice between the readings is the operator's, on Desk card dir1210-1, through director.
+- **Status:** design for review. Nothing is built, and no freehand run was made for it.
 - **Author:** team arcaven, role architect, for bd aae-orc-5h7qm (F3 of the freehand parity plan, aae-orc `docs/design/2026-12-10-freehand-parity-plan/design.md`, rows 3 and 4 and plan item F3).
-- **Pins:** marvel `7fa8de17`; freehand-ai 0.1.5 as installed on kinu (paths below are relative to its package directory).
+- **Pins:** marvel `7fa8de17`; freehand-ai 0.1.5 (paths below are relative to its package directory).
 
-A freehand seat cannot be held to its role's CANNOT the way a claude seat is, because freehand has no permission mode. This note lays out the two ways the operator's dir1210-1 answer can go, so the adapter (F5) can be built on whichever is picked without redoing this design.
+A freehand seat cannot be held to its role's CANNOT the way a claude seat is, because freehand has no permission mode. The operator has ruled out the marvel sandbox for now, so this note designs what limits a freehand seat without one, and says plainly that the result is not containment.
 
-## 1. What freehand gives a seat to contain
+## 1. The operator's rulings
 
-- **No permission mode and no approval prompt.** The parity plan's row 3 records it ("Freehand has no sandbox", README), and marvel's `--permission-mode` injection exists only in the claude adapter (`internal/runtime/claude.go:130-133`).
+- **Q4, Desk card dir1210-1, sandbox scope** (operator, 2026-12-10, relayed by director): "we dont have sandboxing figureed out and we havent put in the work to design for it, so yes, avoid sandboxing for the moment until we get serious about it".
+- **Q3, Desk card dir1210-2, the credential** (operator, 2026-12-10): "yes, sure use the bedrock credential each host has access to, it's a bedrock api key".
+- **Q6, Desk card dir1210-3, the first seat:** still open. F5 (the adapter) and F6 can be built and reviewed, but no seat is cast with freehand until Q6 is ruled.
+
+## 2. What freehand gives a seat to limit
+
+- **No permission mode and no approval prompt.** The parity plan's row 3 records it, and marvel's `--permission-mode` injection exists only in the claude adapter (`internal/runtime/claude.go:132`).
 - **One built-in tool, `bash`.** `tool_specs` declares one function, `bash` (`runtime/agent.py:273-310`); MCP servers add their own tools.
 - **One guard, the `pre_bash` hook.** It runs before every `bash` call (`runtime/agent.py:1510-1511`). A non-zero exit blocks the command and returns its stderr to the model (`hooks.py:1-13`, `:104-112`). Hooks are read only from the seat's own `config.json`, never from a repository (`hooks.py:1`). The hook does not see MCP tool calls.
-- **marvel's wraps apply to any harness.** A role's `sandbox_profile` wraps whatever command the adapter built (parity plan row 3; `internal/session/manager.go`, the sandbox and seat-secret wrap). The TCC deny is on by default and staged around any adapter's command (row 4; `internal/session/tcc_deny.go`). sandbox-exec limits pass to descendants, so freehand's persistent MCP daemon stays under them (row 4).
+- **The TCC deny applies to any harness.** It is on by default and staged around any adapter's command (parity plan row 4; `internal/session/tcc_deny.go`), and its limits pass to descendants, so freehand's persistent MCP daemon stays under it.
 
-The adapter kit sets the bar both readings must meet. Line 25: "A seat with an unrestricted shell tool is not called contained because of its permission list. Containment is the sandbox." Line 8: a posture fault is refused through the refusal path, never a `Prepare` error, because a `Prepare` error launches the raw command (`docs/adapter-kit-checklist.md`, lines 8 and 25).
+## 3. Not containment
 
-## 2. Reading 1: the role's sandbox_profile plus the TCC deny contain the seat
+The adapter kit says: "A seat with an unrestricted shell tool is not called contained because of its permission list. Containment is the sandbox" (`docs/adapter-kit-checklist.md`, line 25). Kit line 7 asks that an unattended role be fail-closed or sandboxed. With no sandbox, a freehand seat meets neither. The adapter doc records line 7 as `no`, with the operator's dir1210-1 ruling as the reason, which the kit allows ("A `no` with its reason is a valid answer").
 
-This is the parity plan's F3 as written.
+What follows limits a freehand seat. It does not contain one: a command the guard misses runs with everything the role's account and folder allow.
 
-- **Containment.** The role's `sandbox_profile` and the TCC deny. The `pre_bash` guard is a second line that turns an obvious violation into a readable refusal, and is never called containment (kit line 25).
-- **Which roles may run freehand.** A role whose launch is sandboxed: a `sandbox_profile` path is set, or the placement is a container. This is goose's rule: `auto-unsandboxed` refuses when neither is in force, and a field nothing set counts as unsandboxed (`internal/runtime/goose_posture.go:19`, `:69-70`; `internal/runtime/adapter.go:136-142`).
-- **What the adapter refuses at launch**, each through the refusal stub with its own reason slug, as goose does (`goose_posture.go:13-19`):
-  - `unsandboxed`: no sandbox profile and no container placement;
-  - `tcc-deny-off`: the role sets `tcc_deny = false`;
-  - `permission-mode`: the role's CANNOT rests on a permission mode (section 4).
+## 4. What limits a freehand seat
 
-## 3. Reading 2: the operator's CANCEL holds, and there is no marvel sandbox
+1. **The role's scope.** Freehand runs only for a role whose CANNOT does not need a wall: a role that already runs with full access in its own folder, and whose limits are its credentials, the repos it can push to and its bus grants. A builder in its own worktree is the shape. A role whose CANNOT rests on a permission mode or a projected policy is refused at launch (section 5).
+2. **A private `FREEHAND_HOME`.** The adapter gives each seat its own `FREEHAND_HOME` under the seat's private leaf, never the user's `~/.freehand`. Freehand keeps its config, sessions and `auth.json` there (`runtime/auth.py:8`), so no seat reads another's.
+3. **No secrets in the folder.** The seat's workdir and `FREEHAND_HOME` hold no credential file. The Bedrock key reaches freehand only as an environment variable (section 6), and `auth.json` is never written.
+4. **Read-only where the role allows.** Where a role needs only to read a tree, the adapter gives it a read-only checkout, the way the clean-room readers get one, so the guard is not the only thing between the seat and a write.
+5. **The `pre_bash` guard.** The adapter seeds the guard from the role into the seat's `config.json`. It blocks the commands the role's CANNOT names that a shell can be checked for (a push to `main`, a `--force`, `--no-verify`, a write outside the workdir), and returns the reason to the model. It is a second line that turns an obvious violation into a readable refusal. It sees `bash` only, never an MCP tool call.
+6. **The TCC deny.** Kept on, as for every seat.
 
-The operator, I-1106 (2026-12-08), verbatim: "you cant run sandboxed, you have no idea what you are doing and i frankly dont even know where this sandbox bullshit arose and poisoned our work".
+## 5. Launch refusals
 
-- **Containment.** No seat is contained in kit line 25's sense, and the design says so rather than calling the rest containment. What limits the seat is the TCC deny, a `pre_bash` guard the adapter seeds from the role, and the role's own limits: its workdir, its credentials, the repos it can push to, its bus grants.
-- **Which roles may run freehand.** Only a role whose CANNOT rests on none of the above being a wall. In practice that is a role that already runs with full access in its own folder and whose limits are its credentials and grants, a builder with its own worktree for one. Any role whose CANNOT needs a wall a guard cannot give (read-only review, a coordination-contract supervisor, anything that must not write outside its folder) is refused.
-- **What the adapter refuses at launch:**
-  - `tcc-deny-off`, as in reading 1;
-  - `permission-mode` (section 4);
-  - `no-guard`: the role declares no `pre_bash` guard. The guard is not containment, but without it nothing reads a command before it runs.
+Each goes through the refusal stub, which never runs the harness and exits marvel's reserved refusal code (kit line 8), never through a `Prepare` error, because a `Prepare` error launches the raw command. Each has its own reason slug, as goose does (`internal/runtime/goose_posture.go:13-19`).
 
-## 4. A role whose CANNOT rests on a permission mode (both readings)
+- **`permission-mode`.** A role's `permissions` value is passed to claude as `--permission-mode`. A role that sets a restrictive mode (`plan`, or any mode short of full access) relies on the harness to enforce it, and freehand cannot. An empty value or a full-access value passes; any other value is refused. A role that holds its CANNOT through a projected policy (a settings fragment the claude harness reads, such as the coordination-contract supervisors' Bash, Write and Edit denial) is refused the same way, since freehand reads no such fragment.
+- **`no-guard`.** The role declares no `pre_bash` guard. The guard is not containment, but without it nothing reads a command before it runs.
+- **`tcc-deny-off`.** The role sets `tcc_deny = false`.
+- **`no-credential`.** The seat's Bedrock key is missing at launch (section 6). The adapter checks it before starting freehand, so the refusal is marvel's and not freehand's exit 2.
 
-Today a claude role's `permissions` value is passed as `--permission-mode` (`claude.go:130-133`). A role that sets a restrictive mode (`plan`, or any mode short of full access) relies on the harness to enforce it. Freehand cannot, so under both readings:
+The reserved code stays clear of freehand's own exits (kit line 29). At 0.1.5 a missing credential makes freehand exit 2 before any network call (`cli.py:610-618`), exit 2 has other causes besides argparse, and exit 1 is a model run's `error` or `stopped_usage_limit`, told apart only by `--json` `result.status` (a no-model mapping by a second marvel-builder seat, team arcaven-kinu). No freehand exit statement returns 78. So a refusal is never read from freehand's exit code.
 
-- the adapter reads the role's `permissions`;
-- an empty value or a full-access value passes this check;
-- any other value is refused at launch with reason `permission-mode`, through the refusal stub that never runs the harness and exits marvel's reserved refusal code (kit line 8), never through a `Prepare` error;
-- the reserved code stays clear of freehand's own exits (kit line 29). At 0.1.5 a missing credential exits 2 before any network call (`cli.py:610-618`), exit 2 has other causes besides argparse, and exit 1 is a model run's `error` or `stopped_usage_limit`, told apart only by `--json` `result.status` (marvel-builder g58-1's no-model F4 mapping). No freehand path returns 78. So a refusal is never read from freehand's exit code, and marvel's reserved code never collides with one;
-- the refusal reason names the role and the mode, so the supervisor sees which role was mis-cast, and the session ends as a configuration refusal, not a crash loop.
+## 6. The credential
 
-A role that holds its CANNOT through a policy projection (a settings fragment the claude harness reads) is refused the same way: freehand reads no such fragment. That covers the coordination-contract supervisors, whose Bash, Write and Edit denial is a projected policy.
+- **What it is.** Each host's Bedrock API key (dir1210-2). Freehand's `bedrock` preset uses the Anthropic provider at `https://bedrock-runtime.{region}.amazonaws.com/anthropic` and reads the key from `AWS_BEARER_TOKEN_BEDROCK` (`session.py:89-93`).
+- **How it is read.** At launch, from the role's `seat_secrets` (a name, never a value; the cluster's `seat_env.secrets` maps it to a variable, `internal/api/manifest.go:177-179`). No keychain source for a seat secret exists at 7fa8de17 (no keychain reader under `internal/config` or `internal/session`; the one keychain mention, `internal/config/config.go:388-391`, is about the login-expiry check), so a host whose key lives only in the keychain needs that source added; that is F5's to design, not this note's. marvel delivers seat secrets as it does today, and the adapter exports the key into freehand's process environment as `AWS_BEARER_TOKEN_BEDROCK` only.
+- **How the adapter passes it.** Through the environment variable, named on the command line with `--api-key-env AWS_BEARER_TOKEN_BEDROCK` (`cli.py:1226`) and `--provider anthropic` with the Bedrock `--api-base` for the host's region (`cli.py:1221`, `:1225`). Freehand reads the variable first (`runtime/providers.py:1798-1804`).
+- **Never `auth.json`.** The adapter never runs `freehand login`, which saves a key into `$FREEHAND_HOME/auth.json` (`runtime/auth.py:8`, `runtime/providers.py:1805-1806`). With the variable set, freehand never falls back to that file.
 
-## 5. What each reading costs and leaves open
+## 7. Acceptance (ADR-011)
 
-| | Reading 1 (sandbox) | Reading 2 (no sandbox) |
-|---|---|---|
-| Contained in kit line 25's sense | yes | no, and the design says so |
-| Roles that may run freehand | any role with a sandbox profile or container placement, minus permission-mode roles | full-access roles whose limits are credentials and grants, minus permission-mode roles |
-| Launch refusals | unsandboxed, tcc-deny-off, permission-mode | tcc-deny-off, permission-mode, no-guard |
-| What a guard miss costs | a refusal the sandbox would also have stopped | the command runs with the role's full access |
-| MCP tool calls | under the sandbox and the TCC deny | under the TCC deny only; no guard sees them |
-| Open | the sandbox profile per role (F4 runs under it) | whether a guard-only seat is acceptable for any unattended role |
+- `permission-mode`: an adapter test with `permissions = "plan"` asserts the launch command is the refusal stub with that reason, and that `Prepare` returns no error.
+- `no-guard`, `tcc-deny-off`, `no-credential`: one adapter test each asserts the refusal stub and its reason.
+- Credential: an adapter test asserts the command carries `--api-key-env AWS_BEARER_TOKEN_BEDROCK`, the environment carries the variable, and no `auth.json` exists in the seat's `FREEHAND_HOME` after `Prepare`.
+- Private home: an adapter test asserts `FREEHAND_HOME` is under the seat's private leaf and differs between two seats.
+- The live check that the TCC deny reaches freehand's MCP daemon is F4's. Not yet measurable here.
 
-Both readings keep the TCC deny and the permission-mode refusal. They differ only in whether the marvel sandbox is required, which is the question dir1210-1 asks.
-
-## 6. Acceptance (ADR-011)
-
-- Permission-mode refusal: an adapter test with `permissions = "plan"` asserts the launch command is the refusal stub with reason `permission-mode`, and that `Prepare` returns no error.
-- Reading 1: an adapter test with no sandbox profile and a non-container placement asserts reason `unsandboxed`; with a profile set, it asserts a freehand command.
-- Reading 2: an adapter test with no `pre_bash` guard declared asserts reason `no-guard`.
-- Both: a role with `tcc_deny = false` asserts reason `tcc-deny-off`.
-- The live check that the TCC deny reaches freehand's MCP daemon is F4's, and runs under whichever reading is picked. Not yet measurable here.
-
-## 7. Ruling needed
-
-dir1210-1: is the freehand seat contained by its role's `sandbox_profile` plus the TCC deny (reading 1), or does I-1106 hold, leaving the TCC deny, a `pre_bash` guard and role limits (reading 2)? This note recommends neither over the other; the question is the operator's. Every other part of F3 is the same under both.
-
-This design is valid until 2026-12-17; the architect seat re-checks it then.
+This design is valid until 2026-12-17, or until Q6 is ruled, whichever comes first; the architect seat re-checks it then.
