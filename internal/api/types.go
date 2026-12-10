@@ -1370,6 +1370,11 @@ type Team struct {
 	// team written before the fields existed.
 	PostureSource PostureSource `toml:"-"`
 	PostureSetAt  time.Time     `toml:"-"`
+	// PriorPosture is the posture, source and time that the start-time
+	// derivation overwrote. It is kept across further cold starts and cleared by
+	// the next non-start writer (docs/design/resume-on-boot.md section 2.1,
+	// RB2). Status, not spec. Nil when nothing was overwritten.
+	PriorPosture *PriorPosture `toml:"-"`
 	// Claims records which manifest sources have applied this team. nil means
 	// the team predates claims, or was last applied by a client that sent no
 	// source: it is never pruned (docs/design/work-prune.md section 3.2).
@@ -1484,9 +1489,24 @@ const (
 	// PostureSourceStart: the start-time derivation from live panes.
 	PostureSourceStart PostureSource = "start"
 	// PostureSourceBoot: resume on boot. Declared by RB1; nothing writes it
-	// until the boot decision lands.
+	// until the boot decision lands. That writer (RB6) must clear
+	// Team.PriorPosture, because it is a non-start writer (docs/design/
+	// resume-on-boot.md section 2.1).
 	PostureSourceBoot PostureSource = "boot"
 )
+
+// PriorPosture records a posture that a start-time derivation overwrote
+// (RB2). A second start reads it, so a team that was running keeps that fact
+// after a first cold start has written hold.
+//
+// A team written before RB1 has no posture source, so the record it leaves
+// carries an empty Source. RB5 decides how to read that: a prior with an empty
+// source is not an operator record and does not match one by name.
+type PriorPosture struct {
+	Posture ConvergencePosture `json:"posture"`
+	Source  PostureSource      `json:"source"`
+	SetAt   time.Time          `json:"set_at"`
+}
 
 // DesiredReplicas is how many seats of role r the team wants: the declared
 // count, or 0 while the team is being pruned. Read desired through it, never

@@ -1846,6 +1846,7 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 		if err := d.store.UpdateTeam(teamKey, func(live *api.Team) error {
 			live.ConvergencePosture = api.PostureConverge
 			live.PostureSource = api.PostureSourceOperator
+			live.PriorPosture = nil
 			live.PostureSetAt = time.Now().UTC()
 			return nil
 		}); err != nil {
