@@ -47,6 +47,10 @@ func TestValidateRefusesABadResumeOnBootWindow(t *testing.T) {
 		"name: local\nresume_on_boot_within: soon\n",
 		"name: local\nresume_on_boot_within: 0h\n",
 		"name: local\nresume_on_boot_within: 213504d\n",
+		"name: local\nresume_on_boot_within: -106752d\n",
+		"name: local\nresume_on_boot_within: 0d\n",
+		"name: local\nresume_on_boot_within: -1d\n",
+		"name: local\nresume_on_boot_within: 9999999h\n",
 	} {
 		cfg := &Config{Clusters: []Cluster{clusterFrom(t, doc)}}
 		err := cfg.Validate()
@@ -95,6 +99,12 @@ func TestClusterResumeOnBootWindow(t *testing.T) {
 		// 213504 days wraps a 64-bit nanosecond count to about 25 minutes, a
 		// positive value that must still be refused.
 		"name: local\nresume_on_boot_within: 213504d\n",
+		// -106752 days wraps to about 292 years, a positive value.
+		"name: local\nresume_on_boot_within: -106752d\n",
+		"name: local\nresume_on_boot_within: 0d\n",
+		"name: local\nresume_on_boot_within: -1d\n",
+		// Past the largest duration the hours path must refuse, not wrap.
+		"name: local\nresume_on_boot_within: 9999999h\n",
 	} {
 		c := clusterFrom(t, doc)
 		if got, err := c.ResumeOnBootWindow(); err == nil {
