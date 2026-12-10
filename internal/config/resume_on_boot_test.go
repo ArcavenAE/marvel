@@ -46,6 +46,7 @@ func TestValidateRefusesABadResumeOnBootWindow(t *testing.T) {
 	for _, doc := range []string{
 		"name: local\nresume_on_boot_within: soon\n",
 		"name: local\nresume_on_boot_within: 0h\n",
+		"name: local\nresume_on_boot_within: 213504d\n",
 	} {
 		cfg := &Config{Clusters: []Cluster{clusterFrom(t, doc)}}
 		err := cfg.Validate()
@@ -76,6 +77,7 @@ func TestClusterResumeOnBootWindow(t *testing.T) {
 		{"unset is 7 days", "name: local\n", 7 * 24 * time.Hour},
 		{"days", "name: local\nresume_on_boot_within: 3d\n", 72 * time.Hour},
 		{"hours", "name: local\nresume_on_boot_within: 36h\n", 36 * time.Hour},
+		{"the largest whole day count", "name: local\nresume_on_boot_within: 106751d\n", 106751 * 24 * time.Hour},
 		{"empty reads as unset", "name: local\nresume_on_boot_within: \"\"\n", 7 * 24 * time.Hour},
 		{"blank reads as unset", "name: local\nresume_on_boot_within: \"   \"\n", 7 * 24 * time.Hour},
 	}
@@ -90,6 +92,9 @@ func TestClusterResumeOnBootWindow(t *testing.T) {
 		"name: local\nresume_on_boot_within: soon\n",
 		"name: local\nresume_on_boot_within: 0h\n",
 		"name: local\nresume_on_boot_within: -2d\n",
+		// 213504 days wraps a 64-bit nanosecond count to about 25 minutes, a
+		// positive value that must still be refused.
+		"name: local\nresume_on_boot_within: 213504d\n",
 	} {
 		c := clusterFrom(t, doc)
 		if got, err := c.ResumeOnBootWindow(); err == nil {
