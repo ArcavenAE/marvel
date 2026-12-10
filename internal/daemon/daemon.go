@@ -86,6 +86,10 @@ type Daemon struct {
 	// dispatchAs answers only the methods in startingAllows.
 	adoptingSince atomic.Int64
 
+	// bootCluster is the cluster entry for this daemon's socket, read at start
+	// for the resume-on-boot setting; nil reads as the defaults (on, 7 days).
+	bootCluster *config.Cluster
+
 	// exit replaces os.Exit after a stop request, for tests.
 	exit func(int)
 
@@ -914,8 +918,11 @@ func (d *Daemon) adoptAndRun(ctx context.Context, socketPath, network string) er
 	// panes converges (its fleet is running — maintain it), a team with none
 	// holds until `marvel converge`. This runs BEFORE the reconcile loop so a
 	// stale bolt can never cold-spawn a fleet on start. See aae-orc-cxdf/rwiw.
-	d.teamCtrl.RefreshLiveness()
-	if perr := d.teamCtrl.InitConvergencePosture(); perr != nil {
+	//
+	// StartCold decides which cold teams resume on boot from a snapshot taken
+	// before the reap, then reaps, holds and resumes in that order
+	// (docs/design/resume-on-boot.md section 2.2).
+	if perr := d.teamCtrl.StartCold(d.bootConfig()); perr != nil {
 		log.Printf("init convergence posture: %v", perr)
 	}
 	d.logConvergencePosture()
@@ -3337,6 +3344,7 @@ func (d *Daemon) attachServices(socketPath string) error {
 	if cl == nil {
 		return nil
 	}
+	d.bootCluster = cl
 	// The first segment of every seat URI, set before any service is attached
 	// so a named cluster with no bus still names its seats.
 	d.sessMgr.SeatCluster = cl.Name
@@ -3964,4 +3972,16 @@ func bareDigitRefusal(driver *tmux.Driver, sess api.Session, reader composer.Rea
 		return ""
 	}
 	return "claude is not showing a composer the reader can place, so the capture cannot rule out a usage-limit menu, where a digit picks an option and option 3 spends money; nothing is typed (marvel#559). To send it anyway: --allow-bare-digit"
+}
+
+// bootConfig is the cluster's resume-on-boot setting and window for StartCold.
+// A window that does not parse cannot arrive here, since config validation
+// refuses it; the default stands if it somehow does.
+func (d *Daemon) bootConfig() team.BootConfig {
+	w, err := d.bootCluster.ResumeOnBootWindow()
+	if err != nil {
+		log.Printf("resume on boot: %v; using the default window", err)
+		w = config.DefaultResumeOnBootWindow
+	}
+	return team.BootConfig{ClusterOn: d.bootCluster.ResumeOnBootEnabled(), Window: w}
 }

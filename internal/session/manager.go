@@ -3088,6 +3088,29 @@ func (l *paneListing) status(paneID string) (tmux.PaneStatus, error) {
 	return l.m.driver.PaneStatus(paneID)
 }
 
+// SurvivingPanes reports, by session key, which sessions hold a pane that still
+// exists and is not dead. It reads only: it reaps, kills and writes nothing, so
+// the daemon can ask it before the boot reap (docs/design/resume-on-boot.md
+// section 2.2). A tmux outage is an error and an empty answer, never a fleet of
+// vanished panes.
+func (m *Manager) SurvivingPanes() (map[string]bool, error) {
+	out := make(map[string]bool)
+	panes := &paneListing{m: m}
+	for _, sess := range m.store.ListSessions() {
+		if sess.PaneID == "" {
+			continue
+		}
+		st, err := panes.status(sess.PaneID)
+		if err != nil {
+			return nil, fmt.Errorf("pane status for %s: %w", sess.Key(), err)
+		}
+		if st.Exists && !st.Dead {
+			out[sess.Key()] = true
+		}
+	}
+	return out, nil
+}
+
 // ReapDead marks sessions whose tmux pane no longer exists as Crashed
 // (keeping them in the store with PaneID cleared so operators see the
 // transient via `marvel get sessions`) and returns enough identity
