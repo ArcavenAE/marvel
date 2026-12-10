@@ -1489,13 +1489,19 @@ const (
 	// PostureSourceStart: the start-time derivation from live panes.
 	PostureSourceStart PostureSource = "start"
 	// PostureSourceBoot: resume on boot. Declared by RB1; nothing writes it
-	// until the boot decision lands.
+	// until the boot decision lands. That writer (RB6) must clear
+	// Team.PriorPosture, because it is a non-start writer (docs/design/
+	// resume-on-boot.md section 2.1).
 	PostureSourceBoot PostureSource = "boot"
 )
 
 // PriorPosture records a posture that a start-time derivation overwrote
 // (RB2). A second start reads it, so a team that was running keeps that fact
 // after a first cold start has written hold.
+//
+// A team written before RB1 has no posture source, so the record it leaves
+// carries an empty Source. RB5 decides how to read that: a prior with an empty
+// source is not an operator record and does not match one by name.
 type PriorPosture struct {
 	Posture ConvergencePosture `json:"posture"`
 	Source  PostureSource      `json:"source"`
