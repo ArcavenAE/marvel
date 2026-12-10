@@ -45,6 +45,7 @@ Today a claude role's `permissions` value is passed as `--permission-mode` (`cla
 - the adapter reads the role's `permissions`;
 - an empty value or a full-access value passes this check;
 - any other value is refused at launch with reason `permission-mode`, through the refusal stub that never runs the harness and exits marvel's reserved refusal code (kit line 8), never through a `Prepare` error;
+- the reserved code stays clear of freehand's own exits (kit line 29). At 0.1.5 a missing credential exits 2 before any network call (`cli.py:610-618`), exit 2 has other causes besides argparse, and exit 1 is a model run's `error` or `stopped_usage_limit`, told apart only by `--json` `result.status` (marvel-builder g58-1's no-model F4 mapping). No freehand path returns 78. So a refusal is never read from freehand's exit code, and marvel's reserved code never collides with one;
 - the refusal reason names the role and the mode, so the supervisor sees which role was mis-cast, and the session ends as a configuration refusal, not a crash loop.
 
 A role that holds its CANNOT through a policy projection (a settings fragment the claude harness reads) is refused the same way: freehand reads no such fragment. That covers the coordination-contract supervisors, whose Bash, Write and Edit denial is a projected policy.
