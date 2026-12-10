@@ -903,6 +903,9 @@ type Role struct {
 	SettingsSources []string `toml:"settings_sources,omitempty"`
 	Name            string   `toml:"name"`
 	Replicas        int      `toml:"replicas"`
+	// ResumeOnBoot is this role's own resume-on-boot setting; nil reads its
+	// team's (docs/design/resume-on-boot.md section 2.5).
+	ResumeOnBoot *bool `toml:"resume_on_boot,omitempty"`
 	// Writes names the functions this role writes. A role that names one is not
 	// started while its slot carries an exposure record for it (marvel#945).
 	// Empty on every role that predates the key.
@@ -1344,9 +1347,12 @@ type Team struct {
 	// Budget is the team's declared resource ceiling. The zero value
 	// declares no gate, which is every manifest written before this field
 	// existed. See budget.go and aae-orc-qiay.
-	Budget     Budget     `toml:"budget,omitempty"`
-	Generation int64      `toml:"-"`
-	Shift      ShiftState `toml:"-"`
+	Budget Budget `toml:"budget,omitempty"`
+	// ResumeOnBoot is the team's resume-on-boot setting, the default for its
+	// roles; nil reads the cluster's (docs/design/resume-on-boot.md section 2.5).
+	ResumeOnBoot *bool      `toml:"resume_on_boot,omitempty"`
+	Generation   int64      `toml:"-"`
+	Shift        ShiftState `toml:"-"`
 	// ShiftRequests holds the pending handoff request per role name, if any.
 	// Status, not spec, persisted like Shift. See ShiftRequest.
 	ShiftRequests map[string]ShiftRequest `toml:"-"`
@@ -1762,4 +1768,32 @@ const (
 type SpendTail struct {
 	Offset int64  `json:"offset"`
 	Inode  uint64 `json:"inode"`
+}
+
+// RoleResumesOnBoot reports whether role r of this team resumes on boot, given
+// whether its cluster has the setting on (docs/design/resume-on-boot.md section
+// 2.5). A cluster set off is a hard lock. On a cluster that is on, the most
+// specific level wins: the role's own value, else the team's, else on.
+func (t *Team) RoleResumesOnBoot(r *Role, clusterOn bool) bool {
+	if !clusterOn {
+		return false
+	}
+	if r != nil && r.ResumeOnBoot != nil {
+		return *r.ResumeOnBoot
+	}
+	if t.ResumeOnBoot != nil {
+		return *t.ResumeOnBoot
+	}
+	return true
+}
+
+// ResumesOnBoot reports whether any role of the team resumes on boot. A team
+// whose roles are all off, or that has no roles, stays held.
+func (t *Team) ResumesOnBoot(clusterOn bool) bool {
+	for i := range t.Roles {
+		if t.RoleResumesOnBoot(&t.Roles[i], clusterOn) {
+			return true
+		}
+	}
+	return false
 }
