@@ -1,0 +1,62 @@
+# What reap and reclaim may destroy, and when a finished seat stops being listed
+
+- **Date:** 2026-12-10
+- **Status:** design for review. Nothing is built. Every requirement is provisional (`[P]`). The rulings named in section 5 belong to the operator, through director.
+- **Author:** team arcaven, role architect, on operator ask I-720 and bd aae-orc-2cms (with aae-orc-9ttk).
+- **Method:** read-only, at marvel `4001e3f4`. No daemon, reap or tmux command was run.
+
+Two questions decide whether an operator can trust what marvel shows and what it destroys. First, `marvel reap --confirm` and `marvel daemon --reclaim` can take out sessions that are not the acting daemon's. Second, a finished script seat stays in `marvel get sessions` with no end date, so the list grows with seats nobody runs any more. This note answers both with small changes and names the rulings.
+
+## 1. Premises, at marvel 4001e3f4
+
+- `--reclaim` makes the daemon start with `AdoptOrKill` instead of `AdoptOrLeave` (`internal/daemon/daemon.go:903-905`). `AdoptOrKill` runs `reconcilePrefix("marvel-", KillUnrecorded)` (`internal/session/manager.go:1163`). It kills a whole `marvel-*` tmux session whose workspace is not in this daemon's store (`:1263`), and a pane with the `@marvel_pane` marker that is not in the store (`:1336`). With no bolt store it kills every marked pane (`:1146-1150`).
+- `marvel reap` lists the same set without `--confirm` (`UnrecordedTmuxState`, `manager.go:1365-1408`). With `--confirm` it calls `AdoptOrKill` again (`daemon.go:3125-3127`), so the kill set is recomputed at confirm time, not taken from the list the operator saw. The listing already says "These may belong to another running daemon. Check before confirming." (`cmd/marvel/main.go:1026-1029`).
+- Neither path checks for a live foreign owner. The only tmux mark is `@marvel_pane=1` (`internal/tmux/driver.go:147`, `:715`), which says "marvel made this", not which daemon did. Session names are `marvel-<workspace>` (`manager.go:1131-1133`). The `MARVEL_*` variables stamped into a pane (`internal/runtime/adapter.go:476`, `:568-571`, `:655`) are never read by reconcile or reap.
+- Daemons are kept apart by their tmux server: each HOME gets its own server, named `marvel-` plus eight hex of sha256(HOME) (`internal/paths/paths.go:213-231`). The one way two daemons share a server is the `MARVEL_TMUX_SOCKET` override (`internal/tmux/driver.go:166`).
+- A finished headless run is `succeeded` or `failed`, or `crashed` (`internal/api/types.go:17-37`). A succeeded headless run, or one that exited 78, keeps its replica slot (`internal/api/budget.go:252-268`), as ADR-010 rules.
+- What removes a finished row today:
+  - The next firing of a scheduled role deletes earlier firings' finished rows (`internal/team/controller.go:1544-1555`).
+  - A crash replacement clears crashed rows (`:1540`).
+  - A scale-down sheds the oldest rows first (`:1463-1479`).
+  - `marvel delete` removes them (`daemon.go:2047-2085`).
+- Nothing removes a finished row by age. The searches for retention, ttl, prune, gc and expire found only account-series retention, `work --prune`, and the schedule's run-history cap of three succeeded and three failed runs (`internal/api/schedule.go:285-286`, `:324`). That cap trims run records, not session rows.
+
+## 2. Can a destroyer tell a live owner? (aae-orc-9ttk)
+
+Not today: no session carries its creating daemon's identity. Under aae-orc-2cms's own branch rule, that means keep the behavior and make the listing say plainly that it cannot tell. The listing already does. Three gaps remain, and each is small.
+
+- **[P] R1. Confirm acts on what was shown.** `reap --confirm` destroys only the items the preceding listing printed. The listing prints a short digest of its item set. `--confirm <digest>` refuses if the recomputed set differs, and prints the difference. A set that grew between listing and confirm is exactly the case where a live daemon started meanwhile.
+- **[P] R2. A shared tmux server refuses by default.** When the daemon's tmux server was forced with `MARVEL_TMUX_SOCKET`, both `reap --confirm` and `--reclaim` refuse with that reason. `--include-shared` lifts the refusal. Without the override, a foreign daemon's sessions are on another server and out of reach, so the refusal covers the one case marvel can tell today.
+- **[P] R3. Unattended reclaim gets the stricter answer.** `--reclaim` runs at startup with no one watching, possibly from a service unit. It keeps today's kill set only under R2's condition. In addition, it never destroys a `marvel-*` session that has a client attached (`tmux list-clients -t`); it logs and leaves that one. Reap is interactive and has shown its list, so R1 is its guard.
+- **Later, not proposed now: an owner mark.** Stamping `@marvel_daemon=<root lock id>` on each pane at creation would let both paths refuse a live foreign owner and offer `--include-live`. That is the 9ttk probe's build. It costs a per-pane option, and a recovery story for panes made before the stamp. Hold it until a host actually runs two daemons on one server.
+
+## 3. When a finished script seat stops being listed (I-720)
+
+The operator, I-720 (2026-11-23), verbatim: "the fleet has several "old" seats that are scripts run and no longer in service, how should these get reclaimed over time so they are not presented forever?"
+
+Three classes of finished row stay forever today:
+- **(a) The last firing of a schedule that stopped.** The role's replicas went to 0, or its schedule was removed, so no next firing ever comes to delete it.
+- **(b) An unscheduled headless run that succeeded or exited 78.** It holds its slot by ADR-010, so the controller does not relaunch it. That is the design, not a leak, as long as the role is still declared.
+- **(c) The rows of a role removed from the manifest.** Whether a manifest apply deletes these was not verified here. The probe in section 4 settles it.
+
+Proposed:
+- **[P] R4. Retire a finished row whose role is no longer in service, after N days.** The controller deletes a finished row (succeeded, failed, crashed, or exit 78) older than N days since it ended, when its role is not declared with `replicas` above 0 and a live schedule (classes a and c). The row's run history keeps the record. A declared role's rows are never removed by age, so ADR-010's slot holding is unchanged (class b).
+- **[P] R5. Hide old finished rows by default.** `marvel get sessions` leaves out a finished row older than N days, with a count line ("4 finished sessions older than 7 days hidden; --all shows them"). This is display only, and slots are unchanged. It covers class (b) for the reader without touching the slot rule.
+- **N: recommended 7 days.** That is long enough to read a week's scheduled runs after the fact, and shorter than the bus's 8-day durable threshold, so a retired seat's mail record outlives its row. An operator who wants longer sets it per workspace.
+
+## 4. Acceptance (ADR-011)
+
+- R1: a session-manager test lists a set, adds one unrecorded session, and asserts `--confirm <old digest>` refuses with the difference printed and kills nothing.
+- R2: a test with `MARVEL_TMUX_SOCKET` set asserts `reap --confirm` and `--reclaim` refuse without `--include-shared` and proceed with it.
+- R3: a test with a fake attached client asserts `--reclaim` leaves that session and logs it.
+- R4: a controller test with a fake clock asserts a finished row of a role at `replicas: 0` is deleted after N days and not before, and that a finished row of a declared headless role is kept at any age.
+- R5: a CLI test asserts the hidden count line and `--all`.
+- Probe for class (c): apply a manifest without a role that has finished rows, then list sessions on a scratch daemon. This is Not yet measurable here, because no daemon was run for this note.
+
+## 5. Rulings needed
+
+- **R3: whether an unattended `--reclaim` should also refuse on any attached client.** The recommendation is yes. A human attached to a pane is a live owner marvel can see, today, without the owner mark.
+- **N: the default.** The recommendation is 7 days.
+- **R4: whether the controller deletes rows of a retired role by age, or only hides them (R5 alone).** The recommendation is to delete, because those roles are out of service by the manifest's own word.
+
+This recommendation is valid until 2026-12-17; the architect seat re-checks it then.
