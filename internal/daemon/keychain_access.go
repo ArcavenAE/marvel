@@ -2,6 +2,9 @@ package daemon
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os/exec"
 	"runtime"
 	"time"
@@ -17,10 +20,10 @@ const securityProgram = "/usr/bin/security"
 // keychain cannot hold a doctor run.
 const keychainProbeTimeout = 5 * time.Second
 
-// keychainRunner runs the probe's one command and reports only whether it exited
-// cleanly. It takes no argument, so nothing a caller supplies reaches the
-// command line, and it never keeps output, so nothing the command prints can
-// reach an answer, a log line or a test failure.
+// keychainRunner runs the probe's one command and reports whether it exited
+// cleanly, and how it did not. It takes no argument, so nothing a caller
+// supplies reaches the command line, and it never keeps output, so nothing the
+// command prints can reach an answer, a log line or a test failure.
 type keychainRunner func() error
 
 // probeKeychain asks whether this process's macOS session can reach its default
@@ -35,7 +38,27 @@ func probeKeychain(goos string, run keychainRunner) api.KeychainAccess {
 	if goos != "darwin" {
 		return api.KeychainAccess{}
 	}
-	return api.KeychainAccess{Supported: true, Readable: run() == nil}
+	err := run()
+	if err == nil {
+		return api.KeychainAccess{Supported: true, Readable: true}
+	}
+	return api.KeychainAccess{Supported: true, Detail: keychainFailure(err)}
+}
+
+// keychainFailure reduces a failed run to a class. It never reads the error's
+// text, which can carry a path, so only the class reaches an answer.
+func keychainFailure(err error) string {
+	var exit *exec.ExitError
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timed out"
+	case errors.As(err, &exit):
+		return fmt.Sprintf("exit status %d", exit.ExitCode())
+	case errors.Is(err, fs.ErrNotExist):
+		return "program not found"
+	default:
+		return "did not run"
+	}
 }
 
 // keychainProbeState holds what the get keychain-access answer reads, so a test
@@ -52,7 +75,12 @@ type keychainProbeState struct {
 func execKeychainRun() error {
 	ctx, cancel := context.WithTimeout(context.Background(), keychainProbeTimeout)
 	defer cancel()
-	return exec.CommandContext(ctx, securityProgram, "show-keychain-info").Run()
+	err := exec.CommandContext(ctx, securityProgram, "show-keychain-info").Run()
+	if ctx.Err() != nil {
+		// A run the timeout killed reads as a timeout, not as the kill signal.
+		return ctx.Err()
+	}
+	return err
 }
 
 // keychainAccess answers get keychain-access from the daemon's own session.

@@ -781,7 +781,8 @@ func TestNoNewRouteIntoTheDaemonsOwnSocket(t *testing.T) {
 		}
 	}
 	// The import ban lives in execImportViolations (limitwiring_exec_test.go),
-	// with its one pinned exception: os/exec in reexec_handoff.go.
+	// with its three pinned exceptions: os/exec in reexec_handoff.go,
+	// attach_exec.go and keychain_access.go.
 	for _, v := range execImportViolations(p) {
 		t.Error(v)
 	}

@@ -1,8 +1,12 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -28,7 +32,7 @@ func TestProbeKeychainReportsACleanRunAsReadable(t *testing.T) {
 func TestProbeKeychainReportsAFailedRunAsNotReadable(t *testing.T) {
 	t.Parallel()
 	got := probeKeychain("darwin", func() error { return errors.New("exit status 36") })
-	if want := (api.KeychainAccess{Supported: true, Readable: false}); got != want {
+	if want := (api.KeychainAccess{Supported: true, Readable: false, Detail: "did not run"}); got != want {
 		t.Errorf("answer = %+v, want %+v", got, want)
 	}
 }
@@ -70,7 +74,7 @@ func TestHandleGetAnswersKeychainAccess(t *testing.T) {
 	if err := json.Unmarshal(resp.Result, &got); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if want := (api.KeychainAccess{Supported: true, Readable: false}); got != want {
+	if want := (api.KeychainAccess{Supported: true, Readable: false, Detail: "did not run"}); got != want {
 		t.Errorf("answer with a failing probe = %+v, want %+v", got, want)
 	}
 }
@@ -85,5 +89,26 @@ func TestKeychainProbeProgramIsOneAbsolutePathWithABoundedTimeout(t *testing.T) 
 	}
 	if keychainProbeTimeout <= 0 || keychainProbeTimeout > 10*time.Second {
 		t.Errorf("keychainProbeTimeout = %v, want a bound of at most 10s", keychainProbeTimeout)
+	}
+}
+
+// A failed probe reaches the answer as a class and never as the error's text.
+func TestProbeKeychainNamesHowItFailed(t *testing.T) {
+	t.Parallel()
+	exit := exec.Command("/bin/sh", "-c", "exit 36").Run()
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{exit, "exit status 36"},
+		{context.DeadlineExceeded, "timed out"},
+		{fmt.Errorf("fork/exec /usr/bin/security: %w", fs.ErrNotExist), "program not found"},
+		{errors.New("something with /Users/someone/secret in it"), "did not run"},
+	}
+	for _, c := range cases {
+		got := probeKeychain("darwin", func() error { return c.err })
+		if got.Readable || got.Detail != c.want {
+			t.Errorf("err %v: answer = %+v, want not readable with detail %q", c.err, got, c.want)
+		}
 	}
 }

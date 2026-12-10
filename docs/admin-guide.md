@@ -185,17 +185,24 @@ env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u AI_AGENT marvel daemon &
 ```
 
 Finding-041 reports that a daemon started in such a terminal passes the
-terminal's keychain access to the seats it spawns. Then run `marvel doctor`. Its `keychain` line
-asks the daemon, from the daemon's own session, whether it can read the login
-keychain. The check runs `security show-keychain-info` with no keychain named, so it asks about the account's default keychain,
-which reads the keychain's settings and never an item, and the line carries two
-words and no keychain content. A PASS says the daemon's session reaches the
-keychain. It does not say a seat's credential is valid; the `login` lines cover
-that. A FAIL says to stop the daemon and start it again from a login terminal. The
-failure output of that command in a bad session has not been measured, so the
-FAIL branch is covered by tests that stand in for the command and not by a run in
-a session without keychain access. Measuring it on a seat in such a session is
-open follow-up work.
+terminal's keychain access to the seats it spawns. Then run `marvel doctor`. Its
+`keychain` line asks the daemon, from the daemon's own session, whether it can
+reach the default keychain's settings. The check runs `security show-keychain-info`
+with no keychain named, which reads those settings and never an item. The daemon's
+answer to doctor carries two booleans and, on a failure, a short class (an exit
+status, a timeout or a missing program). The rendered line carries no keychain
+content.
+
+The line is a fact and not a verdict. When the settings are reachable it prints
+`INFO`, not `PASS`, because finding-041's failure is a refused item read and
+nobody has yet shown that this command fails in such a session, so a reachable
+answer does not prove the credential is. It does not say a seat's credential is
+valid either; the `login` lines cover that. When the command fails, the line is a
+`FAIL` that names how it failed and says to start the daemon again from a login
+terminal if it was not started from one. The failure of that command in a bad
+session has not been measured, so the `FAIL` branch is covered by tests that stand
+in for the command and not by a run in a session without keychain access.
+Measuring it on a seat in such a session is open follow-up work.
 
 ### Background daemon
 

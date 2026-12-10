@@ -66,8 +66,8 @@ type doctorInput struct {
 	// Installs names the installed-copies records doctor reads. The zero
 	// value reads nothing.
 	Installs installSource
-	// Keychain asks the daemon whether its own macOS session can read the
-	// login keychain. It returns an error when no daemon answers. Nil means no
+	// Keychain asks the daemon whether its own macOS session can reach the
+	// default keychain's settings. It returns an error when no daemon answers. Nil means no
 	// read.
 	Keychain func() (api.KeychainAccess, error)
 }
@@ -276,10 +276,11 @@ func harnessOf(command string) (path, base string, ok bool) {
 	return "", "", false
 }
 
-// checkKeychain reports whether the daemon's own macOS session can read the
-// login keychain (finding-041: a daemon parented under a detached tmux server
-// cannot, so its seats come up logged out while their panes read running). The
-// daemon runs the probe and answers two booleans; the line carries nothing read
+// checkKeychain reports whether the daemon's own macOS session can reach the
+// default keychain's settings (finding-041: a daemon parented under a detached
+// tmux server cannot reach the keychain, so its seats come up logged out while
+// their panes read running). The daemon runs the probe and answers two
+// booleans and an error class on failure; the line carries nothing read
 // from the keychain. A daemon that does not answer is a SKIP, not a failure.
 func checkKeychain(r *doctorReport, in doctorInput) {
 	if in.Keychain == nil {
@@ -292,12 +293,18 @@ func checkKeychain(r *doctorReport, in doctorInput) {
 	case err != nil:
 		r.line(statSkip, "keychain", "no daemon answers, so its session was not asked", "")
 	case !got.Supported:
-		r.line(statSkip, "keychain", "not macOS, so there is no login keychain to ask", "")
+		r.line(statSkip, "keychain", "not macOS, so there is no keychain to ask", "")
 	case got.Readable:
-		r.line(statPass, "keychain", "the daemon's session can read the login keychain", "")
+		// Not a PASS: the probe reads the default keychain's settings, and no run
+		// in a session without keychain access has shown that it fails there.
+		r.line(statInfo, "keychain", "the default keychain's settings are reachable from the daemon's session; item access is not tested", "")
 	default:
-		r.line(statFail, "keychain", "the daemon's session cannot read the login keychain, so a seat that needs it comes up logged out",
-			"stop the daemon and start it again from a login terminal; see \"Starting the daemon on macOS\" in the admin guide")
+		why := got.Detail
+		if why == "" {
+			why = "no reason given"
+		}
+		r.line(statFail, "keychain", fmt.Sprintf("the daemon's session could not reach the default keychain's settings (%s), so a seat that needs the keychain may come up logged out", why),
+			"if the daemon was not started from a login terminal, stop it and start it again from one; see \"Starting the daemon on macOS\" in the admin guide")
 	}
 }
 

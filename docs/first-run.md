@@ -55,7 +55,7 @@ name = "solo"
     command = "claude"
 ```
 
-On macOS, start the daemon from your own login terminal, not from a detached tmux session. A daemon in a session that cannot read the login keychain starts seats that sit at the login prompt while `marvel get sessions` reads `running`. The admin guide's "Starting the daemon on macOS" has the command and the reason, and the `keychain` line of `marvel doctor` below asks the daemon whether its session can read the login keychain.
+On macOS, start the daemon from your own login terminal, not from a detached tmux session. A daemon in a session that cannot reach the keychain starts seats that sit at the login prompt while `marvel get sessions` reads `running`. The admin guide's "Starting the daemon on macOS" has the command and the reason, and the `keychain` line of `marvel doctor` below asks the daemon whether its session can reach the default keychain's settings.
 
 Check that the harness command resolves and that its login answers, then apply it:
 

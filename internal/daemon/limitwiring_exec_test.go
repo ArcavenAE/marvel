@@ -77,9 +77,10 @@ func TestAnOsExecImportInAnyOtherFileIsStillRefused(t *testing.T) {
 		}
 		return pkgFiles{fset: fset, files: map[string]*ast.File{name: f}}
 	}
-	// Two files may import os/exec: the reexec probe's, and the attach
-	// command's (director ruling 01M88CD904, item 1). A name that only
-	// resembles either is refused.
+	// Three files may import os/exec: the reexec probe's, the attach
+	// command's (director ruling 01M88CD904, item 1) and the keychain probe's
+	// (director message 01M9H2FYGVC9738F9C3A1VMQBW). A name that only
+	// resembles any of them is refused.
 	for _, allowed := range []string{execAllowedFile, "attach_exec.go", "keychain_access.go"} {
 		if got := execImportViolations(plant(allowed)); len(got) != 0 {
 			t.Errorf("the allowed file %s was refused: %v", allowed, got)

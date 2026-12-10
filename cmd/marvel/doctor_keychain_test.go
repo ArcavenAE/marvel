@@ -21,29 +21,38 @@ func doctorWithKeychain(t *testing.T, read func() (api.KeychainAccess, error)) (
 	return doctorRun(in)
 }
 
-// A daemon whose session reads the login keychain is a PASS that says whose
-// session was asked.
-func TestDoctorKeychainPassesWhenTheDaemonCanRead(t *testing.T) {
+// A daemon whose session reaches the default keychain's settings is an INFO
+// line, not a PASS: nothing has shown the probe fails in the session that
+// finding-041 describes, so it makes no verdict, and it says item access is not
+// tested.
+func TestDoctorKeychainInformsWhenTheDaemonCanRead(t *testing.T) {
 	out, failed := doctorWithKeychain(t, keychainOf(api.KeychainAccess{Supported: true, Readable: true}, nil))
 	l := lineWith(out, "keychain")
-	if !strings.HasPrefix(l, "PASS") || !strings.Contains(l, "daemon") {
-		t.Errorf("keychain line = %q, want a PASS naming the daemon's session\n%s", l, out)
+	if !strings.HasPrefix(l, "INFO") || !strings.Contains(l, "daemon") || !strings.Contains(l, "default keychain") || !strings.Contains(l, "item access is not tested") {
+		t.Errorf("keychain line = %q, want an INFO naming the daemon's session, the default keychain and that item access is not tested\n%s", l, out)
+	}
+	if strings.Contains(l, "PASS") || strings.Contains(l, "login keychain") {
+		t.Errorf("keychain line = %q, want neither PASS nor the login keychain, which the probe does not name", l)
 	}
 	if failed != 0 {
 		t.Errorf("failed = %d, want 0\n%s", failed, out)
 	}
 }
 
-// A daemon whose session cannot is a FAIL, with the fix that finding-041 gives:
-// start the daemon from a login terminal.
+// A daemon whose probe fails is a FAIL that names how it failed, as evidence and
+// not as a cause, with the fix that finding-041 gives: start the daemon from a
+// login terminal.
 func TestDoctorKeychainFailsWhenTheDaemonCannotRead(t *testing.T) {
-	out, failed := doctorWithKeychain(t, keychainOf(api.KeychainAccess{Supported: true, Readable: false}, nil))
+	out, failed := doctorWithKeychain(t, keychainOf(api.KeychainAccess{Supported: true, Readable: false, Detail: "timed out"}, nil))
 	l := lineWith(out, "keychain")
 	if !strings.HasPrefix(l, "FAIL") {
 		t.Fatalf("keychain line = %q, want a FAIL\n%s", l, out)
 	}
 	if failed != 1 {
 		t.Errorf("failed = %d, want 1\n%s", failed, out)
+	}
+	if !strings.Contains(l, "timed out") || !strings.Contains(l, "default keychain") {
+		t.Errorf("the FAIL line does not name the exit class and the default keychain: %q", l)
 	}
 	if !strings.Contains(out, "login terminal") || !strings.Contains(out, "admin guide") {
 		t.Errorf("the fix line does not name a login terminal and the admin guide\n%s", out)

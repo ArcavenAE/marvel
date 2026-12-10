@@ -82,12 +82,12 @@ func TestFirstRunStage1StatesTheKeychainRule(t *testing.T) {
 	t.Parallel()
 	first := readDoc(t, "first-run.md")
 	body := section(t, first, "## Stage 1: one real harness")
-	for _, want := range []string{"login keychain", "login terminal", "admin guide"} {
+	for _, want := range []string{"keychain", "login terminal", "admin guide"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("first-run Stage 1 does not mention %q", want)
 		}
 	}
-	if k, d := strings.Index(body, "login keychain"), strings.Index(body, "marvel doctor first-seat.toml"); k < 0 || d < 0 || k > d {
+	if k, d := strings.Index(body, "cannot reach the keychain"), strings.Index(body, "marvel doctor first-seat.toml"); k < 0 || d < 0 || k > d {
 		t.Errorf("the keychain rule (at %d) does not come before the doctor step (at %d)", k, d)
 	}
 }
