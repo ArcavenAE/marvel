@@ -100,6 +100,9 @@ type ManifestTeam struct {
 	// own. Relative values resolve against workspace.root only.
 	WorkDir string          `toml:"workdir,omitempty" yaml:"workdir,omitempty"`
 	Budget  *ManifestBudget `toml:"budget,omitempty" yaml:"budget,omitempty"`
+	// ResumeOnBoot is the team's resume-on-boot setting, the default for its
+	// roles (docs/design/resume-on-boot.md section 2.5). Nil means unset.
+	ResumeOnBoot *bool `toml:"resume_on_boot,omitempty" yaml:"resume_on_boot,omitempty"`
 	// AccountLabel is the login label every role of the team runs on unless
 	// the role declares its own. See api.Runtime.AccountLabel.
 	AccountLabel string         `toml:"account_label,omitempty" yaml:"account_label,omitempty"`
@@ -148,6 +151,9 @@ type ManifestRole struct {
 	// loads, from user, project and local. Omitted, every source loads, as
 	// before this key existed.
 	SettingsSources []string `toml:"settings_sources,omitempty" yaml:"settings_sources,omitempty"`
+	// ResumeOnBoot is the role's own resume-on-boot setting, which overrides its
+	// team's. Nil means unset.
+	ResumeOnBoot *bool `toml:"resume_on_boot,omitempty" yaml:"resume_on_boot,omitempty"`
 	// Writes names the functions the role writes. A role that names one is not
 	// started while its slot has an exposure record for it (marvel#945).
 	Writes []string `toml:"writes,omitempty" yaml:"writes,omitempty"`

@@ -345,6 +345,11 @@ type Cluster struct {
 	// ScheduleHistoryMax caps schedule.history on any role this cluster
 	// applies.
 	ScheduleHistoryMax int `yaml:"schedule_history_max,omitempty"`
+	// ResumeOnBoot and ResumeOnBootWithin are the cluster's resume-on-boot
+	// setting and its freshness window (docs/design/resume-on-boot.md section
+	// 2.5). Read them through ResumeOnBootEnabled and ResumeOnBootWindow.
+	ResumeOnBoot       *bool  `yaml:"resume_on_boot,omitempty"`
+	ResumeOnBootWithin string `yaml:"resume_on_boot_within,omitempty"`
 	// HostVitals turns on the host vitals sampler (docs/design/host-vitals.md):
 	// swap and memory pressure read once a minute and reported, nothing acted
 	// on. Unset is off.
@@ -1476,4 +1481,25 @@ func checkHubMonitor(addr string) error {
 		return nil
 	}
 	return fmt.Errorf("%q is not a loopback address; the monitor is read from the hub's own host", addr)
+}
+
+// ResumeOnBootEnabled reports the cluster's resume-on-boot setting
+// (docs/design/resume-on-boot.md section 2.5): on unless the cluster sets it
+// off. A cluster set off is a hard lock that no team or role setting lifts.
+//
+// RB4 red: declared so the tests compile; it answers false until the green
+// commit.
+func (c *Cluster) ResumeOnBootEnabled() bool {
+	return false
+}
+
+// ResumeOnBootWindow is the freshness bound for resume on boot: the cluster's
+// resume_on_boot_within, or 7 days when unset. A value that is not a positive
+// duration is an error. It reads days as well as the units time.ParseDuration
+// knows.
+//
+// RB4 red: declared so the tests compile; it answers zero until the green
+// commit.
+func (c *Cluster) ResumeOnBootWindow() (time.Duration, error) {
+	return 0, nil
 }
