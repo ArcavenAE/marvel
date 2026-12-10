@@ -600,7 +600,7 @@ func TestStartColdResumeStillMeetsTheBudget(t *testing.T) {
 		t.Fatalf("StartCold: %v", err)
 	}
 	if tm, _ := store.GetTeam(key); tm.Posture() != api.PostureConverge || tm.PostureSource != api.PostureSourceBoot {
-		t.Fatalf("posture = %q from %q, want converge from boot", tm.Posture(), tm.PostureSource)
+		t.Errorf("posture = %q from %q, want converge from boot", tm.Posture(), tm.PostureSource)
 	}
 
 	ctrl.ReconcileOnce()
@@ -650,5 +650,158 @@ func TestBootRunsComeOnlyFromScheduledRoles(t *testing.T) {
 	got := ctrl.bootRunsOf(tm)
 	if len(got) != 1 || got[0].Role != "nightly" || !got[0].StartedAt.Equal(start) || !got[0].EndedAt.Equal(end) {
 		t.Errorf("runs = %+v, want the one nightly run %v to %v", got, start, end)
+	}
+}
+
+// bootHeldCase is one wiring case where StartCold must leave a cold team held:
+// the money-safety conditions of section 2.3, reached through the daemon's
+// entry point and not through the pure function.
+type bootHeldCase struct {
+	name string
+	// stamp is the alive stamp: zero means none is written.
+	stamp time.Time
+	// seatCreated is when the lost seat's row was created.
+	seatCreated time.Time
+	// seatState is the lost seat's state; a running row with a pane counts the
+	// stamp itself as presence (condition 6), the other states do not (a crash-loop row would read as alive and the team as not cold).
+	seatState api.SessionState
+	seatPane  string
+	cfg       BootConfig
+	suspended bool
+}
+
+// TestStartColdHoldsWhereAConditionFails: each case is a cold team persisted at
+// converge that StartCold must still hold, and must not announce as resumed.
+func TestStartColdHoldsWhereAConditionFails(t *testing.T) {
+	skipIfNoTmux(t)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	fresh := now.Add(-time.Hour)
+	cases := []bootHeldCase{
+		{name: "stale alive stamp (cond 5)", stamp: now.Add(-30 * 24 * time.Hour), seatCreated: now.Add(-31 * 24 * time.Hour), seatState: api.SessionRunning, seatPane: "%999999", cfg: bootResumeConfig},
+		{name: "no alive stamp (cond 5)", seatCreated: now.Add(-time.Hour), seatState: api.SessionRunning, seatPane: "%999999", cfg: bootResumeConfig},
+		{name: "cluster setting off (cond 1)", stamp: fresh, seatCreated: now.Add(-24 * time.Hour), seatState: api.SessionRunning, seatPane: "%999999", cfg: BootConfig{ClusterOn: false, Window: bootResumeConfig.Window}},
+		{name: "suspended cluster (cond 2)", stamp: fresh, seatCreated: now.Add(-24 * time.Hour), seatState: api.SessionRunning, seatPane: "%999999", cfg: bootResumeConfig, suspended: true},
+		{name: "latest presence older than the window before the stamp (cond 6)", stamp: fresh, seatCreated: fresh.Add(-10 * 24 * time.Hour), seatState: api.SessionFailed, cfg: bootResumeConfig},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store, _, ctrl, cleanup := setup(t)
+			t.Cleanup(cleanup)
+			ring := events.NewRing(0)
+			ctrl.Events = ring
+			ctrl.now = newTestClock(now).Now
+			if tc.suspended {
+				ctrl.Suspended = func() bool { return true }
+			}
+			if tc.stamp.IsZero() {
+				// No bolt, so no stamp.
+			} else {
+				openStampedStore(t, store, tc.stamp)
+			}
+			createPostureTeam(t, store, "crew", api.PostureConverge, []api.Role{sleepRole("worker", 1)})
+			if err := store.CreateSession(&api.Session{
+				Name: "crew-worker-g1-0", Workspace: planTestWS, Team: "crew", Role: "worker", Generation: 1,
+				State: tc.seatState, PaneID: tc.seatPane, CreatedAt: tc.seatCreated,
+			}); err != nil {
+				t.Fatalf("seed seat: %v", err)
+			}
+
+			if err := ctrl.StartCold(tc.cfg); err != nil {
+				t.Fatalf("StartCold: %v", err)
+			}
+			tm, _ := store.GetTeam(planTestWS + "/crew")
+			if tm.Posture() != api.PostureHold || tm.PostureSource == api.PostureSourceBoot {
+				t.Errorf("posture = %q from %q, want hold and not from boot", tm.Posture(), tm.PostureSource)
+			}
+			if got := len(ring.Snapshot(events.Filter{Kind: events.Kind("team.resumed-on-boot")}, 0)); got != 0 {
+				t.Errorf("team.resumed-on-boot events = %d, want 0", got)
+			}
+			ctrl.ReconcileOnce()
+			if n := api.CountAlive(store.ListSessionsByTeam(planTestWS, "crew")); n != 0 {
+				t.Errorf("a held team spawned %d seat(s)", n)
+			}
+		})
+	}
+}
+
+// TestStartColdLeavesATeamWithASurvivingPaneAlone is section 2.2 step 2: a team
+// with a seat whose pane survived adoption is maintained, not cold, so it is not
+// boot-eligible. It converges from the start derivation, as today, and no
+// resumed-on-boot event is emitted. The surviving pane is a real one.
+func TestStartColdLeavesATeamWithASurvivingPaneAlone(t *testing.T) {
+	skipIfNoTmux(t)
+	store, _, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	ring := events.NewRing(0)
+	ctrl.Events = ring
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	ctrl.now = newTestClock(now).Now
+	openStampedStore(t, store, now.Add(-time.Hour))
+
+	createPostureTeam(t, store, "crew", api.PostureConverge, []api.Role{sleepRole("worker", 1), sleepRole("other", 1)})
+	if _, err := ctrl.SetConvergencePosture(planTestWS+"/crew", api.PostureConverge); err != nil {
+		t.Fatalf("converge: %v", err)
+	}
+	ctrl.ReconcileOnce() // spawns real seats, so real panes exist
+	if n := api.CountAlive(store.ListSessionsByTeam(planTestWS, "crew")); n != 2 {
+		t.Fatalf("setup spawned %d seat(s), want 2", n)
+	}
+	// One row loses its pane: the reboot took it, but its sibling's pane lives.
+	if err := store.UpdateSession(planTestWS+"/crew-other-g1-0", func(live *api.Session) error {
+		live.PaneID = "%999999"
+		return nil
+	}); err != nil {
+		t.Fatalf("lose one pane: %v", err)
+	}
+
+	if err := ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	tm, _ := store.GetTeam(planTestWS + "/crew")
+	if tm.PostureSource == api.PostureSourceBoot {
+		t.Errorf("a team with a surviving pane was resumed from boot")
+	}
+	if tm.Posture() != api.PostureConverge {
+		t.Errorf("posture = %q, want converge from the live pane", tm.Posture())
+	}
+	if got := len(ring.Snapshot(events.Filter{Kind: events.Kind("team.resumed-on-boot")}, 0)); got != 0 {
+		t.Errorf("team.resumed-on-boot events = %d, want 0", got)
+	}
+}
+
+// TestStartColdReadsTheCarriedPriorOfAStartHold is the wiring side of the RB5
+// "a start hold carrying a prior operator converge" row: a team a first cold
+// start held (source start, prior converge) and a second start finds cold again
+// resumes, because the persisted source is what the snapshot reads.
+func TestStartColdReadsTheCarriedPriorOfAStartHold(t *testing.T) {
+	skipIfNoTmux(t)
+	store, _, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	ring := events.NewRing(0)
+	ctrl.Events = ring
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	ctrl.now = newTestClock(now).Now
+	openStampedStore(t, store, now.Add(-time.Hour))
+
+	createPostureTeam(t, store, "crew", api.PostureHold, []api.Role{sleepRole("worker", 1)})
+	if err := store.UpdateTeam(planTestWS+"/crew", func(live *api.Team) error {
+		live.PostureSource = api.PostureSourceStart
+		live.PostureSetAt = now.Add(-2 * time.Hour)
+		live.PriorPosture = &api.PriorPosture{Posture: api.PostureConverge, Source: api.PostureSourceOperator, SetAt: now.Add(-48 * time.Hour)}
+		return nil
+	}); err != nil {
+		t.Fatalf("persist the start hold: %v", err)
+	}
+	seedLostSeat(t, store, planTestWS, "crew", "worker", now.Add(-24*time.Hour))
+
+	if err := ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	tm, _ := store.GetTeam(planTestWS + "/crew")
+	if tm.Posture() != api.PostureConverge || tm.PostureSource != api.PostureSourceBoot {
+		t.Errorf("posture = %q from %q, want converge from boot", tm.Posture(), tm.PostureSource)
+	}
+	if got := len(ring.Snapshot(events.Filter{Kind: events.Kind("team.resumed-on-boot")}, 0)); got != 1 {
+		t.Errorf("team.resumed-on-boot events = %d, want 1", got)
 	}
 }
