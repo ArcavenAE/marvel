@@ -37,6 +37,28 @@ func TestClusterResumeOnBootIsOnUnlessSetOff(t *testing.T) {
 	}
 }
 
+// A bad window is refused when the config is validated, not first found when a
+// daemon starts: a typo such as "soon" or "0h" fails Validate, and a good or
+// unset window passes.
+func TestValidateRefusesABadResumeOnBootWindow(t *testing.T) {
+	t.Parallel()
+	for _, doc := range []string{
+		"name: local\nresume_on_boot_within: soon\n",
+		"name: local\nresume_on_boot_within: 0h\n",
+	} {
+		cfg := &Config{Clusters: []Cluster{clusterFrom(t, doc)}}
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("Validate accepted %q, want an error naming resume_on_boot_within", doc)
+		}
+	}
+	for _, doc := range []string{"name: local\n", "name: local\nresume_on_boot_within: 3d\n"} {
+		cfg := &Config{Clusters: []Cluster{clusterFrom(t, doc)}}
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("Validate refused %q: %v", doc, err)
+		}
+	}
+}
+
 // The freshness window is 7 days unless the cluster sets it, in days or in the
 // units time.ParseDuration knows. A value that is not a positive duration is an
 // error, so a typo cannot read as a zero window that disables the setting.
@@ -50,6 +72,8 @@ func TestClusterResumeOnBootWindow(t *testing.T) {
 		{"unset is 7 days", "name: local\n", 7 * 24 * time.Hour},
 		{"days", "name: local\nresume_on_boot_within: 3d\n", 72 * time.Hour},
 		{"hours", "name: local\nresume_on_boot_within: 36h\n", 36 * time.Hour},
+		{"empty reads as unset", "name: local\nresume_on_boot_within: \"\"\n", 7 * 24 * time.Hour},
+		{"blank reads as unset", "name: local\nresume_on_boot_within: \"   \"\n", 7 * 24 * time.Hour},
 	}
 	for _, tc := range good {
 		c := clusterFrom(t, tc.doc)

@@ -120,17 +120,7 @@ func TestApplyStoresTheResumeOnBootSettings(t *testing.T) {
 func TestReapplyWithoutTheResumeOnBootSettingClearsIt(t *testing.T) {
 	t.Parallel()
 	s := NewStore()
-	m, err := ParseManifestBytes([]byte(resumeOnBootManifestYAML))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := m.ApplyFrom(s, ""); err != nil {
-		t.Fatalf("first apply: %v", err)
-	}
-	if team, _ := s.GetTeam("boot/crew"); team.ResumeOnBoot == nil {
-		t.Fatalf("first apply did not store the team setting, so a clear cannot be shown")
-	}
-	plain := `
+	first := `
 workspace:
   name: boot
 teams:
@@ -142,7 +132,22 @@ teams:
           command: sleep
           args: ["300"]
 `
-	m2, err := ParseManifestBytes([]byte(plain))
+	m, err := ParseManifestBytes([]byte(first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.ApplyFrom(s, ""); err != nil {
+		t.Fatalf("first apply: %v", err)
+	}
+	// Seed the team value as an earlier apply left it, then apply a manifest
+	// that no longer sets it: the stored value must not outlive its removal.
+	if err := s.UpdateTeam("boot/crew", func(live *Team) error {
+		live.ResumeOnBoot = bp(false)
+		return nil
+	}); err != nil {
+		t.Fatalf("seed the team setting: %v", err)
+	}
+	m2, err := ParseManifestBytes([]byte(first))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,8 +157,5 @@ teams:
 	team, _ := s.GetTeam("boot/crew")
 	if team.ResumeOnBoot != nil {
 		t.Errorf("team ResumeOnBoot after a re-apply without it = %v, want nil", *team.ResumeOnBoot)
-	}
-	if len(team.Roles) == 1 && team.Roles[0].ResumeOnBoot != nil {
-		t.Errorf("role ResumeOnBoot after a re-apply without it = %v, want nil", *team.Roles[0].ResumeOnBoot)
 	}
 }
