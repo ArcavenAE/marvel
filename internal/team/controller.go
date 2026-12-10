@@ -29,9 +29,13 @@ type Controller struct {
 	// hibernateSaid is the Since of the hibernate mark team.hibernated was last
 	// emitted for, per team, so it is said once. In memory: a restart says it again.
 	hibernateSaid map[string]time.Time
-	store         *api.Store
-	sessMgr       *session.Manager
-	SocketPath    string
+	// aliveWritten is when noteAlive last wrote the alive stamp, under aliveMu.
+	// In memory: a restart starts it empty and writes on its first tick.
+	aliveMu      sync.Mutex
+	aliveWritten time.Time
+	store        *api.Store
+	sessMgr      *session.Manager
+	SocketPath   string
 	// Events receives structured state-transition events. Nil is safe.
 	Events events.Emitter
 	// Suspended reports whether the cluster is suspended. While it is true
@@ -265,6 +269,32 @@ func NewController(store *api.Store, sessMgr *session.Manager) *Controller {
 		busHolds:       make(map[string]bool),
 		exposureHolds:  make(map[string]bool),
 	}
+}
+
+// aliveStampEvery is the least time between two writes of the daemon's alive
+// stamp. A tick inside it leaves the stamp alone, so the stamp costs one bolt
+// write a minute and not one per tick.
+const aliveStampEvery = time.Minute
+
+// noteAlive writes the daemon's alive stamp (docs/design/resume-on-boot.md,
+// RB3), at most once an aliveStampEvery. The throttle lives in memory and
+// starts empty, so the first tick after a restart overwrites whatever stamp the
+// last run left. A store with no bolt file has nothing to stamp and says
+// nothing; any other failure is logged and retried on the next tick.
+func (c *Controller) noteAlive() {
+	now := c.nowUTC()
+	c.aliveMu.Lock()
+	defer c.aliveMu.Unlock()
+	if !c.aliveWritten.IsZero() && now.Sub(c.aliveWritten) < aliveStampEvery {
+		return
+	}
+	if err := c.store.PersistAliveStamp(now); err != nil {
+		if !errors.Is(err, api.ErrBoltNotOpen) {
+			log.Printf("alive stamp: %v", err)
+		}
+		return
+	}
+	c.aliveWritten = now
 }
 
 func (c *Controller) nowUTC() time.Time {
@@ -575,6 +605,7 @@ func (c *Controller) ClearRoleHealthForRole(workspace, team, role string) bool {
 // ReconcileOnce runs one reconciliation pass for all teams.
 // Reaps dead sessions first so the reconciler sees accurate state.
 func (c *Controller) ReconcileOnce() {
+	c.noteAlive()
 	start := time.Now()
 	pruned := c.reconcileOnceLocked()
 	c.Timing.Record(timing.SiteReconcilePass, time.Since(start))
