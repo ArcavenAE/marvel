@@ -3,55 +3,42 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
-	"slices"
 	"testing"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/daemonrpc"
 )
 
-// The probe runs `security show-keychain-info` on the login keychain file and
-// nothing else, and reports only whether it exited cleanly.
-func TestProbeKeychainRunsOnlyTheSettingsCommand(t *testing.T) {
+// The probe runs its one command and reports only whether it exited cleanly.
+// The command's name and arguments are pinned by the exec inventory in
+// limitwiring_exec_test.go, since the runner takes none.
+func TestProbeKeychainReportsACleanRunAsReadable(t *testing.T) {
 	t.Parallel()
-	var name string
-	var args []string
-	got := probeKeychain("darwin", "/Users/someone", func(n string, a ...string) error {
-		name, args = n, slices.Clone(a)
-		return nil
-	})
+	calls := 0
+	got := probeKeychain("darwin", func() error { calls++; return nil })
 	if want := (api.KeychainAccess{Supported: true, Readable: true}); got != want {
 		t.Errorf("answer = %+v, want %+v", got, want)
 	}
-	if name != "/usr/bin/security" {
-		t.Errorf("ran %q, want /usr/bin/security", name)
-	}
-	wantArgs := []string{"show-keychain-info", "/Users/someone/Library/Keychains/login.keychain-db"}
-	if !slices.Equal(args, wantArgs) {
-		t.Errorf("args = %v, want %v (no item lookup, no -w, no -g)", args, wantArgs)
+	if calls != 1 {
+		t.Errorf("the probe ran its command %d times, want 1", calls)
 	}
 }
 
 func TestProbeKeychainReportsAFailedRunAsNotReadable(t *testing.T) {
 	t.Parallel()
-	got := probeKeychain("darwin", "/Users/someone", func(string, ...string) error {
-		return errors.New("exit status 36")
-	})
+	got := probeKeychain("darwin", func() error { return errors.New("exit status 36") })
 	if want := (api.KeychainAccess{Supported: true, Readable: false}); got != want {
 		t.Errorf("answer = %+v, want %+v", got, want)
 	}
 }
 
-func TestProbeKeychainAsksNothingOffMacOSOrWithNoHome(t *testing.T) {
+func TestProbeKeychainAsksNothingOffMacOS(t *testing.T) {
 	t.Parallel()
 	called := false
-	run := func(string, ...string) error { called = true; return nil }
-	if got := probeKeychain("linux", "/home/someone", run); got != (api.KeychainAccess{}) {
+	got := probeKeychain("linux", func() error { called = true; return nil })
+	if got != (api.KeychainAccess{}) {
 		t.Errorf("linux answer = %+v, want Supported false", got)
-	}
-	got := probeKeychain("darwin", "", run)
-	if want := (api.KeychainAccess{Supported: true, Readable: false}); got != want {
-		t.Errorf("darwin with no home = %+v, want %+v", got, want)
 	}
 	if called {
 		t.Error("the probe ran a program where it had nothing to ask")
@@ -64,7 +51,7 @@ func TestProbeKeychainAsksNothingOffMacOSOrWithNoHome(t *testing.T) {
 func TestHandleGetAnswersKeychainAccess(t *testing.T) {
 	d := newHandlerDaemon(t)
 	d.keychainGOOS = "darwin"
-	d.keychainRun = func(string, ...string) error { return nil }
+	d.keychainRun = func() error { return nil }
 	resp := d.handleGet(mustMarshal(t, daemonrpc.GetParams{ResourceType: "keychain-access"}))
 	if resp.Error != "" {
 		t.Fatalf("get keychain-access: %s", resp.Error)
@@ -77,7 +64,7 @@ func TestHandleGetAnswersKeychainAccess(t *testing.T) {
 		t.Errorf("answer = %+v, want %+v", got, want)
 	}
 
-	d.keychainRun = func(string, ...string) error { return errors.New("denied") }
+	d.keychainRun = func() error { return errors.New("denied") }
 	resp = d.handleGet(mustMarshal(t, daemonrpc.GetParams{ResourceType: "keychain-access"}))
 	got = api.KeychainAccess{}
 	if err := json.Unmarshal(resp.Result, &got); err != nil {
@@ -85,5 +72,18 @@ func TestHandleGetAnswersKeychainAccess(t *testing.T) {
 	}
 	if want := (api.KeychainAccess{Supported: true, Readable: false}); got != want {
 		t.Errorf("answer with a failing probe = %+v, want %+v", got, want)
+	}
+}
+
+// The program is one absolute path and the timeout is bounded (director message
+// 01M9H2FYGVC9738F9C3A1VMQBW, condition 2). The argument is pinned by the exec
+// inventory.
+func TestKeychainProbeProgramIsOneAbsolutePathWithABoundedTimeout(t *testing.T) {
+	t.Parallel()
+	if securityProgram != "/usr/bin/security" {
+		t.Errorf("securityProgram = %q, want /usr/bin/security", securityProgram)
+	}
+	if keychainProbeTimeout <= 0 || keychainProbeTimeout > 10*time.Second {
+		t.Errorf("keychainProbeTimeout = %v, want a bound of at most 10s", keychainProbeTimeout)
 	}
 }

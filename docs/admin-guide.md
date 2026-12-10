@@ -187,7 +187,7 @@ env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u AI_AGENT marvel daemon &
 Finding-041 reports that a daemon started in such a terminal passes the
 terminal's keychain access to the seats it spawns. Then run `marvel doctor`. Its `keychain` line
 asks the daemon, from the daemon's own session, whether it can read the login
-keychain. The check runs `security show-keychain-info` on the login keychain file,
+keychain. The check runs `security show-keychain-info` with no keychain named, so it asks about the account's default keychain,
 which reads the keychain's settings and never an item, and the line carries two
 words and no keychain content. A PASS says the daemon's session reaches the
 keychain. It does not say a seat's credential is valid; the `login` lines cover

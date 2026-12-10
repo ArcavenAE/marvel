@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"time"
 
@@ -18,26 +17,25 @@ const securityProgram = "/usr/bin/security"
 // keychain cannot hold a doctor run.
 const keychainProbeTimeout = 5 * time.Second
 
-// keychainRunner runs a program and reports only whether it exited cleanly. The
-// probe never keeps a program's output, so nothing a keychain command prints can
+// keychainRunner runs the probe's one command and reports only whether it exited
+// cleanly. It takes no argument, so nothing a caller supplies reaches the
+// command line, and it never keeps output, so nothing the command prints can
 // reach an answer, a log line or a test failure.
-type keychainRunner func(name string, args ...string) error
+type keychainRunner func() error
 
-// probeKeychain asks whether this process's macOS session can reach the login
-// keychain, by running `security show-keychain-info` on the login keychain file
+// probeKeychain asks whether this process's macOS session can reach its default
+// keychain, by running `security show-keychain-info` with no keychain named
 // (docs/admin-guide.md, "Starting the daemon on macOS"). That command reads the
-// keychain's settings, not an item. Off macOS there is nothing to ask. With no
-// home the file cannot be named, so the answer is not readable and nothing runs.
-func probeKeychain(goos, home string, run keychainRunner) api.KeychainAccess {
+// keychain's settings, not an item. Off macOS there is nothing to ask.
+//
+// Authority: director message 01M9H2FYGVC9738F9C3A1VMQBW, amending ruling
+// 01M88CD904. One file, one path, one argument, no stdin, no shell, a bounded
+// timeout, and a status in place of the output.
+func probeKeychain(goos string, run keychainRunner) api.KeychainAccess {
 	if goos != "darwin" {
 		return api.KeychainAccess{}
 	}
-	if home == "" {
-		return api.KeychainAccess{Supported: true}
-	}
-	login := filepath.Join(home, "Library", "Keychains", "login.keychain-db")
-	err := run(securityProgram, "show-keychain-info", login)
-	return api.KeychainAccess{Supported: true, Readable: err == nil}
+	return api.KeychainAccess{Supported: true, Readable: run() == nil}
 }
 
 // keychainProbeState holds what the get keychain-access answer reads, so a test
@@ -51,15 +49,14 @@ type keychainProbeState struct {
 
 // execKeychainRun runs the program with its output discarded, under the probe
 // timeout.
-func execKeychainRun(name string, args ...string) error {
+func execKeychainRun() error {
 	ctx, cancel := context.WithTimeout(context.Background(), keychainProbeTimeout)
 	defer cancel()
-	return exec.CommandContext(ctx, name, args...).Run()
+	return exec.CommandContext(ctx, securityProgram, "show-keychain-info").Run()
 }
 
-// keychainAccess answers get keychain-access from the daemon's own session. The
-// home is the daemon's own HOME, the one its seats inherit.
-func (d *Daemon) keychainAccess(home string) api.KeychainAccess {
+// keychainAccess answers get keychain-access from the daemon's own session.
+func (d *Daemon) keychainAccess() api.KeychainAccess {
 	goos := d.keychainGOOS
 	if goos == "" {
 		goos = runtime.GOOS
@@ -68,5 +65,5 @@ func (d *Daemon) keychainAccess(home string) api.KeychainAccess {
 	if run == nil {
 		run = execKeychainRun
 	}
-	return probeKeychain(goos, home, run)
+	return probeKeychain(goos, run)
 }

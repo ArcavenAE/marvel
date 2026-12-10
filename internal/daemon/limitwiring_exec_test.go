@@ -27,6 +27,13 @@ const execAllowedFile = "reexec_handoff.go"
 // attachExecFile holds the attach channel's one process.
 const attachExecFile = "attach_exec.go"
 
+// keychainExecFile holds the keychain probe's one process: /usr/bin/security
+// with the one argument show-keychain-info. Director message
+// 01M9H2FYGVC9738F9C3A1VMQBW, amending ruling 01M88CD904, allows it on the
+// conditions that it is this file only, with a fixed path and argument, no
+// stdin, a bounded timeout, no shell, and a status in place of the output.
+const keychainExecFile = "keychain_access.go"
+
 // execImportViolations lists every import in p that opens a route to a socket
 // or a process, except os/exec in execAllowedFile.
 func execImportViolations(p pkgFiles) []string {
@@ -39,8 +46,8 @@ func execImportViolations(p pkgFiles) []string {
 		path, _ := strconv.Unquote(imp.Path.Value)
 		switch path {
 		case "os/exec":
-			if file != execAllowedFile && file != attachExecFile {
-				out = append(out, file+" imports os/exec; only "+execAllowedFile+" and "+attachExecFile+" may")
+			if file != execAllowedFile && file != attachExecFile && file != keychainExecFile {
+				out = append(out, file+" imports os/exec; only "+execAllowedFile+", "+attachExecFile+" and "+keychainExecFile+" may")
 			}
 		case "net/http", "net/rpc":
 			out = append(out, file+" imports "+path+"; the daemon package opens no other route to a socket or a process")
@@ -73,19 +80,19 @@ func TestAnOsExecImportInAnyOtherFileIsStillRefused(t *testing.T) {
 	// Two files may import os/exec: the reexec probe's, and the attach
 	// command's (director ruling 01M88CD904, item 1). A name that only
 	// resembles either is refused.
-	for _, allowed := range []string{execAllowedFile, "attach_exec.go"} {
+	for _, allowed := range []string{execAllowedFile, "attach_exec.go", "keychain_access.go"} {
 		if got := execImportViolations(plant(allowed)); len(got) != 0 {
 			t.Errorf("the allowed file %s was refused: %v", allowed, got)
 		}
 	}
-	for _, other := range []string{"daemon.go", "reexec_handoff_extra.go", "planted.go", "attach_exec_extra.go", "sshattach.go", "sshserver.go"} {
+	for _, other := range []string{"daemon.go", "reexec_handoff_extra.go", "planted.go", "attach_exec_extra.go", "keychain_access_extra.go", "keychain.go", "sshattach.go", "sshserver.go"} {
 		if got := execImportViolations(plant(other)); len(got) != 1 || !strings.Contains(got[0], other) {
 			t.Errorf("os/exec in %s: violations = %v, want one naming the file", other, got)
 		}
 	}
 }
 
-// The inventory: exactly two exec calls in the package, each in one function
+// The inventory: exactly three exec calls in the package, each in one function
 // of one file, each with its arguments pinned. The probe's command builder
 // takes the resolved exe and the three fixed arguments. The attach command
 // builder takes the tmux binary, the socket name the resolver returned, and
@@ -95,6 +102,7 @@ func TestTheOnlyProcessesTheDaemonStartsAreTheProbeAndTheAttachClient(t *testing
 	t.Parallel()
 	const probeKey = "exec.CommandContext in probeCommand (reexec_handoff.go)"
 	const attachKey = "exec.Command in attachCommand (attach_exec.go)"
+	const keychainKey = "exec.CommandContext in execKeychainRun (keychain_access.go)"
 	got := map[string]int{}
 	args := map[string][]string{}
 	p := parseDaemon(t)
@@ -115,7 +123,7 @@ func TestTheOnlyProcessesTheDaemonStartsAreTheProbeAndTheAttachClient(t *testing
 		}
 		return true
 	})
-	want := map[string]int{probeKey: 1, attachKey: 1}
+	want := map[string]int{probeKey: 1, attachKey: 1, keychainKey: 1}
 	for k, n := range got {
 		if want[k] != n {
 			t.Errorf("%s: %d calls, inventoried as %d", k, n, want[k])
@@ -129,6 +137,8 @@ func TestTheOnlyProcessesTheDaemonStartsAreTheProbeAndTheAttachClient(t *testing
 	wantArgs := map[string][]string{
 		probeKey:  {"ctx", "exe", `"version"`, `"--capabilities"`, `"--json"`},
 		attachKey: {`"tmux"`, `"-L"`, "socket", `"attach"`, `"-t"`, `"%"+desk`},
+		// One fixed path and one fixed argument: no keychain name, no caller input.
+		keychainKey: {"ctx", "securityProgram", `"show-keychain-info"`},
 	}
 	for k, w := range wantArgs {
 		if strings.Join(args[k], ",") != strings.Join(w, ",") {
