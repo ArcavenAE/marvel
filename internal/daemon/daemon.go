@@ -1968,6 +1968,9 @@ func (d *Daemon) handleGet(params json.RawMessage) daemonrpc.Response {
 		result = d.budgetRows()
 	case "account-logins":
 		result = d.accountLogins(time.Now().UTC())
+	case "keychain-access":
+		home, _ := os.UserHomeDir()
+		result = d.keychainAccess(home)
 	case "account-readings":
 		result = d.accountReadingRows(p.Account, p.SinceSeconds, time.Now().UTC())
 	case "schedules":

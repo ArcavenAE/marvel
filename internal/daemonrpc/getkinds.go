@@ -42,6 +42,7 @@ var GetKinds = []GetKind{
 	{Name: "schedules", Aliases: []string{"schedule"}, Method: MethodGet, FanOut: true},
 	{Name: "account-readings", Method: MethodGet},
 	{Name: "account-logins", Method: MethodGet},
+	{Name: "keychain-access", Method: MethodGet, Hidden: true},
 	{Name: "vitals", Method: MethodHostVitals, FanOut: true},
 	{Name: "register", Aliases: []string{"registers"}, Method: MethodGet},
 	{Name: "team-load", Method: MethodGet, Hidden: true},
