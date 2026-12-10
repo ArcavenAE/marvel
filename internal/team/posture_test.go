@@ -668,6 +668,8 @@ type bootHeldCase struct {
 	seatPane  string
 	cfg       BootConfig
 	suspended bool
+	// hibernated marks the team hibernated before the start (condition 3).
+	hibernated bool
 }
 
 // TestStartColdHoldsWhereAConditionFails: each case is a cold team persisted at
@@ -681,6 +683,7 @@ func TestStartColdHoldsWhereAConditionFails(t *testing.T) {
 		{name: "no alive stamp (cond 5)", seatCreated: now.Add(-time.Hour), seatState: api.SessionRunning, seatPane: "%999999", cfg: bootResumeConfig},
 		{name: "cluster setting off (cond 1)", stamp: fresh, seatCreated: now.Add(-24 * time.Hour), seatState: api.SessionRunning, seatPane: "%999999", cfg: BootConfig{ClusterOn: false, Window: bootResumeConfig.Window}},
 		{name: "suspended cluster (cond 2)", stamp: fresh, seatCreated: now.Add(-24 * time.Hour), seatState: api.SessionRunning, seatPane: "%999999", cfg: bootResumeConfig, suspended: true},
+		{name: "hibernated team (cond 3)", stamp: fresh, seatCreated: now.Add(-24 * time.Hour), seatState: api.SessionRunning, seatPane: "%999999", cfg: bootResumeConfig, hibernated: true},
 		{name: "latest presence older than the window before the stamp (cond 6)", stamp: fresh, seatCreated: fresh.Add(-10 * 24 * time.Hour), seatState: api.SessionFailed, cfg: bootResumeConfig},
 	}
 	for _, tc := range cases {
@@ -699,6 +702,14 @@ func TestStartColdHoldsWhereAConditionFails(t *testing.T) {
 				openStampedStore(t, store, tc.stamp)
 			}
 			createPostureTeam(t, store, "crew", api.PostureConverge, []api.Role{sleepRole("worker", 1)})
+			if tc.hibernated {
+				if err := store.UpdateTeam(planTestWS+"/crew", func(live *api.Team) error {
+					live.Hibernate = &api.HibernateMark{}
+					return nil
+				}); err != nil {
+					t.Fatalf("hibernate: %v", err)
+				}
+			}
 			if err := store.CreateSession(&api.Session{
 				Name: "crew-worker-g1-0", Workspace: planTestWS, Team: "crew", Role: "worker", Generation: 1,
 				State: tc.seatState, PaneID: tc.seatPane, CreatedAt: tc.seatCreated,
