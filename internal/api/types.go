@@ -1754,18 +1754,26 @@ type SpendTail struct {
 // whether its cluster has the setting on (docs/design/resume-on-boot.md section
 // 2.5). A cluster set off is a hard lock. On a cluster that is on, the most
 // specific level wins: the role's own value, else the team's, else on.
-//
-// RB4 red: declared so the tests compile; it answers false until the green
-// commit.
 func (t *Team) RoleResumesOnBoot(r *Role, clusterOn bool) bool {
-	return false
+	if !clusterOn {
+		return false
+	}
+	if r != nil && r.ResumeOnBoot != nil {
+		return *r.ResumeOnBoot
+	}
+	if t.ResumeOnBoot != nil {
+		return *t.ResumeOnBoot
+	}
+	return true
 }
 
 // ResumesOnBoot reports whether any role of the team resumes on boot. A team
-// whose roles are all off stays held.
-//
-// RB4 red: declared so the tests compile; it answers false until the green
-// commit.
+// whose roles are all off, or that has no roles, stays held.
 func (t *Team) ResumesOnBoot(clusterOn bool) bool {
+	for i := range t.Roles {
+		if t.RoleResumesOnBoot(&t.Roles[i], clusterOn) {
+			return true
+		}
+	}
 	return false
 }

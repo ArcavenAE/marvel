@@ -1244,6 +1244,9 @@ func (c *Config) Validate() error {
 		if _, err := cl.SeatEnvSpec(); err != nil {
 			errs = append(errs, err)
 		}
+		if _, err := cl.ResumeOnBootWindow(); err != nil {
+			errs = append(errs, fmt.Errorf("cluster %q: %w", cl.Name, err))
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -1483,23 +1486,45 @@ func checkHubMonitor(addr string) error {
 	return fmt.Errorf("%q is not a loopback address; the monitor is read from the hub's own host", addr)
 }
 
+// DefaultResumeOnBootWindow is the freshness bound when a cluster sets none
+// (operator ruling 2026-11-23, docs/design/resume-on-boot.md section 5, S2).
+const DefaultResumeOnBootWindow = 7 * 24 * time.Hour
+
 // ResumeOnBootEnabled reports the cluster's resume-on-boot setting
 // (docs/design/resume-on-boot.md section 2.5): on unless the cluster sets it
 // off. A cluster set off is a hard lock that no team or role setting lifts.
-//
-// RB4 red: declared so the tests compile; it answers false until the green
-// commit.
 func (c *Cluster) ResumeOnBootEnabled() bool {
-	return false
+	return c == nil || c.ResumeOnBoot == nil || *c.ResumeOnBoot
 }
 
 // ResumeOnBootWindow is the freshness bound for resume on boot: the cluster's
-// resume_on_boot_within, or 7 days when unset. A value that is not a positive
-// duration is an error. It reads days as well as the units time.ParseDuration
-// knows.
-//
-// RB4 red: declared so the tests compile; it answers zero until the green
-// commit.
+// resume_on_boot_within, or 7 days when unset or blank. A value that is not a
+// positive duration is an error. It reads whole days ("3d") as well as the
+// units time.ParseDuration knows.
 func (c *Cluster) ResumeOnBootWindow() (time.Duration, error) {
-	return 0, nil
+	if c == nil {
+		return DefaultResumeOnBootWindow, nil
+	}
+	raw := strings.TrimSpace(c.ResumeOnBootWithin)
+	if raw == "" {
+		return DefaultResumeOnBootWindow, nil
+	}
+	var d time.Duration
+	if days, ok := strings.CutSuffix(raw, "d"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil {
+			return 0, fmt.Errorf("resume_on_boot_within %q is not a positive duration", raw)
+		}
+		d = time.Duration(n) * 24 * time.Hour
+	} else {
+		parsed, err := time.ParseDuration(raw)
+		if err != nil {
+			return 0, fmt.Errorf("resume_on_boot_within %q is not a positive duration", raw)
+		}
+		d = parsed
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("resume_on_boot_within %q is not a positive duration", raw)
+	}
+	return d, nil
 }

@@ -1252,6 +1252,7 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 				Task:                 mr.Task,
 				SettingsSources:      mr.SettingsSources,
 				Writes:               normalizeWrites(mr.Writes),
+				ResumeOnBoot:         cloneBoolPtr(mr.ResumeOnBoot),
 			}
 			if mr.RestartPolicy != "" {
 				role.RestartPolicy = RestartPolicy(mr.RestartPolicy)
@@ -1316,14 +1317,15 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 
 		budget := mt.Budget.Budget()
 		team := &Team{
-			Name:       mt.Name,
-			Workspace:  m.Workspace.Name,
-			Roles:      roles,
-			Budget:     budget,
-			WorkDir:    teamAnchor(m.Workspace.Root, mt.WorkDir),
-			Generation: 1,
-			Claims:     claim(nil, source, now),
-			CreatedAt:  now,
+			Name:         mt.Name,
+			Workspace:    m.Workspace.Name,
+			Roles:        roles,
+			Budget:       budget,
+			ResumeOnBoot: cloneBoolPtr(mt.ResumeOnBoot),
+			WorkDir:      teamAnchor(m.Workspace.Root, mt.WorkDir),
+			Generation:   1,
+			Claims:       claim(nil, source, now),
+			CreatedAt:    now,
 		}
 		named[team.Key()] = true
 		// Update roles if team already exists; route through the store
@@ -1335,6 +1337,7 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 			if err := store.UpdateTeam(team.Key(), func(live *Team) error {
 				live.Roles = roles
 				live.Budget = budget
+				live.ResumeOnBoot = cloneBoolPtr(mt.ResumeOnBoot)
 				live.Claims = claim(live.Claims, source, now)
 				// A team the file names again stops pruning, in the same hold
 				// that claims it (docs/design/work-prune.md section 5).
@@ -1523,4 +1526,14 @@ func validSha256Hex(s string) bool {
 		}
 	}
 	return true
+}
+
+// cloneBoolPtr copies an optional setting, so a stored team and the manifest it
+// came from never share the pointer.
+func cloneBoolPtr(b *bool) *bool {
+	if b == nil {
+		return nil
+	}
+	v := *b
+	return &v
 }
