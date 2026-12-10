@@ -1,13 +1,17 @@
 package team
 
 import (
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/admission"
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/events"
+	"github.com/arcavenae/marvel/internal/session"
+	"github.com/arcavenae/marvel/internal/tmux"
 )
 
 // createPostureTeam creates a team (in the shared planTestWS workspace) with an
@@ -480,7 +484,8 @@ var bootResumeConfig = BootConfig{ClusterOn: true, Window: 7 * 24 * time.Hour}
 
 // seedLostSeat adds the row a host reboot leaves: running, with a pane id no
 // tmux pane matches, created a day before the stamp.
-func seedLostSeat(t *testing.T, store *api.Store, ws, team, role string, created time.Time) {
+func seedLostSeat(t *testing.T, store *api.Store, ws, team string, created time.Time) {
+	const role = "worker"
 	t.Helper()
 	if err := store.CreateSession(&api.Session{
 		Name:       team + "-" + role + "-g1-0",
@@ -540,7 +545,7 @@ func TestStartColdResumesAConvergedTeamThatLostItsSeats(t *testing.T) {
 		t.Fatalf("operator hold: %v", err)
 	}
 	for _, team := range []string{"crew", "optout", "held"} {
-		seedLostSeat(t, store, ws, team, "worker", now.Add(-24*time.Hour))
+		seedLostSeat(t, store, ws, team, now.Add(-24*time.Hour))
 	}
 
 	if err := ctrl.StartCold(bootResumeConfig); err != nil {
@@ -606,7 +611,7 @@ func TestStartColdResumeStillMeetsTheBudget(t *testing.T) {
 	createBudgetTeamFixture(t, store, "test-boot-budget", "crew", api.Budget{MaxSessions: 1}, []api.Role{sleepRole("worker", 1)})
 	const key = "test-boot-budget/crew"
 	setReplicas(t, store, key, "worker", 3)
-	seedLostSeat(t, store, "test-boot-budget", "crew", "worker", now.Add(-24*time.Hour))
+	seedLostSeat(t, store, "test-boot-budget", "crew", now.Add(-24*time.Hour))
 
 	if err := ctrl.StartCold(bootResumeConfig); err != nil {
 		t.Fatalf("StartCold: %v", err)
@@ -621,9 +626,9 @@ func TestStartColdResumeStillMeetsTheBudget(t *testing.T) {
 	clock.Advance(time.Hour)
 	ctrl.ReconcileOnce()
 	// Admission clips a refused spawn to the ceiling (1 here) and reports the
-	// refusal; a cold converge does the same today. Nothing past the ceiling.
-	if n := api.CountAlive(store.ListSessionsByTeam("test-boot-budget", "crew")); n > 1 {
-		t.Errorf("a refused budget still spawned %d seat(s), want at most the ceiling of 1", n)
+	// refusal; a cold converge at main does the same (alive 1, refused 1).
+	if n := api.CountAlive(store.ListSessionsByTeam("test-boot-budget", "crew")); n != 1 {
+		t.Errorf("a refused budget left %d seat(s), want exactly the ceiling of 1 (a cold converge at main measures 1)", n)
 	}
 	if got := len(ring.Snapshot(events.Filter{Kind: events.KindAdmissionRefused}, 0)); got != 1 {
 		t.Errorf("admission.refused events = %d, want 1", got)
@@ -701,6 +706,7 @@ func TestStartColdHoldsWhereAConditionFails(t *testing.T) {
 		{name: "no alive stamp (cond 5)", seatCreated: now.Add(-time.Hour), seatState: api.SessionRunning, seatPane: "%999999", cfg: bootResumeConfig},
 		{name: "cluster setting off (cond 1)", stamp: fresh, seatCreated: now.Add(-24 * time.Hour), seatState: api.SessionRunning, seatPane: "%999999", cfg: BootConfig{ClusterOn: false, Window: bootResumeConfig.Window}},
 		{name: "suspended cluster (cond 2)", stamp: fresh, seatCreated: now.Add(-24 * time.Hour), seatState: api.SessionRunning, seatPane: "%999999", cfg: bootResumeConfig, suspended: true},
+		{name: "a 1-day window and a 2-day-old stamp (cond 5)", stamp: now.Add(-48 * time.Hour), seatCreated: now.Add(-49 * time.Hour), seatState: api.SessionRunning, seatPane: "%999999", cfg: BootConfig{ClusterOn: true, Window: 24 * time.Hour}},
 		{name: "hibernated team (cond 3)", stamp: fresh, seatCreated: now.Add(-24 * time.Hour), seatState: api.SessionRunning, seatPane: "%999999", cfg: bootResumeConfig, hibernated: true},
 		{name: "latest presence older than the window before the stamp (cond 6)", stamp: fresh, seatCreated: fresh.Add(-10 * 24 * time.Hour), seatState: api.SessionFailed, cfg: bootResumeConfig},
 	}
@@ -821,7 +827,7 @@ func TestStartColdReadsTheCarriedPriorOfAStartHold(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("persist the start hold: %v", err)
 	}
-	seedLostSeat(t, store, planTestWS, "crew", "worker", now.Add(-24*time.Hour))
+	seedLostSeat(t, store, planTestWS, "crew", now.Add(-24*time.Hour))
 
 	if err := ctrl.StartCold(bootResumeConfig); err != nil {
 		t.Fatalf("StartCold: %v", err)
@@ -832,5 +838,155 @@ func TestStartColdReadsTheCarriedPriorOfAStartHold(t *testing.T) {
 	}
 	if got := len(ring.Snapshot(events.Filter{Kind: events.Kind("team.resumed-on-boot")}, 0)); got != 1 {
 		t.Errorf("team.resumed-on-boot events = %d, want 1", got)
+	}
+}
+
+// Rows P1 to P3 come from the mutant run on #1723 (second marvel-builder seat,
+// team arcaven-kinu): each kills one wrong wiring, named on its test.
+
+// P1 (kills "decide after the reap"): a running row with a pane counts the alive stamp as presence, so a team
+// whose only seat was created long before the stamp still resumes. After the
+// reap that row is crashed and the stamp no longer counts.
+func TestStartColdCountsTheStampAsPresenceOfAPanedRow(t *testing.T) {
+	skipIfNoTmux(t)
+	store, _, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	ctrl.now = newTestClock(now).Now
+	openStampedStore(t, store, now.Add(-time.Hour))
+	createPostureTeam(t, store, "crew", api.PostureConverge, []api.Role{sleepRole("worker", 1)})
+	seedLostSeat(t, store, planTestWS, "crew", now.Add(-10*24*time.Hour))
+	if err := ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatal(err)
+	}
+	tm, _ := store.GetTeam(planTestWS + "/crew")
+	if tm.PostureSource != api.PostureSourceBoot || tm.Posture() != api.PostureConverge {
+		t.Errorf("posture = %q from %q, want converge from boot", tm.Posture(), tm.PostureSource)
+	}
+}
+
+// P2 (kills "runs dropped"): a scheduled role's recent run is presence for condition 6.
+func TestStartColdCountsAScheduledRunAsPresence(t *testing.T) {
+	skipIfNoTmux(t)
+	store, _, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	ctrl.now = newTestClock(now).Now
+	stamp := now.Add(-time.Hour)
+	openStampedStore(t, store, stamp)
+	nightly := sleepRole("nightly", 1)
+	nightly.Schedule = &api.SchedulePolicy{}
+	createPostureTeam(t, store, "crew", api.PostureConverge, []api.Role{nightly})
+	if err := store.CreateSession(&api.Session{Name: "crew-nightly-g1-0", Workspace: planTestWS, Team: "crew", Role: "nightly", Generation: 1, State: api.SessionFailed, CreatedAt: stamp.Add(-10 * 24 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	key := planTestWS + "/crew/nightly"
+	if _, err := store.UpdateScheduleStatus(key, func(st *api.ScheduleStatus) bool {
+		st.Key = key
+		st.History = []api.RunRecord{{Session: "x", StartedAt: stamp.Add(-25 * time.Hour), EndedAt: stamp.Add(-24 * time.Hour)}}
+		return true
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatal(err)
+	}
+	tm, _ := store.GetTeam(planTestWS + "/crew")
+	if tm.PostureSource != api.PostureSourceBoot {
+		t.Errorf("posture = %q from %q, want converge from boot", tm.Posture(), tm.PostureSource)
+	}
+}
+
+// P3 (kills "prior not cleared"): the boot writer clears the carried prior.
+func TestStartColdClearsThePrior(t *testing.T) {
+	skipIfNoTmux(t)
+	store, _, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	ctrl.now = newTestClock(now).Now
+	openStampedStore(t, store, now.Add(-time.Hour))
+	createPostureTeam(t, store, "crew", api.PostureHold, []api.Role{sleepRole("worker", 1)})
+	if err := store.UpdateTeam(planTestWS+"/crew", func(live *api.Team) error {
+		live.PostureSource = api.PostureSourceStart
+		live.PriorPosture = &api.PriorPosture{Posture: api.PostureConverge, Source: api.PostureSourceOperator, SetAt: now.Add(-48 * time.Hour)}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seedLostSeat(t, store, planTestWS, "crew", now.Add(-24*time.Hour))
+	if err := ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatal(err)
+	}
+	tm, _ := store.GetTeam(planTestWS + "/crew")
+	if tm.PriorPosture != nil {
+		t.Errorf("prior = %+v, want nil after a boot resume", tm.PriorPosture)
+	}
+}
+
+// failingPanes is a real tmux driver whose pane listing fails, as a tmux outage
+// does.
+type failingPanes struct{ session.TmuxDriver }
+
+func (failingPanes) PaneStatuses() (map[string]tmux.PaneStatus, error) {
+	return nil, errors.New("tmux: no server running")
+}
+
+// TestStartColdResumesNothingWhenTmuxCannotBeAsked: a tmux outage cannot tell a
+// lost pane from a living one, so no team resumes (the money-safe answer).
+func TestStartColdResumesNothingWhenTmuxCannotBeAsked(t *testing.T) {
+	skipIfNoTmux(t)
+	store := api.NewStore()
+	driver, err := tmux.NewDriver()
+	if err != nil {
+		t.Fatalf("new driver: %v", err)
+	}
+	ctrl := NewController(store, session.NewManager(store, failingPanes{driver}))
+	ring := events.NewRing(0)
+	ctrl.Events = ring
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	ctrl.now = newTestClock(now).Now
+	openStampedStore(t, store, now.Add(-time.Hour))
+	createPostureTeam(t, store, "crew", api.PostureConverge, []api.Role{sleepRole("worker", 1)})
+	seedLostSeat(t, store, planTestWS, "crew", now.Add(-24*time.Hour))
+
+	if err := ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	tm, _ := store.GetTeam(planTestWS + "/crew")
+	// A row with a pane is what makes tmux get asked, and with the listing
+	// failing the reap leaves that row running, so the start
+	// derivation reads the team as alive, as it does today. Nothing is from boot.
+	if tm.PostureSource == api.PostureSourceBoot {
+		t.Errorf("posture = %q from %q, want nothing resumed from boot", tm.Posture(), tm.PostureSource)
+	}
+	if got := len(ring.Snapshot(events.Filter{Kind: events.KindTeamResumedOnBoot}, 0)); got != 0 {
+		t.Errorf("team.resumed-on-boot events = %d, want 0", got)
+	}
+}
+
+// TestStartColdMessageNamesTheWithheldRoles: a role that opted out of a resumed
+// team is named in the event, so an operator can see what did not come back.
+func TestStartColdMessageNamesTheWithheldRoles(t *testing.T) {
+	skipIfNoTmux(t)
+	store, _, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	ring := events.NewRing(0)
+	ctrl.Events = ring
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	ctrl.now = newTestClock(now).Now
+	openStampedStore(t, store, now.Add(-time.Hour))
+
+	off := false
+	nightly := sleepRole("nightly", 1)
+	nightly.ResumeOnBoot = &off
+	createPostureTeam(t, store, "crew", api.PostureConverge, []api.Role{sleepRole("worker", 1), nightly})
+	seedLostSeat(t, store, planTestWS, "crew", now.Add(-24*time.Hour))
+
+	if err := ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	got := ring.Snapshot(events.Filter{Kind: events.KindTeamResumedOnBoot}, 0)
+	if len(got) != 1 || !strings.Contains(got[0].Message, "nightly") || strings.Contains(got[0].Message, "worker") {
+		t.Errorf("events = %+v, want one resumed-on-boot naming nightly as withheld and not worker", got)
 	}
 }
