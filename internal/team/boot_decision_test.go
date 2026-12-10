@@ -256,6 +256,20 @@ func TestResumeOnBootGaps(t *testing.T) {
 			oldBackoff(s, time.Time{})
 			s.Runs = []bootRun{{Role: "w", StartedAt: s.AliveStamp.Add(-time.Hour)}}
 		}, true, bootResume, nil},
+		// G3b: a finished run is placed by its end, not its start.
+		{"G3b a run started 10 days before the stamp and ended an hour before it", func(s *bootSnapshot, c *resumeConfig) {
+			oldBackoff(s, time.Time{})
+			s.Runs = []bootRun{{Role: "w", StartedAt: s.AliveStamp.Add(-10 * day), EndedAt: s.AliveStamp.Add(-time.Hour)}}
+		}, true, bootResume, nil},
+		// 23b: no stamp is no stamp, whatever time the field holds.
+		{"23b no stamp recorded, with a fresh time in the field", func(s *bootSnapshot, c *resumeConfig) {
+			s.HaveStamp = false
+		}, false, bootStoreStale, nil},
+		// An empty team: no row and no run is no presence.
+		{"G7 a team with no seats and no runs, fresh stamp", func(s *bootSnapshot, c *resumeConfig) {
+			s.Seats = nil
+			s.Runs = nil
+		}, false, bootNotRecent, nil},
 		// G4: a pending row with a pane counts only by heartbeat and creation.
 		{"G4 pending with a pane and an old creation time", func(s *bootSnapshot, c *resumeConfig) {
 			s.Seats = []bootSeat{{Role: "w", State: api.SessionPending, PaneID: "%1", CreatedAt: s.AliveStamp.Add(-30 * day)}}
