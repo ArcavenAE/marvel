@@ -88,10 +88,86 @@ type bootDecision struct {
 	Withheld []string
 }
 
-// resumeOnBoot decides whether a cold team converges on boot.
+// resumeOnBoot decides whether a cold team converges on boot
+// (docs/design/resume-on-boot.md section 2.3). It checks, in this order: a
+// surviving pane (the team is maintained, not cold, so it is not
+// boot-eligible), then conditions 1 to 6, and names the first that fails.
 //
-// RB5 red: declared so the tests compile; it answers the zero decision until
-// the green commit.
+// Two readings the design does not state outright, both pinned by the tests:
+// "within the bound" is inclusive (a stamp or a presence exactly one window old
+// is fresh), and the surviving-pane test comes before condition 1.
 func resumeOnBoot(snap bootSnapshot, cfg resumeConfig, now time.Time) bootDecision {
-	return bootDecision{}
+	hold := func(r bootReason) bootDecision { return bootDecision{Reason: r} }
+
+	if snap.PaneSurvived {
+		return hold(bootPaneSurvived)
+	}
+	// 1. The setting is on for at least one role (section 2.5).
+	if !snap.Team.ResumesOnBoot(cfg.ClusterOn) {
+		return hold(bootSettingOff)
+	}
+	// 2. The cluster is not suspended.
+	if snap.Suspended {
+		return hold(bootSuspended)
+	}
+	// 3. The team is not hibernated, in either state.
+	if snap.Team.Hibernate != nil {
+		return hold(bootHibernated)
+	}
+	// 4. It was running before: the effective posture is converge. A hold the
+	// start derivation wrote reads as the posture it overwrote (the prior), so
+	// a reboot followed by a second restart keeps the fact. Only the posture
+	// of the prior is read, never its source: a hold set by the operator stays
+	// held because the prior carries hold.
+	effective := snap.Team.Posture()
+	if snap.Team.PostureSource == api.PostureSourceStart && snap.Team.PriorPosture != nil {
+		effective = snap.Team.PriorPosture.Posture
+	}
+	if effective != api.PostureConverge {
+		return hold(bootNotRunning)
+	}
+	// 5. The store is fresh: the alive stamp is within the window of now.
+	if !snap.HaveStamp || now.Sub(snap.AliveStamp) > cfg.Window {
+		return hold(bootStoreStale)
+	}
+	// 6. The team was live near the end: its latest presence is within the
+	// window of the alive stamp, not of now.
+	if snap.AliveStamp.Sub(latestPresence(snap)) > cfg.Window {
+		return hold(bootNotRecent)
+	}
+
+	d := bootDecision{Resume: true, Reason: bootResume}
+	for i := range snap.Team.Roles {
+		if !snap.Team.RoleResumesOnBoot(&snap.Team.Roles[i], cfg.ClusterOn) {
+			d.Withheld = append(d.Withheld, snap.Team.Roles[i].Name)
+		}
+	}
+	return d
+}
+
+// latestPresence is the latest time any row or run of the team shows it was
+// there (section 2.3 condition 6): a heartbeat, a creation time, a run's start
+// or end, and, for a row still running with a pane recorded, the alive stamp
+// itself, since the reap would have taken the row had its pane been gone a
+// tick earlier. Only a running row counts that way; a pending or
+// crashloop-backoff row counts by heartbeat and creation alone.
+func latestPresence(snap bootSnapshot) time.Time {
+	var latest time.Time
+	note := func(t time.Time) {
+		if t.After(latest) {
+			latest = t
+		}
+	}
+	for _, seat := range snap.Seats {
+		note(seat.LastHeartbeat)
+		note(seat.CreatedAt)
+		if seat.State == api.SessionRunning && seat.PaneID != "" {
+			note(snap.AliveStamp)
+		}
+	}
+	for _, run := range snap.Runs {
+		note(run.StartedAt)
+		note(run.EndedAt)
+	}
+	return latest
 }
