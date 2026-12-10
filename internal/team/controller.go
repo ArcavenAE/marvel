@@ -730,6 +730,13 @@ func (c *Controller) InitConvergencePosture() error {
 		key := t.Key()
 		now := c.nowUTC()
 		if err := c.store.UpdateTeam(key, func(live *api.Team) error {
+			// Keep what this derivation overwrites (RB2), unless the record
+			// already carries it from an earlier cold start: a start-written
+			// posture is not the operator's fact, so a second start must not
+			// replace the carried one with it.
+			if live.PriorPosture == nil || live.PostureSource != api.PostureSourceStart {
+				live.PriorPosture = &api.PriorPosture{Posture: live.Posture(), Source: live.PostureSource, SetAt: live.PostureSetAt}
+			}
 			live.ConvergencePosture = want
 			live.PostureSource = api.PostureSourceStart
 			live.PostureSetAt = now
@@ -782,6 +789,7 @@ func (c *Controller) SetConvergencePosture(teamKey string, posture api.Convergen
 		if err := c.store.UpdateTeam(key, func(live *api.Team) error {
 			live.ConvergencePosture = posture
 			live.PostureSource = api.PostureSourceOperator
+			live.PriorPosture = nil
 			live.PostureSetAt = now
 			return nil
 		}); err != nil {
