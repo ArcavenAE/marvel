@@ -1515,6 +1515,11 @@ func (c *Cluster) ResumeOnBootWindow() (time.Duration, error) {
 		if err != nil {
 			return 0, fmt.Errorf("resume_on_boot_within %q is not a positive duration", raw)
 		}
+		// A count past this wraps the 64-bit nanosecond total, and a wrap can
+		// land on a small positive value that reads as a valid window.
+		if n > int(math.MaxInt64/int64(24*time.Hour)) {
+			return 0, fmt.Errorf("resume_on_boot_within %q is not a positive duration", raw)
+		}
 		d = time.Duration(n) * 24 * time.Hour
 	} else {
 		parsed, err := time.ParseDuration(raw)
