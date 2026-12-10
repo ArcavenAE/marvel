@@ -1213,6 +1213,11 @@ func (d *Daemon) shutdown(teardown bool) {
 	// Flush before releasing the file handle: on the detach path the
 	// records written here are exactly what the next start adopts from.
 	// Both calls are no-ops when persistence is disabled.
+	// The alive stamp goes in first, so the file a resume on boot reads says
+	// when this daemon last ran (RB3). Teardown and detach both write it.
+	if err := d.store.PersistAliveStamp(time.Now().UTC()); err != nil && !errors.Is(err, api.ErrBoltNotOpen) {
+		log.Printf("alive stamp: %v", err)
+	}
 	if err := d.store.Checkpoint(); err != nil {
 		log.Printf("checkpoint state: %v", err)
 	}
