@@ -71,3 +71,20 @@ func TestTwoTicksInAMinuteWriteTheAliveStampOnce(t *testing.T) {
 	ctrl.ReconcileOnce()
 	wantStamp(t, store, t0.Add(61*time.Second), "tick 61s after the first")
 }
+
+// A stamp left by a previous run is overwritten by the first tick after a
+// restart. The throttle starts empty in memory, so it cannot read the old
+// stamp as "written a moment ago".
+func TestFirstTickAfterARestartOverwritesAnOldAliveStamp(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	store, ctrl := aliveStampFixture(t)
+	old := now.Add(-7 * 24 * time.Hour)
+	if err := store.PersistAliveStamp(old); err != nil {
+		t.Fatalf("seed the old stamp: %v", err)
+	}
+	ctrl.now = newTestClock(now).Now
+
+	ctrl.ReconcileOnce()
+	wantStamp(t, store, now, "first tick after a restart over a 7-day-old stamp")
+}
