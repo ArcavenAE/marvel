@@ -26,7 +26,10 @@ func wantPrior(t *testing.T, store *api.Store, key string, posture api.Convergen
 		t.Fatalf("get %s: %v", key, err)
 	}
 	if tm.PriorPosture == nil {
-		t.Fatalf("%s PriorPosture = nil, want %s from %s at %v", key, posture, src, at)
+		// Not fatal: a later check in the same test (the second start, the
+		// control team) must still run and report while this one is red.
+		t.Errorf("%s PriorPosture = nil, want %s from %s at %v", key, posture, src, at)
+		return
 	}
 	got := *tm.PriorPosture
 	if got.Posture != posture || got.Source != src || !got.SetAt.Equal(at) {
@@ -67,8 +70,9 @@ func TestColdStartCarriesThePriorPostureAcrossTwoStarts(t *testing.T) {
 		if tm.Posture() != api.PostureHold || tm.PostureSource != api.PostureSourceStart {
 			t.Fatalf("start #%d: posture %q from %q, want hold from start", start, tm.Posture(), tm.PostureSource)
 		}
-		wantPrior(t, store, "ws/a", api.PostureConverge, api.PostureSourceOperator, t0)
+		t.Logf("after start #%d", start)
 		wantNoPrior(t, store, "ws/b")
+		wantPrior(t, store, "ws/a", api.PostureConverge, api.PostureSourceOperator, t0)
 	}
 }
 
