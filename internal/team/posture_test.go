@@ -1,10 +1,12 @@
 package team
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/events"
 )
 
 // createPostureTeam creates a team (in the shared planTestWS workspace) with an
@@ -468,5 +470,185 @@ func TestOperatorConvergeStampsTheNamedTeamAndAllTeams(t *testing.T) {
 		if tm.PostureSource != api.PostureSourceOperator || !tm.PostureSetAt.Equal(clock.Now()) {
 			t.Errorf("%s after converge-all = %q at %v, want operator at %v", key, tm.PostureSource, tm.PostureSetAt, clock.Now())
 		}
+	}
+}
+
+// bootResumeConfig is the cluster setting the RB6 tests start under: on, with
+// the default 7-day window.
+var bootResumeConfig = BootConfig{ClusterOn: true, Window: 7 * 24 * time.Hour}
+
+// seedLostSeat adds the row a host reboot leaves: running, with a pane id no
+// tmux pane matches, created a day before the stamp.
+func seedLostSeat(t *testing.T, store *api.Store, ws, team, role string, created time.Time) {
+	t.Helper()
+	if err := store.CreateSession(&api.Session{
+		Name:       team + "-" + role + "-g1-0",
+		Workspace:  ws,
+		Team:       team,
+		Role:       role,
+		Generation: 1,
+		State:      api.SessionRunning,
+		PaneID:     "%999999",
+		CreatedAt:  created,
+	}); err != nil {
+		t.Fatalf("seed lost seat: %v", err)
+	}
+}
+
+// openStampedStore opens bolt on the store and writes an alive stamp, as the
+// daemon's last tick before the reboot would have.
+func openStampedStore(t *testing.T, store *api.Store, stamp time.Time) {
+	t.Helper()
+	if err := store.OpenBolt(filepath.Join(t.TempDir(), "state.bolt")); err != nil {
+		t.Fatalf("open bolt: %v", err)
+	}
+	if err := store.PersistAliveStamp(stamp); err != nil {
+		t.Fatalf("persist alive stamp: %v", err)
+	}
+}
+
+// TestStartColdResumesAConvergedTeamThatLostItsSeats is RB6 of
+// docs/design/resume-on-boot.md: a team persisted at converge whose seats a
+// reboot took, with a fresh alive stamp and the setting on, comes back at
+// converge from boot, with one team.resumed-on-boot event, and spawns nothing
+// until the normal reconcile path runs. Teams the decision holds stay held.
+func TestStartColdResumesAConvergedTeamThatLostItsSeats(t *testing.T) {
+	skipIfNoTmux(t)
+	store, _, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	ring := events.NewRing(0)
+	ctrl.Events = ring
+
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	ctrl.now = newTestClock(now).Now
+	openStampedStore(t, store, now.Add(-time.Hour))
+
+	const ws = planTestWS
+	off := false
+	createPostureTeam(t, store, "crew", api.PostureConverge, []api.Role{sleepRole("worker", 1)})
+	createPostureTeam(t, store, "optout", api.PostureConverge, []api.Role{sleepRole("worker", 1)})
+	if err := store.UpdateTeam(ws+"/optout", func(live *api.Team) error { live.ResumeOnBoot = &off; return nil }); err != nil {
+		t.Fatalf("opt out: %v", err)
+	}
+	createPostureTeam(t, store, "held", api.PostureHold, []api.Role{sleepRole("worker", 1)})
+	if err := store.UpdateTeam(ws+"/held", func(live *api.Team) error {
+		live.PostureSource = api.PostureSourceOperator
+		return nil
+	}); err != nil {
+		t.Fatalf("operator hold: %v", err)
+	}
+	for _, team := range []string{"crew", "optout", "held"} {
+		seedLostSeat(t, store, ws, team, "worker", now.Add(-24*time.Hour))
+	}
+
+	if err := ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+
+	crew, err := store.GetTeam(ws + "/crew")
+	if err != nil {
+		t.Fatalf("get crew: %v", err)
+	}
+	if crew.Posture() != api.PostureConverge || crew.PostureSource != api.PostureSourceBoot {
+		t.Errorf("crew posture = %q from %q, want converge from boot", crew.Posture(), crew.PostureSource)
+	}
+	for _, team := range []string{"optout", "held"} {
+		tm, _ := store.GetTeam(ws + "/" + team)
+		if tm.Posture() != api.PostureHold {
+			t.Errorf("%s posture = %q, want hold", team, tm.Posture())
+		}
+	}
+	if got := len(ring.Snapshot(events.Filter{Kind: events.Kind("team.resumed-on-boot")}, 0)); got != 1 {
+		t.Errorf("team.resumed-on-boot events = %d, want 1 (crew only)", got)
+	}
+	if n := api.CountAlive(store.ListSessionsByTeam(ws, "crew")); n != 0 {
+		t.Fatalf("StartCold spawned %d seat(s), want 0: spawning is the reconcile loop's", n)
+	}
+
+	ctrl.ReconcileOnce()
+	if n := api.CountAlive(store.ListSessionsByTeam(ws, "crew")); n != 1 {
+		t.Errorf("after one reconcile crew has %d seat(s), want 1", n)
+	}
+	for _, team := range []string{"optout", "held"} {
+		if n := api.CountAlive(store.ListSessionsByTeam(ws, team)); n != 0 {
+			t.Errorf("%s spawned %d seat(s), want 0", team, n)
+		}
+	}
+}
+
+// TestStartColdResumeStillMeetsTheBudget: a resumed team spawns through the
+// normal reconcile path, so a budget that refuses the spawn leaves it at
+// converge with nothing spawned and the refusal reported, as a cold converge
+// is today.
+func TestStartColdResumeStillMeetsTheBudget(t *testing.T) {
+	skipIfNoTmux(t)
+	store, _, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	ring := events.NewRing(0)
+	ctrl.Events = ring
+
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	ctrl.now = newTestClock(now).Now
+	openStampedStore(t, store, now.Add(-time.Hour))
+
+	createBudgetTeamFixture(t, store, "test-boot-budget", "crew", api.Budget{MaxSessions: 1}, []api.Role{sleepRole("worker", 1)})
+	const key = "test-boot-budget/crew"
+	setReplicas(t, store, key, "worker", 3)
+	seedLostSeat(t, store, "test-boot-budget", "crew", "worker", now.Add(-24*time.Hour))
+
+	if err := ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	if tm, _ := store.GetTeam(key); tm.Posture() != api.PostureConverge || tm.PostureSource != api.PostureSourceBoot {
+		t.Fatalf("posture = %q from %q, want converge from boot", tm.Posture(), tm.PostureSource)
+	}
+
+	ctrl.ReconcileOnce()
+	if n := api.CountAlive(store.ListSessionsByTeam("test-boot-budget", "crew")); n != 0 {
+		t.Errorf("a refused budget still spawned %d seat(s)", n)
+	}
+	if got := len(ring.Snapshot(events.Filter{Kind: events.KindAdmissionRefused}, 0)); got != 1 {
+		t.Errorf("admission.refused events = %d, want 1", got)
+	}
+	if tm, _ := store.GetTeam(key); tm.Posture() != api.PostureConverge {
+		t.Errorf("posture after the refusal = %q, want converge", tm.Posture())
+	}
+}
+
+// TestBootRunsComeOnlyFromScheduledRoles is the open item of the RB5 review:
+// the snapshot builder filters runs to the team's scheduled roles. A schedule
+// status the store keeps for a role that dropped its schedule must not count as
+// the team's presence at condition 6.
+func TestBootRunsComeOnlyFromScheduledRoles(t *testing.T) {
+	t.Parallel()
+	store := api.NewStore()
+	ctrl := NewController(store, nil)
+
+	nightly := sleepRole("nightly", 1)
+	nightly.Schedule = &api.SchedulePolicy{}
+	createPostureTeam(t, store, "crew", api.PostureConverge, []api.Role{nightly, sleepRole("worker", 1)})
+
+	start := time.Date(2026, 12, 9, 2, 0, 0, 0, time.UTC)
+	end := start.Add(10 * time.Minute)
+	stale := start.Add(-30 * 24 * time.Hour)
+	for role, at := range map[string]time.Time{"nightly": start, "worker": stale, "gone": stale} {
+		role, at := role, at
+		key := planTestWS + "/crew/" + role
+		if _, err := store.UpdateScheduleStatus(key, func(st *api.ScheduleStatus) bool {
+			st.Key = key
+			st.History = []api.RunRecord{{Session: role + "-g1-0", StartedAt: at, EndedAt: at.Add(10 * time.Minute)}}
+			return true
+		}); err != nil {
+			t.Fatalf("seed schedule status %s: %v", role, err)
+		}
+	}
+
+	tm, err := store.GetTeam(planTestWS + "/crew")
+	if err != nil {
+		t.Fatalf("get team: %v", err)
+	}
+	got := ctrl.bootRunsOf(tm)
+	if len(got) != 1 || got[0].Role != "nightly" || !got[0].StartedAt.Equal(start) || !got[0].EndedAt.Equal(end) {
+		t.Errorf("runs = %+v, want the one nightly run %v to %v", got, start, end)
 	}
 }
