@@ -20,9 +20,8 @@ var bootReapNow = time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 // seedLostRoleSeat adds the row a host reboot leaves for one role: running,
 // with a pane id no tmux pane matches.
-func seedLostRoleSeat(t *testing.T, store *api.Store, role string) {
+func seedLostRoleSeat(t *testing.T, store *api.Store, team, role string) {
 	t.Helper()
-	const team = "crew"
 	if err := store.CreateSession(&api.Session{
 		Name: team + "-" + role + "-g1-0", Workspace: planTestWS, Team: team, Role: role, Generation: 1,
 		State: api.SessionRunning, PaneID: "%999999", CreatedAt: bootReapNow.Add(-24 * time.Hour),
@@ -39,10 +38,10 @@ func bootReapRoles() []api.Role {
 }
 
 // roleHealthOf reads one role's crash-loop state.
-func roleHealthOf(c *Controller, role string) RoleHealth {
+func roleHealthOf(c *Controller, team, role string) RoleHealth {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if rh, ok := c.roleHealth[planTestWS+"/crew/"+role]; ok && rh != nil {
+	if rh, ok := c.roleHealth[planTestWS+"/"+team+"/"+role]; ok && rh != nil {
 		return *rh
 	}
 	return RoleHealth{}
@@ -78,8 +77,8 @@ func TestBootReapChargesNothingForAResumedTeam(t *testing.T) {
 	ctrl.now = newTestClock(bootReapNow).Now
 	openStampedStore(t, store, bootReapNow.Add(-time.Hour))
 	createPostureTeam(t, store, "crew", api.PostureConverge, bootReapRoles())
-	seedLostRoleSeat(t, store, "keeper")
-	seedLostRoleSeat(t, store, "worker")
+	seedLostRoleSeat(t, store, "crew", "keeper")
+	seedLostRoleSeat(t, store, "crew", "worker")
 
 	if err := ctrl.StartCold(bootResumeConfig); err != nil {
 		t.Fatalf("StartCold: %v", err)
@@ -88,13 +87,20 @@ func TestBootReapChargesNothingForAResumedTeam(t *testing.T) {
 		t.Fatalf("posture source = %q, want boot: the team must resume for this case to mean anything", tm.PostureSource)
 	}
 	for _, role := range []string{"keeper", "worker"} {
-		rh := roleHealthOf(ctrl, role)
+		rh := roleHealthOf(ctrl, "crew", role)
 		if rh.RestartCount != 0 || !rh.BackoffUntil.IsZero() {
 			t.Errorf("role %s health = %+v after the boot reap, want no charge and no backoff", role, rh)
 		}
 	}
 	if charges, failed := chargeEvents(ring, store, "crew"); charges != 0 || failed != 0 {
 		t.Errorf("reap accounting events = %d, failed rows = %d, want none of either", charges, failed)
+	}
+
+	// The reap still removes the dead rows; only the charge is skipped.
+	for _, sess := range store.ListSessionsByTeam(planTestWS, "crew") {
+		if sess.PaneID == "%999999" {
+			t.Errorf("row %s still holds the lost pane after the boot reap", sess.Name)
+		}
 	}
 
 	ctrl.ReconcileOnce()
@@ -115,17 +121,20 @@ func TestBootReapStillChargesATeamTheDecisionHolds(t *testing.T) {
 	ctrl.now = newTestClock(bootReapNow).Now
 	openStampedStore(t, store, bootReapNow.Add(-time.Hour))
 	createPostureTeam(t, store, "crew", api.PostureConverge, bootReapRoles())
-	seedLostRoleSeat(t, store, "keeper")
-	seedLostRoleSeat(t, store, "worker")
+	seedLostRoleSeat(t, store, "crew", "keeper")
+	seedLostRoleSeat(t, store, "crew", "worker")
 
 	if err := ctrl.StartCold(BootConfig{ClusterOn: false, Window: bootResumeConfig.Window}); err != nil {
 		t.Fatalf("StartCold: %v", err)
 	}
-	if rh := roleHealthOf(ctrl, "keeper"); !rh.BackoffUntil.Equal(saturationFreezeUntil) {
+	if rh := roleHealthOf(ctrl, "crew", "keeper"); !rh.BackoffUntil.Equal(saturationFreezeUntil) {
 		t.Errorf("keeper health = %+v, want frozen (restart_policy=never)", rh)
 	}
-	if rh := roleHealthOf(ctrl, "worker"); rh.RestartCount != 1 || !rh.BackoffUntil.After(bootReapNow) {
+	if rh := roleHealthOf(ctrl, "crew", "worker"); rh.RestartCount != 1 || !rh.BackoffUntil.After(bootReapNow) {
 		t.Errorf("worker health = %+v, want one charge and a backoff", rh)
+	}
+	if got := len(ring.Snapshot(events.Filter{Kind: events.KindSessionFailed}, 0)); got != 1 {
+		t.Errorf("session.failed events = %d, want the keeper's one", got)
 	}
 	if charges, failed := chargeEvents(ring, store, "crew"); charges == 0 || failed != 1 {
 		t.Errorf("reap accounting events = %d, failed rows = %d, want some events and the keeper's failed row", charges, failed)
@@ -142,8 +151,8 @@ func TestBootReapChargesACrashAfterTheResume(t *testing.T) {
 	ctrl.now = newTestClock(bootReapNow).Now
 	openStampedStore(t, store, bootReapNow.Add(-time.Hour))
 	createPostureTeam(t, store, "crew", api.PostureConverge, bootReapRoles())
-	seedLostRoleSeat(t, store, "keeper")
-	seedLostRoleSeat(t, store, "worker")
+	seedLostRoleSeat(t, store, "crew", "keeper")
+	seedLostRoleSeat(t, store, "crew", "worker")
 
 	if err := ctrl.StartCold(bootResumeConfig); err != nil {
 		t.Fatalf("StartCold: %v", err)
@@ -162,10 +171,91 @@ func TestBootReapChargesACrashAfterTheResume(t *testing.T) {
 	killPaneAndWait(t, byRole["keeper"].PaneID)
 
 	ctrl.ReconcileOnce()
-	if rh := roleHealthOf(ctrl, "worker"); rh.RestartCount != 1 || !rh.BackoffUntil.After(bootReapNow) {
+	if rh := roleHealthOf(ctrl, "crew", "worker"); rh.RestartCount != 1 || !rh.BackoffUntil.After(bootReapNow) {
 		t.Errorf("worker health = %+v after a crash in the resumed team, want one charge and a backoff", rh)
 	}
-	if rh := roleHealthOf(ctrl, "keeper"); !rh.BackoffUntil.Equal(saturationFreezeUntil) {
+	if rh := roleHealthOf(ctrl, "crew", "keeper"); !rh.BackoffUntil.Equal(saturationFreezeUntil) {
 		t.Errorf("keeper health = %+v after a crash in the resumed team, want frozen", rh)
+	}
+}
+
+// TestBootReapSkipIsScopedPerTeam: one StartCold with two teams that carry the
+// same lost rows, one resumed and one the decision holds (opted out in its
+// manifest). The held team is charged and frozen as today while the resumed one
+// is not, which a skip kept as one flag for the whole call would get wrong.
+func TestBootReapSkipIsScopedPerTeam(t *testing.T) {
+	skipIfNoTmux(t)
+	store, _, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	ring := events.NewRing(0)
+	ctrl.Events = ring
+	ctrl.now = newTestClock(bootReapNow).Now
+	openStampedStore(t, store, bootReapNow.Add(-time.Hour))
+	off := false
+	createPostureTeam(t, store, "crew", api.PostureConverge, bootReapRoles())
+	createPostureTeam(t, store, "held", api.PostureConverge, bootReapRoles())
+	if err := store.UpdateTeam(planTestWS+"/held", func(live *api.Team) error { live.ResumeOnBoot = &off; return nil }); err != nil {
+		t.Fatalf("opt out: %v", err)
+	}
+	for _, team := range []string{"crew", "held"} {
+		seedLostRoleSeat(t, store, team, "keeper")
+		seedLostRoleSeat(t, store, team, "worker")
+	}
+
+	if err := ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	if tm, _ := store.GetTeam(planTestWS + "/crew"); tm.PostureSource != api.PostureSourceBoot {
+		t.Fatalf("crew posture source = %q, want boot", tm.PostureSource)
+	}
+	for _, role := range []string{"keeper", "worker"} {
+		if rh := roleHealthOf(ctrl, "crew", role); rh.RestartCount != 0 || !rh.BackoffUntil.IsZero() {
+			t.Errorf("resumed crew role %s health = %+v, want no charge", role, rh)
+		}
+	}
+	if rh := roleHealthOf(ctrl, "held", "keeper"); !rh.BackoffUntil.Equal(saturationFreezeUntil) {
+		t.Errorf("held keeper health = %+v, want frozen", rh)
+	}
+	if rh := roleHealthOf(ctrl, "held", "worker"); rh.RestartCount != 1 || !rh.BackoffUntil.After(bootReapNow) {
+		t.Errorf("held worker health = %+v, want one charge and a backoff", rh)
+	}
+	if charges, failed := chargeEvents(ring, store, "held"); charges == 0 || failed != 1 {
+		t.Errorf("held team: reap accounting events = %d, failed rows = %d, want events and the keeper's failed row", charges, failed)
+	}
+	if charges, failed := chargeEvents(ring, store, "crew"); charges != 0 || failed != 0 {
+		t.Errorf("resumed team: reap accounting events = %d, failed rows = %d, want none", charges, failed)
+	}
+}
+
+// TestBootReapChargesATeamWithASurvivingPane: a team with one living pane is not
+// cold, so it is not boot-eligible and the seat it lost is charged as today.
+// A control that passes at red: it guards a green that skips the charge for a
+// team the decision does not resume.
+func TestBootReapChargesATeamWithASurvivingPane(t *testing.T) {
+	skipIfNoTmux(t)
+	store, _, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	ctrl.now = newTestClock(bootReapNow).Now
+	openStampedStore(t, store, bootReapNow.Add(-time.Hour))
+	createPostureTeam(t, store, "crew", api.PostureConverge, []api.Role{sleepRole("worker", 1), sleepRole("other", 1)})
+	ctrl.ReconcileOnce() // spawns real seats, so a real pane exists
+	if n := api.CountAlive(store.ListSessionsByTeam(planTestWS, "crew")); n != 2 {
+		t.Fatalf("setup spawned %d seat(s), want 2", n)
+	}
+	if err := store.UpdateSession(planTestWS+"/crew-other-g1-0", func(live *api.Session) error {
+		live.PaneID = "%999999"
+		return nil
+	}); err != nil {
+		t.Fatalf("lose one pane: %v", err)
+	}
+
+	if err := ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	if rh := roleHealthOf(ctrl, "crew", "other"); rh.RestartCount != 1 || !rh.BackoffUntil.After(bootReapNow) {
+		t.Errorf("other health = %+v, want the lost seat charged as today", rh)
+	}
+	if rh := roleHealthOf(ctrl, "crew", "worker"); rh.RestartCount != 0 {
+		t.Errorf("worker health = %+v, want its living seat uncharged", rh)
 	}
 }
