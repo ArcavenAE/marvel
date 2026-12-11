@@ -303,39 +303,88 @@ func keychainLiteralIsPinned(lit *ast.FuncLit) bool {
 		types.ExprString(ret.Results[0]) == `exec.CommandContext(ctx, securityProgram, "show-keychain-info").Run()`
 }
 
-// keychainAccess is where the daemon picks the runner it hands probeKeychain.
-// The behavior tests inject d.keychainRun, so nothing else would notice the
-// fallback for a zero Daemon change to a stub that returns nil (which would read
-// every session as keychain-readable) or to some other program. This is the
-// structural half, with four claims: `run := d.keychainRun` is the only
-// declaration of run; the only other write to run is `run = execKeychainRun`,
-// once, as the whole body of `if run == nil`; and the one return is
-// `probeKeychain(goos, run)`.
+// keychainAccess is where the daemon picks the runner and the platform it hands
+// probeKeychain. The behavior tests inject d.keychainRun and d.keychainGOOS, so
+// nothing else would notice the fallback for a zero Daemon change to a stub that
+// returns nil (which would read every session as keychain-readable), to another
+// platform name, or a write that sticks after the first probe. This is the
+// structural half, with these claims for both locals, run and goos: each is
+// declared once, with `:=`, from its seam (d.keychainRun, d.keychainGOOS); the
+// only other write is the fallback, `run = execKeychainRun` or
+// `goos = runtime.GOOS`, once, as the whole body of its `== nil` or `== ""`
+// check; no address is taken of either local, and neither is a range target or
+// an inc/dec target; and the one return is `probeKeychain(goos, run)`.
 func TestKeychainAccessFallsBackToTheExecRunner(t *testing.T) {
 	t.Parallel()
-	declared, fallbacks, otherWrites, returns := 0, 0, 0, 0
-	parseDaemon(t).eachFunc(func(file, fun string, n ast.Node) bool {
+	type local struct {
+		seam, cond, fallback string
+		declared, fallbacks  int
+	}
+	locals := map[string]*local{
+		"run":  {seam: "d.keychainRun", cond: "run == nil", fallback: "execKeychainRun"},
+		"goos": {seam: "d.keychainGOOS", cond: `goos == ""`, fallback: "runtime.GOOS"},
+	}
+	var otherWrites []string
+	returns := 0
+	p := parseDaemon(t)
+	named := func(e ast.Expr) *local {
+		for {
+			paren, ok := e.(*ast.ParenExpr)
+			if !ok {
+				break
+			}
+			e = paren.X
+		}
+		if id, ok := e.(*ast.Ident); ok {
+			return locals[id.Name]
+		}
+		return nil
+	}
+	p.eachFunc(func(file, fun string, n ast.Node) bool {
 		if file != keychainExecFile || fun != "*Daemon.keychainAccess" {
 			return true
 		}
+		bad := func(n ast.Node, what string) {
+			otherWrites = append(otherWrites, p.fset.Position(n.Pos()).String()+": "+what)
+		}
 		switch s := n.(type) {
 		case *ast.AssignStmt:
-			if len(s.Lhs) != 1 || types.ExprString(s.Lhs[0]) != "run" {
-				return true
+			for i, lhs := range s.Lhs {
+				l := named(lhs)
+				if l == nil {
+					continue
+				}
+				name := types.ExprString(lhs)
+				switch {
+				case len(s.Lhs) == 1 && len(s.Rhs) == 1 && s.Tok == token.DEFINE && types.ExprString(s.Rhs[0]) == l.seam:
+					l.declared++
+				case len(s.Lhs) == 1 && len(s.Rhs) == 1 && s.Tok == token.ASSIGN && types.ExprString(s.Rhs[0]) == l.fallback:
+					// counted as the fallback only where the if below finds it
+				default:
+					bad(s, "writes "+name+" (lhs "+strconv.Itoa(i)+")")
+				}
 			}
-			switch {
-			case s.Tok == token.DEFINE && len(s.Rhs) == 1 && types.ExprString(s.Rhs[0]) == "d.keychainRun":
-				declared++
-			case s.Tok == token.ASSIGN && len(s.Rhs) == 1 && types.ExprString(s.Rhs[0]) == "execKeychainRun":
-				// counted as the fallback only where the if below finds it
-			default:
-				otherWrites++
+		case *ast.IncDecStmt:
+			if named(s.X) != nil {
+				bad(s, "inc/dec of "+types.ExprString(s.X))
+			}
+		case *ast.RangeStmt:
+			for _, e := range []ast.Expr{s.Key, s.Value} {
+				if e != nil && named(e) != nil {
+					bad(s, "ranges into "+types.ExprString(e))
+				}
+			}
+		case *ast.UnaryExpr:
+			if s.Op == token.AND && named(s.X) != nil {
+				bad(s, "takes the address of "+types.ExprString(s.X))
 			}
 		case *ast.IfStmt:
-			if types.ExprString(s.Cond) == "run == nil" && s.Init == nil && s.Else == nil && len(s.Body.List) == 1 {
-				if as, ok := s.Body.List[0].(*ast.AssignStmt); ok && as.Tok == token.ASSIGN && len(as.Lhs) == 1 &&
-					len(as.Rhs) == 1 && types.ExprString(as.Lhs[0]) == "run" && types.ExprString(as.Rhs[0]) == "execKeychainRun" {
-					fallbacks++
+			for _, l := range locals {
+				if types.ExprString(s.Cond) == l.cond && s.Init == nil && s.Else == nil && len(s.Body.List) == 1 {
+					if as, ok := s.Body.List[0].(*ast.AssignStmt); ok && as.Tok == token.ASSIGN && len(as.Lhs) == 1 &&
+						len(as.Rhs) == 1 && types.ExprString(as.Rhs[0]) == l.fallback && named(as.Lhs[0]) == l {
+						l.fallbacks++
+					}
 				}
 			}
 		case *ast.ReturnStmt:
@@ -345,8 +394,13 @@ func TestKeychainAccessFallsBackToTheExecRunner(t *testing.T) {
 		}
 		return true
 	})
-	if declared != 1 || fallbacks != 1 || otherWrites != 0 || returns != 1 {
-		t.Errorf("keychainAccess: run declared from d.keychainRun %d time(s), nil fallback to execKeychainRun %d, other writes to run %d, return probeKeychain(goos, run) %d; want 1, 1, 0, 1", declared, fallbacks, otherWrites, returns)
+	for name, l := range locals {
+		if l.declared != 1 || l.fallbacks != 1 {
+			t.Errorf("keychainAccess: %s declared from %s %d time(s), fallback to %s under `%s` %d; want 1 and 1", name, l.seam, l.declared, l.fallback, l.cond, l.fallbacks)
+		}
+	}
+	if len(otherWrites) > 0 || returns != 1 {
+		t.Errorf("keychainAccess: other writes to run or goos %v; return probeKeychain(goos, run) %d time(s), want none and 1", otherWrites, returns)
 	}
 }
 
@@ -362,7 +416,9 @@ func TestKeychainAccessFallsBackToTheExecRunner(t *testing.T) {
 // other mention, as an assignment, a range or inc/dec target, a method value, an
 // address, a keyed literal or a use in a new function, fails. A composite
 // literal of keychainProbeState fails on its own too, positional or keyed, since
-// the type has no constructor and its zero value is the production value.
+// the type has no constructor and its zero value is the production value, and so
+// does an & whose operand is a seam selector, at the allowed sites too: the seams
+// are read by value only.
 func TestKeychainSeamsAppearOnlyAtTheirAllowedSites(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]int{
@@ -400,7 +456,19 @@ func TestKeychainSeamsAppearOnlyAtTheirAllowedSites(t *testing.T) {
 					}
 				case *ast.CompositeLit:
 					if id, ok := x.Type.(*ast.Ident); ok && id.Name == "keychainProbeState" {
-						literals = append(literals, p.fset.Position(x.Pos()).String())
+						literals = append(literals, p.fset.Position(x.Pos()).String()+": composite literal of keychainProbeState")
+					}
+				case *ast.UnaryExpr:
+					op := x.X
+					for {
+						paren, ok := op.(*ast.ParenExpr)
+						if !ok {
+							break
+						}
+						op = paren.X
+					}
+					if sel, ok := op.(*ast.SelectorExpr); ok && x.Op == token.AND && names[sel.Sel.Name] {
+						literals = append(literals, p.fset.Position(x.Pos()).String()+": address taken of "+types.ExprString(sel))
 					}
 				}
 				return true
@@ -418,9 +486,7 @@ func TestKeychainSeamsAppearOnlyAtTheirAllowedSites(t *testing.T) {
 			problems = append(problems, fmt.Sprintf("%s: %d mention(s), allowed %d", k, got[k], n))
 		}
 	}
-	for _, l := range literals {
-		problems = append(problems, l+": composite literal of keychainProbeState")
-	}
+	problems = append(problems, literals...)
 	sort.Strings(problems)
 	if len(problems) > 0 {
 		t.Errorf("a keychain test seam appears outside its allowed sites, which would skip the real probe:\n%s", strings.Join(problems, "\n"))
