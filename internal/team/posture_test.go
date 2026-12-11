@@ -990,3 +990,44 @@ func TestStartColdMessageNamesTheWithheldRoles(t *testing.T) {
 		t.Errorf("events = %+v, want one resumed-on-boot naming nightly as withheld and not worker", got)
 	}
 }
+
+// The decision itself, called directly: resumeTeam also refuses a team with a live
+// seat, which shields StartCold's result from a decision that wrongly resumes,
+// and RB7 removes that shield. These two read the map decideBoot returns.
+func TestDecideBootResumesNothingWithTmuxDown(t *testing.T) {
+	skipIfNoTmux(t)
+	store := api.NewStore()
+	driver, err := tmux.NewDriver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl := NewController(store, session.NewManager(store, failingPanes{driver}))
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	ctrl.now = newTestClock(now).Now
+	openStampedStore(t, store, now.Add(-time.Hour))
+	createPostureTeam(t, store, "crew", api.PostureConverge, []api.Role{sleepRole("worker", 1)})
+	seedLostSeat(t, store, planTestWS, "crew", now.Add(-24*time.Hour))
+	if got := ctrl.decideBoot(bootResumeConfig); len(got) != 0 {
+		t.Errorf("decideBoot with tmux down resumed %d team(s), want 0", len(got))
+	}
+}
+
+func TestDecideBootSkipsATeamWithASurvivingPane(t *testing.T) {
+	skipIfNoTmux(t)
+	store, _, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	ctrl.now = newTestClock(now).Now
+	openStampedStore(t, store, now.Add(-time.Hour))
+	createPostureTeam(t, store, "crew", api.PostureConverge, []api.Role{sleepRole("worker", 1), sleepRole("other", 1)})
+	if _, err := ctrl.SetConvergencePosture(planTestWS+"/crew", api.PostureConverge); err != nil {
+		t.Fatal(err)
+	}
+	ctrl.ReconcileOnce()
+	if err := store.UpdateSession(planTestWS+"/crew-other-g1-0", func(live *api.Session) error { live.PaneID = "%999999"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if got := ctrl.decideBoot(bootResumeConfig); len(got) != 0 {
+		t.Errorf("decideBoot with a surviving pane resumed %d team(s), want 0", len(got))
+	}
+}
