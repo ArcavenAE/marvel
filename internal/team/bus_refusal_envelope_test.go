@@ -830,3 +830,74 @@ func (f *listFixture) clearHold() {
 		f.t.Fatal(err)
 	}
 }
+
+// A shift that was stopped past its first role leaves the team generation
+// advanced and the seats of roles that never got their turn alive at the old
+// generation. Such a seat is not gone: when the hold clears its own request
+// opens and nothing is dropped.
+func TestAHoldThatClearsWithTheGenerationAdvancedAndTheSeatAliveOpensItsOwnRequest(t *testing.T) {
+	f, _, b := newReplicaFixture(t, "test-busenv-genadv")
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+		live.Generation = 2
+		live.Shift = api.ShiftState{Phase: api.ShiftLaunching, Roles: []string{testShiftRole}, OldGeneration: 1}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(time.Minute)
+	f.goStale(b)
+	if err := f.finalBeat(b, api.BusBeatCauseRepaired); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.evalBus(); len(got.ShiftRequests) != 0 {
+		t.Fatalf("a record shifted during a running shift: %+v", got.ShiftRequests)
+	}
+	f.clock.Advance(10 * time.Minute)
+	f.clearHold() // Shift cleared; Generation stays at 2
+	f.goStale(b)
+	got := f.evalBus()
+	if got.Generation != 2 {
+		t.Fatalf("setup: generation = %d, want it left at 2", got.Generation)
+	}
+	if req, ok := got.ShiftRequests[testShiftRole]; !ok || req.Session != b.Key() || req.Cause != api.HandoffCauseBusRepaired {
+		t.Fatalf("ShiftRequests = %+v, want B's own repaired request, its seat being alive", got.ShiftRequests)
+	}
+	if n := f.count(events.KindBusRefusalReported); n != 0 {
+		t.Fatalf("%d drop reports, want none", n)
+	}
+}
+
+// A seat that failed or crashed is gone, as much as one that succeeded: its held
+// record is dropped with one warning report, and no request opens for it.
+func TestAHeldRecordOfASeatThatFailedOrCrashedIsDropped(t *testing.T) {
+	for _, state := range []api.SessionState{api.SessionFailed, api.SessionCrashed} {
+		t.Run(string(state), func(t *testing.T) {
+			f, a, b := newReplicaFixture(t, "test-busenv-dead-"+string(state))
+			if _, err := f.manualShift(ShiftOpts{}); err != nil {
+				t.Fatal(err)
+			}
+			f.clock.Advance(time.Minute)
+			f.goStale(b)
+			if err := f.finalBeat(b, api.BusBeatCauseRepaired); err != nil {
+				t.Fatal(err)
+			}
+			f.evalBus()
+			f.clock.Advance(10 * time.Minute)
+			if err := f.store.UpdateSession(a.Key(), func(live *api.Session) error { live.State = api.SessionSucceeded; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.UpdateSession(b.Key(), func(live *api.Session) error { live.State = state; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			f.clearHold()
+			got := f.evalBus()
+			if len(got.ShiftRequests) != 0 || got.Shift.Phase != api.ShiftNone {
+				t.Fatalf("a request or shift opened for a dead seat: %+v, phase %q", got.ShiftRequests, got.Shift.Phase)
+			}
+			evs := f.ring.Snapshot(events.Filter{Kind: events.KindBusRefusalReported}, 0)
+			if len(evs) != 1 || evs[0].Severity != events.SeverityWarning || evs[0].Session != b.Key() {
+				t.Fatalf("events = %+v, want one warning report for %s", evs, b.Key())
+			}
+		})
+	}
+}
