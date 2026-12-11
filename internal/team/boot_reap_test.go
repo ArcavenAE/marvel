@@ -96,10 +96,17 @@ func TestBootReapChargesNothingForAResumedTeam(t *testing.T) {
 		t.Errorf("reap accounting events = %d, failed rows = %d, want none of either", charges, failed)
 	}
 
-	// The reap still removes the dead rows; only the charge is skipped.
-	for _, sess := range store.ListSessionsByTeam(planTestWS, "crew") {
-		if sess.PaneID == "%999999" {
-			t.Errorf("row %s still holds the lost pane after the boot reap", sess.Name)
+	// The reap still takes the dead rows as it does today: each is marked
+	// crashed with its pane cleared and stays as the marker the first spawn
+	// clears. Only the charge is skipped, so none is failed (a failed row is a
+	// freeze) and none still holds the lost pane.
+	lost := store.ListSessionsByTeam(planTestWS, "crew")
+	if len(lost) != 2 {
+		t.Errorf("the resumed team has %d row(s) after the boot reap, want its 2 lost seats as crashed markers", len(lost))
+	}
+	for _, sess := range lost {
+		if sess.State != api.SessionCrashed || sess.PaneID != "" {
+			t.Errorf("row %s is %q with pane %q after the boot reap, want crashed with no pane", sess.Name, sess.State, sess.PaneID)
 		}
 	}
 
