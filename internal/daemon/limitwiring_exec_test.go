@@ -3,10 +3,12 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -348,57 +350,79 @@ func TestKeychainAccessFallsBackToTheExecRunner(t *testing.T) {
 	}
 }
 
-// TestNoProductionCodeSetsTheKeychainSeams: keychainRun and keychainGOOS are test
-// seams. keychainAccess falls back to the real exec runner and runtime.GOOS only
-// while they are unset, so a write in a non-test file (an assignment in
-// NewWithOptions, or a Daemon literal that names the field) would replace the
-// real probe for every daemon and leave the package tests green. This walks every
-// non-test file of the package and fails on any assignment to either field (a
-// parenthesized left side included), on any address taken of one (a pointer
-// writes it later), and on any composite literal key that names one.
-func TestNoProductionCodeSetsTheKeychainSeams(t *testing.T) {
+// TestKeychainSeamsAppearOnlyAtTheirAllowedSites: keychainRun and keychainGOOS
+// are test seams, held in keychainProbeState. keychainAccess falls back to the
+// real exec runner and runtime.GOOS only while they are unset, so any write in a
+// non-test file would replace the real probe for every daemon and leave the
+// package tests green. Blocking write forms one by one kept losing (an
+// assignment, a parenthesized left side, an address taken, a range target, a
+// positional literal), so this is an allowlist: in the non-test files, every
+// identifier named keychainRun, keychainGOOS or keychainProbeState must sit at
+// one of the sites below, counted exactly, whatever the syntax around it. Any
+// other mention, as an assignment, a range or inc/dec target, a method value, an
+// address, a keyed literal or a use in a new function, fails. A composite
+// literal of keychainProbeState fails on its own too, positional or keyed, since
+// the type has no constructor and its zero value is the production value.
+func TestKeychainSeamsAppearOnlyAtTheirAllowedSites(t *testing.T) {
 	t.Parallel()
-	seams := map[string]bool{"keychainRun": true, "keychainGOOS": true}
-	var writes []string
+	allowed := map[string]int{
+		// the type, its two fields, and the one embedding in Daemon
+		"keychain_access.go|type keychainProbeState|keychainProbeState": 1,
+		"keychain_access.go|type keychainProbeState|keychainRun":        1,
+		"keychain_access.go|type keychainProbeState|keychainGOOS":       1,
+		"daemon.go|type Daemon|keychainProbeState":                      1,
+		// the one read of each seam
+		"keychain_access.go|*Daemon.keychainAccess|keychainRun":  1,
+		"keychain_access.go|*Daemon.keychainAccess|keychainGOOS": 1,
+	}
+	names := map[string]bool{"keychainRun": true, "keychainGOOS": true, "keychainProbeState": true}
+	got := map[string]int{}
+	var literals []string
 	p := parseDaemon(t)
-	p.each(func(file string, n ast.Node) bool {
-		switch s := n.(type) {
-		case *ast.AssignStmt:
-			for _, lhs := range s.Lhs {
-				for {
-					paren, ok := lhs.(*ast.ParenExpr)
-					if !ok {
-						break
+	for file, f := range p.files {
+		for _, decl := range f.Decls {
+			where := "decl"
+			switch d := decl.(type) {
+			case *ast.FuncDecl:
+				where = enclosing(d)
+			case *ast.GenDecl:
+				for _, spec := range d.Specs {
+					if ts, ok := spec.(*ast.TypeSpec); ok {
+						where = "type " + ts.Name.Name
 					}
-					lhs = paren.X
-				}
-				if sel, ok := lhs.(*ast.SelectorExpr); ok && seams[sel.Sel.Name] {
-					writes = append(writes, p.fset.Position(s.Pos()).String()+": assigns "+types.ExprString(lhs))
 				}
 			}
-		case *ast.UnaryExpr:
-			if s.Op != token.AND {
+			ast.Inspect(decl, func(n ast.Node) bool {
+				switch x := n.(type) {
+				case *ast.Ident:
+					if names[x.Name] {
+						got[file+"|"+where+"|"+x.Name]++
+					}
+				case *ast.CompositeLit:
+					if id, ok := x.Type.(*ast.Ident); ok && id.Name == "keychainProbeState" {
+						literals = append(literals, p.fset.Position(x.Pos()).String())
+					}
+				}
 				return true
-			}
-			x := s.X
-			for {
-				paren, ok := x.(*ast.ParenExpr)
-				if !ok {
-					break
-				}
-				x = paren.X
-			}
-			if sel, ok := x.(*ast.SelectorExpr); ok && seams[sel.Sel.Name] {
-				writes = append(writes, p.fset.Position(s.Pos()).String()+": takes the address of "+types.ExprString(x))
-			}
-		case *ast.KeyValueExpr:
-			if id, ok := s.Key.(*ast.Ident); ok && seams[id.Name] {
-				writes = append(writes, p.fset.Position(s.Pos()).String()+": literal sets "+id.Name)
-			}
+			})
 		}
-		return true
-	})
-	if len(writes) > 0 {
-		t.Errorf("production code sets a keychain test seam, which skips the real probe:\n%s", strings.Join(writes, "\n"))
+	}
+	var problems []string
+	for k, n := range got {
+		if allowed[k] != n {
+			problems = append(problems, fmt.Sprintf("%s: %d mention(s), allowed %d", k, n, allowed[k]))
+		}
+	}
+	for k, n := range allowed {
+		if got[k] != n {
+			problems = append(problems, fmt.Sprintf("%s: %d mention(s), allowed %d", k, got[k], n))
+		}
+	}
+	for _, l := range literals {
+		problems = append(problems, l+": composite literal of keychainProbeState")
+	}
+	sort.Strings(problems)
+	if len(problems) > 0 {
+		t.Errorf("a keychain test seam appears outside its allowed sites, which would skip the real probe:\n%s", strings.Join(problems, "\n"))
 	}
 }
