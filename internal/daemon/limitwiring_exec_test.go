@@ -236,7 +236,7 @@ func TestTheProbeCommandIsExactlyTheRuledShape(t *testing.T) {
 // constant test and the inventory above pin them.
 func TestKeychainRunShapeIsPinned(t *testing.T) {
 	t.Parallel()
-	within, wrapped, ctxAssigns, ctxFromTimeout := 0, 0, 0, 0
+	within, wrapped, literalPinned, ctxAssigns, ctxFromTimeout := 0, 0, 0, 0, 0
 	parseDaemon(t).eachFunc(func(file, fun string, n ast.Node) bool {
 		if file != keychainExecFile {
 			return true
@@ -264,6 +264,9 @@ func TestKeychainRunShapeIsPinned(t *testing.T) {
 			if call, ok := ret.Results[0].(*ast.CallExpr); ok && types.ExprString(call.Fun) == "keychainWithin" &&
 				len(call.Args) == 2 && types.ExprString(call.Args[0]) == "keychainProbeTimeout" {
 				wrapped++
+				if lit, ok := call.Args[1].(*ast.FuncLit); ok && keychainLiteralIsPinned(lit) {
+					literalPinned++
+				}
 			}
 		}
 		return true
@@ -274,4 +277,26 @@ func TestKeychainRunShapeIsPinned(t *testing.T) {
 	if within != 1 || wrapped != 1 {
 		t.Errorf("keychainWithin returns runOutcome(ctx, run(ctx)) %d time(s) and execKeychainRun hands it keychainProbeTimeout %d time(s); want 1 and 1", within, wrapped)
 	}
+	if literalPinned != 1 {
+		t.Errorf("execKeychainRun's function literal is exactly the pinned return of the exec run on its own ctx %d time(s); want 1", literalPinned)
+	}
+}
+
+// keychainLiteralIsPinned reports whether lit takes one parameter named ctx and
+// has a single statement: a return of the exec call that waits for the
+// program, .Run(), on that ctx. A .Start() would return once the process
+// launched, so Readable would go true without waiting for the answer, and a
+// reassigned ctx would drop the timeout's bound; neither is a single pinned
+// return.
+func keychainLiteralIsPinned(lit *ast.FuncLit) bool {
+	params := lit.Type.Params.List
+	if len(params) != 1 || len(params[0].Names) != 1 || params[0].Names[0].Name != "ctx" {
+		return false
+	}
+	if len(lit.Body.List) != 1 {
+		return false
+	}
+	ret, ok := lit.Body.List[0].(*ast.ReturnStmt)
+	return ok && len(ret.Results) == 1 &&
+		types.ExprString(ret.Results[0]) == `exec.CommandContext(ctx, securityProgram, "show-keychain-info").Run()`
 }
