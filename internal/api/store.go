@@ -259,6 +259,9 @@ func cloneTeam(t *Team) Team {
 	if len(t.ShiftRequests) > 0 {
 		out.ShiftRequests = maps.Clone(t.ShiftRequests)
 	}
+	if len(t.BusRefusals) > 0 {
+		out.BusRefusals = maps.Clone(t.BusRefusals)
+	}
 	if len(t.ViewNotices) > 0 {
 		out.ViewNotices = maps.Clone(t.ViewNotices)
 		for k, n := range out.ViewNotices {
@@ -1124,7 +1127,19 @@ func (s *Store) UpdateSessionHeartbeat(r HeartbeatRequest) (HeartbeatAuth, error
 // reading, ContextAt or LastHeartbeat: those belong to the statusline feed,
 // and a bus beat that moved them would let one producer vouch for the other
 // (finding-166).
+//
+// A final beat marked refused (director#837) names one of two fixed causes. It
+// records BusRefusedAt and BusRefusedCause and does not stamp LastBusBeat, so a
+// leaving shim cannot vouch for the bus it just left. Any other cause, an empty
+// one on a refused beat, and any cause on a plain beat is refused with
+// ErrBusBeatCause before anything is stored, so server text or a credential
+// cannot ride in the field. BusRefusedAt is the arrival time on the store's
+// wall clock and only marks the record as unread; the controller reads every
+// time it acts on from its own clock.
 func (s *Store) UpdateSessionBusBeat(r BusBeatRequest) (HeartbeatAuth, error) {
+	if err := checkBusBeatCause(r); err != nil {
+		return "", err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ok := s.sessions[r.SessionKey]
@@ -1135,11 +1150,32 @@ func (s *Store) UpdateSessionBusBeat(r BusBeatRequest) (HeartbeatAuth, error) {
 	if err != nil {
 		return "", fmt.Errorf("session %s: %w", r.SessionKey, err)
 	}
-	sess.LastBusBeat = time.Now().UTC()
+	if r.Refused {
+		sess.BusRefusedAt = time.Now().UTC()
+		sess.BusRefusedCause = r.Cause
+		sess.BusRefusedHeld = false
+	} else {
+		sess.LastBusBeat = time.Now().UTC()
+	}
 	if err := s.persistPut(bucketSessions, sess.Key(), sess); err != nil {
 		return "", err
 	}
 	return auth, nil
+}
+
+// checkBusBeatCause enforces the closed set of causes on a bus beat.
+func checkBusBeatCause(r BusBeatRequest) error {
+	if !r.Refused {
+		if r.Cause != "" {
+			return ErrBusBeatCause
+		}
+		return nil
+	}
+	switch r.Cause {
+	case BusBeatCauseRepaired, BusBeatCauseRefused:
+		return nil
+	}
+	return ErrBusBeatCause
 }
 
 // recordTotals stores the statusline's running cost and API-time totals and

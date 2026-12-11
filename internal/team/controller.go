@@ -98,6 +98,10 @@ type Controller struct {
 	// publishing each escalated session's request to the supervisor
 	// (shift_handoff_deliver.go). The count and time are durable on the request.
 	publishRecords map[string]*publishRecord
+	// busReports is what the controller keeps, in memory, about delivering each
+	// bus-credential report (bus_refusal.go), the way publishRecords does for
+	// handoff-missing: a report whose publish failed waits here for its retry.
+	busReports map[string]*busReport
 
 	// roleHealth tracks per-role crash-loop state: restart count and
 	// next-allowed-restart deadline. Keyed by workspace/team/role so
@@ -1082,6 +1086,9 @@ func (c *Controller) reconcileTeam(t *api.Team) {
 	// by reconcileShift on the next tick, the same one-tick handoff the
 	// operator path takes (handleShift initiates, the next reconcile drives).
 	c.evaluateShiftTriggers(t)
+
+	// Read the refused-credential records the director shims left (marvel#1730).
+	c.evaluateBusRefusals(t)
 
 	// Tell each seat whose view moved, on the handoff timing, during a shift too.
 	c.deliverViewNotices(t)
