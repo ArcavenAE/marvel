@@ -3,6 +3,7 @@ package team
 import (
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -134,6 +135,7 @@ func (c *Controller) resumeTeam(key string, d bootDecision) {
 		// The boot writer clears the prior: converge is the operator's fact
 		// restored, so there is nothing left to carry (section 2.1).
 		live.PriorPosture = nil
+		live.BootWithheld = slices.Clone(d.Withheld)
 		return nil
 	}); err != nil {
 		log.Printf("resume on boot: team %s: %v", key, err)

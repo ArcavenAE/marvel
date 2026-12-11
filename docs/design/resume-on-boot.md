@@ -267,7 +267,8 @@ can start a fleet.
   (`controller.go:1105-1110`) withholds a held team, while the rest of the
   team converges. The next posture write by an `operator` (apply, converge or
   wake) clears the list, so a withheld role starts on the next explicit
-  command, as it does today. A team whose roles are all off fails condition 1
+  command, as it does today. A hold does not clear it, because a hold starts
+  nothing. A team whose roles are all off fails condition 1
   and stays held.
 - **Worked example: a scheduled role.** A team is on by default and holds two
   standing seats and a nightly scheduled role that sends a report. The

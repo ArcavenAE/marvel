@@ -523,6 +523,7 @@ func (c *Controller) Wake(teamKey string, opt WakeOptions) error {
 		live.ConvergencePosture = api.PostureConverge
 		live.PostureSource = api.PostureSourceOperator
 		live.PriorPosture = nil
+		live.BootWithheld = nil
 		live.PostureSetAt = now
 		live.Hibernate.State = api.HibernateWaking
 		live.Hibernate.Since = now

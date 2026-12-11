@@ -1386,8 +1386,7 @@ type Team struct {
 	// withheld from cold spawn and from firing until the next operator posture
 	// write (apply, converge or wake) clears the list (docs/design/resume-on-boot.md
 	// section 2.5, RB9). Status, not spec.
-	//
-	// Red stub: the field is declared and nothing writes or reads it yet.
+	// A hold does not clear it, because a hold starts nothing.
 	BootWithheld []string `toml:"-"`
 	// Claims records which manifest sources have applied this team. nil means
 	// the team predates claims, or was last applied by a client that sent no

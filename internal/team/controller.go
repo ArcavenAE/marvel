@@ -834,6 +834,9 @@ func (c *Controller) SetConvergencePosture(teamKey string, posture api.Convergen
 			live.ConvergencePosture = posture
 			live.PostureSource = api.PostureSourceOperator
 			live.PriorPosture = nil
+			if posture == api.PostureConverge {
+				live.BootWithheld = nil // a hold starts nothing, so it leaves the list
+			}
 			live.PostureSetAt = now
 			return nil
 		}); err != nil {
@@ -1151,7 +1154,7 @@ func (c *Controller) reconcileOrphanedSessions(t *api.Team) {
 // converge` flips the posture and lets the cold spawn proceed.
 func (c *Controller) reconcileRole(t *api.Team, role *api.Role) {
 	plan := c.planRole(t, role, t.Generation)
-	if plan.Action == RoleSpawn && c.postureWithholds(t) {
+	if plan.Action == RoleSpawn && c.roleWithheld(t, role.Name) {
 		return
 	}
 	c.applyRolePlan(t, role, plan)
@@ -1169,6 +1172,14 @@ func (c *Controller) postureWithholds(t *api.Team) bool {
 		return false
 	}
 	return api.CountAlive(c.store.ListSessionsByTeam(t.Workspace, t.Name)) == 0
+}
+
+// roleWithheld reports whether a role is kept from cold spawn, firing and slots
+// this tick: the team's posture withholds it (postureWithholds), or a resume on
+// boot left the role out and no operator posture write has cleared the list
+// (docs/design/resume-on-boot.md section 2.5, RB9). Caller holds c.mu.
+func (c *Controller) roleWithheld(t *api.Team, role string) bool {
+	return slices.Contains(t.BootWithheld, role) || c.postureWithholds(t)
 }
 
 // shiftRepairGeneration returns the generation a mid-shift repair of role
