@@ -197,6 +197,8 @@ func TestWindowResetPassed(t *testing.T) {
 		{"reading taken inside the tolerance after the reset", evalNow.Add(-2 * time.Second), evalNow.Add(-1500 * time.Millisecond), time.Second, false},
 		{"reset one nanosecond short of a 1s tolerance", evalNow.Add(-time.Second + time.Nanosecond), read, time.Second, false},
 		{"reading taken one nanosecond before the reset", evalNow.Add(-time.Minute), evalNow.Add(-time.Minute - time.Nanosecond), 0, true},
+		{"reading taken 400ms after the reset, inside a 1s tolerance", evalNow.Add(-2 * time.Second), evalNow.Add(-1600 * time.Millisecond), time.Second, false},
+		{"reading taken exactly a tolerance after the reset", evalNow.Add(-2 * time.Second), evalNow.Add(-time.Second), time.Second, false},
 		{"no reset time", time.Time{}, read, 0, false},
 	} {
 		if got := WindowResetPassed(c.resets, c.readAt, evalNow, c.tolerance); got != c.want {
@@ -623,5 +625,23 @@ func TestFailbackWaitWhenTheCurrentAccountHasALaterOneButIsNotMetered(t *testing
 	d := eval(p, NewAccountReadings(), FailoverState{Current: "enterprise"})
 	if d.String() != "hold: failback-wait" {
 		t.Errorf("decision = %q, want hold: failback-wait: enterprise is unmetered, so it has no trigger to read", d.String())
+	}
+}
+
+// The tolerance applies to the reset side only: whether the reading came before
+// the reset is decided by readAt against resetsAt, whatever the tolerance.
+func TestWindowResetPassedReadSideIgnoresTolerance(t *testing.T) {
+	t.Parallel()
+	resets := evalNow.Add(-time.Minute)
+	for _, tol := range []time.Duration{0, time.Nanosecond, time.Second} {
+		for _, d := range []time.Duration{
+			-time.Nanosecond, 0, time.Nanosecond, tol / 2, tol - time.Nanosecond, tol, tol + time.Nanosecond,
+		} {
+			readAt := resets.Add(d)
+			want := readAt.Before(resets)
+			if got := WindowResetPassed(resets, readAt, evalNow, tol); got != want {
+				t.Errorf("tolerance %v, reading %v from the reset: WindowResetPassed = %v, want %v", tol, d, got, want)
+			}
+		}
 	}
 }
