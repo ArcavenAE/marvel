@@ -59,7 +59,7 @@ func (c *Controller) stepScheduleClock(t *api.Team, role *api.Role, now time.Tim
 			live = append(live, s.Key())
 		}
 	}
-	withheld := c.postureWithholds(t)
+	withheld := c.roleWithheld(t, role.Name)
 
 	var step clockStep
 	if _, err := c.store.UpdateScheduleStatus(key, func(st *api.ScheduleStatus) bool {
@@ -184,7 +184,7 @@ func (c *Controller) advanceFiring(t *api.Team, role *api.Role, st *api.Schedule
 		event(events.KindScheduleSkipped, events.SeverityWarning, "skipped firing %s: frozen by on_failure; marvel reset-health clears it", id)
 		return true
 	case withheld:
-		event(events.KindScheduleSkipped, events.SeverityWarning, "skipped firing %s: the team's convergence posture is hold and nothing in it is live; marvel converge starts it", id)
+		event(events.KindScheduleSkipped, events.SeverityWarning, "skipped firing %s: withheld by the convergence posture (hold with nothing live) or by a resume on boot that left the role out; marvel converge starts it", id)
 		return true
 	}
 	replaced := false

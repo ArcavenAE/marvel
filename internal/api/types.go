@@ -1381,6 +1381,13 @@ type Team struct {
 	// the next non-start writer (docs/design/resume-on-boot.md section 2.1,
 	// RB2). Status, not spec. Nil when nothing was overwritten.
 	PriorPosture *PriorPosture `toml:"-"`
+	// BootWithheld lists the roles a resume on boot left out: those whose
+	// effective resume_on_boot is off in a team that resumed. A listed role is
+	// withheld from cold spawn and from firing until the next operator posture
+	// write (apply, converge or wake) clears the list (docs/design/resume-on-boot.md
+	// section 2.5, RB9). Status, not spec.
+	// A hold does not clear it, because a hold starts nothing.
+	BootWithheld []string `toml:"-"`
 	// Claims records which manifest sources have applied this team. nil means
 	// the team predates claims, or was last applied by a client that sent no
 	// source: it is never pruned (docs/design/work-prune.md section 3.2).

@@ -246,6 +246,7 @@ func cloneTeam(t *Team) Team {
 			out.Roles[i] = cloneRole(r)
 		}
 	}
+	out.BootWithheld = slices.Clone(t.BootWithheld)
 	if len(t.Shift.Roles) > 0 {
 		out.Shift.Roles = slices.Clone(t.Shift.Roles)
 	}
