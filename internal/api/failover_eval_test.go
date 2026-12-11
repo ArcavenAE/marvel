@@ -192,6 +192,13 @@ func TestWindowResetPassed(t *testing.T) {
 		{"reset 500ms ago inside a 1s tolerance", evalNow.Add(-500 * time.Millisecond), read, time.Second, false},
 		{"reset 2s ago past a 1s tolerance", evalNow.Add(-2 * time.Second), read, time.Second, true},
 		{"reset before the reading was taken", evalNow.Add(-time.Hour), read, 0, false},
+		// A reading taken at the reset time is already of the new window, so the reset has not passed since it.
+		{"reading taken exactly at the reset time, no tolerance", evalNow.Add(-time.Minute), evalNow.Add(-time.Minute), 0, false},
+		{"reading taken inside the tolerance after the reset", evalNow.Add(-2 * time.Second), evalNow.Add(-1500 * time.Millisecond), time.Second, false},
+		{"reset one nanosecond short of a 1s tolerance", evalNow.Add(-time.Second + time.Nanosecond), read, time.Second, false},
+		{"reading taken one nanosecond before the reset", evalNow.Add(-time.Minute), evalNow.Add(-time.Minute - time.Nanosecond), 0, true},
+		{"reading taken 400ms after the reset, inside a 1s tolerance", evalNow.Add(-2 * time.Second), evalNow.Add(-1600 * time.Millisecond), time.Second, false},
+		{"reading taken exactly a tolerance after the reset", evalNow.Add(-2 * time.Second), evalNow.Add(-time.Second), time.Second, false},
 		{"no reset time", time.Time{}, read, 0, false},
 	} {
 		if got := WindowResetPassed(c.resets, c.readAt, evalNow, c.tolerance); got != c.want {
@@ -618,5 +625,45 @@ func TestFailbackWaitWhenTheCurrentAccountHasALaterOneButIsNotMetered(t *testing
 	d := eval(p, NewAccountReadings(), FailoverState{Current: "enterprise"})
 	if d.String() != "hold: failback-wait" {
 		t.Errorf("decision = %q, want hold: failback-wait: enterprise is unmetered, so it has no trigger to read", d.String())
+	}
+}
+
+// The tolerance applies to the reset side only: whether the reading came before
+// the reset is decided by readAt against resetsAt, whatever the tolerance.
+func TestWindowResetPassedReadSideIgnoresTolerance(t *testing.T) {
+	t.Parallel()
+	resets := evalNow.Add(-time.Minute)
+	for _, tol := range []time.Duration{0, time.Nanosecond, time.Second} {
+		for _, d := range []time.Duration{
+			-time.Nanosecond, 0, time.Nanosecond, tol / 2, tol - time.Nanosecond, tol, tol + time.Nanosecond,
+		} {
+			readAt := resets.Add(d)
+			want := readAt.Before(resets)
+			if got := WindowResetPassed(resets, readAt, evalNow, tol); got != want {
+				t.Errorf("tolerance %v, reading %v from the reset: WindowResetPassed = %v, want %v", tol, d, got, want)
+			}
+		}
+	}
+}
+
+// The now side is compared at full resolution, and a reading with no time was
+// not taken after the reset.
+func TestWindowResetPassedNowResolutionAndZeroReadTime(t *testing.T) {
+	t.Parallel()
+	if !WindowResetPassed(evalNow.Add(100*time.Millisecond), evalNow.Add(-time.Minute), evalNow.Add(300*time.Millisecond), 0) {
+		t.Error("now 200ms past a reset that is not on a whole second: want true")
+	}
+	if !WindowResetPassed(evalNow.Add(100*time.Millisecond+500*time.Nanosecond), evalNow.Add(-time.Minute), evalNow.Add(100*time.Millisecond+700*time.Nanosecond), 0) {
+		t.Error("now 200ns past a reset with a sub-millisecond part: want true")
+	}
+	r := evalNow.Add(123456787 * time.Nanosecond)
+	if !WindowResetPassed(r, evalNow.Add(-time.Minute), r.Add(time.Nanosecond), 0) {
+		t.Error("now one nanosecond past a reset off every decimal grain: want true")
+	}
+	if WindowResetPassed(r, evalNow.Add(-time.Minute), r.Add(-time.Nanosecond), 0) {
+		t.Error("now one nanosecond short of a reset off every decimal grain: want false")
+	}
+	if !WindowResetPassed(evalNow.Add(-time.Minute), time.Time{}, evalNow, 0) {
+		t.Error("zero reading time: want true")
 	}
 }

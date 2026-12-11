@@ -217,6 +217,11 @@ const (
 	// hibernate mark cleared (section 6, step 4). Message names the seats
 	// started fresh, and the supervisors not up by their health timeout.
 	KindTeamWoken Kind = "team.woken"
+	// KindTeamResumedOnBoot records that daemon start set a cold team to
+	// converge because it was running before the host or the daemon went away
+	// (docs/design/resume-on-boot.md section 2.3). Message names the roles
+	// withheld, if any.
+	KindTeamResumedOnBoot Kind = "team.resumed-on-boot"
 	// KindShiftHandoffUndelivered records, once per transition from delivered
 	// to undelivered, that the escalation could not be published to the team's
 	// supervisor. Message carries the error (handoff-missing-delivery.md, H5).
@@ -642,6 +647,7 @@ var allKinds = []Kind{
 	KindFailoverHeld,
 	KindFailoverReleased,
 	KindTeamWoken,
+	KindTeamResumedOnBoot,
 	KindShiftHandoffUndelivered,
 	KindShiftHoldReleased,
 	KindShiftRequestStuck,

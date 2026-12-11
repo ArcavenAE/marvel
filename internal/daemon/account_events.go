@@ -239,7 +239,7 @@ const resetSourceSchedule = "schedule"
 // at. The first sight of a window records the latest boundary without saying
 // it, so a window never announces a reset that came before marvel knew of it.
 // A window whose reading carries its own resets_at says its reset through
-// evaluate, so it is skipped here.
+// evaluate, so the schedule only records its boundary there, silently.
 func (e *accountEvents) evaluateSchedules(declared []api.Account, rd *api.AccountReadings, now time.Time) {
 	if e == nil {
 		return
@@ -254,13 +254,11 @@ func (e *accountEvents) evaluateSchedules(declared []api.Account, rd *api.Accoun
 			reading, _ = rd.Reading(key, now)
 		}
 		for _, w := range a.Windows {
-			if readingOwns(reading, w.Name) {
-				continue
-			}
 			_, last, err := api.ScheduledReset(w.Duration, now)
 			if err != nil {
 				continue
 			}
+			owned := readingOwns(reading, w.Name)
 			acct := e.mem[key.String()]
 			if acct == nil {
 				acct = &accountMemory{Windows: map[string]*windowMemory{}}
@@ -271,6 +269,15 @@ func (e *accountEvents) evaluateSchedules(declared []api.Account, rd *api.Accoun
 			if mem == nil {
 				acct.Windows[slot] = &windowMemory{ResetSaid: last}
 				changed = true
+				continue
+			}
+			if owned {
+				// The reading says this window's resets, so the schedule only
+				// keeps pace: otherwise a reading that later lapses would make
+				// it say a boundary the reading already said.
+				if last.After(mem.ResetSaid) {
+					mem.ResetSaid, changed = last, true
+				}
 				continue
 			}
 			if last.After(mem.ResetSaid) {

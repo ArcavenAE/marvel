@@ -522,6 +522,8 @@ func (c *Controller) Wake(teamKey string, opt WakeOptions) error {
 	if err := c.store.UpdateTeam(teamKey, func(live *api.Team) error {
 		live.ConvergencePosture = api.PostureConverge
 		live.PostureSource = api.PostureSourceOperator
+		live.PriorPosture = nil
+		live.BootWithheld = nil
 		live.PostureSetAt = now
 		live.Hibernate.State = api.HibernateWaking
 		live.Hibernate.Since = now

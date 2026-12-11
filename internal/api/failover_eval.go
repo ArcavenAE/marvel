@@ -285,7 +285,8 @@ const FailoverResetJitter = time.Second
 // WindowResetPassed reports whether a window's reset time has come since the
 // reading was taken: the reading is of the window before the reset, so its
 // figure is never current. tolerance absorbs the one-second jitter of
-// resets_at across reads; zero compares exactly.
+// resets_at across reads; zero compares exactly. A zero readAt counts as
+// taken before the reset.
 func WindowResetPassed(resetsAt, readAt, now time.Time, tolerance time.Duration) bool {
 	return !resetsAt.IsZero() && !now.Before(resetsAt.Add(tolerance)) && readAt.Before(resetsAt)
 }

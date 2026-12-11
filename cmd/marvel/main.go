@@ -1287,8 +1287,8 @@ func getCmd() *cobra.Command {
 	var since time.Duration
 	cmd := &cobra.Command{
 		Use:   "get <resource-type>",
-		Short: "List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, failovers, account-readings, account-logins, vitals)",
-		Long: `List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, vitals).
+		Short: "List resources (" + strings.Join(daemonrpc.GetKindNames(), ", ") + ")",
+		Long: `List resources (` + strings.Join(daemonrpc.GetKindNames(), ", ") + `).
 
 get account-readings lists the stamped readings of each account window the daemon holds: the percent
 used, the reset time in UTC, when it was observed and the session that reported it. They are kept
@@ -1467,12 +1467,29 @@ under ? sort, ? lists every key, q quits.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			watching := cmd.Flags().Changed("watch")
 			args := getArgs
+			kind, ok := daemonrpc.FindGetKind(args[0])
+			if !ok || kind.Hidden {
+				return errors.New(daemonrpc.UnknownGetKindError(args[0]))
+			}
+			// --load has its own refusals for -w, below, which name --load.
+			if watching && !kind.Watch && !load {
+				return fmt.Errorf("get %s does not support --watch; it works for %s", kind.Name, strings.Join(daemonrpc.WatchKindNames(), ", "))
+			}
 			names, fan, err := clusterSet(args[0], allClusters)
 			if err != nil {
 				return err
 			}
 			if fan && args[0] == "vitals" {
 				return runFanOutVitals(cmd, names, output, cmd.Flags().Changed("output"), watching, columns, load)
+			}
+			if fan && kind.Name == "teams" {
+				return runFanOutTeams(cmd, names, output, cmd.Flags().Changed("output"), columns, load)
+			}
+			if fan && kind.Name == "workspaces" {
+				return runFanOutWorkspaces(cmd, names, output, cmd.Flags().Changed("output"), columns, load)
+			}
+			if fan && kind.Name == "schedules" {
+				return runFanOutSchedules(cmd, names, output, cmd.Flags().Changed("output"), columns, load)
 			}
 			if fan {
 				interval, err := time.Duration(0), error(nil)
@@ -1490,8 +1507,6 @@ under ? sort, ? lists every key, q quits.`,
 				switch {
 				case load:
 					return fmt.Errorf("--load applies to get teams only")
-				case watching:
-					return fmt.Errorf("get account-readings does not support --watch")
 				case columns != "":
 					return fmt.Errorf("--columns applies to get sessions only")
 				}
@@ -1505,8 +1520,6 @@ under ? sort, ? lists every key, q quits.`,
 				switch {
 				case load:
 					return fmt.Errorf("--load applies to get teams only")
-				case watching:
-					return fmt.Errorf("get account-logins does not support --watch")
 				case columns != "":
 					return fmt.Errorf("--columns applies to get sessions only")
 				}
@@ -1520,8 +1533,6 @@ under ? sort, ? lists every key, q quits.`,
 				switch {
 				case load:
 					return fmt.Errorf("--load applies to get teams only")
-				case watching:
-					return fmt.Errorf("get vitals does not support --watch")
 				case columns != "":
 					return fmt.Errorf("--columns applies to get sessions only")
 				}
@@ -1576,7 +1587,7 @@ under ? sort, ? lists every key, q quits.`,
 			return getResources(args[0], cols, headerText, fitOptions{width: terminalWidth(), explicit: explicit, noTrunc: noTrunc})
 		},
 	}
-	cmd.Flags().BoolVar(&allClusters, "all-clusters", false, "with get sessions or get vitals: read every cluster in the client config, in parallel, each under its own 10 s timer")
+	cmd.Flags().BoolVar(&allClusters, "all-clusters", false, "with get sessions, get teams, get workspaces, get schedules or get vitals: read every cluster in the client config, in parallel, each under its own 10 s timer")
 	cmd.Flags().StringVar(&account, "account", "", "with get account-readings: keep the accounts whose key contains this text")
 	cmd.Flags().DurationVar(&since, "since", 0, "with get account-readings: keep readings no older than this, as 1h or 90m, at least 1s (default: every reading held)")
 	cmd.Flags().BoolVar(&load, "load", false, "with get teams: one row per team with seats, mean ACTIVE% and limited seats")
@@ -1669,10 +1680,16 @@ func getResources(resourceType string, cols []sessionColumn, header string, fit 
 		return printBudgets(resp.Result)
 	case "failovers", "failover":
 		return printFailovers(resp.Result)
-	default:
+	case "schedules", "schedule":
+		return printSchedules(resp.Result)
+	case "register", "registers":
+		// A table for register is a later ticket (aae-orc-isz15); until then
+		// it prints the rows as the daemon sent them.
 		fmt.Println(string(resp.Result))
+		return nil
+	default:
+		return fmt.Errorf("get %s: no printer for this kind", resourceType)
 	}
-	return nil
 }
 
 // planCmd is the read-only preview surface (aae-orc-nrk1): it prints the
@@ -4103,9 +4120,6 @@ func renderWatchFrame(ws *watchSort, interval time.Duration, now time.Time) stri
 	return buf.String()
 }
 
-// newWatchState is the watch screen's starting state: in the order plain get
-// sessions prints (no chosen column, so the full tiebreak alone decides), in
-// the selected columns.
 // stickyColumns is the set of default columns this watch has drawn. A column in it
 // is drawn even when every row is blank on a later frame, so the layout does not
 // shift between redraws.
@@ -4116,6 +4130,9 @@ func (ws *watchSort) stickyColumns() map[string]bool {
 	return ws.shownCols
 }
 
+// newWatchState is the watch screen's starting state: in the order plain get
+// sessions prints (no chosen column, so the full tiebreak alone decides), in
+// the selected columns.
 func newWatchState(cols []sessionColumn) *watchSort {
 	return &watchSort{column: "", desc: false, columns: cols}
 }
@@ -4304,10 +4321,7 @@ func printTeams(data json.RawMessage) error {
 	_, _ = fmt.Fprintf(w, "WORKSPACE\tTEAM\tROLE\tREPLICAS\tRUNTIME\n")
 	for _, t := range teams {
 		for _, r := range t.Roles {
-			rt := r.Runtime.Name
-			if rt == "" {
-				rt = r.Runtime.Command
-			}
+			rt := roleRuntime(r)
 			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", tally.key(t.Workspace), tally.key(t.Name), tally.draw(r.Name), r.Replicas, tally.draw(rt))
 		}
 	}
@@ -4323,11 +4337,8 @@ func printWorkspaces(data json.RawMessage) error {
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintf(w, "NAME\tAGE\n")
 	for _, ws := range workspaces {
-		age := "unknown"
-		if !ws.CreatedAt.IsZero() {
-			age = strings.TrimSuffix(fmt.Sprintf("%v", ws.CreatedAt.Format("2006-01-02 15:04")), " ")
-		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\n", tally.key(ws.Name), age)
+		cells := workspaceCells(ws)
+		_, _ = fmt.Fprintf(w, "%s\t%s\n", tally.key(ws.Name), cells[1])
 	}
 	return flushWithNote(w, os.Stdout, &tally)
 }

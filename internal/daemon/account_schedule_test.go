@@ -101,3 +101,33 @@ func TestAScheduledResetIsNotSaidTwiceForAWindowWithAReading(t *testing.T) {
 		t.Fatalf("window-reset events = %+v, want one, by reset-time", got)
 	}
 }
+
+// A boundary the reading path said while it owned the window is not said again
+// by the schedule once a later reading stops carrying its own resets_at. The
+// schedule skips an owned window, so its memory has to move with it.
+func TestAScheduledResetIsNotSaidAgainWhenAReadingLapses(t *testing.T) {
+	h := newAccountEventsHarness(t, t.TempDir())
+	acct := enterpriseAccount()
+	h.key = acct.AccountKey()
+	declared := []api.Account{acct}
+	step := func(at time.Time) {
+		h.ev.evaluate(h.rd, at)
+		h.ev.evaluateSchedules(declared, h.rd, at)
+	}
+
+	// First sight, no reading: the schedule records the 11-01 boundary silently.
+	step(time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC))
+	// A reading with its own resets_at takes the window over.
+	h.read(win("monthly_spend", 46, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)), time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC))
+	step(time.Date(2026, 11, 20, 12, 1, 0, 0, time.UTC))
+	// The clock crosses 12-01: the reading path says the reset.
+	step(time.Date(2026, 12, 1, 0, 1, 0, 0, time.UTC))
+	// A later reading carries no resets_at, so the schedule owns the window again.
+	h.read(win("monthly_spend", 3, time.Time{}), time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC))
+	step(time.Date(2026, 12, 2, 0, 1, 0, 0, time.UTC))
+
+	got := h.of(events.KindAccountWindowReset)
+	if len(got) != 1 || got[0].Reason != "reset-time" {
+		t.Fatalf("window-reset events = %+v, want exactly one, by reset-time, for the 12-01 boundary", got)
+	}
+}

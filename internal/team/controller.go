@@ -29,9 +29,13 @@ type Controller struct {
 	// hibernateSaid is the Since of the hibernate mark team.hibernated was last
 	// emitted for, per team, so it is said once. In memory: a restart says it again.
 	hibernateSaid map[string]time.Time
-	store         *api.Store
-	sessMgr       *session.Manager
-	SocketPath    string
+	// aliveWritten is when noteAlive last wrote the alive stamp, under aliveMu.
+	// In memory: a restart starts it empty and writes on its first tick.
+	aliveMu      sync.Mutex
+	aliveWritten time.Time
+	store        *api.Store
+	sessMgr      *session.Manager
+	SocketPath   string
 	// Events receives structured state-transition events. Nil is safe.
 	Events events.Emitter
 	// Suspended reports whether the cluster is suspended. While it is true
@@ -265,6 +269,32 @@ func NewController(store *api.Store, sessMgr *session.Manager) *Controller {
 		busHolds:       make(map[string]bool),
 		exposureHolds:  make(map[string]bool),
 	}
+}
+
+// aliveStampEvery is the least time between two writes of the daemon's alive
+// stamp. A tick inside it leaves the stamp alone, so the stamp costs one bolt
+// write a minute and not one per tick.
+const aliveStampEvery = time.Minute
+
+// noteAlive writes the daemon's alive stamp (docs/design/resume-on-boot.md,
+// RB3), at most once an aliveStampEvery. The throttle lives in memory and
+// starts empty, so the first tick after a restart overwrites whatever stamp the
+// last run left. A store with no bolt file has nothing to stamp and says
+// nothing; any other failure is logged and retried on the next tick.
+func (c *Controller) noteAlive() {
+	now := c.nowUTC()
+	c.aliveMu.Lock()
+	defer c.aliveMu.Unlock()
+	if !c.aliveWritten.IsZero() && now.Sub(c.aliveWritten) < aliveStampEvery {
+		return
+	}
+	if err := c.store.PersistAliveStamp(now); err != nil {
+		if !errors.Is(err, api.ErrBoltNotOpen) {
+			log.Printf("alive stamp: %v", err)
+		}
+		return
+	}
+	c.aliveWritten = now
 }
 
 func (c *Controller) nowUTC() time.Time {
@@ -575,6 +605,7 @@ func (c *Controller) ClearRoleHealthForRole(workspace, team, role string) bool {
 // ReconcileOnce runs one reconciliation pass for all teams.
 // Reaps dead sessions first so the reconciler sees accurate state.
 func (c *Controller) ReconcileOnce() {
+	c.noteAlive()
 	start := time.Now()
 	pruned := c.reconcileOnceLocked()
 	c.Timing.Record(timing.SiteReconcilePass, time.Since(start))
@@ -604,7 +635,7 @@ func (c *Controller) reconcileOnceLocked() []string {
 	//
 	// The charge is per role per tick, not per lost replica: see
 	// noteReapedCrash.
-	c.reapDeadLocked()
+	c.reapDeadLocked(nil)
 	c.evaluateHealth()
 	c.releaseHandoffDirsLocked()
 
@@ -677,9 +708,20 @@ const maxAutoShiftsPerTick = 1
 // prefix shared by ReconcileOnce and RefreshLiveness — factored out so the
 // daemon can establish a truthful live-session count at start without also
 // running a spawning reconcile. Caller holds c.mu.
-func (c *Controller) reapDeadLocked() {
+//
+// skip names the teams (by key) whose lost seats this call takes without
+// charging or freezing them: the teams the boot decision resumes, whose seats a
+// reboot took and did not crash (docs/design/resume-on-boot.md section 2.2).
+// The rows are still marked crashed and lose their pane, as for any lost seat.
+// It is an argument, never controller state, so only the one call that is
+// handed a set skips: ReconcileOnce passes nil, and a crash in a resumed team
+// from the first tick on is charged as ever.
+func (c *Controller) reapDeadLocked(skip map[string]bool) {
 	charged := make(map[string]*reapCharge)
 	for _, r := range c.sessMgr.ReapDead() {
+		if skip[r.Workspace+"/"+r.Team] {
+			continue
+		}
 		c.noteReapedCrash(r, charged)
 	}
 	c.emitReapAccounting(charged)
@@ -690,12 +732,14 @@ func (c *Controller) reapDeadLocked() {
 // desired state (no spawns). The daemon calls it at start after adoption and
 // before InitConvergencePosture: a team whose panes did not survive (a host
 // reboot leaves stale Running records with dead panes) must be counted as the
-// cold team it is, not read as alive and given the converge posture. Takes
+// cold team it is, not read as alive and given the converge posture. skip
+// names the teams the boot decision resumes, whose lost seats the reap takes
+// without a charge (see reapDeadLocked); nil charges every team. Takes
 // c.mu; must not be called by a caller already holding it.
-func (c *Controller) RefreshLiveness() {
+func (c *Controller) RefreshLiveness(skip map[string]bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.reapDeadLocked()
+	c.reapDeadLocked(skip)
 }
 
 // InitConvergencePosture sets each team's convergence posture from the ground
@@ -730,6 +774,13 @@ func (c *Controller) InitConvergencePosture() error {
 		key := t.Key()
 		now := c.nowUTC()
 		if err := c.store.UpdateTeam(key, func(live *api.Team) error {
+			// Keep what this derivation overwrites (RB2), unless the record
+			// already carries it from an earlier cold start: a start-written
+			// posture is not the operator's fact, so a second start must not
+			// replace the carried one with it.
+			if live.PriorPosture == nil || live.PostureSource != api.PostureSourceStart {
+				live.PriorPosture = &api.PriorPosture{Posture: live.Posture(), Source: live.PostureSource, SetAt: live.PostureSetAt}
+			}
 			live.ConvergencePosture = want
 			live.PostureSource = api.PostureSourceStart
 			live.PostureSetAt = now
@@ -782,6 +833,10 @@ func (c *Controller) SetConvergencePosture(teamKey string, posture api.Convergen
 		if err := c.store.UpdateTeam(key, func(live *api.Team) error {
 			live.ConvergencePosture = posture
 			live.PostureSource = api.PostureSourceOperator
+			live.PriorPosture = nil
+			if posture == api.PostureConverge {
+				live.BootWithheld = nil // a hold starts nothing, so it leaves the list
+			}
 			live.PostureSetAt = now
 			return nil
 		}); err != nil {
@@ -1099,7 +1154,7 @@ func (c *Controller) reconcileOrphanedSessions(t *api.Team) {
 // converge` flips the posture and lets the cold spawn proceed.
 func (c *Controller) reconcileRole(t *api.Team, role *api.Role) {
 	plan := c.planRole(t, role, t.Generation)
-	if plan.Action == RoleSpawn && c.postureWithholds(t) {
+	if plan.Action == RoleSpawn && c.roleWithheld(t, role.Name) {
 		return
 	}
 	c.applyRolePlan(t, role, plan)
@@ -1117,6 +1172,14 @@ func (c *Controller) postureWithholds(t *api.Team) bool {
 		return false
 	}
 	return api.CountAlive(c.store.ListSessionsByTeam(t.Workspace, t.Name)) == 0
+}
+
+// roleWithheld reports whether a role is kept from cold spawn, firing and slots
+// this tick: the team's posture withholds it (postureWithholds), or a resume on
+// boot left the role out and no operator posture write has cleared the list
+// (docs/design/resume-on-boot.md section 2.5, RB9). Caller holds c.mu.
+func (c *Controller) roleWithheld(t *api.Team, role string) bool {
+	return slices.Contains(t.BootWithheld, role) || c.postureWithholds(t)
 }
 
 // shiftRepairGeneration returns the generation a mid-shift repair of role
@@ -1578,6 +1641,12 @@ func (c *Controller) applyRolePlan(t *api.Team, role *api.Role, plan RolePlan) {
 			}
 			if i < len(preds) {
 				sess.Predecessor = preds[i]
+			}
+			// A seat that names no predecessor has no mail it is owed, so
+			// director starts it at the head. A scheduled run is not asked:
+			// each firing is a run, not a seat joining its team (MS1).
+			if sess.Predecessor == "" && plan.Firing == "" {
+				sess.DirectorStart = api.DirectorStartHead
 			}
 			// A seat whose views are still building waits for a later tick: the
 			// build runs in the background, never under this lock.

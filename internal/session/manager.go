@@ -2907,6 +2907,9 @@ func (m *Manager) directCommand(sess *api.Session) (string, map[string]string) {
 	if sess.Predecessor != "" {
 		envs[api.PredecessorEnv] = sess.Predecessor
 	}
+	if sess.DirectorStart != "" {
+		envs[api.DirectorStartEnv] = sess.DirectorStart
+	}
 	if !sess.HandoffRequestedAt.IsZero() {
 		envs[api.HandoffRequestedAtEnv] = sess.HandoffRequestedAt.UTC().Format(time.RFC3339)
 	}
@@ -3109,6 +3112,29 @@ func (l *paneListing) status(paneID string) (tmux.PaneStatus, error) {
 	return l.m.driver.PaneStatus(paneID)
 }
 
+// SurvivingPanes reports, by session key, which sessions hold a pane that still
+// exists and is not dead. It reads only: it reaps, kills and writes nothing, so
+// the daemon can ask it before the boot reap (docs/design/resume-on-boot.md
+// section 2.2). A tmux outage is an error and an empty answer, never a fleet of
+// vanished panes.
+func (m *Manager) SurvivingPanes() (map[string]bool, error) {
+	out := make(map[string]bool)
+	panes := &paneListing{m: m}
+	for _, sess := range m.store.ListSessions() {
+		if sess.PaneID == "" {
+			continue
+		}
+		st, err := panes.status(sess.PaneID)
+		if err != nil {
+			return nil, fmt.Errorf("pane status for %s: %w", sess.Key(), err)
+		}
+		if st.Exists && !st.Dead {
+			out[sess.Key()] = true
+		}
+	}
+	return out, nil
+}
+
 // ReapDead marks sessions whose tmux pane no longer exists as Crashed
 // (keeping them in the store with PaneID cleared so operators see the
 // transient via `marvel get sessions`) and returns enough identity
@@ -3161,6 +3187,16 @@ func (m *Manager) ReapDead() []ReapedSession {
 		// reclaim the window so the store, not tmux, carries the marker.
 		// Only for panes marvel made: the fence from finding-014 holds on
 		// this path too, and a foreign dead pane is left for its owner.
+		//
+		// An interactive pane that died inside the early-exit window is read
+		// first: its last output goes on the crash record with its exit
+		// status (aae-orc-2t0sg), because nothing else keeps it.
+		earlyTail := ""
+		if st.Exists && st.Dead && st.Created && sess.Runtime.Mode != api.RuntimeModeHeadless {
+			if out, cerr := capturePaneTail(m.driver, lostPane); cerr == nil {
+				earlyTail = exitTail(out)
+			}
+		}
 		if st.Exists && st.Dead && st.Created {
 			if kerr := m.driver.KillPane(lostPane); kerr != nil {
 				log.Printf("warning: session %s: reclaim dead pane %s: %v", sess.Key(), lostPane, kerr)
@@ -3236,7 +3272,11 @@ func (m *Manager) ReapDead() []ReapedSession {
 			continue
 		}
 
-		log.Printf("session %s: pane %s gone (%s), marking crashed", sess.Key(), lostPane, describeExit(st))
+		gone := fmt.Sprintf("pane %s gone (%s)", lostPane, describeExit(st))
+		if earlyTail != "" {
+			gone += ": last output: " + earlyTail
+		}
+		log.Printf("session %s: %s, marking crashed", sess.Key(), gone)
 		m.clearStaleCrashed(sessions, marked, sess.Workspace, sess.Team, sess.Role, sess.Key())
 		if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
 			live.State = api.SessionCrashed
@@ -3268,7 +3308,7 @@ func (m *Manager) ReapDead() []ReapedSession {
 			Team:      sess.Team,
 			Role:      sess.Role,
 			Session:   sess.Key(),
-			Message:   fmt.Sprintf("pane %s gone (%s)", lostPane, describeExit(st)),
+			Message:   gone,
 		})
 		m.recordScheduledRun(sess, api.RunFailed, st.ExitStatus, tail)
 	}
