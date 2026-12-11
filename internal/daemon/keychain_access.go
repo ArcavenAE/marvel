@@ -52,6 +52,8 @@ func keychainFailure(err error) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timed out"
+	case errors.As(err, &exit) && exit.ExitCode() < 0:
+		return "ended by a signal"
 	case errors.As(err, &exit):
 		return fmt.Sprintf("exit status %d", exit.ExitCode())
 	case errors.Is(err, fs.ErrNotExist):
@@ -75,9 +77,14 @@ type keychainProbeState struct {
 func execKeychainRun() error {
 	ctx, cancel := context.WithTimeout(context.Background(), keychainProbeTimeout)
 	defer cancel()
-	err := exec.CommandContext(ctx, securityProgram, "show-keychain-info").Run()
-	if ctx.Err() != nil {
-		// A run the timeout killed reads as a timeout, not as the kill signal.
+	return runOutcome(ctx, exec.CommandContext(ctx, securityProgram, "show-keychain-info").Run())
+}
+
+// runOutcome reads a finished run against its context. A run the timeout killed
+// ends with a signal, which would read as a failed exit; the expired context is
+// the cause, so it is what the caller sees.
+func runOutcome(ctx context.Context, err error) error {
+	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
 	return err

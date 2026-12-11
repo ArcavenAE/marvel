@@ -102,6 +102,7 @@ func TestProbeKeychainNamesHowItFailed(t *testing.T) {
 	}{
 		{exit, "exit status 36"},
 		{context.DeadlineExceeded, "timed out"},
+		{killedBySignal(t), "ended by a signal"},
 		{fmt.Errorf("fork/exec /usr/bin/security: %w", fs.ErrNotExist), "program not found"},
 		{errors.New("something with /Users/someone/secret in it"), "did not run"},
 	}
@@ -110,5 +111,47 @@ func TestProbeKeychainNamesHowItFailed(t *testing.T) {
 		if got.Readable || got.Detail != c.want {
 			t.Errorf("err %v: answer = %+v, want not readable with detail %q", c.err, got, c.want)
 		}
+	}
+}
+
+// killedBySignal returns the error of a process another party killed.
+func killedBySignal(t *testing.T) error {
+	t.Helper()
+	cmd := exec.Command("/bin/sleep", "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start sleep: %v", err)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatalf("kill sleep: %v", err)
+	}
+	return cmd.Wait()
+}
+
+// A run the timeout killed reads as a timeout, not as the signal that ended it.
+// The mapping is the function under test: without it a killed run reads as an
+// ended-by-signal failure whatever the context said.
+func TestRunOutcomeReadsAKilledRunAgainstItsContext(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	killed := exec.CommandContext(ctx, "/bin/sleep", "30").Run()
+	if killed == nil {
+		t.Fatal("the sleep was not killed by the expired context")
+	}
+	if got := runOutcome(ctx, killed); !errors.Is(got, context.DeadlineExceeded) {
+		t.Errorf("runOutcome(expired, killed) = %v, want the deadline", got)
+	}
+	if got := probeKeychain("darwin", func() error { return runOutcome(ctx, killed) }); got.Detail != "timed out" {
+		t.Errorf("detail = %q, want timed out", got.Detail)
+	}
+	// A run that failed with the context still live keeps its own error.
+	live, cancelLive := context.WithCancel(context.Background())
+	defer cancelLive()
+	own := errors.New("exit status 36")
+	if got := runOutcome(live, own); got != own {
+		t.Errorf("runOutcome(live, err) = %v, want the run's own error", got)
+	}
+	if got := runOutcome(ctx, nil); got != nil {
+		t.Errorf("runOutcome(expired, nil) = %v, want nil: a run that finished cleanly is readable", got)
 	}
 }

@@ -12,7 +12,7 @@ type KeychainAccess struct {
 	// Readable is true when the probe succeeded from the daemon's session.
 	Readable bool `json:"readable"`
 	// Detail names how a failed probe failed, as a class and never as output:
-	// "exit status N", "timed out", "program not found" or "did not run". It is
+	// "exit status N", "ended by a signal", "timed out", "program not found" or "did not run". It is
 	// empty when the probe succeeded or was not asked.
 	Detail string `json:"detail,omitempty"`
 }
