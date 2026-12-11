@@ -19,6 +19,7 @@ import (
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/config"
+	"github.com/arcavenae/marvel/internal/devchan"
 	"github.com/arcavenae/marvel/internal/events"
 	"github.com/arcavenae/marvel/internal/panestate"
 	"github.com/arcavenae/marvel/internal/runtime"
@@ -37,8 +38,11 @@ const DefaultWatchdogWindow = api.DefaultQuietWindow
 const rollupSeats = 3
 
 // watchdog classifies a quiet pane as logged-out and surfaces it. It never
-// sends a key, injects text, restarts a session, or changes State or
+// sends a key itself, injects text, restarts a session, or changes State or
 // HealthState: the only store write is Session.HarnessState (test 10 pins it).
+// The one key that follows from it is the answer to the development-channels
+// consent prompt of the director channel, sent by internal/devchan through the
+// inventoried sender in devchan.go.
 type watchdog struct {
 	store  *api.Store
 	ring   *events.Ring
@@ -46,6 +50,11 @@ type watchdog struct {
 	window time.Duration
 	reg    *runtime.Registry
 	now    func() time.Time
+
+	// answer, when set, is told each parked verdict and each clear, so the
+	// development-channels consent prompt of the director channel is answered
+	// (internal/devchan). Nil answers nothing.
+	answer *devchan.Answerer
 
 	// suspended reports whether the cluster is suspended; a pass returns
 	// before it reads any pane while it is. Nil means never.
@@ -354,6 +363,9 @@ func (w *watchdog) visit(now time.Time, s api.Session) {
 		w.clear(s, "the block no longer matches")
 	case res.State == panestate.StateLoggedOut, res.State == panestate.StateParked:
 		w.set(now, s, res, adapter.Name(), version, width)
+		if w.answer != nil {
+			w.answer.Parked(s, raw, res)
+		}
 	default:
 		w.clearEvent(s, "the block no longer fully matches")
 		w.store.SetHarnessState(key, harnessState(now, s, res, adapter.Name(), version, width))
@@ -484,6 +496,9 @@ func (w *watchdog) clearEvent(s api.Session, why string) {
 }
 
 func (w *watchdog) clear(s api.Session, why string) {
+	if w.answer != nil {
+		w.answer.Cleared(s)
+	}
 	if s.HarnessState == nil {
 		return
 	}
@@ -570,6 +585,7 @@ func (d *Daemon) startWatchdog(ctx context.Context) {
 	w.suspended = d.clusterSuspended
 	w.readPane = d.driver.PaneForeground
 	w.capture = d.driver.CapturePaneJoined
+	w.answer = d.newDevChannelsAnswer()
 	d.wireWatchdogClient(w)
 	d.watchdog = w
 	d.wg.Add(1)

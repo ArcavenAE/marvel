@@ -1,0 +1,30 @@
+# RECONSTRUCTED, not captured. This sample and pattern are built from an
+# 8-line excerpt of a claude 2.1.345 pane (the last 8 non-blank lines, cut at
+# 160 columns) that kinu read on 2026-12-11 at 03:44Z. No raw capture exists:
+# the blank lines and the cursor column are restored from the 2.1.310 sample
+# beside it. The pattern stays reconstructed until a raw 2.1.345 capture, with
+# its version and sha256, replaces both files. Nothing merges on it before then
+# (director, 2026-12-11).
+#
+# The rows are the 2.1.310 rows: option 1, option 2, one blank row, the footer.
+# The "Channels:" line is left out, so another channel name still matches and
+# parks; the answer (internal/devchan) acts only on the exact director line.
+# The variable span is the cursor column, bounded to 1 character (var_runes).
+#
+# Range: 2.1.345 only. The reason is "other", as at 2.1.310.
+id: dev-channels-consent
+version: 1
+harness: claude
+harness_version: 2.1.345
+version_range:
+  min: 2.1.345
+  max: 2.1.345
+state: parked
+reason: other
+sample_width: 80
+var_runes: 1
+rows:
+  - "  {{var}} 1. I am using this for local development"
+  - "  {{var}} 2. Exit"
+  - ""
+  - "  Enter to confirm · Esc to cancel"

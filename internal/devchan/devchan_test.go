@@ -5,9 +5,11 @@ package devchan
 // and Capture are recorders.
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/events"
@@ -34,6 +36,7 @@ func newRig(t *testing.T) *rig {
 		Capture: func(string) (string, error) {
 			return r.after, nil
 		},
+		Sleep: func(time.Duration) {},
 	})
 	return r
 }
@@ -163,5 +166,76 @@ func TestClearedAllowsTheNextAppearanceToBeAnswered(t *testing.T) {
 	r.a.Parked(seat(false), raw, res)
 	if len(r.sent) != 2 {
 		t.Fatalf("sent = %v, want one answer per appearance", r.sent)
+	}
+}
+
+// "Exactly" means the whole line: a longer channel name, a list of channels and
+// a line that merely contains the director line are all left alone.
+func TestNearMissesOfTheDirectorLineAreNeverAnswered(t *testing.T) {
+	for name, line := range map[string]string{
+		"longer name":    "Channels: server:director-x",
+		"channel list":   "Channels: server:director, server:other",
+		"prefixed":       "Channels: plugin:server:director",
+		"list reordered": "Channels: server:other, server:director",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			raw := strings.ReplaceAll(screen(t), "Channels: server:director", line)
+			r.a.Parked(seat(false), raw, parkedAt(t, raw))
+			if len(r.sent) != 0 {
+				t.Fatalf("a key was sent for %q: %v", line, r.sent)
+			}
+			if evs := r.kinds(events.KindSessionHarnessState); len(evs) != 1 || !strings.Contains(evs[0].Message, "not answered") {
+				t.Fatalf("events = %+v, want one event saying the prompt was not answered", evs)
+			}
+		})
+	}
+}
+
+// Only a parked verdict from the dev-channels pattern is answered, whatever the
+// screen says.
+func TestOnlyAParkedDevChannelsVerdictIsAnswered(t *testing.T) {
+	raw := screen(t)
+	good := parkedAt(t, raw)
+	other := good
+	other.PatternID = "trust"
+	notParked := good
+	notParked.State = panestate.StateUnknown
+	for name, res := range map[string]panestate.Result{"another pattern": other, "not parked": notParked} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.a.Parked(seat(false), raw, res)
+			if len(r.sent) != 0 || len(r.ring.Snapshot(events.Filter{}, 0)) != 0 {
+				t.Fatalf("sent %v and %d events for %s", r.sent, len(r.ring.Snapshot(events.Filter{}, 0)), name)
+			}
+		})
+	}
+}
+
+func TestAScreenThatIsNotThePromptIsLeftAlone(t *testing.T) {
+	r := newRig(t)
+	raw := "> hello\n"
+	r.a.Parked(seat(false), raw, parkedAt(t, raw))
+	if len(r.sent) != 0 || len(r.ring.Snapshot(events.Filter{}, 0)) != 0 {
+		t.Fatalf("sent %v and %d events for a screen that is not the prompt", r.sent, len(r.ring.Snapshot(events.Filter{}, 0)))
+	}
+}
+
+func TestASendErrorIsSaidAndTheKeyIsNotRetried(t *testing.T) {
+	r := newRig(t)
+	r.sendEr = errors.New("no such pane")
+	raw := screen(t)
+	res := parkedAt(t, raw)
+	r.a.Parked(seat(false), raw, res)
+	r.a.Parked(seat(false), raw, res)
+	if len(r.sent) != 1 {
+		t.Fatalf("sent = %v, want one attempt", r.sent)
+	}
+	evs := r.kinds(events.KindSessionHarnessState)
+	if len(evs) != 1 || evs[0].Severity != events.SeverityWarning || !strings.Contains(evs[0].Message, "no such pane") {
+		t.Fatalf("events = %+v, want one warning carrying the send error", evs)
+	}
+	if got := r.kinds(events.KindSessionInjected); len(got) != 0 {
+		t.Fatalf("an inject event was emitted for a key that did not go: %+v", got)
 	}
 }
