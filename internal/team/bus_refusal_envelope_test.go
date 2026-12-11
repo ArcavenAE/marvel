@@ -531,3 +531,179 @@ func TestTheReportedSeatsOwnTokenAndHashAppearNowhereInTheSend(t *testing.T) {
 		}
 	}
 }
+
+// newBusDirectorFixture is a team with no supervisor role and the director leg on.
+func newBusDirectorFixture(t *testing.T, ws string) *busDeliverFixture {
+	t.Helper()
+	f := &busDeliverFixture{listFixture: newListFixture(t, ws, manualHandoffRole(t.TempDir())), pub: &fakePublisher{}}
+	f.ctrl.Publisher = f.pub
+	f.ctrl.LeafUp = func() bool { return true }
+	return f
+}
+
+// The director-leg envelope carries reply_by and expires_at, as the one
+// handoff-missing sends on that leg does (one window, then one more).
+func TestTheDirectorLegEnvelopeCarriesReplyByAndExpiry(t *testing.T) {
+	f := newBusDirectorFixture(t, "test-busenv-dirtimes")
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	if err := f.finalBeat(s, api.BusBeatCauseRefused); err != nil {
+		t.Fatal(err)
+	}
+	f.evalBus()
+	sent := f.pub.director()
+	if len(sent) != 1 {
+		t.Fatalf("director sends = %d, want 1", len(sent))
+	}
+	e, window := sent[0].env, api.DefaultShiftHandoffWindow
+	if e.ReplyBy == nil || !e.ReplyBy.Equal(listEpoch.Add(window)) || e.ExpiresAt == nil || !e.ExpiresAt.Equal(listEpoch.Add(2*window)) {
+		t.Fatalf("reply_by %v expires_at %v, want %v and %v", e.ReplyBy, e.ExpiresAt, listEpoch.Add(window), listEpoch.Add(2*window))
+	}
+}
+
+// A failed director publish takes the handoff-missing path: one undelivered
+// warning, no attempt inside the window, a retry at the next window, then one
+// send that later evaluations do not repeat.
+func TestAFailedDirectorPublishIsRetriedAtTheNextWindowAndSentOnce(t *testing.T) {
+	f := newBusDirectorFixture(t, "test-busenv-dirretry")
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	if err := f.finalBeat(s, api.BusBeatCauseRefused); err != nil {
+		t.Fatal(err)
+	}
+	window := api.DefaultShiftHandoffWindow
+	f.pub.set(errors.New("hub down"), false)
+	f.evalBus()
+	if n, u := f.pub.attempts(), f.ring.Snapshot(events.Filter{Kind: events.KindShiftHandoffUndelivered}, 0); n != 1 || len(u) != 1 || u[0].Severity != events.SeverityWarning {
+		t.Fatalf("attempts = %d, undelivered = %+v, want 1 and one warning", n, u)
+	}
+	f.clock.Advance(window - time.Second)
+	f.evalBus()
+	if n := f.pub.attempts(); n != 1 {
+		t.Fatalf("attempts = %d inside the window, want still 1", n)
+	}
+	f.clock.Advance(time.Second)
+	f.evalBus()
+	if n, u := f.pub.attempts(), f.count(events.KindShiftHandoffUndelivered); n != 2 || u != 1 {
+		t.Fatalf("attempts = %d, undelivered events = %d at the next window, want 2 and still 1", n, u)
+	}
+	f.pub.set(nil, false)
+	f.clock.Advance(window)
+	f.evalBus()
+	for i := 0; i < 3; i++ {
+		f.clock.Advance(time.Hour)
+		f.evalBus()
+	}
+	sent := f.pub.director()
+	if len(sent) != 1 {
+		t.Fatalf("director sends = %d after the retry and three later passes, want 1", len(sent))
+	}
+	if n := f.count(events.KindBusRefusalReported); n != 1 {
+		t.Fatalf("%d reports, want one per record", n)
+	}
+}
+
+// The hold's scope. A record waits only while its own seat's shift is pending or
+// running, or while the controller would refuse to open its request: it opens no
+// request for any role while a team shift is running (evaluateShiftTriggers
+// returns at once on a running shift), but another role's pending request does
+// not stop it, because requests are per role.
+func TestAnotherRolesPendingRequestDoesNotHoldARepairedRecord(t *testing.T) {
+	f := newBusDeliverFixture(t, "test-busenv-scope-req")
+	other := manualHandoffRole(t.TempDir())
+	other.Name = "other"
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error { live.Roles = append(live.Roles, other); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	ws := strings.TrimSuffix(f.teamKey, "/squad")
+	o := api.Session{Name: "squad-other-g1-0", Workspace: ws, Team: "squad", Role: "other", Generation: 1, State: api.SessionRunning, CreatedAt: f.clock.Now().Add(-time.Hour)}
+	seedSession(t, f.store, o)
+	if err := f.ctrl.InitiateShiftOpts(f.teamKey, "other", ShiftOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	f.goStale(s)
+	if err := f.finalBeat(s, api.BusBeatCauseRepaired); err != nil {
+		t.Fatal(err)
+	}
+	got := f.evalBus()
+	if req, ok := got.ShiftRequests[testShiftRole]; !ok || req.Session != s.Key() || req.Cause != api.HandoffCauseBusRepaired {
+		t.Fatalf("ShiftRequests = %+v, want %s's own repaired request beside the other role's", got.ShiftRequests, s.Key())
+	}
+}
+
+func TestARepairedRecordWaitsOutAnotherRolesRunningShiftThenShifts(t *testing.T) {
+	f := newBusDeliverFixture(t, "test-busenv-scope-run")
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+		live.Shift = api.ShiftState{Phase: api.ShiftLaunching, Roles: []string{"other"}, OldGeneration: 1}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.goStale(s)
+	if err := f.finalBeat(s, api.BusBeatCauseRepaired); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.evalBus(); len(got.ShiftRequests) != 0 || len(f.notices) != 0 {
+		t.Fatalf("a record shifted during another role's shift: %+v, notices %q", got.ShiftRequests, f.notices)
+	}
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error { live.Shift = api.ShiftState{}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(time.Minute)
+	if got := f.evalBus(); len(got.ShiftRequests) != 1 || len(f.notices) != 1 {
+		t.Fatalf("ShiftRequests = %+v, notices %q, want the held record to open its request once the team is idle", got.ShiftRequests, f.notices)
+	}
+}
+
+// A mid-shift drop is reported by the one delivery path (director ruling
+// 01M9HVKFFR): on release it publishes once to the supervisor role, or through
+// the director leg when the team has no supervisor and the leg is on, with the
+// same text and dedupe-id rule as the other two reports.
+func TestAMidShiftDropPublishesOnceOnTheSameLegsAsTheOtherReports(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		supervisor    bool
+		wantRole, dir int
+	}{
+		{"supervisor role", true, 1, 0},
+		{"director leg", false, 0, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newBusDirectorFixture(t, "test-busenv-drop-"+strings.ReplaceAll(tc.name, " ", "-"))
+			if tc.supervisor {
+				if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error { live.Roles = append(live.Roles, supervisorRole()); return nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+			if _, err := f.manualShift(ShiftOpts{}); err != nil {
+				t.Fatal(err)
+			}
+			f.clock.Advance(time.Minute)
+			f.goStale(s)
+			if err := f.finalBeat(s, api.BusBeatCauseRepaired); err != nil {
+				t.Fatal(err)
+			}
+			f.evalBus()
+			f.clock.Advance(10 * time.Minute)
+			f.finishShift(s)
+			f.seedSuccessor()
+			f.evalBus()
+			f.clock.Advance(time.Hour)
+			f.evalBus() // a repeat must send nothing more
+
+			role, dir := f.pub.delivered(), f.pub.director()
+			if len(role) != tc.wantRole || len(dir) != tc.dir {
+				t.Fatalf("role sends %d, director sends %d, want %d and %d", len(role), len(dir), tc.wantRole, tc.dir)
+			}
+			m := append(role, dir...)[0]
+			released := listEpoch.Add(11 * time.Minute)
+			if got, want := envText(t, m.env), busText(f, s, api.BusBeatCauseRepaired, released); got != want {
+				t.Fatalf("text = %q, want %q", got, want)
+			}
+			if !strings.Contains(m.msgID, s.Name) || !strings.Contains(m.msgID, fmt.Sprint(released.Unix())) {
+				t.Fatalf("dedupe id %q, want it to name the seat and the episode", m.msgID)
+			}
+		})
+	}
+}
