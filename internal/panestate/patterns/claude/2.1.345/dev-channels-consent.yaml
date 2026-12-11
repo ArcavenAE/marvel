@@ -1,15 +1,16 @@
-# RECONSTRUCTED, not captured. This sample and pattern are built from an
-# 8-line excerpt of a claude 2.1.345 pane (the last 8 non-blank lines, cut at
-# 160 columns) that kinu read on 2026-12-11 at 03:44Z. No raw capture exists:
-# the blank lines and the cursor column are restored from the 2.1.310 sample
-# beside it. The pattern stays reconstructed until a raw 2.1.345 capture, with
-# its version and sha256, replaces both files. Nothing merges on it before then
-# (director, 2026-12-11).
+# Built from a raw claude 2.1.345 capture of the prompt (80 columns, escapes and
+# colors, sha256 11a0556545db63bff0a4eaaf5f3193bbfe885ba2854e324cfc756889e96a7358,
+# internal/devchan/testdata/claude-2.1.345-dev-channels.raw). The sample beside
+# this file is that capture with its color sequences removed, which is the form
+# the watchdog reads: capture-pane -p -J prints no escape, and Normalize refuses
+# one. The footer row is lower case in the real screen ("enter to confirm", "esc
+# to cancel"); the 2.1.310 rows this pattern started from have it capitalized.
 #
-# The rows are the 2.1.310 rows: option 1, option 2, one blank row, the footer.
-# The "Channels:" line is left out, so another channel name still matches and
-# parks; the answer (internal/devchan) acts only on the exact director line.
-# The variable span is the cursor column, bounded to 1 character (var_runes).
+# The rows are the 2.1.310 rows with that footer: option 1, option 2, one blank
+# row, the footer. The "Channels:" line is left out, so another channel name
+# still matches and parks; the answer (internal/devchan) acts only on the exact
+# director line. The variable span is the cursor column, bounded to 1 character
+# (var_runes).
 #
 # Range: 2.1.345 only. The reason is "other", as at 2.1.310.
 id: dev-channels-consent
@@ -27,4 +28,4 @@ rows:
   - "  {{var}} 1. I am using this for local development"
   - "  {{var}} 2. Exit"
   - ""
-  - "  Enter to confirm · Esc to cancel"
+  - "  enter to confirm · esc to cancel"

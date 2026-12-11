@@ -21,8 +21,8 @@ type Row struct {
 }
 
 // Rows returns the table. It carries the usage-limit row and the
-// dev-channels consent row (its 2.1.345 pattern is reconstructed, pending a raw
-// capture). Each further
+// dev-channels consent row (its 2.1.345 pattern is built from a raw capture,
+// internal/devchan/testdata). Each further
 // screen joins it in its own change, once a capture of that screen exists on a
 // scratch harness at the version the fleet runs; a pattern is never written by
 // hand (internal/panestate/patterns/README.md).

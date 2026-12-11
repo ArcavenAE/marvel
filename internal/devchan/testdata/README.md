@@ -1,8 +1,13 @@
 # devchan fixtures
 
-`claude-2.1.345-dev-channels.reconstructed.txt` is RECONSTRUCTED from an 8-line
-excerpt of a claude 2.1.345 pane (the last 8 non-blank lines, cut at 160
-columns) that kinu read at 03:44Z on 2026-12-11. It is not a raw capture: the
-blank lines and the cursor column are restored from the 2.1.310 sample in
-internal/panestate/patterns. The PR stays a draft until a raw 2.1.345 capture,
-with its version and sha256, replaces it.
+`claude-2.1.345-dev-channels.raw` is a raw capture of a claude 2.1.345
+development-channels prompt, 80 columns, with its escape and color sequences,
+sha256 `11a0556545db63bff0a4eaaf5f3193bbfe885ba2854e324cfc756889e96a7358`.
+
+`claude-2.1.345-dev-channels.txt` is the same capture with the color sequences
+removed. It is the form the daemon reads: the watchdog captures with
+`capture-pane -p -J`, which prints no escape, and `panestate.Normalize` refuses
+any ESC byte. The pattern, the sample beside it and every devchan test use this
+form; the raw form is kept as the record of what the screen looks like, and a
+test pins that the stripped file is the raw one with its color sequences
+removed.
