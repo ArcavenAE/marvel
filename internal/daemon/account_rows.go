@@ -163,7 +163,7 @@ func accountRowsWith(readings *api.AccountReadings, sessions []api.Session, decl
 			r.ReadingAgeSeconds = int64(now.Sub(reading.At).Seconds())
 			// A reset time that has come is its own state. The percent stays as the
 			// last value before the reset and is never current, whatever its age.
-			if !w.ResetsAt.IsZero() && !now.Before(w.ResetsAt) && reading.At.Before(w.ResetsAt) {
+			if api.WindowResetPassed(w.ResetsAt, reading.At, now, 0) {
 				r.State = rowStateResetPassed
 			}
 			r.Note = fmt.Sprintf("reading from %s at %s", reading.Session, reading.At.UTC().Format(time.RFC3339))

@@ -157,7 +157,7 @@ func (e *accountEvents) window(key api.AccountKey, acct *accountMemory, w api.Ac
 	}
 	// A reset time that has come, with a reading taken before it: the window
 	// reset though nothing has said so.
-	if !w.ResetsAt.IsZero() && !now.Before(w.ResetsAt) && readAt.Before(w.ResetsAt) {
+	if api.WindowResetPassed(w.ResetsAt, readAt, now, 0) {
 		if !sameWarnWindow(mem.ResetSaid, w.ResetsAt) {
 			mem.ResetSaid, changed = w.ResetsAt, true
 			e.emit(events.KindAccountWindowReset, events.SeverityInfo, resetSourceTime,
