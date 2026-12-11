@@ -645,3 +645,15 @@ func TestWindowResetPassedReadSideIgnoresTolerance(t *testing.T) {
 		}
 	}
 }
+
+// The now side is compared at full resolution, and a reading with no time was
+// not taken after the reset.
+func TestWindowResetPassedNowResolutionAndZeroReadTime(t *testing.T) {
+	t.Parallel()
+	if !WindowResetPassed(evalNow.Add(100*time.Millisecond), evalNow.Add(-time.Minute), evalNow.Add(300*time.Millisecond), 0) {
+		t.Error("now 200ms past a reset that is not on a whole second: want true")
+	}
+	if !WindowResetPassed(evalNow.Add(-time.Minute), time.Time{}, evalNow, 0) {
+		t.Error("zero reading time: want true")
+	}
+}
