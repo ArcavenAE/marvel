@@ -165,12 +165,57 @@ host (each with a different socket path). Put the socket in a directory only
 the daemon's user can enter (mode 0700), such as `<marvel home>/run`, and not
 in a shared directory such as `/tmp` or `/var/run`.
 
+### Starting the daemon on macOS
+
+On macOS the daemon's session decides whether its seats can log in. Claude Code
+reads its credential from the login keychain, and macOS grants keychain access by
+security session, not by environment or `HOME`. A daemon parented under a
+detached tmux server runs in a session with no access to the login keychain, so
+every seat it starts comes up at the login prompt while `marvel get sessions`
+reads `running`. Nothing in marvel's own health checks shows it
+([finding-041](../_kos/findings/finding-041-daemon-needs-a-keychain-capable-session.md)).
+
+Start the daemon from your own login terminal: a Terminal or iTerm window you
+opened as yourself, not a detached tmux session and not an ssh session that has
+no keychain. If the shell is a Claude Code shell, drop its session markers on the
+way in:
+
+```bash
+env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u AI_AGENT marvel daemon &
+```
+
+Finding-041 reports that a daemon started in such a terminal passes the
+terminal's keychain access to the seats it spawns. Then run `marvel doctor`. Its
+`keychain` line asks the daemon, from the daemon's own session, whether it can
+reach the default keychain's settings. The check runs `security show-keychain-info`
+with no keychain named, which reads those settings and never an item. The daemon's
+answer to doctor carries two booleans and, on a failure, a short class (an exit
+status, a timeout or a missing program). The rendered line carries no keychain
+content.
+
+The line is a fact and not a verdict. When the settings are reachable it prints
+`INFO`, not `PASS`, because finding-041's failure is a refused item read and
+nobody has yet shown that this command fails in such a session, so a reachable
+answer does not prove the credential is. It does not say a seat's credential is
+valid either; the `login` lines cover that. When the command fails, the line is a
+`FAIL` that names how it failed and says to start the daemon again from a login
+terminal if it was not started from one. The failure of that command in a bad
+session has not been measured, so the `FAIL` branch is covered by tests that stand
+in for the command and not by a run in a session without keychain access.
+Measuring it on a seat in such a session is open follow-up work.
+
 ### Background daemon
 
 ```bash
 marvel daemon --mrvl &
-# or with systemd, launchd, etc.
 ```
+
+Marvel ships no systemd unit and no launchd plist. What is supported today is
+starting the daemon yourself from a login terminal, as above. Whether a launchd agent that
+runs in your login session can reach the keychain has not been measured in this
+repository: finding-041 measured only the detached tmux case, and only that case
+is known to fail. A shipped unit file or plist, with its keychain behavior
+measured, is follow-up work.
 
 By default the daemon tees its stderr into `~/.marvel/log/daemon.log`
 and writes its pid to `~/.marvel/run/daemon.pid`. Both are created

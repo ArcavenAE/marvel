@@ -79,6 +79,7 @@ const DefaultLogBufferLines = 10000
 
 // Daemon is the marvel daemon.
 type Daemon struct {
+	keychainProbeState
 	// timing holds the timing histograms and the overrun throttle.
 	timing *timing.Registry
 	// adoptingSince is the unix-nano time the listener began serving ahead of
@@ -1977,6 +1978,8 @@ func (d *Daemon) handleGet(params json.RawMessage) daemonrpc.Response {
 		result = d.store.ListFailovers()
 	case "account-logins":
 		result = d.accountLogins(time.Now().UTC())
+	case "keychain-access":
+		result = d.keychainAccess()
 	case "account-readings":
 		result = d.accountReadingRows(p.Account, p.SinceSeconds, time.Now().UTC())
 	case "schedules":
