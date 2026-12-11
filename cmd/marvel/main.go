@@ -1677,6 +1677,8 @@ func getResources(resourceType string, cols []sessionColumn, header string, fit 
 		return printCredentials(resp.Result)
 	case "budgets", "budget":
 		return printBudgets(resp.Result)
+	case "failovers", "failover":
+		return printFailovers(resp.Result)
 	case "schedules", "schedule":
 		return printSchedules(resp.Result)
 	case "register", "registers":

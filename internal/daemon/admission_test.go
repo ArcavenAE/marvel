@@ -533,3 +533,45 @@ func TestAdmissionSnapshotReportsUnobservedSessions(t *testing.T) {
 		t.Error("three unobserved live sessions did not mark the total partial")
 	}
 }
+
+// TestHandleGetFailovers: a manifest's failover policy is stored by apply and
+// listed by get failovers, with its mode, in dry-run by default (I-1076 FO3).
+func TestHandleGetFailovers(t *testing.T) {
+	d := newHandlerDaemon(t)
+	manifest := `
+workspace:
+  name: fover
+accounts:
+- name: ultra-a
+  harness: claude
+- name: enterprise
+  harness: claude
+  metered: false
+teams:
+- name: alpha
+  roles:
+  - name: supervisor
+    replicas: 0
+    runtime:
+      image: claude
+      command: sleep
+failovers:
+- name: alpha-off-ultra
+  scope: {team: alpha}
+  accounts: [ultra-a, enterprise]
+`
+	if resp := applyManifest(t, d, manifest); resp.Error != "" {
+		t.Fatalf("apply: %s", resp.Error)
+	}
+	resp := d.handleGet(mustMarshal(t, daemonrpc.GetParams{ResourceType: "failovers"}))
+	if resp.Error != "" {
+		t.Fatalf("get failovers: %s", resp.Error)
+	}
+	var got []api.Failover
+	if err := json.Unmarshal(resp.Result, &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(got) != 1 || got[0].Name != "alpha-off-ultra" || got[0].Status() != "dry-run" {
+		t.Fatalf("failovers = %+v, want alpha-off-ultra in dry-run", got)
+	}
+}

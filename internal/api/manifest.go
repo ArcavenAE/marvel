@@ -62,6 +62,9 @@ type Manifest struct {
 	// Accounts names the logins the cluster knows about (I-690 AL4, design
 	// docs/design/account-failover-policy.md section 2).
 	Accounts []ManifestAccount `toml:"account" yaml:"accounts"`
+	// Failovers says when a team moves between accounts (I-1076 FO3). Parsed,
+	// validated and stored; nothing acts on it yet.
+	Failovers []ManifestFailover `toml:"failover" yaml:"failovers"`
 }
 
 // ManifestPolicy is a policy section of a manifest — a named Claude Code
@@ -496,6 +499,9 @@ func validateManifest(m *Manifest) (*Manifest, error) {
 		}
 	}
 	if err := validateAccounts(m.Accounts); err != nil {
+		return nil, err
+	}
+	if err := validateFailovers(m); err != nil {
 		return nil, err
 	}
 	teamNames := make(map[string]bool, len(m.Teams))
@@ -1150,6 +1156,23 @@ func (m *Manifest) Apply(store *Store) error {
 // sweep under one lock hold, after the team loop succeeds.
 func (m *Manifest) ApplyFrom(store *Store, source string) error {
 	now := time.Now().UTC()
+	// A policy whose scope meets another of the same manifest is refused at
+	// parse, in validateFailovers. A policy that another manifest source
+	// declares or holds the scope of is refused here, before anything is
+	// written. A stored policy this source omits is disabled in the same
+	// critical section and holds no scope. There is no delete path yet.
+	failovers, err := m.resolveFailovers()
+	if err != nil {
+		return err
+	}
+	for i := range failovers {
+		failovers[i].Source = source
+	}
+	// The check and the writes are one critical section of the store, so a
+	// refused apply writes nothing and two sources cannot both pass the check.
+	if err := store.ApplyFailovers(m.Workspace.Name, source, failovers, now); err != nil {
+		return err
+	}
 	named := map[string]bool{}
 
 	ws := &Workspace{Name: m.Workspace.Name, Root: m.Workspace.Root, Placement: Placement(m.Workspace.Placement), Scope: m.Workspace.Scope, CreatedAt: now}
