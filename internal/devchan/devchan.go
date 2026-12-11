@@ -47,11 +47,18 @@ type Deps struct {
 	Sleep func(time.Duration)
 }
 
-// Answerer answers the prompt once per seat per appearance.
+// Answerer answers the prompt once per seat per appearance. A seat is its key
+// together with its creation time and pane, so a seat deleted and recreated under
+// the same key is a new seat and is answered on its own.
 type Answerer struct {
 	deps Deps
 	mu   sync.Mutex
-	done map[string]bool
+	done map[string]string // key -> identity of the seat that was answered
+}
+
+// identity tells one incarnation of a seat from the next under the same key.
+func identity(s api.Session) string {
+	return s.PaneID + "@" + s.CreatedAt.UTC().Format(time.RFC3339Nano)
 }
 
 // New returns the answerer.
@@ -59,7 +66,7 @@ func New(d Deps) *Answerer {
 	if d.Sleep == nil {
 		d.Sleep = time.Sleep
 	}
-	return &Answerer{deps: d, done: map[string]bool{}}
+	return &Answerer{deps: d, done: map[string]string{}}
 }
 
 // Parked is called when the watchdog reads a seat as parked, with the captured
@@ -71,11 +78,11 @@ func (a *Answerer) Parked(sess api.Session, screen string, res panestate.Result)
 	}
 	key := sess.Key()
 	a.mu.Lock()
-	if a.done[key] {
+	if a.done[key] == identity(sess) {
 		a.mu.Unlock()
 		return
 	}
-	a.done[key] = true
+	a.done[key] = identity(sess)
 	a.mu.Unlock()
 
 	if !sess.Runtime.FirstRunAnswersOn() {
@@ -103,6 +110,18 @@ func (a *Answerer) Cleared(sess api.Session) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	delete(a.done, sess.Key())
+}
+
+// Forget drops every record whose key is not in seen, so a seat the watchdog did
+// not see for a pass is answered afresh if it comes back.
+func (a *Answerer) Forget(seen map[string]bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for k := range a.done {
+		if !seen[k] {
+			delete(a.done, k)
+		}
+	}
 }
 
 // refusal is why the screen may not be answered, or empty when it may. The one

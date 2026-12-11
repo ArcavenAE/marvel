@@ -289,6 +289,9 @@ func (w *watchdog) Once() {
 			delete(w.lastCapture, k)
 		}
 	}
+	if w.answer != nil {
+		w.answer.Forget(seen)
+	}
 	w.uncoveredTransitions()
 	w.rollup(now)
 }
