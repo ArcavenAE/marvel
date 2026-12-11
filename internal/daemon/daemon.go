@@ -1975,7 +1975,7 @@ func (d *Daemon) handleGet(params json.RawMessage) daemonrpc.Response {
 	case "budgets":
 		result = d.budgetRows()
 	case "failovers":
-		result = d.store.ListFailovers()
+		result = d.store.ListFailoverViews()
 	case "account-logins":
 		result = d.accountLogins(time.Now().UTC())
 	case "keychain-access":

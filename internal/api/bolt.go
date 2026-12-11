@@ -62,8 +62,13 @@ var (
 	bucketAccounts = []byte("accounts")
 	// bucketFailovers holds the stored failover policies (I-1076 FO3), new in
 	// the same schema-compatible way as bucketAccounts.
-	bucketFailovers  = []byte("failovers")
-	bucketRoleHealth = []byte("role_health")
+	bucketFailovers = []byte("failovers")
+	// bucketFailoverOverrides and bucketFailoverHolds hold the account override
+	// records and the failover holds (I-1104 FO5), new in the same
+	// schema-compatible way.
+	bucketFailoverOverrides = []byte("failover_overrides")
+	bucketFailoverHolds     = []byte("failover_holds")
+	bucketRoleHealth        = []byte("role_health")
 	// bucketScheduleStatus is new in a schema-compatible way: OpenBolt
 	// creates a missing bucket, so an older database opens unchanged.
 	bucketScheduleStatus = []byte("schedule_status")
@@ -96,6 +101,8 @@ var allBuckets = [][]byte{
 	bucketPolicies,
 	bucketAccounts,
 	bucketFailovers,
+	bucketFailoverOverrides,
+	bucketFailoverHolds,
 	bucketRoleHealth,
 	bucketScheduleStatus,
 	bucketCadenceStatus,
@@ -400,6 +407,27 @@ func (s *Store) rehydrate() error {
 				return nil
 			}
 			s.failovers[f.Key()] = &f
+			return nil
+		}); err != nil {
+			return err
+		}
+		// Failover overrides and holds
+		if err := tx.Bucket(bucketFailoverOverrides).ForEach(func(_, v []byte) error {
+			var o FailoverOverride
+			if err := json.Unmarshal(v, &o); err != nil {
+				return fmt.Errorf("unmarshal failover override: %w", err)
+			}
+			s.failoverOverrides[o.Key()] = &o
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := tx.Bucket(bucketFailoverHolds).ForEach(func(_, v []byte) error {
+			var h FailoverHold
+			if err := json.Unmarshal(v, &h); err != nil {
+				return fmt.Errorf("unmarshal failover hold: %w", err)
+			}
+			s.failoverHolds[h.Key()] = &h
 			return nil
 		}); err != nil {
 			return err

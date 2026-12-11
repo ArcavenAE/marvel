@@ -319,3 +319,12 @@ type ResumeResult struct {
 	Gone         []int `json:"gone,omitempty"`
 	StillStopped []int `json:"still_stopped,omitempty"`
 }
+
+// FailoverParams is the failover hold, release and clear request. Policy is
+// "workspace/name". Account names an account instead of a policy, for hold and
+// release. By is who set it, shown in get failovers.
+type FailoverParams struct {
+	Policy  string `json:"policy,omitempty"`
+	Account string `json:"account,omitempty"`
+	By      string `json:"by,omitempty"`
+}

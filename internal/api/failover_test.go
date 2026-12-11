@@ -153,7 +153,7 @@ func TestTheFailoversSectionRefusesWhatItCannotUse(t *testing.T) {
 		{"one account", "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [ultra-a]\n", "accounts"},
 		{"account listed twice", "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [ultra-a, ultra-a]\n", "twice"},
 		{"account not declared", "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [ultra-a, nowhere-login]\n", "nowhere-login"},
-		{"account of another harness", "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [ultra-a, codex-a]\n", "harness"},
+		{"account of another harness", "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [ultra-a, open-a]\n", "harness"},
 		{"primary is unmetered", "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [enterprise, ultra-a]\n", "metered"},
 		{"primary harness sends no reading", "failovers:\n- name: p\n  scope: {team: beta}\n  accounts: [open-a, open-b]\n", "reading"},
 		{"hysteresis is zero", pol("  failback: {when: below, below: 95}\n"), "below"},

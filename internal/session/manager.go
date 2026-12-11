@@ -2240,6 +2240,30 @@ func joinSecretNotes(old, add string) string {
 // harness's structured output, planLaunch creates the sink first and
 // hands the path down; the adapter reports back whether it used it.
 func (m *Manager) planLaunch(sess *api.Session) launchPlan {
+	plan := m.planLaunchBase(sess)
+	m.applyAccountOverride(sess, &plan)
+	return plan
+}
+
+// applyAccountOverride lays the env of the account a failover override puts the
+// seat's role on over the plan's env (I-1104 FO5, design sections 2 and 5.1). It
+// runs once, at the spawn the plan is for, and so reaches no seat that is already
+// running. An override that covers no role of the seat, or whose account declares
+// no env, changes nothing. The account env is operator-declared like a role's, so
+// it goes through runtime.MergeDeclaredEnv and is refused the same keys: the
+// identity credentials, a literal bearer, and where the seat reaches marvel.
+func (m *Manager) applyAccountOverride(sess *api.Session, plan *launchPlan) {
+	env := m.store.AccountEnvForSeat(sess.Workspace, sess.Team, sess.Role)
+	if len(env) == 0 {
+		return
+	}
+	if plan.env == nil {
+		plan.env = make(map[string]string, len(env))
+	}
+	runtime.MergeDeclaredEnv(plan.env, sess.Name, "account env", env)
+}
+
+func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 	// What this launch passes the harness as --setting-sources is recorded
 	// below. A fallback to the direct command passes none, and a re-plan must
 	// not carry the previous launch's value forward.

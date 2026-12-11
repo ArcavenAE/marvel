@@ -625,6 +625,7 @@ var keyArgCommands = map[string]int{
 	"marvel exposure add": 0, "marvel exposure end": 0, "marvel exposure void": 0,
 	"marvel view refresh": 0, "marvel attach": 0,
 	"marvel hibernate": 0, "marvel wake": 0,
+	"marvel failover hold": 0, "marvel failover release": 0, "marvel failover clear": 0,
 	"marvel describe": -1, "marvel delete": -1,
 }
 

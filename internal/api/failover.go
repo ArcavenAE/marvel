@@ -297,6 +297,11 @@ func (m *Manifest) resolveFailovers() ([]Failover, error) {
 	return out, nil
 }
 
+// errCodexFailover is the refusal for a policy that scopes a codex role or lists
+// a codex account. A declared codex account stays valid; only a policy naming one
+// is refused, until the codex design lands (aae-orc-fzkmh).
+const errCodexFailover = "codex failover is not designed yet (aae-orc-fzkmh); a policy naming a codex role or account is refused"
+
 // validateFailovers checks the failovers section against the manifest's own
 // teams and accounts. The rules are structural, so they may refuse an apply:
 // each policy's own fields, then every account it lists (declared here, of the
@@ -354,6 +359,9 @@ func validateFailovers(m *Manifest) error {
 				harnesses[failoverHarness(r)] = true
 			}
 		}
+		if harnesses["codex"] {
+			return fmt.Errorf("%s: %s", at, errCodexFailover)
+		}
 		if len(harnesses) != 1 {
 			return fmt.Errorf("%s.scope runs more than one harness (%v): narrow it with scope.roles to roles of one harness", at, sortedKeys(harnesses))
 		}
@@ -370,6 +378,9 @@ func validateFailovers(m *Manifest) error {
 			a, ok := accounts[name]
 			if !ok {
 				return fmt.Errorf("%s.accounts names %q, which the manifest does not declare", at, name)
+			}
+			if a.Harness == "codex" {
+				return fmt.Errorf("%s.accounts lists codex account %q: %s", at, name, errCodexFailover)
 			}
 			if a.Harness != harness {
 				return fmt.Errorf("%s.accounts: account %q is for harness %q but the scope runs %q", at, name, a.Harness, harness)

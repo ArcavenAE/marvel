@@ -43,6 +43,10 @@ type Store struct {
 	policies   map[string]*Policy
 	accounts   map[string]*Account
 	failovers  map[string]*Failover
+	// failoverOverrides and failoverHolds are the account override records and
+	// the holds a person set (I-1104 FO5), kept across apply and restart.
+	failoverOverrides map[string]*FailoverOverride
+	failoverHolds     map[string]*FailoverHold
 	// afterFailoverCheck is a test seam: called between the source check and the
 	// policy writes of an apply, so a test can show what stands between them.
 	afterFailoverCheck func()
@@ -148,14 +152,17 @@ func (s *Store) SetContextLimitResolver(fn ContextLimitResolveFunc) {
 // NewStore creates an empty in-memory store.
 func NewStore() *Store {
 	return &Store{
-		workspaces:  make(map[string]*Workspace),
-		sessions:    make(map[string]*Session),
-		teams:       make(map[string]*Team),
-		endpoints:   make(map[string]*Endpoint),
-		policies:    make(map[string]*Policy),
-		accounts:    make(map[string]*Account),
-		failovers:   make(map[string]*Failover),
-		credentials: make(map[string]*Credential),
+		workspaces: make(map[string]*Workspace),
+		sessions:   make(map[string]*Session),
+		teams:      make(map[string]*Team),
+		endpoints:  make(map[string]*Endpoint),
+		policies:   make(map[string]*Policy),
+		accounts:   make(map[string]*Account),
+		failovers:  make(map[string]*Failover),
+
+		failoverOverrides: make(map[string]*FailoverOverride),
+		failoverHolds:     make(map[string]*FailoverHold),
+		credentials:       make(map[string]*Credential),
 
 		scheduleStatus: make(map[string]*ScheduleStatus),
 		cadenceStatus:  make(map[string]*CadenceStatus),
