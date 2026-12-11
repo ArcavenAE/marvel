@@ -168,3 +168,41 @@ func TestBootWithheldRolesStartAfterAWake(t *testing.T) {
 		t.Errorf("after the wake the withheld standing role has %d seat(s), want 1", n)
 	}
 }
+
+// TestBootWithheldSurvivesAnOperatorHold: a hold starts nothing, so it does not
+// clear the list (director ruling, relayed by the supervisor, 2026-12-11). A
+// converge after the hold clears it, and the withheld roles then start.
+func TestBootWithheldSurvivesAnOperatorHold(t *testing.T) {
+	r := newBootWithheldRig(t)
+	if err := r.ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	r.ctrl.ReconcileOnce() // the schedule sees the nightly role once
+	want := []string{"extra", "nightly"}
+	if got := r.withheld(t); !slices.Equal(got, want) {
+		t.Errorf("BootWithheld = %v before the hold, want %v", got, want)
+	}
+
+	if _, err := r.ctrl.SetConvergencePosture(planTestWS+"/crew", api.PostureHold); err != nil {
+		t.Fatalf("hold: %v", err)
+	}
+	if got := r.withheld(t); !slices.Equal(got, want) {
+		t.Errorf("BootWithheld = %v after an operator hold, want it left as it was: %v", got, want)
+	}
+
+	if _, err := r.ctrl.SetConvergencePosture(planTestWS+"/crew", api.PostureConverge); err != nil {
+		t.Fatalf("converge: %v", err)
+	}
+	if got := r.withheld(t); len(got) != 0 {
+		t.Errorf("BootWithheld = %v after a converge that followed the hold, want empty", got)
+	}
+	r.ctrl.ReconcileOnce()
+	if n := r.alive("extra"); n != 1 {
+		t.Errorf("after the converge the withheld standing role has %d seat(s), want 1", n)
+	}
+	r.clock.Advance(17*time.Minute + 30*time.Second)
+	r.ctrl.ReconcileOnce()
+	if n := len(r.store.ListSessionsByTeamRole(planTestWS, "crew", "nightly")); n != 1 {
+		t.Errorf("after the converge the nightly role fired %d run(s) at its due time, want 1", n)
+	}
+}
