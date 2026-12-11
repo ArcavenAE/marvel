@@ -1,0 +1,6 @@
+  Channels: server:director
+
+  ❯ 1. I am using this for local development
+    2. Exit
+
+  Enter to confirm · Esc to cancel
