@@ -270,6 +270,14 @@ func TestResumeOnBootGaps(t *testing.T) {
 			s.Seats = nil
 			s.Runs = nil
 		}, false, bootNotRecent, nil},
+		// G8: a stamp later than now (the host clock was set back) cannot be aged,
+		// so the store is not fresh (docs/design/resume-on-boot.md section 2.3).
+		{"G8a an alive stamp one second in the future holds on condition 5", func(s *bootSnapshot, c *resumeConfig) {
+			s.AliveStamp = bootNow.Add(time.Second)
+		}, false, bootStoreStale, nil},
+		{"G8b an alive stamp exactly now is fresh", func(s *bootSnapshot, c *resumeConfig) {
+			s.AliveStamp = bootNow
+		}, true, bootResume, nil},
 		// G4: a pending row with a pane counts only by heartbeat and creation.
 		{"G4 pending with a pane and an old creation time", func(s *bootSnapshot, c *resumeConfig) {
 			s.Seats = []bootSeat{{Role: "w", State: api.SessionPending, PaneID: "%1", CreatedAt: s.AliveStamp.Add(-30 * day)}}

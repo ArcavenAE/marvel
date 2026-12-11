@@ -44,7 +44,8 @@ Then take the [tour](docs/tour.md), which needs a source checkout, or go deep wi
 ### Option 1: Homebrew
 
 ```bash
-brew tap arcavenae/tap                # one-time (Homebrew >= 6.0 needs the tap trusted first)
+brew tap arcavenae/tap                # one-time
+brew trust --tap arcavenae/tap        # one-time (Homebrew >= 6.0 loads a non-official tap only once it is trusted)
 brew install arcavenae/tap/marvel
 ```
 
