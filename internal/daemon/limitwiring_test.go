@@ -572,6 +572,9 @@ func TestImportBanFlagsReflectAndUnsafeInEveryForm(t *testing.T) {
 		{"unsafe", "package daemon\nimport \"unsafe\"\n", []string{"unsafe"}},
 		{"unsafe aliased", "package daemon\nimport u \"unsafe\"\n", []string{"unsafe"}},
 		{"unsafe in a group", "package daemon\nimport (\n\t\"fmt\"\n\t\"unsafe\"\n)\n", []string{"unsafe"}},
+		{"reflect raw string", "package daemon\nimport `reflect`\n", []string{"reflect"}},
+		{"unsafe raw string", "package daemon\nimport `unsafe`\n", []string{"unsafe"}},
+		{"unsafe aliased raw string", "package daemon\nimport u `unsafe`\n", []string{"unsafe"}},
 		{"both", "package daemon\nimport (\n\t\"reflect\"\n\t\"unsafe\"\n)\n", []string{"reflect", "unsafe"}},
 		{"neither", "package daemon\nimport (\n\t\"fmt\"\n\t\"go/types\"\n)\n", nil},
 	} {
