@@ -303,7 +303,7 @@ func TestRefreshLivenessReapsDeadPaneRecordsBeforePosture(t *testing.T) {
 		t.Fatalf("seed dead-pane session: %v", err)
 	}
 
-	ctrl.RefreshLiveness()
+	ctrl.RefreshLiveness(nil)
 	if got := api.CountAlive(store.ListSessionsByTeam(ws, team)); got != 0 {
 		t.Fatalf("dead-pane record still counts as alive after reap: %d", got)
 	}
@@ -526,8 +526,7 @@ func TestStartColdResumesAConvergedTeamThatLostItsSeats(t *testing.T) {
 	ctrl.Events = ring
 
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	clock := newTestClock(now)
-	ctrl.now = clock.Now
+	ctrl.now = newTestClock(now).Now
 	openStampedStore(t, store, now.Add(-time.Hour))
 
 	const ws = planTestWS
@@ -572,10 +571,6 @@ func TestStartColdResumesAConvergedTeamThatLostItsSeats(t *testing.T) {
 		t.Fatalf("StartCold spawned %d seat(s), want 0: spawning is the reconcile loop's", n)
 	}
 
-	// The boot reap still charges the lost seat one restart and its backoff
-	// today; RB7 removes that charge. Move past the backoff so these cases
-	// read the RB6 wiring alone.
-	clock.Advance(time.Hour)
 	ctrl.ReconcileOnce()
 	if n := api.CountAlive(store.ListSessionsByTeam(ws, "crew")); n != 1 {
 		t.Errorf("after one reconcile crew has %d seat(s), want 1", n)
@@ -599,8 +594,7 @@ func TestStartColdResumeStillMeetsTheBudget(t *testing.T) {
 	ctrl.Events = ring
 
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	clock := newTestClock(now)
-	ctrl.now = clock.Now
+	ctrl.now = newTestClock(now).Now
 	openStampedStore(t, store, now.Add(-time.Hour))
 
 	// The team declares more sessions than its ceiling allows, which the
@@ -620,10 +614,6 @@ func TestStartColdResumeStillMeetsTheBudget(t *testing.T) {
 		t.Errorf("posture = %q from %q, want converge from boot", tm.Posture(), tm.PostureSource)
 	}
 
-	// The boot reap still charges the lost seat one restart and its backoff
-	// today; RB7 removes that charge. Move past the backoff so these cases
-	// read the RB6 wiring alone.
-	clock.Advance(time.Hour)
 	ctrl.ReconcileOnce()
 	// Admission clips a refused spawn to the ceiling (1 here) and reports the
 	// refusal; a cold converge at main does the same (alive 1, refused 1).
