@@ -93,7 +93,7 @@ func TestARepairedExitBlockedInsideTheHourPublishesOnceAndDoesNotShift(t *testin
 	f.onlySend(0)
 
 	f.clock.Advance(30 * time.Minute)
-	succ := f.seedSuccessor(2)
+	succ := f.seedSuccessor()
 	f.goStale(succ)
 	if err := f.finalBeat(succ, api.BusBeatCauseRepaired); err != nil {
 		t.Fatal(err)

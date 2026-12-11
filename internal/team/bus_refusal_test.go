@@ -20,12 +20,12 @@ import (
 
 // seedSuccessor adds the role's next-generation session, the seat that follows
 // the first one through a shift.
-func (f *listFixture) seedSuccessor(gen int64) api.Session {
+func (f *listFixture) seedSuccessor() api.Session {
 	f.t.Helper()
 	ws := strings.TrimSuffix(f.teamKey, "/squad")
 	s := api.Session{
-		Name: "squad-" + testShiftRole + "-g" + string(rune('0'+gen)) + "-0", Workspace: ws, Team: "squad",
-		Role: testShiftRole, Generation: gen, State: api.SessionRunning, CreatedAt: f.clock.Now().Add(-time.Hour),
+		Name: "squad-" + testShiftRole + "-g2-0", Workspace: ws, Team: "squad",
+		Role: testShiftRole, Generation: 2, State: api.SessionRunning, CreatedAt: f.clock.Now().Add(-time.Hour),
 	}
 	seedSession(f.t, f.store, s)
 	return s
@@ -108,7 +108,7 @@ func TestARepairedRecordOnTheSuccessorInsideTheHourRaisesAnEventAndDoesNotShift(
 	f.dropRequest() // the shift completed
 
 	f.clock.Advance(30 * time.Minute)
-	succ := f.seedSuccessor(2)
+	succ := f.seedSuccessor()
 	f.goStale(succ)
 	if err := f.finalBeat(succ, api.BusBeatCauseRepaired); err != nil {
 		t.Fatal(err)
@@ -139,7 +139,7 @@ func TestARepairedRecordAfterTheHourStartsANewEpisode(t *testing.T) {
 	f.dropRequest()
 
 	f.clock.Advance(61 * time.Minute)
-	succ := f.seedSuccessor(2)
+	succ := f.seedSuccessor()
 	f.goStale(succ)
 	if err := f.finalBeat(succ, api.BusBeatCauseRepaired); err != nil {
 		t.Fatal(err)
