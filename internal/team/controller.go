@@ -635,7 +635,7 @@ func (c *Controller) reconcileOnceLocked() []string {
 	//
 	// The charge is per role per tick, not per lost replica: see
 	// noteReapedCrash.
-	c.reapDeadLocked()
+	c.reapDeadLocked(nil)
 	c.evaluateHealth()
 	c.releaseHandoffDirsLocked()
 
@@ -708,9 +708,20 @@ const maxAutoShiftsPerTick = 1
 // prefix shared by ReconcileOnce and RefreshLiveness — factored out so the
 // daemon can establish a truthful live-session count at start without also
 // running a spawning reconcile. Caller holds c.mu.
-func (c *Controller) reapDeadLocked() {
+//
+// skip names the teams (by key) whose lost seats this call takes without
+// charging or freezing them: the teams the boot decision resumes, whose seats a
+// reboot took and did not crash (docs/design/resume-on-boot.md section 2.2).
+// The rows are still marked crashed and lose their pane, as for any lost seat.
+// It is an argument, never controller state, so only the one call that is
+// handed a set skips: ReconcileOnce passes nil, and a crash in a resumed team
+// from the first tick on is charged as ever.
+func (c *Controller) reapDeadLocked(skip map[string]bool) {
 	charged := make(map[string]*reapCharge)
 	for _, r := range c.sessMgr.ReapDead() {
+		if skip[r.Workspace+"/"+r.Team] {
+			continue
+		}
 		c.noteReapedCrash(r, charged)
 	}
 	c.emitReapAccounting(charged)
@@ -721,12 +732,14 @@ func (c *Controller) reapDeadLocked() {
 // desired state (no spawns). The daemon calls it at start after adoption and
 // before InitConvergencePosture: a team whose panes did not survive (a host
 // reboot leaves stale Running records with dead panes) must be counted as the
-// cold team it is, not read as alive and given the converge posture. Takes
+// cold team it is, not read as alive and given the converge posture. skip
+// names the teams the boot decision resumes, whose lost seats the reap takes
+// without a charge (see reapDeadLocked); nil charges every team. Takes
 // c.mu; must not be called by a caller already holding it.
-func (c *Controller) RefreshLiveness() {
+func (c *Controller) RefreshLiveness(skip map[string]bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.reapDeadLocked()
+	c.reapDeadLocked(skip)
 }
 
 // InitConvergencePosture sets each team's convergence posture from the ground

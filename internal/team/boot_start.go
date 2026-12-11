@@ -27,6 +27,10 @@ type BootConfig struct {
 // RefreshLiveness then InitConvergencePosture. The decision comes first because
 // the reap and the hold both rewrite what the decision reads.
 //
+// The boot reap charges and freezes nothing for a resumed team: a seat a reboot
+// took is not a crash of that seat (section 2.4). A team the decision holds is
+// charged exactly as before.
+//
 // A resumed team spawns nothing here: the reconcile loop does that on its next
 // tick, through admission, budgets and every other spawn check, unchanged.
 //
@@ -34,7 +38,13 @@ type BootConfig struct {
 // already holding it.
 func (c *Controller) StartCold(cfg BootConfig) error {
 	decisions := c.decideBoot(cfg)
-	c.RefreshLiveness()
+	// The reap skips the charge for exactly the teams the decision resumes, and
+	// only in this call (section 2.2 step 3).
+	skip := make(map[string]bool, len(decisions))
+	for key := range decisions {
+		skip[key] = true
+	}
+	c.RefreshLiveness(skip)
 	if err := c.InitConvergencePosture(); err != nil {
 		return err
 	}
