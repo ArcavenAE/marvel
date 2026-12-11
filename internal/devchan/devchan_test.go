@@ -1,8 +1,8 @@
 package devchan
 
-// The fixture is reconstructed from an 8-line excerpt, pending a raw 2.1.345
-// capture (testdata/README.md). Nothing here sends a key to a real pane: Send
-// and Capture are recorders.
+// The fixture is the stripped form of a raw claude 2.1.345 capture
+// (capture_test.go, testdata/README.md). Nothing here sends a key to a real pane:
+// Send and Capture are recorders.
 
 import (
 	"errors"
@@ -16,7 +16,7 @@ import (
 	"github.com/arcavenae/marvel/internal/panestate"
 )
 
-const fixture = "testdata/claude-2.1.345-dev-channels.reconstructed.txt"
+const fixture = strippedCapture
 
 type rig struct {
 	t      *testing.T

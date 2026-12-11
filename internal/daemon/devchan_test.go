@@ -28,13 +28,13 @@ func TestDevChannelsSenderSendsExactlyOneEnter(t *testing.T) {
 
 // A quiet claude 2.1.345 seat at the director prompt is answered once through the
 // watchdog, and a later pass over the same screen does not answer again. The
-// screen is the reconstructed fixture (internal/devchan/testdata/README.md).
+// screen is the stripped real capture (internal/devchan/testdata/README.md).
 func TestWatchdogAnswersTheDirectorPromptOnce(t *testing.T) {
 	sets, err := panestate.LoadEmbedded()
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile("../devchan/testdata/claude-2.1.345-dev-channels.reconstructed.txt")
+	raw, err := os.ReadFile("../devchan/testdata/claude-2.1.345-dev-channels.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestWatchdogParksAnotherChannelAndDoesNotAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile("../devchan/testdata/claude-2.1.345-dev-channels.reconstructed.txt")
+	raw, err := os.ReadFile("../devchan/testdata/claude-2.1.345-dev-channels.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
