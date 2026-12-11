@@ -40,10 +40,8 @@ type busReport struct {
 	cause                            string
 	episode                          time.Time
 	corr                             string
-	// roleLeg and dirLeg say whether each leg still has to send.
-	roleLeg, dirLeg bool
-	failed          bool
-	lastAttempt     time.Time
+	failed                           bool
+	lastAttempt                      time.Time
 }
 
 // evaluateBusRefusals reads the refused-credential records of a team's seats
@@ -247,7 +245,7 @@ func (c *Controller) reportBus(t *api.Team, role *api.Role, sess api.Session, ca
 	}
 	r := &busReport{
 		team: t.Key(), role: role.Name, session: sess.Key(), sessionName: sess.Name,
-		cause: cause, episode: episode, corr: corr, roleLeg: true, dirLeg: true,
+		cause: cause, episode: episode, corr: corr,
 	}
 	c.busReports[corr] = r
 	c.deliverBusReport(t, role, sess, r, now)
