@@ -347,3 +347,35 @@ func TestKeychainAccessFallsBackToTheExecRunner(t *testing.T) {
 		t.Errorf("keychainAccess: run declared from d.keychainRun %d time(s), nil fallback to execKeychainRun %d, other writes to run %d, return probeKeychain(goos, run) %d; want 1, 1, 0, 1", declared, fallbacks, otherWrites, returns)
 	}
 }
+
+// TestNoProductionCodeSetsTheKeychainSeams: keychainRun and keychainGOOS are test
+// seams. keychainAccess falls back to the real exec runner and runtime.GOOS only
+// while they are unset, so a write in a non-test file (an assignment in
+// NewWithOptions, or a Daemon literal that names the field) would replace the
+// real probe for every daemon and leave the package tests green. This walks every
+// non-test file of the package and fails on any assignment to either field and
+// on any composite literal key that names one.
+func TestNoProductionCodeSetsTheKeychainSeams(t *testing.T) {
+	t.Parallel()
+	seams := map[string]bool{"keychainRun": true, "keychainGOOS": true}
+	var writes []string
+	p := parseDaemon(t)
+	p.each(func(file string, n ast.Node) bool {
+		switch s := n.(type) {
+		case *ast.AssignStmt:
+			for _, lhs := range s.Lhs {
+				if sel, ok := lhs.(*ast.SelectorExpr); ok && seams[sel.Sel.Name] {
+					writes = append(writes, p.fset.Position(s.Pos()).String()+": assigns "+types.ExprString(lhs))
+				}
+			}
+		case *ast.KeyValueExpr:
+			if id, ok := s.Key.(*ast.Ident); ok && seams[id.Name] {
+				writes = append(writes, p.fset.Position(s.Pos()).String()+": literal sets "+id.Name)
+			}
+		}
+		return true
+	})
+	if len(writes) > 0 {
+		t.Errorf("production code sets a keychain test seam, which skips the real probe:\n%s", strings.Join(writes, "\n"))
+	}
+}
