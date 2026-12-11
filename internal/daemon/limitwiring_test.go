@@ -515,8 +515,7 @@ func TestDaemonCannotReachBehindTheBuiltSourceOrAction(t *testing.T) {
 	p.each(func(file string, n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.ImportSpec:
-			path, _ := strconv.Unquote(x.Path.Value)
-			if path == "reflect" || path == "unsafe" {
+			if path, banned := bannedImport(x); banned {
 				t.Errorf("%s imports %s; the daemon package may not use reflection or unsafe pointers", file, path)
 			}
 		case *ast.TypeAssertExpr:
@@ -534,6 +533,53 @@ func TestDaemonCannotReachBehindTheBuiltSourceOrAction(t *testing.T) {
 		}
 		return true
 	})
+}
+
+// bannedImport reports whether an import is reflect or unsafe, whatever its
+// alias (named, dot or blank).
+func bannedImport(x *ast.ImportSpec) (string, bool) {
+	path, _ := strconv.Unquote(x.Path.Value)
+	return path, path == "reflect" || path == "unsafe"
+}
+
+// The import ban is what keeps a new non-test file from overwriting the keychain
+// seams through reflect.ValueOf(d).Elem().Set(...) or an unsafe.Pointer cast, forms
+// that name no counted identifier. Each banned import, in each alias form, is
+// flagged, and an ordinary import is not.
+func TestImportBanFlagsReflectAndUnsafeInEveryForm(t *testing.T) {
+	t.Parallel()
+	flagged := func(src string) []string {
+		f, err := parser.ParseFile(token.NewFileSet(), "x.go", src, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, im := range f.Imports {
+			if path, banned := bannedImport(im); banned {
+				out = append(out, path)
+			}
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name, src string
+		want      []string
+	}{
+		{"reflect", "package daemon\nimport \"reflect\"\n", []string{"reflect"}},
+		{"reflect aliased", "package daemon\nimport r \"reflect\"\n", []string{"reflect"}},
+		{"reflect blank", "package daemon\nimport _ \"reflect\"\n", []string{"reflect"}},
+		{"reflect dot", "package daemon\nimport . \"reflect\"\n", []string{"reflect"}},
+		{"unsafe", "package daemon\nimport \"unsafe\"\n", []string{"unsafe"}},
+		{"unsafe aliased", "package daemon\nimport u \"unsafe\"\n", []string{"unsafe"}},
+		{"unsafe in a group", "package daemon\nimport (\n\t\"fmt\"\n\t\"unsafe\"\n)\n", []string{"unsafe"}},
+		{"both", "package daemon\nimport (\n\t\"reflect\"\n\t\"unsafe\"\n)\n", []string{"reflect", "unsafe"}},
+		{"neither", "package daemon\nimport (\n\t\"fmt\"\n\t\"go/types\"\n)\n", nil},
+	} {
+		got := flagged(c.src)
+		if strings.Join(got, ",") != strings.Join(c.want, ",") {
+			t.Errorf("%s: flagged %v, want %v", c.name, got, c.want)
+		}
+	}
 }
 
 func keysOf(m map[string]bool) []string {
