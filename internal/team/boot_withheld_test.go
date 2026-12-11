@@ -1,0 +1,126 @@
+package team
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/events"
+)
+
+// RB9 of docs/design/resume-on-boot.md (section 2.5, "How a role override
+// acts"): a role whose effective resume_on_boot is off, in a team that resumes,
+// is withheld from cold spawn and from firing until an operator posture write
+// clears the list, while the team's other roles converge.
+
+// bootWithheldRig is a team a reboot took, set up to resume: a standing worker
+// with a lost seat, a standing "extra" role and a nightly scheduled role, the
+// last two with resume_on_boot = false. It runs on a fake clock at 06:00 shared
+// with the session manager, with no jitter, and a fresh alive stamp.
+type bootWithheldRig struct {
+	store *api.Store
+	ctrl  *Controller
+	clock *testClock
+	ring  *events.Ring
+}
+
+func newBootWithheldRig(t *testing.T) *bootWithheldRig {
+	t.Helper()
+	skipIfNoTmux(t)
+	store, mgr, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	r := &bootWithheldRig{store: store, ctrl: ctrl, clock: newTestClock(time.Date(2026, 10, 1, 6, 0, 0, 0, time.UTC)), ring: events.NewRing(400)}
+	ctrl.Events, mgr.Events = r.ring, r.ring
+	ctrl.now, mgr.Clock = r.clock.Now, r.clock.Now
+	ctrl.jitter = func(time.Duration) time.Duration { return 0 }
+	openStampedStore(t, store, r.clock.Now().Add(-time.Hour))
+
+	off := false
+	nightly := clockRole("Etc/UTC", shRuntime("exit 0"), nil)
+	nightly.Name = "nightly"
+	nightly.ResumeOnBoot = &off
+	extra := sleepRole("extra", 1)
+	extra.ResumeOnBoot = &off
+	createPostureTeam(t, store, "crew", api.PostureConverge, []api.Role{sleepRole("worker", 1), extra, nightly})
+	seedLostSeat(t, store, planTestWS, "crew", r.clock.Now().Add(-24*time.Hour))
+	return r
+}
+
+func (r *bootWithheldRig) alive(role string) int {
+	return api.CountAlive(r.store.ListSessionsByTeamRole(planTestWS, "crew", role))
+}
+
+func (r *bootWithheldRig) withheld(t *testing.T) []string {
+	t.Helper()
+	tm, err := r.store.GetTeam(planTestWS + "/crew")
+	if err != nil {
+		t.Fatalf("get crew: %v", err)
+	}
+	return tm.BootWithheld
+}
+
+// fireTime moves the clock to just after the nightly role's due time, with a
+// reconcile before it so the schedule has seen the role once.
+func (r *bootWithheldRig) fireTime() {
+	r.ctrl.ReconcileOnce()
+	r.clock.Advance(17*time.Minute + 30*time.Second)
+	r.ctrl.ReconcileOnce()
+}
+
+// TestBootWithheldRolesStayOutWhileTheTeamConverges: the resumed team records
+// the withheld roles, its standing worker spawns, and neither the withheld
+// standing role nor the withheld nightly role spawns or fires.
+func TestBootWithheldRolesStayOutWhileTheTeamConverges(t *testing.T) {
+	r := newBootWithheldRig(t)
+	if err := r.ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	if tm, _ := r.store.GetTeam(planTestWS + "/crew"); tm.PostureSource != api.PostureSourceBoot {
+		t.Fatalf("posture source = %q, want boot: the team must resume for this case to mean anything", tm.PostureSource)
+	}
+	if got := r.withheld(t); !slices.Equal(got, []string{"extra", "nightly"}) {
+		t.Errorf("BootWithheld = %v, want [extra nightly]", got)
+	}
+
+	r.fireTime()
+	if n := r.alive("worker"); n != 1 {
+		t.Errorf("the standing worker has %d seat(s), want 1: the rest of the team converges", n)
+	}
+	if n := r.alive("extra"); n != 0 {
+		t.Errorf("the withheld standing role spawned %d seat(s), want 0", n)
+	}
+	if n := len(r.store.ListSessionsByTeamRole(planTestWS, "crew", "nightly")); n != 0 {
+		t.Errorf("the withheld nightly role fired %d run(s) at its due time, want 0", n)
+	}
+}
+
+// TestBootWithheldRolesStartAfterAnOperatorConverge: marvel converge clears the
+// list, the withheld standing role spawns on the next reconcile, and the nightly
+// role fires at its next due time.
+func TestBootWithheldRolesStartAfterAnOperatorConverge(t *testing.T) {
+	r := newBootWithheldRig(t)
+	if err := r.ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	r.ctrl.ReconcileOnce() // the schedule sees the nightly role once
+	if got := r.withheld(t); len(got) != 2 {
+		t.Errorf("BootWithheld = %v before the converge, want the two withheld roles", got)
+	}
+
+	if _, err := r.ctrl.SetConvergencePosture(planTestWS+"/crew", api.PostureConverge); err != nil {
+		t.Fatalf("converge: %v", err)
+	}
+	if got := r.withheld(t); len(got) != 0 {
+		t.Errorf("BootWithheld = %v after an operator converge, want empty", got)
+	}
+	r.ctrl.ReconcileOnce()
+	if n := r.alive("extra"); n != 1 {
+		t.Errorf("after the converge the withheld standing role has %d seat(s), want 1", n)
+	}
+	r.clock.Advance(17*time.Minute + 30*time.Second)
+	r.ctrl.ReconcileOnce()
+	if n := len(r.store.ListSessionsByTeamRole(planTestWS, "crew", "nightly")); n != 1 {
+		t.Errorf("after the converge the nightly role fired %d run(s) at its due time, want 1", n)
+	}
+}
