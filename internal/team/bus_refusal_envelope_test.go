@@ -270,3 +270,51 @@ func TestAFailedPublishIsRetriedAtTheNextWindowAndSentOnce(t *testing.T) {
 	f.evalBus()
 	f.onlySend(1)
 }
+
+// A shift that starts at once (a role with no shift policy) opens the episode
+// too: only a repaired shift opens it. Once that shift is over, a second repair
+// inside the hour is reported and published, and does not shift.
+func TestANoPolicyRolesAtOnceShiftOpensTheEpisode(t *testing.T) {
+	role := manualHandoffRole(t.TempDir())
+	role.Shift = nil
+	f := &busDeliverFixture{listFixture: newListFixture(t, "test-busenv-nopolicy-ep", role), pub: &fakePublisher{}}
+	f.ctrl.Publisher = f.pub
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+		live.Roles = append(live.Roles, supervisorRole())
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	f.goStale(s)
+	if err := f.finalBeat(s, api.BusBeatCauseRepaired); err != nil {
+		t.Fatal(err)
+	}
+	got := f.evalBus()
+	if got.Shift.Phase != api.ShiftLaunching {
+		t.Fatalf("phase = %q, want the at-once shift launched", got.Shift.Phase)
+	}
+	if rec, ok := got.BusRefusals[testShiftRole]; !ok || !rec.At.Equal(listEpoch) {
+		t.Fatalf("BusRefusals = %+v, want an episode opened at %v by the at-once shift", got.BusRefusals, listEpoch)
+	}
+	f.onlySend(0)
+
+	// The shift completes; a successor's repaired exit comes ten minutes on.
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error { live.Shift = api.ShiftState{}; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(10 * time.Minute)
+	succ := f.seedSuccessor()
+	f.goStale(succ)
+	if err := f.finalBeat(succ, api.BusBeatCauseRepaired); err != nil {
+		t.Fatal(err)
+	}
+	got = f.evalBus()
+	if got.Shift.Phase != api.ShiftNone || len(got.ShiftRequests) != 0 {
+		t.Fatalf("a second repair inside the hour shifted: phase %q, requests %+v", got.Shift.Phase, got.ShiftRequests)
+	}
+	f.onlySend(1)
+	if n := f.count(events.KindBusRefusalReported); n != 1 {
+		t.Fatalf("%d reports, want one for the blocked repair", n)
+	}
+}

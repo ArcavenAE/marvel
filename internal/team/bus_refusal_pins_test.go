@@ -77,6 +77,7 @@ func TestTheEpisodeTTLIsOneHourWithOneSecondEachSide(t *testing.T) {
 		shift bool
 	}{
 		{"one second inside", time.Hour - time.Second, false},
+		{"exactly at the hour", time.Hour, false}, // strictly older, as the stale bound reads
 		{"one second past", time.Hour + time.Second, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
