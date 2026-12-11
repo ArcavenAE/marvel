@@ -300,3 +300,50 @@ func keychainLiteralIsPinned(lit *ast.FuncLit) bool {
 	return ok && len(ret.Results) == 1 &&
 		types.ExprString(ret.Results[0]) == `exec.CommandContext(ctx, securityProgram, "show-keychain-info").Run()`
 }
+
+// keychainAccess is where the daemon picks the runner it hands probeKeychain.
+// The behavior tests inject d.keychainRun, so nothing else would notice the
+// fallback for a zero Daemon change to a stub that returns nil (which would read
+// every session as keychain-readable) or to some other program. This is the
+// structural half, with four claims: `run := d.keychainRun` is the only
+// declaration of run; the only other write to run is `run = execKeychainRun`,
+// once, as the whole body of `if run == nil`; and the one return is
+// `probeKeychain(goos, run)`.
+func TestKeychainAccessFallsBackToTheExecRunner(t *testing.T) {
+	t.Parallel()
+	declared, fallbacks, otherWrites, returns := 0, 0, 0, 0
+	parseDaemon(t).eachFunc(func(file, fun string, n ast.Node) bool {
+		if file != keychainExecFile || fun != "*Daemon.keychainAccess" {
+			return true
+		}
+		switch s := n.(type) {
+		case *ast.AssignStmt:
+			if len(s.Lhs) != 1 || types.ExprString(s.Lhs[0]) != "run" {
+				return true
+			}
+			switch {
+			case s.Tok == token.DEFINE && len(s.Rhs) == 1 && types.ExprString(s.Rhs[0]) == "d.keychainRun":
+				declared++
+			case s.Tok == token.ASSIGN && len(s.Rhs) == 1 && types.ExprString(s.Rhs[0]) == "execKeychainRun":
+				// counted as the fallback only where the if below finds it
+			default:
+				otherWrites++
+			}
+		case *ast.IfStmt:
+			if types.ExprString(s.Cond) == "run == nil" && s.Init == nil && s.Else == nil && len(s.Body.List) == 1 {
+				if as, ok := s.Body.List[0].(*ast.AssignStmt); ok && as.Tok == token.ASSIGN && len(as.Lhs) == 1 &&
+					len(as.Rhs) == 1 && types.ExprString(as.Lhs[0]) == "run" && types.ExprString(as.Rhs[0]) == "execKeychainRun" {
+					fallbacks++
+				}
+			}
+		case *ast.ReturnStmt:
+			if len(s.Results) == 1 && types.ExprString(s.Results[0]) == "probeKeychain(goos, run)" {
+				returns++
+			}
+		}
+		return true
+	})
+	if declared != 1 || fallbacks != 1 || otherWrites != 0 || returns != 1 {
+		t.Errorf("keychainAccess: run declared from d.keychainRun %d time(s), nil fallback to execKeychainRun %d, other writes to run %d, return probeKeychain(goos, run) %d; want 1, 1, 0, 1", declared, fallbacks, otherWrites, returns)
+	}
+}
