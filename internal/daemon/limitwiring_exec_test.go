@@ -353,8 +353,9 @@ func TestKeychainAccessFallsBackToTheExecRunner(t *testing.T) {
 // while they are unset, so a write in a non-test file (an assignment in
 // NewWithOptions, or a Daemon literal that names the field) would replace the
 // real probe for every daemon and leave the package tests green. This walks every
-// non-test file of the package and fails on any assignment to either field and
-// on any composite literal key that names one.
+// non-test file of the package and fails on any assignment to either field (a
+// parenthesized left side included), on any address taken of one (a pointer
+// writes it later), and on any composite literal key that names one.
 func TestNoProductionCodeSetsTheKeychainSeams(t *testing.T) {
 	t.Parallel()
 	seams := map[string]bool{"keychainRun": true, "keychainGOOS": true}
@@ -364,9 +365,31 @@ func TestNoProductionCodeSetsTheKeychainSeams(t *testing.T) {
 		switch s := n.(type) {
 		case *ast.AssignStmt:
 			for _, lhs := range s.Lhs {
+				for {
+					paren, ok := lhs.(*ast.ParenExpr)
+					if !ok {
+						break
+					}
+					lhs = paren.X
+				}
 				if sel, ok := lhs.(*ast.SelectorExpr); ok && seams[sel.Sel.Name] {
 					writes = append(writes, p.fset.Position(s.Pos()).String()+": assigns "+types.ExprString(lhs))
 				}
+			}
+		case *ast.UnaryExpr:
+			if s.Op != token.AND {
+				return true
+			}
+			x := s.X
+			for {
+				paren, ok := x.(*ast.ParenExpr)
+				if !ok {
+					break
+				}
+				x = paren.X
+			}
+			if sel, ok := x.(*ast.SelectorExpr); ok && seams[sel.Sel.Name] {
+				writes = append(writes, p.fset.Position(s.Pos()).String()+": takes the address of "+types.ExprString(x))
 			}
 		case *ast.KeyValueExpr:
 			if id, ok := s.Key.(*ast.Ident); ok && seams[id.Name] {
