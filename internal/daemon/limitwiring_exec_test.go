@@ -6,6 +6,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"strconv"
 	"strings"
 	"testing"
@@ -221,5 +222,32 @@ func TestTheProbeCommandIsExactlyTheRuledShape(t *testing.T) {
 	}
 	if handoffProbeTimeout != 2*time.Second {
 		t.Errorf("probe timeout = %s, want 2s", handoffProbeTimeout)
+	}
+}
+
+// The keychain probe's one process returns through runOutcome, which reads a run
+// the timeout killed as a timeout. A bare Run() there leaves every behavior test
+// green, since they stand in for the process, so the shape is pinned here: the
+// run's error is the second argument of runOutcome, in the one function that
+// starts it (director message 01M9H2FYGVC9738F9C3A1VMQBW, condition 2).
+func TestKeychainRunReturnsThroughRunOutcome(t *testing.T) {
+	t.Parallel()
+	found := 0
+	parseDaemon(t).eachFunc(func(file, fun string, n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || file != keychainExecFile || fun != "execKeychainRun" {
+			return true
+		}
+		id, ok := call.Fun.(*ast.Ident)
+		if !ok || id.Name != "runOutcome" || len(call.Args) != 2 {
+			return true
+		}
+		if types.ExprString(call.Args[1]) == `exec.CommandContext(ctx, securityProgram, "show-keychain-info").Run()` {
+			found++
+		}
+		return true
+	})
+	if found != 1 {
+		t.Errorf("execKeychainRun passes the exec run through runOutcome %d time(s), want 1", found)
 	}
 }
