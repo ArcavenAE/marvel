@@ -707,3 +707,75 @@ func TestAMidShiftDropPublishesOnceOnTheSameLegsAsTheOtherReports(t *testing.T) 
 		})
 	}
 }
+
+// Two replicas of one role. A pending request or running shift for replica A
+// holds replica B's repaired record. When A's shift completes, B's record is not
+// dropped, because B's own seat did not shift: it opens B's own request, and no
+// drop report is raised. The drop is keyed to the record's own seat.
+func TestAReplicasShiftHoldsTheOtherReplicasRecordAndDoesNotDropIt(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		name := "pending request"
+		if running {
+			name = "running shift"
+		}
+		t.Run(name, func(t *testing.T) {
+			role := manualHandoffRole(t.TempDir())
+			role.Replicas = 2
+			f := newListFixture(t, "test-busenv-replica-"+strings.ReplaceAll(name, " ", "-"), role)
+			a := f.seed(time.Hour, 10*time.Minute, 0, 0) // the older replica, the one a shift asks
+			ws := strings.TrimSuffix(f.teamKey, "/squad")
+			b := api.Session{Name: "squad-" + testShiftRole + "-g1-1", Workspace: ws, Team: "squad", Role: testShiftRole, Generation: 1, State: api.SessionRunning, CreatedAt: f.clock.Now().Add(-30 * time.Minute)}
+			seedSession(t, f.store, b)
+
+			if running {
+				if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+					live.Shift = api.ShiftState{Phase: api.ShiftLaunching, Roles: []string{testShiftRole}, OldGeneration: 1}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				got, err := f.manualShift(ShiftOpts{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if req := got.ShiftRequests[testShiftRole]; req.Session != a.Key() {
+					t.Fatalf("setup: the manual request asks %s, want the older replica %s", req.Session, a.Key())
+				}
+			}
+			f.clock.Advance(time.Minute)
+			f.goStale(b)
+			if err := f.finalBeat(b, api.BusBeatCauseRepaired); err != nil {
+				t.Fatal(err)
+			}
+			held := f.evalBus()
+			if running && len(held.ShiftRequests) != 0 {
+				t.Fatalf("a record shifted during a running shift: %+v", held.ShiftRequests)
+			}
+			if !running && (len(held.ShiftRequests) != 1 || held.ShiftRequests[testShiftRole].Session != a.Key()) {
+				t.Fatalf("ShiftRequests = %+v, want replica A's request left alone", held.ShiftRequests)
+			}
+
+			// A's shift completes: A is gone, no request or shift is left, B runs on.
+			f.clock.Advance(10 * time.Minute)
+			if err := f.store.UpdateSession(a.Key(), func(live *api.Session) error { live.State = api.SessionSucceeded; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+				live.Shift = api.ShiftState{}
+				delete(live.ShiftRequests, testShiftRole)
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			f.goStale(b)
+			got := f.evalBus()
+			if req, ok := got.ShiftRequests[testShiftRole]; !ok || req.Session != b.Key() || req.Cause != api.HandoffCauseBusRepaired {
+				t.Fatalf("ShiftRequests = %+v, want B's own repaired request once A's shift is over", got.ShiftRequests)
+			}
+			if n := f.count(events.KindBusRefusalReported); n != 0 {
+				t.Fatalf("%d drop reports, want none: B's record was held, not dropped", n)
+			}
+		})
+	}
+}
