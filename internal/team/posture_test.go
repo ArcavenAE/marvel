@@ -603,8 +603,9 @@ func TestStartColdResumeStillMeetsTheBudget(t *testing.T) {
 	ctrl.now = clock.Now
 	openStampedStore(t, store, now.Add(-time.Hour))
 
-	// The team declares more sessions than its ceiling allows, which the
-	// reconciler refuses whole (admission.Repair, declared above the limit).
+	// The team declares more sessions than its ceiling allows. The reconciler
+	// reports the refusal and clips the spawn to the ceiling (admission.Repair,
+	// declared above the limit), as it does for a cold converge.
 	ctrl.Snapshots = stubSnapshots{snap: admission.Snapshot{
 		LiveSessions: 0, DeclaredSessions: 3, TokensMetered: true, TokensSeen: 1,
 	}}
@@ -1029,5 +1030,45 @@ func TestDecideBootSkipsATeamWithASurvivingPane(t *testing.T) {
 	}
 	if got := ctrl.decideBoot(bootResumeConfig); len(got) != 0 {
 		t.Errorf("decideBoot with a surviving pane resumed %d team(s), want 0", len(got))
+	}
+}
+
+// TestResumeTeamWritesNothingForATeamWithALiveSeat: the decision is taken before
+// the reap, from rows, and a row with no pane (crash-loop backoff, pending)
+// counts as alive without proving a pane. A team whose only live row is such a
+// row is decided Resume, but the start derivation already reads it as running,
+// so resumeTeam must leave it alone: no boot posture and no event. This is the
+// guard's own test; without the guard the team is rewritten as resumed.
+func TestResumeTeamWritesNothingForATeamWithALiveSeat(t *testing.T) {
+	skipIfNoTmux(t)
+	store, _, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	ring := events.NewRing(0)
+	ctrl.Events = ring
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	ctrl.now = newTestClock(now).Now
+	openStampedStore(t, store, now.Add(-time.Hour))
+
+	createPostureTeam(t, store, "crew", api.PostureConverge, []api.Role{sleepRole("worker", 1)})
+	if err := store.CreateSession(&api.Session{
+		Name: "crew-worker-g1-0", Workspace: planTestWS, Team: "crew", Role: "worker", Generation: 1,
+		State: api.SessionCrashLoopBackOff, CreatedAt: now.Add(-24 * time.Hour),
+	}); err != nil {
+		t.Fatalf("seed backoff row: %v", err)
+	}
+	// The decision alone says resume: no pane survived and the team was recent.
+	if got := ctrl.decideBoot(bootResumeConfig); len(got) != 1 {
+		t.Fatalf("decideBoot resumed %d team(s), want 1: the case needs a team the decision resumes", len(got))
+	}
+
+	if err := ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	tm, _ := store.GetTeam(planTestWS + "/crew")
+	if tm.PostureSource == api.PostureSourceBoot {
+		t.Errorf("posture source = %q: a team with a live seat was rewritten as resumed from boot", tm.PostureSource)
+	}
+	if got := len(ring.Snapshot(events.Filter{Kind: events.KindTeamResumedOnBoot}, 0)); got != 0 {
+		t.Errorf("team.resumed-on-boot events = %d, want 0 for a team that was never cold", got)
 	}
 }
