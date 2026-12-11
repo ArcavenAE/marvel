@@ -192,6 +192,8 @@ func TestWindowResetPassed(t *testing.T) {
 		{"reset 500ms ago inside a 1s tolerance", evalNow.Add(-500 * time.Millisecond), read, time.Second, false},
 		{"reset 2s ago past a 1s tolerance", evalNow.Add(-2 * time.Second), read, time.Second, true},
 		{"reset before the reading was taken", evalNow.Add(-time.Hour), read, 0, false},
+		// A reading taken at the reset time is already of the new window, so the reset has not passed since it.
+		{"reading taken exactly at the reset time, no tolerance", evalNow.Add(-time.Minute), evalNow.Add(-time.Minute), 0, false},
 		{"no reset time", time.Time{}, read, 0, false},
 	} {
 		if got := WindowResetPassed(c.resets, c.readAt, evalNow, c.tolerance); got != c.want {
