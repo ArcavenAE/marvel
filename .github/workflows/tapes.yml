@@ -64,7 +64,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
           cache-dependency-path: go.sum
@@ -76,7 +76,7 @@ jobs:
           go build -o bin/marvel-simulator ./cmd/simulator
 
       - name: Render the tape
-        uses: charmbracelet/vhs-action@f6d7db07a432fcd3b06772628d36a57f96d95dcf # v2.1.1
+        uses: charmbracelet/vhs-action@49a6123f445f6678ccd64b996188219acd36468a # v2.1.2
         with:
           path: docs/media/${{ matrix.tape }}.tape
           # An exact release, so the renderer changes only by a commit.
@@ -144,7 +144,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
           cache-dependency-path: go.sum
@@ -197,7 +197,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
           cache-dependency-path: go.sum
@@ -218,7 +218,7 @@ jobs:
           go build -o bin/marvel ./cmd/marvel
 
       - name: Render the tape
-        uses: charmbracelet/vhs-action@f6d7db07a432fcd3b06772628d36a57f96d95dcf # v2.1.1
+        uses: charmbracelet/vhs-action@49a6123f445f6678ccd64b996188219acd36468a # v2.1.2
         with:
           path: docs/media/${{ matrix.tape }}.tape
           # An exact release, so the renderer changes only by a commit. Whether
@@ -299,7 +299,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
           cache-dependency-path: go.sum
@@ -363,7 +363,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
           cache-dependency-path: go.sum
