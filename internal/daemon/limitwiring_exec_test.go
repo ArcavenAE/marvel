@@ -226,28 +226,41 @@ func TestTheProbeCommandIsExactlyTheRuledShape(t *testing.T) {
 }
 
 // The keychain probe's one process returns through runOutcome, which reads a run
-// the timeout killed as a timeout. A bare Run() there leaves every behavior test
-// green, since they stand in for the process, so the shape is pinned here: the
-// run's error is the second argument of runOutcome, in the one function that
-// starts it (director message 01M9H2FYGVC9738F9C3A1VMQBW, condition 2).
+// the timeout killed as a timeout. The behavior tests stand in for the process,
+// so the shape is pinned here, in the one function that starts it (director
+// message 01M9H2FYGVC9738F9C3A1VMQBW, condition 2): the function has one return,
+// its result is the call `runOutcome(ctx, <the exec run>)`, with the function's
+// own ctx first and the pinned exec call second. A bare Run(), a runOutcome whose
+// result is dropped, and a runOutcome handed another context all fail it.
 func TestKeychainRunReturnsThroughRunOutcome(t *testing.T) {
 	t.Parallel()
-	found := 0
+	returns, through := 0, 0
 	parseDaemon(t).eachFunc(func(file, fun string, n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
+		ret, ok := n.(*ast.ReturnStmt)
 		if !ok || file != keychainExecFile || fun != "execKeychainRun" {
 			return true
 		}
-		id, ok := call.Fun.(*ast.Ident)
-		if !ok || id.Name != "runOutcome" || len(call.Args) != 2 {
+		returns++
+		if len(ret.Results) != 1 {
+			return true
+		}
+		call, ok := ret.Results[0].(*ast.CallExpr)
+		if !ok || len(call.Args) != 2 {
+			return true
+		}
+		if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "runOutcome" {
+			return true
+		}
+		first, ok := call.Args[0].(*ast.Ident)
+		if !ok || first.Name != "ctx" {
 			return true
 		}
 		if types.ExprString(call.Args[1]) == `exec.CommandContext(ctx, securityProgram, "show-keychain-info").Run()` {
-			found++
+			through++
 		}
 		return true
 	})
-	if found != 1 {
-		t.Errorf("execKeychainRun passes the exec run through runOutcome %d time(s), want 1", found)
+	if returns != 1 || through != 1 {
+		t.Errorf("execKeychainRun has %d return(s), %d of them runOutcome(ctx, the pinned exec run); want 1 and 1", returns, through)
 	}
 }
