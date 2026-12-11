@@ -349,9 +349,13 @@ type Session struct {
 	LastBusBeat time.Time `toml:"-"`
 	// BusRefusedAt and BusRefusedCause are the record of a final bus.beat marked
 	// refused: when it came and which of the two fixed causes it named. Zero and
-	// empty until one arrives. Status, not spec (marvel#1730).
+	// empty until one arrives, and cleared once the controller has acted on it.
+	// BusRefusedHeld says the controller held the record while a shift was
+	// pending or running on the seat's role, so a seat that is gone when the
+	// shift clears was replaced by it. Status, not spec (marvel#1730).
 	BusRefusedAt    time.Time `toml:"-"`
 	BusRefusedCause string    `toml:"-"`
+	BusRefusedHeld  bool      `toml:"-"`
 	// CostTotalUSD and APIDurationMS are the statusline feed's running totals
 	// for this session, and TotalsChangedAt is when either last moved. They sit
 	// outside SessionContext on purpose: that block is replaced whole by each
@@ -1052,7 +1056,7 @@ const HandoffCauseBusRepaired = "bus-credential-repaired"
 // BusRefusal is the episode record of a refused credential on one role: when
 // the episode began, which cause opened it and which seat showed it. It is kept
 // by team and role, so it outlives the shift that follows it, and it expires
-// after an hour. Status, not spec. Not built yet.
+// after an hour. Status, not spec.
 type BusRefusal struct {
 	At      time.Time
 	Cause   string

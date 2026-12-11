@@ -135,14 +135,14 @@ type BusBeatRequest struct {
 // The two causes of a final beat. The probe's dial was accepted, so the
 // repaired credential would connect and marvel may shift the seat; or the
 // shim's 5 minute bound ended with the credential still refused, which marvel
-// only reports. Not built yet.
+// only reports.
 const (
 	BusBeatCauseRepaired = "credential-repaired"
 	BusBeatCauseRefused  = "credential-refused"
 )
 
 // ErrBusBeatCause is the refusal of a final beat whose cause is not one of the
-// two codes. Not built yet.
+// two codes.
 var ErrBusBeatCause = errors.New("bus beat cause is not a known code")
 
 // HeartbeatRequest is the heartbeat RPC's wire shape, shared by every
