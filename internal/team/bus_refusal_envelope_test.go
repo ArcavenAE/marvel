@@ -901,3 +901,87 @@ func TestAHeldRecordOfASeatThatFailedOrCrashedIsDropped(t *testing.T) {
 		})
 	}
 }
+
+// A shim that was refused from its first dial never stamped a bus beat. Its
+// repaired record is not read as a fresh beat: the seat's request opens.
+func TestARepairedRecordOnASeatThatNeverBeatOpensItsRequest(t *testing.T) {
+	f := newListFixture(t, "test-busenv-zerobeat", manualHandoffRole(t.TempDir()))
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	if live, err := f.store.GetSession(s.Key()); err != nil || !live.LastBusBeat.IsZero() {
+		t.Fatalf("setup: last bus beat %v, error %v, want a seat that never beat", live.LastBusBeat, err)
+	}
+	if err := f.finalBeat(s, api.BusBeatCauseRepaired); err != nil {
+		t.Fatal(err)
+	}
+	got := f.evalBus()
+	if req, ok := got.ShiftRequests[testShiftRole]; !ok || req.Session != s.Key() || req.Cause != api.HandoffCauseBusRepaired {
+		t.Fatalf("ShiftRequests = %+v, want a repaired request for %s", got.ShiftRequests, s.Key())
+	}
+}
+
+// With the per-tick auto-shift budget spent, a repaired record on a role that
+// shifts at once is not consumed: it survives the tick and shifts on the next.
+func TestARepairedRecordSurvivesASpentShiftBudgetAndShiftsOnTheNextTick(t *testing.T) {
+	role := manualHandoffRole(t.TempDir())
+	role.Shift = nil
+	f := newListFixture(t, "test-busenv-budget", role)
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	f.goStale(s)
+	if err := f.finalBeat(s, api.BusBeatCauseRepaired); err != nil {
+		t.Fatal(err)
+	}
+	f.ctrl.autoShiftsThisTick = maxAutoShiftsPerTick
+	got := f.evalBus()
+	if got.Shift.Phase != api.ShiftNone || len(got.BusRefusals) != 0 {
+		t.Fatalf("a shift started or an episode opened on a spent budget: phase %q, episodes %+v", got.Shift.Phase, got.BusRefusals)
+	}
+	live, err := f.store.GetSession(s.Key())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live.BusRefusedCause != api.BusBeatCauseRepaired || live.BusRefusedAt.IsZero() {
+		t.Fatalf("the record was consumed on a spent budget: cause %q at %v", live.BusRefusedCause, live.BusRefusedAt)
+	}
+	f.ctrl.autoShiftsThisTick = 0 // the next tick
+	f.clock.Advance(time.Second)
+	got = f.evalBus()
+	if got.Shift.Phase != api.ShiftLaunching {
+		t.Fatalf("phase = %q on the next tick, want launching", got.Shift.Phase)
+	}
+	if _, ok := got.BusRefusals[testShiftRole]; !ok {
+		t.Fatalf("BusRefusals = %+v, want the episode opened by that shift", got.BusRefusals)
+	}
+}
+
+// Two repaired records in one role on one tick: the seat whose name sorts first
+// shifts, and the other is reported as blocked by the episode that shift opened.
+// The seats are read in name order, so the pick does not depend on map order; the
+// loop gives an unsorted read many chances to pick the other seat.
+func TestTwoRepairedRecordsInOneRoleShiftTheFirstSeatByName(t *testing.T) {
+	for i := 0; i < 8; i++ {
+		role := manualHandoffRole(t.TempDir())
+		role.Shift = nil
+		role.Replicas = 2
+		f := newListFixture(t, fmt.Sprintf("test-busenv-order-%d", i), role)
+		a := f.seed(time.Hour, 10*time.Minute, 0, 0)
+		b := api.Session{Name: "squad-" + testShiftRole + "-g1-1", Workspace: strings.TrimSuffix(f.teamKey, "/squad"), Team: "squad", Role: testShiftRole, Generation: 1, State: api.SessionRunning, CreatedAt: f.clock.Now().Add(-time.Hour)}
+		seedSession(t, f.store, b)
+		for _, s := range []api.Session{a, b} {
+			f.goStale(s)
+			if err := f.finalBeat(s, api.BusBeatCauseRepaired); err != nil {
+				t.Fatal(err)
+			}
+		}
+		got := f.evalBus()
+		if got.Shift.Phase != api.ShiftLaunching {
+			t.Fatalf("round %d: phase = %q, want one shift launched", i, got.Shift.Phase)
+		}
+		if ep := got.BusRefusals[testShiftRole]; ep.Session != a.Key() {
+			t.Fatalf("round %d: the episode was opened by %q, want the first seat by name, %s", i, ep.Session, a.Key())
+		}
+		evs := f.ring.Snapshot(events.Filter{Kind: events.KindBusRefusalReported}, 0)
+		if len(evs) != 1 || evs[0].Session != b.Key() {
+			t.Fatalf("round %d: events = %+v, want one report for the second seat, %s", i, evs, b.Key())
+		}
+	}
+}
