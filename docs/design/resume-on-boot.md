@@ -134,7 +134,7 @@ made. So the decision comes first:
    adoption, so the reap will leave it cold.
 3. `RefreshLiveness` runs with the set of boot-eligible teams, and its reap
    skips the charge and the freeze for their rows (section 2.4). It still
-   removes the dead rows, as today. The skip is scoped to this one call.
+   takes the dead rows as crashed markers, as today. The skip is scoped to this one call.
    `reapDeadLocked` is shared: `ReconcileOnce` calls it on every tick
    (`controller.go:607`) and `RefreshLiveness` at start (`:694`). So the set
    is an argument, never controller state: `reapDeadLocked(skip)` takes it,

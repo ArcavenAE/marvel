@@ -266,3 +266,39 @@ func TestBootReapChargesATeamWithASurvivingPane(t *testing.T) {
 		t.Errorf("worker health = %+v, want its living seat uncharged", rh)
 	}
 }
+
+// TestBootReapDoesNotChargeAWithheldRoleOfAResumedTeam: a role that opted out of
+// resuming, in a team that resumes, is withheld, not crashed. Its lost seat is
+// not charged under the per-team skip, so when an operator later converges the
+// team the role starts with no backoff or freeze to wait out.
+func TestBootReapDoesNotChargeAWithheldRoleOfAResumedTeam(t *testing.T) {
+	skipIfNoTmux(t)
+	store, _, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	ctrl.now = newTestClock(bootReapNow).Now
+	openStampedStore(t, store, bootReapNow.Add(-time.Hour))
+	off := false
+	nightly := sleepRole("nightly", 1)
+	nightly.RestartPolicy = api.RestartNever
+	nightly.ResumeOnBoot = &off
+	createPostureTeam(t, store, "crew", api.PostureConverge, []api.Role{sleepRole("worker", 1), nightly})
+	seedLostRoleSeat(t, store, "crew", "worker")
+	seedLostRoleSeat(t, store, "crew", "nightly")
+
+	if err := ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	if tm, _ := store.GetTeam(planTestWS + "/crew"); tm.PostureSource != api.PostureSourceBoot {
+		t.Fatalf("posture source = %q, want boot: the team must resume for this case to mean anything", tm.PostureSource)
+	}
+	for _, role := range []string{"worker", "nightly"} {
+		if rh := roleHealthOf(ctrl, "crew", role); rh.RestartCount != 0 || !rh.BackoffUntil.IsZero() {
+			t.Errorf("role %s health = %+v, want no charge and no freeze", role, rh)
+		}
+	}
+	for _, s := range store.ListSessionsByTeam(planTestWS, "crew") {
+		if s.State == api.SessionFailed {
+			t.Errorf("row %s is failed, want the withheld role's seat uncharged", s.Name)
+		}
+	}
+}
