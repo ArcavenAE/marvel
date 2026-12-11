@@ -3151,3 +3151,7 @@ func (c *Controller) recordRefusedFiring(t *api.Team, role *api.Role, sess *api.
 		Message: fmt.Sprintf("firing %s not started: %v; recorded as a failed run", sess.Firing, cause),
 	})
 }
+
+// evaluateBusRefusals reads the refused-credential records of a team's seats and
+// acts on them (marvel#1730). Not built yet.
+func (c *Controller) evaluateBusRefusals(t *api.Team) {}

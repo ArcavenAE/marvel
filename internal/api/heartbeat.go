@@ -125,7 +125,25 @@ type BusBeatRequest struct {
 	SessionKey   string `json:"session_key"`
 	SessionToken string `json:"session_token,omitempty"`
 	Source       string `json:"source,omitempty"`
+	// Refused and Cause mark the one final beat of a shim that is leaving on a
+	// refused credential (director#837). Cause is one of the two fixed codes
+	// below; anything else is refused and stored nowhere.
+	Refused bool   `json:"refused,omitempty"`
+	Cause   string `json:"cause,omitempty"`
 }
+
+// The two causes of a final beat. The probe's dial was accepted, so the
+// repaired credential would connect and marvel may shift the seat; or the
+// shim's 5 minute bound ended with the credential still refused, which marvel
+// only reports. Not built yet.
+const (
+	BusBeatCauseRepaired = "credential-repaired"
+	BusBeatCauseRefused  = "credential-refused"
+)
+
+// ErrBusBeatCause is the refusal of a final beat whose cause is not one of the
+// two codes. Not built yet.
+var ErrBusBeatCause = errors.New("bus beat cause is not a known code")
 
 // HeartbeatRequest is the heartbeat RPC's wire shape, shared by every
 // producer and by the daemon that consumes it. One type rather than a

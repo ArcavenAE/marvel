@@ -436,6 +436,11 @@ const (
 	// directory: a pattern name no record names, or the recorded legacy file of a
 	// seat that has ended. It names the file, never its contents.
 	KindSecretFileSwept Kind = "secret.file.swept"
+	// KindBusRefusalReported is a refused-credential report from a seat's shim
+	// that marvel does not turn into a shift: a refusal that outlasted the shim's
+	// bound, or a second repair of the same role inside the episode hour. It names
+	// the cause code, never a credential (marvel#1730).
+	KindBusRefusalReported Kind = "bus.refusal-reported"
 	// KindReconcileLeft records that a daemon found marvel-* tmux state
 	// it does not own and left it running, which is the default posture
 	// ratified 2026-08-07.
@@ -692,6 +697,7 @@ var allKinds = []Kind{
 	KindSecretFileRestored,
 	KindSecretFileClear,
 	KindSecretFileSwept,
+	KindBusRefusalReported,
 	KindReconcileLeft,
 	KindSecretDirInTemp,
 	KindCredentialPut,
