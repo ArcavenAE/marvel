@@ -318,3 +318,143 @@ func TestANoPolicyRolesAtOnceShiftOpensTheEpisode(t *testing.T) {
 		t.Fatalf("%d reports, want one for the blocked repair", n)
 	}
 }
+
+// finishShift stands for a shift that has completed: the old seat has ended, and
+// no request or shift is left.
+func (f *busDeliverFixture) finishShift(old api.Session) {
+	f.t.Helper()
+	if err := f.store.UpdateSession(old.Key(), func(live *api.Session) error { live.State = api.SessionSucceeded; return nil }); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+		live.Shift = api.ShiftState{}
+		delete(live.ShiftRequests, testShiftRole)
+		return nil
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// midShift checks what director ruled (01M9HV49PA) for a repaired record that
+// arrives while a shift is pending or running: no second shift once it
+// completes, one warning report, the completed shift opens the one-hour episode
+// (a repair inside it is blocked and published), and nothing is held against the
+// successor.
+func (f *busDeliverFixture) midShift(old api.Session) {
+	f.t.Helper()
+	f.clock.Advance(10 * time.Minute)
+	f.finishShift(old)
+	succ := f.seedSuccessor()
+	got := f.evalBus()
+	if got.Shift.Phase != api.ShiftNone || len(got.ShiftRequests) != 0 {
+		f.t.Fatalf("a second shift after the first completed: phase %q, requests %+v", got.Shift.Phase, got.ShiftRequests)
+	}
+	evs := f.ring.Snapshot(events.Filter{Kind: events.KindBusRefusalReported}, 0)
+	if len(evs) != 1 || evs[0].Severity != events.SeverityWarning {
+		f.t.Fatalf("events = %+v, want one report at severity %q", evs, events.SeverityWarning)
+	}
+	if rec, ok := got.BusRefusals[testShiftRole]; !ok || !rec.At.Equal(f.clock.Now()) {
+		f.t.Fatalf("BusRefusals = %+v, want an episode opened by the completed shift at %v", got.BusRefusals, f.clock.Now())
+	}
+	// Nothing is carried to the successor: with no record of its own and a stale
+	// beat, it is not shifted.
+	f.goStale(succ)
+	f.clock.Advance(time.Minute)
+	if got = f.evalBus(); got.Shift.Phase != api.ShiftNone || len(got.ShiftRequests) != 0 {
+		f.t.Fatalf("the successor was shifted on the old seat's record: phase %q, requests %+v", got.Shift.Phase, got.ShiftRequests)
+	}
+	// Inside the hour of the completed shift, the successor's own repair is blocked.
+	if err := f.finalBeat(succ, api.BusBeatCauseRepaired); err != nil {
+		f.t.Fatal(err)
+	}
+	f.clock.Advance(20 * time.Minute)
+	if got = f.evalBus(); got.Shift.Phase != api.ShiftNone || len(got.ShiftRequests) != 0 {
+		f.t.Fatalf("a repair inside the hour of the completed shift shifted: phase %q, requests %+v", got.Shift.Phase, got.ShiftRequests)
+	}
+}
+
+func TestARepairedRecordDuringAPendingRequestIsDroppedWhenItCompletesAndOpensTheEpisode(t *testing.T) {
+	f := newBusDeliverFixture(t, "test-busenv-midreq")
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	if _, err := f.manualShift(ShiftOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(time.Minute)
+	f.goStale(s)
+	if err := f.finalBeat(s, api.BusBeatCauseRepaired); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.evalBus(); len(got.ShiftRequests) != 1 || got.ShiftRequests[testShiftRole].Cause != api.HandoffCauseManual {
+		t.Fatalf("ShiftRequests = %+v, want the pending manual request alone", got.ShiftRequests)
+	}
+	f.midShift(s)
+}
+
+func TestARepairedRecordDuringARunningShiftIsDroppedWhenItCompletesAndOpensTheEpisode(t *testing.T) {
+	role := manualHandoffRole(t.TempDir())
+	role.Shift = nil
+	f := &busDeliverFixture{listFixture: newListFixture(t, "test-busenv-midrun", role), pub: &fakePublisher{}}
+	f.ctrl.Publisher = f.pub
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+		live.Roles = append(live.Roles, supervisorRole())
+		live.Shift = api.ShiftState{Phase: api.ShiftLaunching, Roles: []string{testShiftRole}, OldGeneration: 1}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	f.goStale(s)
+	if err := f.finalBeat(s, api.BusBeatCauseRepaired); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.evalBus(); got.Shift.Phase != api.ShiftLaunching || len(got.ShiftRequests) != 0 {
+		t.Fatalf("phase %q, requests %+v, want the running shift left alone", got.Shift.Phase, got.ShiftRequests)
+	}
+	f.midShift(s)
+}
+
+// With no supervisor role a bus refusal follows handoff-missing's legs (director
+// ruling 01M9HV514G): with the director leg on, one envelope goes to
+// global://director in the shape handoff-missing uses there, and it is sent
+// once; with the leg off, nothing is published.
+func TestANoSupervisorTeamReportsABusRefusalOnTheDirectorLegWhenItIsOn(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		leafUp bool
+		want   int
+	}{
+		{"leg on", true, 1},
+		{"leg off", false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &busDeliverFixture{listFixture: newListFixture(t, "test-busenv-dir-"+strings.ReplaceAll(tc.name, " ", "-"), manualHandoffRole(t.TempDir())), pub: &fakePublisher{}}
+			f.ctrl.Publisher = f.pub
+			f.ctrl.LeafUp = func() bool { return tc.leafUp }
+			s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+			if err := f.finalBeat(s, api.BusBeatCauseRefused); err != nil {
+				t.Fatal(err)
+			}
+			f.evalBus()
+			f.clock.Advance(time.Hour)
+			f.evalBus()
+			sent := f.pub.director()
+			if len(sent) != tc.want || len(f.pub.delivered()) != 0 {
+				t.Fatalf("director sends %d, role sends %d, want %d and 0", len(sent), len(f.pub.delivered()), tc.want)
+			}
+			if tc.want == 0 {
+				return
+			}
+			e := sent[0].env
+			if e.Recipient.Address != directorAddress || e.Performative != envelope.PerformativeREQUEST ||
+				e.Authority == nil || e.Authority.Strength != envelope.StrengthNone || e.Sender.AgentID != "marvel" {
+				t.Fatalf("director envelope = %+v, want a REQUEST from marvel to %s with authority none", e, directorAddress)
+			}
+			if got, want := envText(t, e), busText(f, s, api.BusBeatCauseRefused, listEpoch); got != want {
+				t.Fatalf("text = %q, want %q", got, want)
+			}
+			if id := sent[0].msgID; !strings.Contains(id, "/director/") || !strings.Contains(id, s.Name) || !strings.Contains(id, fmt.Sprint(listEpoch.Unix())) {
+				t.Fatalf("dedupe id %q, want it to name the director leg, the seat and the episode", id)
+			}
+		})
+	}
+}
