@@ -362,8 +362,8 @@ In order; `after:` names what lands first.
   setting on, is still held after start and spawns nothing. Green: it reads
   `converge` from `boot`, one `team.resumed-on-boot` event is emitted, and
   its spawns go through the normal reconcile path. A second case: a budget
-  that refuses the spawn leaves the team at `converge` with nothing spawned and
-  the refusal reported, as a cold `converge` is today.
+  that refuses the spawn leaves the team at `converge`, spawns up to the ceiling
+  and reports the refusal, as a cold `converge` does today.
 - **RB7. The boot reap charges nothing for a resumed team.** `controller.go`
   (`RefreshLiveness` and `reapDeadLocked`, `:670-695`, and `noteReapedCrash`,
   `:831-900`); `reapDeadLocked` takes the skip set as an argument. after:
