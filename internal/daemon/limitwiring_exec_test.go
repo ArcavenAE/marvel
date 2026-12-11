@@ -225,42 +225,53 @@ func TestTheProbeCommandIsExactlyTheRuledShape(t *testing.T) {
 	}
 }
 
-// The keychain probe's one process returns through runOutcome, which reads a run
-// the timeout killed as a timeout. The behavior tests stand in for the process,
-// so the shape is pinned here, in the one function that starts it (director
-// message 01M9H2FYGVC9738F9C3A1VMQBW, condition 2): the function has one return,
-// its result is the call `runOutcome(ctx, <the exec run>)`, with the function's
-// own ctx first and the pinned exec call second. A bare Run(), a runOutcome whose
-// result is dropped, and a runOutcome handed another context all fail it.
-func TestKeychainRunReturnsThroughRunOutcome(t *testing.T) {
+// The keychain probe's timeout and result mapping live in keychainWithin, which
+// the behavior test TestKeychainWithinBoundsTheRunAndReadsItsContext drives with
+// a fake runner. This is the structural half, with three claims: keychainWithin
+// assigns ctx exactly once, from `context.WithTimeout(context.Background(),
+// timeout)`, so a WithCancel, a second assignment or a shadowing reassignment
+// fails; it has one return, `runOutcome(ctx, run(ctx))`; and execKeychainRun's
+// one return hands it keychainProbeTimeout and the pinned exec run inside a
+// function literal, so the bound's value and the exec call stay where the
+// constant test and the inventory above pin them.
+func TestKeychainRunShapeIsPinned(t *testing.T) {
 	t.Parallel()
-	returns, through := 0, 0
+	within, wrapped, ctxAssigns, ctxFromTimeout := 0, 0, 0, 0
 	parseDaemon(t).eachFunc(func(file, fun string, n ast.Node) bool {
+		if file != keychainExecFile {
+			return true
+		}
+		if as, ok := n.(*ast.AssignStmt); ok && fun == "keychainWithin" {
+			for _, lhs := range as.Lhs {
+				if id, ok := lhs.(*ast.Ident); ok && id.Name == "ctx" {
+					ctxAssigns++
+					if len(as.Rhs) == 1 && types.ExprString(as.Rhs[0]) == "context.WithTimeout(context.Background(), timeout)" {
+						ctxFromTimeout++
+					}
+				}
+			}
+		}
 		ret, ok := n.(*ast.ReturnStmt)
-		if !ok || file != keychainExecFile || fun != "execKeychainRun" {
+		if !ok || len(ret.Results) != 1 {
 			return true
 		}
-		returns++
-		if len(ret.Results) != 1 {
-			return true
-		}
-		call, ok := ret.Results[0].(*ast.CallExpr)
-		if !ok || len(call.Args) != 2 {
-			return true
-		}
-		if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "runOutcome" {
-			return true
-		}
-		first, ok := call.Args[0].(*ast.Ident)
-		if !ok || first.Name != "ctx" {
-			return true
-		}
-		if types.ExprString(call.Args[1]) == `exec.CommandContext(ctx, securityProgram, "show-keychain-info").Run()` {
-			through++
+		switch fun {
+		case "keychainWithin":
+			if types.ExprString(ret.Results[0]) == "runOutcome(ctx, run(ctx))" {
+				within++
+			}
+		case "execKeychainRun":
+			if call, ok := ret.Results[0].(*ast.CallExpr); ok && types.ExprString(call.Fun) == "keychainWithin" &&
+				len(call.Args) == 2 && types.ExprString(call.Args[0]) == "keychainProbeTimeout" {
+				wrapped++
+			}
 		}
 		return true
 	})
-	if returns != 1 || through != 1 {
-		t.Errorf("execKeychainRun has %d return(s), %d of them runOutcome(ctx, the pinned exec run); want 1 and 1", returns, through)
+	if ctxAssigns != 1 || ctxFromTimeout != 1 {
+		t.Errorf("keychainWithin assigns ctx %d time(s), %d from WithTimeout(context.Background(), timeout); want 1 and 1", ctxAssigns, ctxFromTimeout)
+	}
+	if within != 1 || wrapped != 1 {
+		t.Errorf("keychainWithin returns runOutcome(ctx, run(ctx)) %d time(s) and execKeychainRun hands it keychainProbeTimeout %d time(s); want 1 and 1", within, wrapped)
 	}
 }

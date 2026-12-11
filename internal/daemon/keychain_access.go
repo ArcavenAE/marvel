@@ -75,9 +75,19 @@ type keychainProbeState struct {
 // execKeychainRun runs the program with its output discarded, under the probe
 // timeout.
 func execKeychainRun() error {
-	ctx, cancel := context.WithTimeout(context.Background(), keychainProbeTimeout)
+	return keychainWithin(keychainProbeTimeout, func(ctx context.Context) error {
+		return exec.CommandContext(ctx, securityProgram, "show-keychain-info").Run()
+	})
+}
+
+// keychainWithin runs one probe under a timeout and reads its result against
+// the timeout's context. It is the seam the tests use: it takes the runner
+// function only, never the program or its arguments, which stay in
+// execKeychainRun where the exec guards pin them.
+func keychainWithin(timeout time.Duration, run func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	return runOutcome(ctx, exec.CommandContext(ctx, securityProgram, "show-keychain-info").Run())
+	return runOutcome(ctx, run(ctx))
 }
 
 // runOutcome reads a finished run against its context. A run the timeout killed

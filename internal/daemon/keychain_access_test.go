@@ -87,8 +87,8 @@ func TestKeychainProbeProgramIsOneAbsolutePathWithABoundedTimeout(t *testing.T) 
 	if securityProgram != "/usr/bin/security" {
 		t.Errorf("securityProgram = %q, want /usr/bin/security", securityProgram)
 	}
-	if keychainProbeTimeout <= 0 || keychainProbeTimeout > 10*time.Second {
-		t.Errorf("keychainProbeTimeout = %v, want a bound of at most 10s", keychainProbeTimeout)
+	if keychainProbeTimeout != 5*time.Second {
+		t.Errorf("keychainProbeTimeout = %v, want the ruled 5s bound (director message 01M9H2FYGV, condition 2)", keychainProbeTimeout)
 	}
 }
 
@@ -153,5 +153,46 @@ func TestRunOutcomeReadsAKilledRunAgainstItsContext(t *testing.T) {
 	}
 	if got := runOutcome(ctx, nil); got != nil {
 		t.Errorf("runOutcome(expired, nil) = %v, want nil: a run that finished cleanly is readable", got)
+	}
+}
+
+// keychainWithin bounds the run with a deadline it hands the runner, and reads a
+// run the deadline ended as a timeout. The fake blocks until its context is
+// done, with a safety stop so a context that never ends fails the test instead
+// of hanging it. Mutants this kills: a bare run result, a dropped result, a
+// runOutcome handed another context, and a ctx shadowed after WithTimeout.
+func TestKeychainWithinBoundsTheRunAndReadsItsContext(t *testing.T) {
+	t.Parallel()
+	sawDeadline := false
+	start := time.Now()
+	got := keychainWithin(50*time.Millisecond, func(ctx context.Context) error {
+		_, sawDeadline = ctx.Deadline()
+		select {
+		case <-ctx.Done():
+			return errors.New("signal: killed")
+		case <-time.After(2 * time.Second):
+			return errors.New("the context never ended")
+		}
+	})
+	if !sawDeadline {
+		t.Error("the runner's context carried no deadline")
+	}
+	if !errors.Is(got, context.DeadlineExceeded) {
+		t.Errorf("keychainWithin = %v, want the deadline: a run the timeout ended reads as a timeout", got)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("keychainWithin took %v with a 50ms bound", took)
+	}
+	if res := probeKeychain("darwin", func() error { return got }); res.Detail != "timed out" {
+		t.Errorf("detail = %q, want timed out", res.Detail)
+	}
+
+	// A run that ends on its own keeps its own result, and a clean one is nil.
+	own := errors.New("exit status 36")
+	if got := keychainWithin(time.Second, func(context.Context) error { return own }); got != own {
+		t.Errorf("keychainWithin(own error) = %v, want it unchanged", got)
+	}
+	if got := keychainWithin(time.Second, func(context.Context) error { return nil }); got != nil {
+		t.Errorf("keychainWithin(clean) = %v, want nil", got)
 	}
 }
