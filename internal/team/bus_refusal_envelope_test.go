@@ -458,3 +458,76 @@ func TestANoSupervisorTeamReportsABusRefusalOnTheDirectorLegWhenItIsOn(t *testin
 		})
 	}
 }
+
+// A retried publish is still one report: one ring event per record however many
+// attempts it took; the failure warning has handoff-missing's severity; and
+// reply_by and expiry are computed from the send that went through, not from the
+// first attempt.
+func TestARetriedPublishIsOneReportWithTheTimesOfTheSendThatWentThrough(t *testing.T) {
+	f := newBusDeliverFixture(t, "test-busenv-retry2")
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	if err := f.finalBeat(s, api.BusBeatCauseRefused); err != nil {
+		t.Fatal(err)
+	}
+	window := api.DefaultShiftHandoffWindow
+	f.pub.set(errors.New("bus down"), false)
+	f.evalBus()
+	f.clock.Advance(window)
+	f.evalBus() // a second failed attempt
+	if n := f.count(events.KindBusRefusalReported); n != 1 {
+		t.Fatalf("%d reports after two failed attempts, want one per record", n)
+	}
+	undelivered := f.ring.Snapshot(events.Filter{Kind: events.KindShiftHandoffUndelivered}, 0)
+	if len(undelivered) != 1 || undelivered[0].Severity != events.SeverityWarning {
+		t.Fatalf("undelivered events = %+v, want one at severity %q, as handoff-missing emits it", undelivered, events.SeverityWarning)
+	}
+	f.pub.set(nil, false)
+	f.clock.Advance(window)
+	f.evalBus()
+	if n := f.count(events.KindBusRefusalReported); n != 1 {
+		t.Fatalf("%d reports after the retry went through, want one per record", n)
+	}
+	e := f.onlySend(1).env
+	sentAt := listEpoch.Add(2 * window)
+	if e.ReplyBy == nil || !e.ReplyBy.Equal(sentAt.Add(window)) || e.ExpiresAt == nil || !e.ExpiresAt.Equal(sentAt.Add(2*window)) {
+		t.Fatalf("reply_by %v expires_at %v, want %v and %v from the send's own time", e.ReplyBy, e.ExpiresAt, sentAt.Add(window), sentAt.Add(2*window))
+	}
+}
+
+// The reported seat's own token and its hash, and server text, appear nowhere in
+// the envelope: not in its text, its message id, its correlation id or the
+// publisher's dedupe id.
+func TestTheReportedSeatsOwnTokenAndHashAppearNowhereInTheSend(t *testing.T) {
+	f := newBusDeliverFixture(t, "test-busenv-ownsecret")
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	const token = "tok-own-hunter2-secret"
+	hash := api.HashHeartbeatToken(token)
+	if err := f.store.UpdateSession(s.Key(), func(live *api.Session) error {
+		live.HeartbeatToken, live.HeartbeatTokenHash = token, hash
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.UpdateSessionBusBeat(api.BusBeatRequest{SessionKey: s.Key(), SessionToken: token, Source: api.BusBeatSourceDirectorShim, Refused: true, Cause: api.BusBeatCauseRefused}); err != nil {
+		t.Fatal(err)
+	}
+	f.evalBus()
+	m := f.onlySend(1)
+	if m.env.CorrelationID == nil {
+		t.Fatal("the envelope has no correlation id to check")
+	}
+	raw, err := json.Marshal(m.env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]string{
+		"envelope": string(raw), "message id": m.env.MessageID, "correlation id": *m.env.CorrelationID, "dedupe id": m.msgID,
+	} {
+		low := strings.ToLower(got)
+		for _, bad := range []string{token, hash, "hunter2", "authorization", "violation", "nats:"} {
+			if strings.Contains(low, strings.ToLower(bad)) {
+				t.Fatalf("%s %q holds %q", name, got, bad)
+			}
+		}
+	}
+}
