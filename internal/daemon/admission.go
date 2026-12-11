@@ -163,7 +163,7 @@ func (d *Daemon) budgetRows() []admission.Row {
 		}
 		out = append(out, admission.Rows(t, d.AdmissionSnapshot(t))...)
 	}
-	out = append(out, accountRowsAt(d.accounts, d.store.ListSessions(), time.Now().UTC(), d.accountWarnLevel)...)
+	out = append(out, accountRowsWith(d.accounts, d.store.ListSessions(), d.store.ListAccounts(), time.Now().UTC(), d.accountWarnLevel)...)
 	return out
 }
 

@@ -56,6 +56,10 @@ var (
 	bucketSessions   = []byte("sessions")
 	bucketEndpoints  = []byte("endpoints")
 	bucketPolicies   = []byte("policies")
+	// bucketAccounts is new in a schema-compatible way: OpenBolt creates a
+	// missing bucket, so an older database opens unchanged, and an older binary
+	// leaves the bucket alone.
+	bucketAccounts   = []byte("accounts")
 	bucketRoleHealth = []byte("role_health")
 	// bucketScheduleStatus is new in a schema-compatible way: OpenBolt
 	// creates a missing bucket, so an older database opens unchanged.
@@ -87,6 +91,7 @@ var allBuckets = [][]byte{
 	bucketSessions,
 	bucketEndpoints,
 	bucketPolicies,
+	bucketAccounts,
 	bucketRoleHealth,
 	bucketScheduleStatus,
 	bucketCadenceStatus,
@@ -361,6 +366,21 @@ func (s *Store) rehydrate() error {
 				return err
 			}
 			s.policies[p.Key()] = &p
+			return nil
+		}); err != nil {
+			return err
+		}
+		// Declared accounts
+		if err := tx.Bucket(bucketAccounts).ForEach(func(_, v []byte) error {
+			var a Account
+			if err := json.Unmarshal(v, &a); err != nil {
+				return fmt.Errorf("unmarshal account: %w", err)
+			}
+			if err := ValidateName("account", a.Name); err != nil {
+				s.skipRehydrated(fmt.Errorf("accounts %q: %w", a.Name, err))
+				return nil
+			}
+			s.accounts[a.Name] = &a
 			return nil
 		}); err != nil {
 			return err

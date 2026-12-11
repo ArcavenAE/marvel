@@ -1,0 +1,125 @@
+package api
+
+import (
+	"fmt"
+	"maps"
+	"sort"
+	"time"
+)
+
+// Declared accounts (I-690 AL4; docs/design/account-failover-policy.md
+// section 2). The manifest's accounts section names the logins a cluster knows
+// about, so an account is in view before any seat runs on it. Nothing acts on
+// them: no policy reads them, and marvel holds no credential, only the path or
+// env value that puts a seat on the login (ADR-009).
+
+// ManifestAccount is one entry of the manifest's accounts section: a login the
+// cluster knows by name. Metered is a pointer so an absent key (the default,
+// true) differs from false.
+type ManifestAccount struct {
+	Name    string            `toml:"name"              yaml:"name"`
+	Harness string            `toml:"harness"           yaml:"harness"`
+	Env     map[string]string `toml:"env,omitempty"     yaml:"env,omitempty"`
+	Metered *bool             `toml:"metered,omitempty" yaml:"metered,omitempty"`
+}
+
+// MeteredOrDefault is the declared metered value, true when the key was absent.
+func (a ManifestAccount) MeteredOrDefault() bool { return a.Metered == nil || *a.Metered }
+
+// Account is a stored declared account. It is cluster-wide: the name is unique
+// in the cluster, not in a workspace.
+type Account struct {
+	Name      string            `json:"name"`
+	Harness   string            `json:"harness"`
+	Env       map[string]string `json:"env,omitempty"`
+	Metered   bool              `json:"metered"`
+	CreatedAt time.Time         `json:"created_at"`
+}
+
+// accountHarnesses are the harness names an account may be declared for: the
+// registered harness runtimes, whose seats spend against an account.
+var accountHarnesses = map[string]bool{"claude": true, "codex": true, "opencode": true, "forestage": true}
+
+// configHomeEnv is the env value that puts a seat of a harness on a login, for
+// the two harnesses whose login home marvel can read from an env key. Another
+// harness has the ambient login.
+var configHomeEnv = map[string]string{"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
+
+// AccountKey is the key the readings and the seats use for this login, so a
+// declared account and a seat on the same login are one account in every view.
+// It is derived the way AccountKeyOf derives it for a seat: the default
+// backend, no credential source, and the config home the env names, spelled
+// one way.
+func (a Account) AccountKey() AccountKey {
+	key := AccountKey{Harness: a.Harness, Backend: BackendDefaultName}
+	if name, ok := configHomeEnv[a.Harness]; ok {
+		key.ConfigHome = canonicalConfigDir(a.Harness, a.Env[name])
+	}
+	return key
+}
+
+func cloneAccount(a *Account) Account {
+	out := *a
+	out.Env = maps.Clone(a.Env)
+	return out
+}
+
+// PutAccount stores an account, replacing one of the same name. A replaced
+// account keeps its creation time.
+func (s *Store) PutAccount(a *Account) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := cloneAccount(a)
+	if held, ok := s.accounts[c.Name]; ok {
+		c.CreatedAt = held.CreatedAt
+	}
+	if err := s.persistPut(bucketAccounts, c.Name, c); err != nil {
+		return err
+	}
+	s.accounts[c.Name] = &c
+	return nil
+}
+
+// ListAccounts returns snapshots of the stored accounts, sorted by name.
+func (s *Store) ListAccounts() []Account {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]Account, 0, len(s.accounts))
+	for _, a := range s.accounts {
+		out = append(out, cloneAccount(a))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// validateAccounts checks the accounts section. The rules are structural, so
+// they may refuse an apply: a name in the address class and unique, a harness
+// marvel knows, and env keys that name something. Whether an env value is a
+// real login is not something marvel can see without reading a credential.
+func validateAccounts(accounts []ManifestAccount) error {
+	seen := make(map[string]bool, len(accounts))
+	for i, a := range accounts {
+		if a.Name == "" {
+			return fmt.Errorf("parse manifest: account[%d].name is required", i)
+		}
+		if err := ValidateName("account", a.Name); err != nil {
+			return fmt.Errorf("parse manifest: account[%d]: %w", i, err)
+		}
+		if seen[a.Name] {
+			return fmt.Errorf("parse manifest: account[%d].name %q is duplicated", i, a.Name)
+		}
+		seen[a.Name] = true
+		if a.Harness == "" {
+			return fmt.Errorf("parse manifest: account[%d].harness is required", i)
+		}
+		if !accountHarnesses[a.Harness] {
+			return fmt.Errorf("parse manifest: account[%d].harness %q is not a harness marvel runs (claude, codex, forestage, opencode)", i, a.Harness)
+		}
+		for k := range a.Env {
+			if k == "" {
+				return fmt.Errorf("parse manifest: account[%d].env has an empty key", i)
+			}
+		}
+	}
+	return nil
+}
