@@ -1,7 +1,7 @@
 package team
 
 // Marvel#1730, red 3: pins that a wrong green could otherwise pass. They fix the
-// stale bound (2 minutes, stale when strictly older, as the health check reads
+// stale bound (api.BusHealthTimeout, stale when strictly older, as the health check reads
 // its own timeout), the episode TTL (1 hour), the closed set of cause codes,
 // the report severities, a pending request, two replicas of one role, and a
 // role with no shift policy, which does what a manual shift does today.
@@ -36,22 +36,22 @@ func TestARepairedRecordWithAFreshBeatDoesNotShiftUntilTheBeatGoesStale(t *testi
 	if got := f.evalBus(); len(got.ShiftRequests) != 0 || len(f.notices) != 0 {
 		t.Fatalf("a fresh beat was shifted: %+v, notices %q", got.ShiftRequests, f.notices)
 	}
-	f.clock.Advance(2 * time.Minute) // the beat is now 2m30s old
+	f.clock.Advance(api.BusHealthTimeout) // the beat is now past the bound
 	if got := f.evalBus(); len(got.ShiftRequests) != 1 || len(f.notices) != 1 {
 		t.Fatalf("a stale beat was not shifted: %+v, notices %q", got.ShiftRequests, f.notices)
 	}
 }
 
-// The stale bound is 2 minutes and a beat is stale when strictly older.
-func TestTheStaleBoundIsTwoMinutesAndAnExactBoundIsNotStale(t *testing.T) {
+// The stale bound is api.BusHealthTimeout and a beat is stale when strictly older.
+func TestTheStaleBoundIsTheBusHealthTimeoutAndAnExactBoundIsNotStale(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		age   time.Duration
 		shift bool
 	}{
-		{"one second inside", 2*time.Minute - time.Second, false},
-		{"exactly at the bound", 2 * time.Minute, false},
-		{"one second past", 2*time.Minute + time.Second, true},
+		{"one second inside", api.BusHealthTimeout - time.Second, false},
+		{"exactly at the bound", api.BusHealthTimeout, false},
+		{"one second past", api.BusHealthTimeout + time.Second, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newListFixture(t, "test-busref-bound-"+strings.ReplaceAll(tc.name, " ", "-"), manualHandoffRole(t.TempDir()))

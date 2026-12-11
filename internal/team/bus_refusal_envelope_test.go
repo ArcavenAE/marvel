@@ -1,0 +1,272 @@
+package team
+
+// Marvel#1730, red 4: the supervisor envelope pinned in full, and the contract
+// rulings of director 01M9HV11BT: a credential-refused record opens no episode,
+// and a failed supervisor publish takes the handoff-missing path (record it,
+// emit KindShiftHandoffUndelivered, retry at the next window, one message id
+// keyed by seat and episode).
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/arcavenae/marvel/contracts/go/envelope"
+	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/events"
+)
+
+// busText is the one text a bus-credential envelope carries: the seat key, the
+// team, the role, the cause code and the episode start, and nothing else.
+func busText(f *busDeliverFixture, s api.Session, cause string, episode time.Time) string {
+	return fmt.Sprintf("bus-credential: seat %s in %s role %s reported %s, episode started %s.",
+		s.Key(), f.teamKey, testShiftRole, cause, episode.UTC().Format(time.RFC3339))
+}
+
+// The text of a credential-refused report, exactly.
+func TestTheRefusedEnvelopeTextIsExactlyTheFiveFields(t *testing.T) {
+	f := newBusDeliverFixture(t, "test-busenv-text")
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	if err := f.finalBeat(s, api.BusBeatCauseRefused); err != nil {
+		t.Fatal(err)
+	}
+	f.evalBus()
+	if got, want := envText(t, f.onlySend(1).env), busText(f, s, api.BusBeatCauseRefused, listEpoch); got != want {
+		t.Fatalf("text = %q, want %q", got, want)
+	}
+}
+
+// A blocked repair names the original episode's start, not the time it is
+// reported at.
+func TestABlockedRepairNamesTheOriginalEpisodeStart(t *testing.T) {
+	f := newBusDeliverFixture(t, "test-busenv-blocked")
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	f.goStale(s)
+	if err := f.finalBeat(s, api.BusBeatCauseRepaired); err != nil {
+		t.Fatal(err)
+	}
+	f.evalBus()
+	f.dropRequest()
+	f.clock.Advance(30 * time.Minute)
+	succ := f.seedSuccessor()
+	f.goStale(succ)
+	if err := f.finalBeat(succ, api.BusBeatCauseRepaired); err != nil {
+		t.Fatal(err)
+	}
+	f.evalBus()
+	text := envText(t, f.onlySend(1).env)
+	if want := busText(f, succ, api.BusBeatCauseRepaired, listEpoch); text != want {
+		t.Fatalf("text = %q, want %q", text, want)
+	}
+	if now := f.clock.Now().UTC().Format(time.RFC3339); strings.Contains(text, now) {
+		t.Fatalf("text %q names the report time %s", text, now)
+	}
+}
+
+// Credentials and server text never reach an envelope. A refused beat that
+// carries server text is refused, and nothing of it, nor of the seat's token or
+// its hash, appears in what is published, in any letter case.
+func TestNoCredentialOrServerTextReachesAnyEnvelope(t *testing.T) {
+	f := newBusDeliverFixture(t, "test-busenv-clean")
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	const token, hash = "tok-hunter2-secret", "c0ffee00deadbeef"
+	// A sibling seat holds a token and its hash; neither may travel in a report
+	// about this seat.
+	ws := strings.TrimSuffix(f.teamKey, "/squad")
+	sib := api.Session{Name: "squad-" + testShiftRole + "-g1-1", Workspace: ws, Team: "squad", Role: testShiftRole, Generation: 1, State: api.SessionRunning, CreatedAt: f.clock.Now().Add(-time.Hour)}
+	seedSession(t, f.store, sib)
+	if err := f.store.UpdateSession(sib.Key(), func(live *api.Session) error {
+		live.HeartbeatToken, live.HeartbeatTokenHash = token, hash
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	server := "NATS: Authorization Violation for user director " + token
+	if err := f.finalBeat(s, server); !errors.Is(err, api.ErrBusBeatCause) {
+		t.Fatalf("a server-text cause: error = %v, want ErrBusBeatCause", err)
+	}
+	f.evalBus()
+	f.onlySend(0)
+	if n := f.count(events.KindBusRefusalReported); n != 0 {
+		t.Fatalf("a refused beat raised %d reports", n)
+	}
+	if err := f.finalBeat(s, api.BusBeatCauseRefused); err != nil {
+		t.Fatal(err)
+	}
+	f.evalBus()
+	raw, err := json.Marshal(f.onlySend(1).env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	low := strings.ToLower(string(raw))
+	for _, bad := range []string{token, hash, "authorization", "violation", "nats:", "hunter2", "director "} {
+		if strings.Contains(low, strings.ToLower(bad)) {
+			t.Fatalf("envelope %s holds %q", raw, bad)
+		}
+	}
+}
+
+// The envelope's shape is what handoff-missing sets: a REQUEST signal from
+// marvel with authority none, reply_by one window out and expiry one window
+// after that, and it validates against the canonical schema.
+func TestTheEnvelopeShapeMatchesHandoffMissing(t *testing.T) {
+	f := newBusDeliverFixture(t, "test-busenv-shape")
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	if err := f.finalBeat(s, api.BusBeatCauseRefused); err != nil {
+		t.Fatal(err)
+	}
+	f.evalBus()
+	e := f.onlySend(1).env
+	raw, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := envelope.Validate(raw); err != nil {
+		t.Fatalf("envelope does not validate: %v\n%s", err, raw)
+	}
+	ws := strings.TrimSuffix(f.teamKey, "/squad")
+	if e.Performative != envelope.PerformativeREQUEST || e.Content.Type != envelope.TypeSignal {
+		t.Fatalf("performative %q content.type %q, want REQUEST and signal", e.Performative, e.Content.Type)
+	}
+	if e.Sender.AgentID != "marvel" || e.Sender.Workspace != ws {
+		t.Fatalf("sender = %+v, want agent marvel in workspace %s", e.Sender, ws)
+	}
+	if e.Authority == nil || e.Authority.Strength != envelope.StrengthNone {
+		t.Fatalf("authority = %+v, want strength none", e.Authority)
+	}
+	window := api.DefaultShiftHandoffWindow
+	wantReply := listEpoch.Add(window)
+	if e.ReplyBy == nil || !e.ReplyBy.Equal(wantReply) || e.ExpiresAt == nil || !e.ExpiresAt.Equal(wantReply.Add(window)) {
+		t.Fatalf("reply_by %v expires_at %v, want %v and %v", e.ReplyBy, e.ExpiresAt, wantReply, wantReply.Add(window))
+	}
+}
+
+// The dedupe id is keyed by seat and episode, so two seats in one pass get two
+// ids, each naming its seat and its episode time.
+func TestTheDedupeIdIsKeyedBySeatAndEpisode(t *testing.T) {
+	f := newBusDeliverFixture(t, "test-busenv-id")
+	other := manualHandoffRole(t.TempDir())
+	other.Name = "other"
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error { live.Roles = append(live.Roles, other); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	a := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	ws := strings.TrimSuffix(f.teamKey, "/squad")
+	b := api.Session{Name: "squad-other-g1-0", Workspace: ws, Team: "squad", Role: "other", Generation: 1, State: api.SessionRunning, CreatedAt: f.clock.Now().Add(-time.Hour)}
+	seedSession(t, f.store, b)
+	for _, s := range []api.Session{a, b} {
+		if err := f.finalBeat(s, api.BusBeatCauseRefused); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.evalBus()
+	f.pub.mu.Lock()
+	sent := append([]sentEnvelope(nil), f.pub.sent...)
+	f.pub.mu.Unlock()
+	if len(sent) != 2 || sent[0].msgID == sent[1].msgID {
+		t.Fatalf("sent %+v, want two envelopes with two dedupe ids", sent)
+	}
+	unix := fmt.Sprint(listEpoch.Unix())
+	for _, s := range []api.Session{a, b} {
+		found := 0
+		for _, m := range sent {
+			if strings.Contains(m.msgID, s.Name) && strings.Contains(m.msgID, unix) {
+				found++
+			}
+		}
+		if found != 1 {
+			t.Fatalf("dedupe ids %q, %q: want exactly one naming %s and %s", sent[0].msgID, sent[1].msgID, s.Name, unix)
+		}
+	}
+}
+
+// A team with no supervisor role publishes nothing, as handoff-missing does,
+// and the ring event is still raised.
+func TestNoSupervisorRolePublishesNothingForABusRefusal(t *testing.T) {
+	f := &busDeliverFixture{listFixture: newListFixture(t, "test-busenv-nosup", manualHandoffRole(t.TempDir())), pub: &fakePublisher{}}
+	f.ctrl.Publisher = f.pub
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	if err := f.finalBeat(s, api.BusBeatCauseRefused); err != nil {
+		t.Fatal(err)
+	}
+	f.evalBus()
+	if n := f.pub.attempts(); n != 0 {
+		t.Fatalf("publisher called %d times, want 0", n)
+	}
+	if n := f.count(events.KindBusRefusalReported); n != 1 {
+		t.Fatalf("%d reports, want the ring event raised", n)
+	}
+	if len(f.notices) != 0 {
+		t.Fatalf("notices = %q, want none", f.notices)
+	}
+}
+
+// A credential-refused record opens no episode: a seat that was refused, then a
+// seat whose repaired exit comes inside the hour, shifts.
+func TestARefusedRecordDoesNotOpenTheEpisodeSoARepairInsideTheHourShifts(t *testing.T) {
+	f := newBusDeliverFixture(t, "test-busenv-noepisode")
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	if err := f.finalBeat(s, api.BusBeatCauseRefused); err != nil {
+		t.Fatal(err)
+	}
+	got := f.evalBus()
+	if rec, ok := got.BusRefusals[testShiftRole]; ok {
+		t.Fatalf("a refused record opened an episode: %+v", rec)
+	}
+	f.clock.Advance(10 * time.Minute)
+	succ := f.seedSuccessor()
+	f.goStale(succ)
+	if err := f.finalBeat(succ, api.BusBeatCauseRepaired); err != nil {
+		t.Fatal(err)
+	}
+	got = f.evalBus()
+	if req, ok := got.ShiftRequests[testShiftRole]; !ok || req.Session != succ.Key() || req.Cause != api.HandoffCauseBusRepaired {
+		t.Fatalf("ShiftRequests = %+v, want a repaired request for %s", got.ShiftRequests, succ.Key())
+	}
+}
+
+// A failed supervisor publish takes the handoff-missing path: the failure is
+// recorded and warned once, nothing is tried again inside the window, the next
+// window retries, and after a success the same id is sent once and no more.
+func TestAFailedPublishIsRetriedAtTheNextWindowAndSentOnce(t *testing.T) {
+	f := newBusDeliverFixture(t, "test-busenv-retry")
+	s := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	if err := f.finalBeat(s, api.BusBeatCauseRefused); err != nil {
+		t.Fatal(err)
+	}
+	f.pub.set(errors.New("bus down"), false)
+	f.evalBus()
+	if n := f.pub.attempts(); n != 1 {
+		t.Fatalf("attempts = %d, want 1", n)
+	}
+	if n := f.count(events.KindShiftHandoffUndelivered); n != 1 {
+		t.Fatalf("undelivered events = %d, want 1", n)
+	}
+	window := api.DefaultShiftHandoffWindow
+	f.clock.Advance(window - time.Second)
+	f.evalBus()
+	if n := f.pub.attempts(); n != 1 {
+		t.Fatalf("attempts = %d inside the window, want still 1", n)
+	}
+	f.clock.Advance(time.Second)
+	f.evalBus()
+	if n := f.pub.attempts(); n != 2 {
+		t.Fatalf("attempts = %d at the next window, want 2", n)
+	}
+	if n := f.count(events.KindShiftHandoffUndelivered); n != 1 {
+		t.Fatalf("undelivered events = %d after a second failure, want still 1", n)
+	}
+	f.pub.set(nil, false)
+	f.clock.Advance(window)
+	f.evalBus()
+	m := f.onlySend(1)
+	if !strings.Contains(m.msgID, s.Name) || !strings.Contains(m.msgID, fmt.Sprint(listEpoch.Unix())) {
+		t.Fatalf("dedupe id %q does not name the seat and the episode", m.msgID)
+	}
+	f.clock.Advance(2 * window)
+	f.evalBus()
+	f.onlySend(1)
+}

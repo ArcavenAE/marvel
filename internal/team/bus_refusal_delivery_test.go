@@ -36,16 +36,6 @@ func newBusDeliverFixture(t *testing.T, ws string) *busDeliverFixture {
 	return f
 }
 
-// episodeAt reads the episode start the controller recorded for the role.
-func (f *busDeliverFixture) episodeAt(got api.Team) time.Time {
-	f.t.Helper()
-	rec, ok := got.BusRefusals[testShiftRole]
-	if !ok || rec.At.IsZero() {
-		f.t.Fatalf("BusRefusals = %+v, want an episode record for role %s", got.BusRefusals, testShiftRole)
-	}
-	return rec.At
-}
-
 func (f *busDeliverFixture) onlySend(n int) sentEnvelope {
 	f.t.Helper()
 	f.pub.mu.Lock()
@@ -114,9 +104,11 @@ func TestTheEnvelopeHoldsTheSeatKeyTheCauseCodeAndTheEpisodeTime(t *testing.T) {
 	if err := f.finalBeat(s, api.BusBeatCauseRefused); err != nil {
 		t.Fatal(err)
 	}
-	got := f.evalBus()
+	f.evalBus()
 	text, _ := f.onlySend(1).env.Content.Data.(string)
-	for _, want := range []string{s.Key(), api.BusBeatCauseRefused, f.episodeAt(got).UTC().Format(time.RFC3339)} {
+	// A credential-refused record opens no episode (director ruling 01M9HV11BT);
+	// its report names its own time, the fixture clock at the record.
+	for _, want := range []string{s.Key(), api.BusBeatCauseRefused, f.clock.Now().UTC().Format(time.RFC3339)} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("envelope text %q lacks %q", text, want)
 		}
