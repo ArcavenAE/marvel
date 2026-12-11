@@ -124,3 +124,47 @@ func TestBootWithheldRolesStartAfterAnOperatorConverge(t *testing.T) {
 		t.Errorf("after the converge the nightly role fired %d run(s) at its due time, want 1", n)
 	}
 }
+
+// TestBootWithheldRolesStartAfterAWake: a marvel wake is an operator posture
+// write too, so it clears the list. The team is resumed, then hibernated and
+// woken; the list empties and the withheld standing role starts. The nightly
+// role is not asserted here: a waking team has its own start order for scheduled
+// roles, which is not RB9.
+func TestBootWithheldRolesStartAfterAWake(t *testing.T) {
+	r := newBootWithheldRig(t)
+	if err := r.ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	r.ctrl.ReconcileOnce() // the schedule sees the nightly role once
+	if got := r.withheld(t); len(got) != 2 {
+		t.Errorf("BootWithheld = %v before the wake, want the two withheld roles", got)
+	}
+	// An operator hibernated the team with no seat left to end, then woke it.
+	if err := r.store.UpdateTeam(planTestWS+"/crew", func(live *api.Team) error {
+		live.Hibernate = &api.HibernateMark{State: api.HibernateHibernated, Since: r.clock.Now(), Actor: "op", Source: "cli", Mode: api.HibernateModeHandoff}
+		return nil
+	}); err != nil {
+		t.Fatalf("hibernate: %v", err)
+	}
+	for _, s := range r.store.ListSessionsByTeam(planTestWS, "crew") {
+		if s.State.CountsAsAlive() {
+			if err := r.ctrl.sessMgr.Delete(s.Key()); err != nil {
+				t.Fatalf("end seat %s: %v", s.Key(), err)
+			}
+		}
+	}
+
+	if err := r.ctrl.Wake(planTestWS+"/crew", WakeOptions{Actor: "op", Source: "cli"}); err != nil {
+		t.Fatalf("Wake: %v", err)
+	}
+	if got := r.withheld(t); len(got) != 0 {
+		t.Errorf("BootWithheld = %v after a wake, want empty", got)
+	}
+	for i := 0; i < 3; i++ {
+		r.ctrl.ReconcileOnce()
+		r.clock.Advance(31 * time.Second)
+	}
+	if n := r.alive("extra"); n != 1 {
+		t.Errorf("after the wake the withheld standing role has %d seat(s), want 1", n)
+	}
+}
