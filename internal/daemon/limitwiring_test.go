@@ -293,6 +293,7 @@ func TestEveryKeyPressInTheDaemonIsInventoried(t *testing.T) {
 		"*Daemon.notifyHandoff": 1, // the max-age handoff request, after the pre-flight
 		"sendInject":            2, // the operator's inject: clear key, then the text; handleInjectAs hands it the driver
 		"limitSender":           1, // the limit action's digit
+		"devChannelsSender":     1, // the dev-channels answer's Enter, on the selected option 1
 	}
 	got := map[string]int{}
 	p := parseDaemon(t)
@@ -352,6 +353,8 @@ func TestDriverIsReachedOnlyThroughTheInventory(t *testing.T) {
 		"preflightRefusal driver.CapturePaneJoined":                  true,
 		"bareDigitRefusal driver.CapturePaneEscapes":                 true,
 		"limitSender drv.SendKeys":                                   true,
+		"devChannelsSender drv.SendKeys":                             true, // the one Enter of the dev-channels answer
+		"*Daemon.newDevChannelsAnswer d.driver.CapturePaneJoined":    true, // read-only: confirms the prompt went
 		"sendInject drv.SendKeys":                                    true,
 		"*Daemon.newLimitAction d.driver.CapturePaneJoined":          true,
 		"*Daemon.paneMenuSource d.driver.CapturePaneJoined":          true,
@@ -366,11 +369,12 @@ func TestDriverIsReachedOnlyThroughTheInventory(t *testing.T) {
 		"*Daemon.productionCollector drv.PanePIDs":                   true, // read-only, through the unguarded view
 	}
 	wantValue := map[string]bool{
-		"*Daemon.handleInjectAs": true, // preflightRefusal(d.driver, ...), bareDigitRefusal(d.driver, ...), sendInject(d.driver, ...)
-		"*Daemon.notifyHandoff":  true, // preflightRefusal(d.driver, ...)
-		"*Daemon.newLimitAction": true, // limitSender(d.driver)
-		"*Daemon.loadSeatEnv":    true, // d.driver == nil: the guard for a daemon built without a driver
-		"*Daemon.paneSource":     true, // returned as composerPane (three reads, no keys), for paneReads.refresh and stamp
+		"*Daemon.handleInjectAs":       true, // preflightRefusal(d.driver, ...), bareDigitRefusal(d.driver, ...), sendInject(d.driver, ...)
+		"*Daemon.notifyHandoff":        true, // preflightRefusal(d.driver, ...)
+		"*Daemon.newLimitAction":       true, // limitSender(d.driver)
+		"*Daemon.newDevChannelsAnswer": true, // devChannelsSender(d.driver)
+		"*Daemon.loadSeatEnv":          true, // d.driver == nil: the guard for a daemon built without a driver
+		"*Daemon.paneSource":           true, // returned as composerPane (three reads, no keys), for paneReads.refresh and stamp
 	}
 	wiring := map[string]bool{"CapturePaneJoined": true, "PaneForeground": true}
 	p := parseDaemon(t)
@@ -394,7 +398,7 @@ func TestDriverIsReachedOnlyThroughTheInventory(t *testing.T) {
 				if !wantUse[key] {
 					t.Errorf("%s: %s is not in the driver inventory", file, key)
 				}
-				if (file == "panemenu.go" || file == "limitaction.go") && x == "d.driver" && !wiring[sel.Sel.Name] {
+				if (file == "panemenu.go" || file == "limitaction.go" || file == "devchan.go") && x == "d.driver" && !wiring[sel.Sel.Name] {
 					t.Errorf("%s: wiring file calls d.driver.%s; only CapturePaneJoined and PaneForeground", file, sel.Sel.Name)
 				}
 				selOfSel[sel.X] = true
