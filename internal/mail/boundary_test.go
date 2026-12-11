@@ -8,13 +8,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
 
-// laterLink names the packages the design adds after this one. The two that
-// exist today must never be skipped.
-var laterLink = map[string]bool{"./internal/turn": true, "./internal/watcher": true}
+// laterLink names the packages the design adds after this one that may be
+// absent today. internal/watcher exists and is required.
+var laterLink = map[string]bool{"./internal/turn": true}
+
+// boundaryPackages are the packages the boundary covers.
+var boundaryPackages = []string{"./internal/mail", "./internal/mail/mailtest", "./internal/turn", "./internal/watcher", "./internal/register"}
 
 const (
 	natsPrefix  = "github.com/nats-io/"
@@ -77,7 +81,7 @@ func boundaryViolation(t *testing.T, pkg string) string {
 // built from must not, and must not reach the adapter either, so marvel keeps
 // working with the broker adapter swapped for another queue.
 func TestTheWatcherPackagesImportNoNATS(t *testing.T) {
-	for _, pkg := range []string{"./internal/mail", "./internal/mail/mailtest", "./internal/turn", "./internal/watcher"} {
+	for _, pkg := range boundaryPackages {
 		t.Run(pkg, func(t *testing.T) {
 			dir := filepath.Join(repoRoot(t), filepath.FromSlash(strings.TrimPrefix(pkg, "./")))
 			if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) && laterLink[pkg] {
@@ -98,5 +102,17 @@ func TestThePlantedNATSImportDrawsTheBoundaryComplaint(t *testing.T) {
 	v := boundaryViolation(t, "./internal/mail/testdata/plantednats")
 	if !strings.Contains(v, natsPrefix) {
 		t.Fatalf("the planted package imports NATS and the boundary assertion said %q", v)
+	}
+}
+
+// Once internal/watcher exists the check on it is required, not skippable, and
+// internal/register is covered too (docs/design/watcher-mail-age-first-slice.md
+// test 8). The planted control above still goes through the same assertion.
+func TestTheWatcherIsARequiredLinkAndTheRegisterIsCovered(t *testing.T) {
+	if laterLink["./internal/watcher"] {
+		t.Error("internal/watcher still counts as a later link: its boundary check may skip")
+	}
+	if !slices.Contains(boundaryPackages, "./internal/register") {
+		t.Errorf("internal/register is not covered by the boundary: %v", boundaryPackages)
 	}
 }

@@ -250,8 +250,10 @@ func TestGetTeamOutputEndToEnd(t *testing.T) {
 
 func TestGetOutputIsForTeamsWorkspacesAndSessionsAndTwoFormats(t *testing.T) {
 	cannedDaemon(t, map[string]any{"team": []api.Team{outputTeam()}, "session": outputSessions()})
-	if _, err := runGet(t, "pods", "-o", "json"); err == nil || !strings.Contains(err.Error(), "team, workspace, sessions and budgets") {
-		t.Errorf("get pods -o json error = %v, want one saying -o applies to team, workspace, sessions and budgets", err)
+	// endpoints is a kind with no -o; a name that is no kind at all is refused
+	// earlier, naming the kinds (TestGetUnknownKindListsKinds).
+	if _, err := runGet(t, "endpoints", "-o", "json"); err == nil || !strings.Contains(err.Error(), "team, workspace, sessions and budgets") {
+		t.Errorf("get endpoints -o json error = %v, want one saying -o applies to team, workspace, sessions and budgets", err)
 	}
 	if _, err := runGet(t, "team", "-o", "xml"); err == nil || !strings.Contains(err.Error(), "json or yaml") {
 		t.Errorf("get team -o xml error = %v, want one naming json or yaml", err)

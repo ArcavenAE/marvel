@@ -17,7 +17,10 @@
     "harness.reader",
     "interrupt.key",
     "empty_c_c_exits",
-    "bus.publish_scope"
+    "bus.publish_scope",
+    "mail.oldest_age",
+    "mail.last_ack_at",
+    "mail.source"
   ],
   "additionalProperties": false,
   "properties": {
@@ -62,6 +65,15 @@
       "$ref": "#/$defs/cell"
     },
     "bus.publish_scope": {
+      "$ref": "#/$defs/cell"
+    },
+    "mail.oldest_age": {
+      "$ref": "#/$defs/cell"
+    },
+    "mail.last_ack_at": {
+      "$ref": "#/$defs/cell"
+    },
+    "mail.source": {
       "$ref": "#/$defs/cell"
     },
     "duties": {

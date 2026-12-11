@@ -135,9 +135,7 @@ func renderGetOutput(doc any, format string) (string, error) {
 // checkGetOutput is the one place a user's -o request is validated, before any
 // request reaches the daemon. buildGetOutput and renderGetOutput trust it.
 func checkGetOutput(resource, format string) error {
-	switch strings.TrimSuffix(resource, "s") {
-	case "team", "workspace", "session", "budget":
-	default:
+	if kind, ok := daemonrpc.FindGetKind(resource); !ok || !kind.Output {
 		return fmt.Errorf("-o applies to team, workspace, sessions and budgets only, not %q", resource)
 	}
 	if format != "json" && format != "yaml" {

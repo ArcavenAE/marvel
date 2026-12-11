@@ -242,6 +242,13 @@ Every shift's successor starts with `MARVEL_PREDECESSOR` (the old seat's key)
 and, when its predecessor was asked for a handoff,
 `MARVEL_HANDOFF_REQUESTED_AT` (RFC 3339, UTC). A first spawn has neither.
 
+A spawn that names no predecessor (a seat new to its team, a replica added by a
+scale-up, a new role, a seat re-created after a delete) starts with
+`DIRECTOR_START=head`, so director begins its mail at the head. A shift, wake,
+crash repair and health restart name a predecessor and leave it unset, a
+scheduled run is not asked, and a `DIRECTOR_START` the role's env declares is
+never replaced. A team move is not built (aae-orc-z4jmd).
+
 ## Architecture
 
 This tree reflects the packages that exist today.

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -657,10 +658,10 @@ func TestPaneStatusCarriesExitStatusForKeptWindow(t *testing.T) {
 		t.Fatalf("HasPane(%s) = true for a dead pane; liveness must read pane_dead", kept)
 	}
 
-	// Closed window: gone entirely, no status to read. The window is
-	// switched back to close-on-exit after new-window returns, so an
-	// instant exit can land inside that gap and persist dead (consequence
-	// 4, benign direction); the sleep keeps this case on the closed path.
+	// Closed window: gone entirely, no status to read. An interactive window
+	// keeps a dead pane only inside the early-exit window (aae-orc-2t0sg), so
+	// the window is shortened and the command outlives it.
+	d.earlyExitWindow = 300 * time.Millisecond
 	closed, err := d.NewPane(sessionName, "sh -c 'sleep 1; exit 3' > /dev/null < /dev/null", "closed", nil, false)
 	if err != nil {
 		t.Fatalf("new pane (closed): %v", err)
@@ -681,6 +682,158 @@ func TestPaneStatusCarriesExitStatusForKeptWindow(t *testing.T) {
 	}
 	if !d.HasPane(live) {
 		t.Fatalf("HasPane(%s) = false for a live pane", live)
+	}
+}
+
+// The switch that closes an interactive window after the early-exit window
+// must not outlive its server. The socket name is the process's, so every
+// server the process starts after one ends shares it, and tmux numbers panes
+// from %0 again in the new server. A switch left over from the old server then
+// lands on whichever pane of the new server has the same id and turns its
+// remain-on-exit off, which loses the exit status of a headless job and the
+// crash record of a seat (aae-orc-2t0sg: internal/team failed under load, only
+// in a package run longer than the window).
+func TestEarlyExitSwitchDoesNotReachAPaneOfALaterServer(t *testing.T) {
+	earlyExitSwitchStaysInItsServer(t, "marvel-test-early-switch", func(t *testing.T, d *Driver) {
+		if err := d.KillServer(); err != nil {
+			t.Fatalf("kill server one: %v", err)
+		}
+	})
+}
+
+// The same, when server one ends without cleaning up after itself: a crash or
+// an outside kill -9 leaves the run-shell job running as an orphan, and the
+// orphan still holds the socket path of the server that spawned it. A later
+// server on that path would answer it.
+func TestEarlyExitSwitchDoesNotReachAPaneOfALaterServerAfterAKill9(t *testing.T) {
+	earlyExitSwitchStaysInItsServer(t, "marvel-test-early-kill9", func(t *testing.T, d *Driver) {
+		out, err := d.cmd("display-message", "-p", "#{pid}").Output()
+		if err != nil {
+			t.Fatalf("read server one's pid: %v", err)
+		}
+		pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+		if err != nil || pid <= 1 {
+			t.Fatalf("server one's pid = %q (%v)", strings.TrimSpace(string(out)), err)
+		}
+		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+			t.Fatalf("kill -9 server one (%d): %v", pid, err)
+		}
+		deadline := time.Now().Add(3 * time.Second)
+		for syscall.Kill(pid, 0) == nil {
+			if time.Now().After(deadline) {
+				t.Fatalf("server one (%d) still alive after kill -9", pid)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+}
+
+// earlyExitSwitchStaysInItsServer runs the case both tests share: an
+// interactive pane in server one whose switch is due in one second, server one
+// ended by end, then server two on the same socket with a kept pane of the same
+// id, and a wait past the window.
+func earlyExitSwitchStaysInItsServer(t *testing.T, session string, end func(*testing.T, *Driver)) {
+	t.Helper()
+	skipIfNoTmux(t)
+	d, err := NewDriver()
+	if err != nil {
+		t.Fatalf("new driver: %v", err)
+	}
+	d.earlyExitWindow = time.Second
+	t.Cleanup(func() { _ = d.KillServer() })
+
+	// Server one: an interactive pane, whose switch is due in one second.
+	if err := d.NewSession(session); err != nil {
+		t.Fatalf("new session (server one): %v", err)
+	}
+	first, err := d.NewPane(session, "sleep 60", "first", nil, false)
+	if err != nil {
+		t.Fatalf("new pane (server one): %v", err)
+	}
+	end(t, d)
+
+	// Server two, same socket and the same steps, so the same pane id. A kept
+	// pane takes no switch of its own: whatever turns its option off came from
+	// server one.
+	if err := d.NewSession(session); err != nil {
+		t.Fatalf("new session (server two): %v", err)
+	}
+	second, err := d.NewPane(session, "sleep 60", "second", nil, true)
+	if err != nil {
+		t.Fatalf("new pane (server two): %v", err)
+	}
+	if second != first {
+		t.Fatalf("server two's pane = %s, server one's = %s: the case needs the same id", second, first)
+	}
+
+	time.Sleep(2 * time.Second) // past the window server one's pane was given
+
+	got, err := d.cmd("show-options", "-p", "-A", "-v", "-t", second, "remain-on-exit").Output()
+	if err != nil {
+		t.Fatalf("show remain-on-exit of %s: %v", second, err)
+	}
+	if v := strings.TrimSpace(string(got)); v != "on" {
+		t.Errorf("remain-on-exit of server two's pane %s = %q after server one's window passed, want on", second, v)
+	}
+}
+
+// The job's command line goes through tmux's format expansion and then the
+// shell. A # in the binary path must reach the shell as a #, a quote must stay
+// quoted, and the pid guard must be the one expansion that is meant to happen.
+func TestEarlyExitSwitchScriptSurvivesFormatExpansionAndQuoting(t *testing.T) {
+	d := &Driver{binary: "/o'dd #dir/tmux", earlyExitWindow: 1500 * time.Millisecond}
+	got := d.earlyExitSwitchScript("%7")
+	for _, want := range []string{
+		"sleep 1.500; ",
+		`'/o'\''dd ##dir/tmux' display-message -p '##{pid}'`,
+		`= '#{pid}' ]`,
+		`&& '/o'\''dd ##dir/tmux' set-option -t '%7' remain-on-exit off`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("script = %q, want it to contain %q", got, want)
+		}
+	}
+}
+
+// A line wider than the pane wraps. The plain ranged read returns it as
+// several lines; the joined read returns it as one.
+func TestCapturePaneRangeJoinedReturnsAWrappedLineWhole(t *testing.T) {
+	skipIfNoTmux(t)
+	d, err := NewDriver()
+	if err != nil {
+		t.Fatalf("new driver: %v", err)
+	}
+	session := "marvel-test-capture-joined"
+	t.Cleanup(func() { _ = d.KillSession(session) })
+	if err := d.NewSession(session); err != nil {
+		t.Fatalf("new session: %v", err)
+	}
+	long := strings.Repeat("0123456789abcdefghij", 10) // 200 characters
+	paneID, err := d.NewPane(session, "printf '%s\\n' "+long+"; sleep 30", "wide", nil, true)
+	if err != nil {
+		t.Fatalf("new pane: %v", err)
+	}
+	var plain, joined string
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		plain, err = d.CapturePaneRange(paneID, -100, 100)
+		if err == nil && strings.Contains(plain, long[len(long)-20:]) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !strings.Contains(plain, long[len(long)-20:]) {
+		t.Fatalf("the pane never printed the long line: %q (%v)", plain, err)
+	}
+	joined, err = d.CapturePaneRangeJoined(paneID, -100, 100)
+	if err != nil {
+		t.Fatalf("joined capture: %v", err)
+	}
+	if strings.Contains(plain, long) {
+		t.Fatalf("the plain read already holds the whole line, so the pane is wider than the case needs: %q", plain)
+	}
+	if !strings.Contains(joined, long) {
+		t.Errorf("joined read = %q, want the 200-character line whole", joined)
 	}
 }
 
