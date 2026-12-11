@@ -656,6 +656,13 @@ func TestWindowResetPassedNowResolutionAndZeroReadTime(t *testing.T) {
 	if !WindowResetPassed(evalNow.Add(100*time.Millisecond+500*time.Nanosecond), evalNow.Add(-time.Minute), evalNow.Add(100*time.Millisecond+700*time.Nanosecond), 0) {
 		t.Error("now 200ns past a reset with a sub-millisecond part: want true")
 	}
+	r := evalNow.Add(123456787 * time.Nanosecond)
+	if !WindowResetPassed(r, evalNow.Add(-time.Minute), r.Add(time.Nanosecond), 0) {
+		t.Error("now one nanosecond past a reset off every decimal grain: want true")
+	}
+	if WindowResetPassed(r, evalNow.Add(-time.Minute), r.Add(-time.Nanosecond), 0) {
+		t.Error("now one nanosecond short of a reset off every decimal grain: want false")
+	}
 	if !WindowResetPassed(evalNow.Add(-time.Minute), time.Time{}, evalNow, 0) {
 		t.Error("zero reading time: want true")
 	}
