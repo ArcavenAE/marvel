@@ -60,6 +60,10 @@ type Driver struct {
 
 	// execTimeout bounds each tmux invocation; zero means DefaultExecTimeout.
 	execTimeout time.Duration
+
+	// earlyExitWindow is how long an interactive pane keeps its status after
+	// spawn; zero means DefaultEarlyExitWindow. Tests shorten it.
+	earlyExitWindow time.Duration
 	// pathPrepend and seatPrefix are the cluster's seat_env (SetSeatEnv). Zero
 	// values leave a pane as it always was.
 	pathPrepend []string
@@ -624,6 +628,12 @@ func (d *Driver) NewPane(session, command, title string, envs map[string]string,
 	return d.NewPaneAt(session, command, title, "", envs, keepOnExit)
 }
 
+// DefaultEarlyExitWindow is how long an interactive window keeps a dead pane
+// after spawn. A seat that dies inside it leaves its exit status and last
+// output for the reap pass to record; one that dies later closes with its
+// window, as interactive windows always did.
+const DefaultEarlyExitWindow = 30 * time.Second
+
 // secretValueKeys are the environment names whose value is a secret. Their
 // *_FILE companions carry only a path and are allowed.
 var secretValueKeys = []string{seatenv.HeartbeatTokenEnv, "DIRECTOR_NATS_PASS"}
@@ -683,9 +693,19 @@ func (d *Driver) NewPaneAt(session, command, title, dir string, envs map[string]
 
 	if !keepOnExit {
 		// Interactive contract: the window closes when the command exits
-		// (no orphaned dead panes). Headless windows keep the global
-		// default so their exit status survives for ReapDead.
-		_ = d.cmd("set-option", "-t", paneID, "remain-on-exit", "off").Run()
+		// (no orphaned dead panes), once the seat has run past the early-exit
+		// window. Inside it the window keeps the global default, so a seat
+		// that dies at once leaves its exit status and last output for
+		// ReapDead to record (aae-orc-2t0sg, I-1074). Headless windows keep
+		// the global default throughout so their exit status survives.
+		//
+		// The switch runs inside the tmux server, as a delayed run-shell job,
+		// not as a timer in this process. It then belongs to the server that
+		// owns the pane: a server that ends takes the job with it, so a later
+		// server on the same socket, whose panes are numbered from %0 again,
+		// is never reached by it. A daemon that restarts inside the window
+		// does not lose it either; the job fires on time without the daemon.
+		_ = d.cmd("run-shell", "-b", d.earlyExitSwitchScript(paneID)).Run()
 	}
 
 	// Mark the pane as marvel's. Every destructive path checks this, so a
@@ -695,6 +715,45 @@ func (d *Driver) NewPaneAt(session, command, title, dir string, envs map[string]
 	_ = d.cmd("set-option", "-p", "-t", paneID, PaneMarker, paneMarkerValue).Run()
 
 	return paneID, nil
+}
+
+// earlyExitSwitchScript is the shell command a delayed run-shell job runs to
+// turn remain-on-exit off for one pane once the early-exit window has passed.
+// tmux hands a job the TMUX variable of its own server, so the inner calls need
+// no socket name. Output and the exit status are dropped: a pane that has
+// already closed makes set-option fail, which is the expected end of a seat
+// that outlived the window, and a failing job would otherwise print its status
+// into a pane.
+//
+// tmux expands formats in a run-shell command before the shell sees it: #{pid}
+// is the pid of the server that queued the job, and ##{pid} reaches the shell
+// as the text #{pid}, which display-message then expands in whichever server
+// answers. The two agree only when the server is still the one that queued the
+// job. A server that ended without cleaning up (kill -9, a crash) leaves the job
+// running, and the socket path it holds is then answered by the next server,
+// whose pane with the same id the job would otherwise switch. Every # in the
+// binary path or the pane id is doubled so it survives the expansion.
+func (d *Driver) earlyExitSwitchScript(paneID string) string {
+	bin, pane := formatLiteral(shellWord(d.binary)), formatLiteral(shellWord(paneID))
+	return fmt.Sprintf("sleep %.3f; [ \"$(%s display-message -p '##{pid}')\" = '#{pid}' ] && %s set-option -t %s remain-on-exit off >/dev/null 2>&1; true",
+		d.earlyWindow().Seconds(), bin, bin, pane)
+}
+
+// formatLiteral doubles every # so tmux's format expansion leaves the text as it
+// is.
+func formatLiteral(s string) string { return strings.ReplaceAll(s, "#", "##") }
+
+// shellWord single-quotes one argument of a shell command line.
+func shellWord(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// earlyWindow is the early-exit window in force.
+func (d *Driver) earlyWindow() time.Duration {
+	if d.earlyExitWindow > 0 {
+		return d.earlyExitWindow
+	}
+	return DefaultEarlyExitWindow
 }
 
 // HasPane checks if a tmux pane still exists.
@@ -1026,6 +1085,19 @@ func (d *Driver) CapturePaneJoined(paneID string) (string, error) {
 	out, err := d.cmd("capture-pane", "-t", paneID, "-p", "-J").CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("capture-pane %s: %s: %w", paneID, strings.TrimSpace(string(out)), err)
+	}
+	return string(out), nil
+}
+
+// CapturePaneRangeJoined is CapturePaneRange with wrapped lines joined
+// (capture-pane -J), for a reader that scrubs or matches a line as a whole: a
+// value the terminal wrapped at the pane's edge is one line, not several.
+func (d *Driver) CapturePaneRangeJoined(paneID string, start, end int) (string, error) {
+	out, err := d.cmd("capture-pane", "-t", paneID, "-p", "-J",
+		"-S", fmt.Sprintf("%d", start),
+		"-E", fmt.Sprintf("%d", end)).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("capture-pane %s [%d:%d]: %s: %w", paneID, start, end, strings.TrimSpace(string(out)), err)
 	}
 	return string(out), nil
 }

@@ -134,7 +134,7 @@ made. So the decision comes first:
    adoption, so the reap will leave it cold.
 3. `RefreshLiveness` runs with the set of boot-eligible teams, and its reap
    skips the charge and the freeze for their rows (section 2.4). It still
-   removes the dead rows, as today. The skip is scoped to this one call.
+   takes the dead rows as crashed markers, as today. The skip is scoped to this one call.
    `reapDeadLocked` is shared: `ReconcileOnce` calls it on every tick
    (`controller.go:607`) and `RefreshLiveness` at start (`:694`). So the set
    is an argument, never controller state: `reapDeadLocked(skip)` takes it,
@@ -162,10 +162,13 @@ of these hold:
    effective posture is the persisted one, or `PriorPosture` when the persisted
    source is `start`. A `hold` set by `operator` stays held.
 5. **The store is fresh**: the daemon's last alive stamp is within the bound
-   of now (default 7 days).
+   of now (default 7 days). "Within" is inclusive: a stamp exactly the bound
+   old is fresh. A stamp later than now (the host clock was set back) is not
+   fresh, because the age of the store cannot be known, so the team holds on
+   this condition.
 6. **The team was live near the end**: its latest presence is within the
-   bound of the daemon's last alive stamp. A team's latest presence is the
-   latest of:
+   bound of the daemon's last alive stamp, inclusive as in condition 5. A
+   team's latest presence is the latest of:
    - any row's `LastHeartbeat`;
    - any row's `CreatedAt`;
    - for a scheduled role, its latest run's `StartedAt` or `EndedAt` from the
@@ -201,6 +204,16 @@ emits a `team.resumed-on-boot` event. A team that fails a condition stays
 held, and the daemon logs one line per team naming the first condition that
 failed, for example `resume on boot: team ws/b held: operator hold since
 2026-11-20T09:00Z`.
+
+The surviving-pane test comes before condition 1. A team with a row whose pane
+survived adoption is not cold, so it is not boot-eligible, and it is reported as
+that before any condition is read (section 2.2, step 2). Conditions 1 to 6 are
+then read in order, and the first one that fails is the one named.
+
+These three readings (the inclusive bound, the pane test first, a future stamp
+holds on condition 5) were agreed by director on 2026-12-10, message
+01M9H1X7F6HVE8TAXJGZHRP6GV, after the RB5 decision table pinned the first two
+and the third was left open by its mutant run.
 
 Conditions 5 and 6 carry the money-safety guarantee of the cold-start hold.
 A bolt rehydrated from weeks ago fails condition 5. A team that was declared
@@ -349,8 +362,8 @@ In order; `after:` names what lands first.
   setting on, is still held after start and spawns nothing. Green: it reads
   `converge` from `boot`, one `team.resumed-on-boot` event is emitted, and
   its spawns go through the normal reconcile path. A second case: a budget
-  that refuses the spawn leaves the team at `converge` with nothing spawned and
-  the refusal reported, as a cold `converge` is today.
+  that refuses the spawn leaves the team at `converge`, spawns up to the ceiling
+  and reports the refusal, as a cold `converge` does today.
 - **RB7. The boot reap charges nothing for a resumed team.** `controller.go`
   (`RefreshLiveness` and `reapDeadLocked`, `:670-695`, and `noteReapedCrash`,
   `:831-900`); `reapDeadLocked` takes the skip set as an argument. after:

@@ -32,6 +32,7 @@ func (d *Daemon) registerRowFor(s api.Session) register.Row {
 		Seat:           s.Key(),
 		Duties:         config.ResolvedDuties(d.roleOfSession(s)),
 		ObservedDuties: d.observedDuties(s.Key()),
+		Mail:           d.mailInput(s, d.watcherClock()),
 	})
 }
 
