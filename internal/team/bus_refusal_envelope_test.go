@@ -708,32 +708,24 @@ func TestAMidShiftDropPublishesOnceOnTheSameLegsAsTheOtherReports(t *testing.T) 
 	}
 }
 
-// Two replicas of one role. A pending request or running shift for replica A
-// holds replica B's repaired record. When A's shift completes, B's record is not
-// dropped, because B's own seat did not shift: it opens B's own request, and no
-// drop report is raised. The drop is keyed to the record's own seat.
-func TestAReplicasShiftHoldsTheOtherReplicasRecordAndDoesNotDropIt(t *testing.T) {
+// Two replicas of one role. A shift is a whole role's: when it completes it
+// replaces every seat of the role. A pending request or running shift therefore
+// holds a repaired record of either replica, and when the hold clears the record
+// is dropped if its own seat is gone, and otherwise its seat's own request opens.
+//
+// The two reachable ways for B to outlive the hold are the ones built here: a
+// running shift that rolls back (nobody ends), and replica A's seat ending on its
+// own with its pending request cleared. Neither replaces B.
+func TestAHoldThatClearsWithTheSeatStillThereOpensItsOwnRequest(t *testing.T) {
 	for _, running := range []bool{false, true} {
-		name := "pending request"
+		name := "A ends on its own and its request clears"
 		if running {
-			name = "running shift"
+			name = "a running shift rolls back"
 		}
 		t.Run(name, func(t *testing.T) {
-			role := manualHandoffRole(t.TempDir())
-			role.Replicas = 2
-			f := newListFixture(t, "test-busenv-replica-"+strings.ReplaceAll(name, " ", "-"), role)
-			a := f.seed(time.Hour, 10*time.Minute, 0, 0) // the older replica, the one a shift asks
-			ws := strings.TrimSuffix(f.teamKey, "/squad")
-			b := api.Session{Name: "squad-" + testShiftRole + "-g1-1", Workspace: ws, Team: "squad", Role: testShiftRole, Generation: 1, State: api.SessionRunning, CreatedAt: f.clock.Now().Add(-30 * time.Minute)}
-			seedSession(t, f.store, b)
-
+			f, a, b := newReplicaFixture(t, "test-busenv-clears-"+strings.ReplaceAll(name, " ", "-"))
 			if running {
-				if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
-					live.Shift = api.ShiftState{Phase: api.ShiftLaunching, Roles: []string{testShiftRole}, OldGeneration: 1}
-					return nil
-				}); err != nil {
-					t.Fatal(err)
-				}
+				f.startRunningShift(t)
 			} else {
 				got, err := f.manualShift(ShiftOpts{})
 				if err != nil {
@@ -756,26 +748,85 @@ func TestAReplicasShiftHoldsTheOtherReplicasRecordAndDoesNotDropIt(t *testing.T)
 				t.Fatalf("ShiftRequests = %+v, want replica A's request left alone", held.ShiftRequests)
 			}
 
-			// A's shift completes: A is gone, no request or shift is left, B runs on.
 			f.clock.Advance(10 * time.Minute)
-			if err := f.store.UpdateSession(a.Key(), func(live *api.Session) error { live.State = api.SessionSucceeded; return nil }); err != nil {
-				t.Fatal(err)
+			if !running {
+				if err := f.store.UpdateSession(a.Key(), func(live *api.Session) error { live.State = api.SessionSucceeded; return nil }); err != nil {
+					t.Fatal(err)
+				}
 			}
-			if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
-				live.Shift = api.ShiftState{}
-				delete(live.ShiftRequests, testShiftRole)
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
+			f.clearHold()
 			f.goStale(b)
 			got := f.evalBus()
 			if req, ok := got.ShiftRequests[testShiftRole]; !ok || req.Session != b.Key() || req.Cause != api.HandoffCauseBusRepaired {
-				t.Fatalf("ShiftRequests = %+v, want B's own repaired request once A's shift is over", got.ShiftRequests)
+				t.Fatalf("ShiftRequests = %+v, want B's own repaired request once the hold clears", got.ShiftRequests)
 			}
 			if n := f.count(events.KindBusRefusalReported); n != 0 {
-				t.Fatalf("%d drop reports, want none: B's record was held, not dropped", n)
+				t.Fatalf("%d drop reports, want none: B's seat is still there", n)
 			}
 		})
+	}
+}
+
+// The real case: a role shift completes and replaces every seat, B's included. B's
+// record is then dropped, with one warning report, and opens no request.
+func TestARoleShiftThatReplacesTheOtherReplicaDropsItsRecord(t *testing.T) {
+	f, a, b := newReplicaFixture(t, "test-busenv-replaced")
+	if _, err := f.manualShift(ShiftOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(time.Minute)
+	f.goStale(b)
+	if err := f.finalBeat(b, api.BusBeatCauseRepaired); err != nil {
+		t.Fatal(err)
+	}
+	f.evalBus()
+	f.clock.Advance(10 * time.Minute)
+	for _, s := range []api.Session{a, b} {
+		if err := f.store.UpdateSession(s.Key(), func(live *api.Session) error { live.State = api.SessionSucceeded; return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.clearHold()
+	got := f.evalBus()
+	if len(got.ShiftRequests) != 0 || got.Shift.Phase != api.ShiftNone {
+		t.Fatalf("a dropped record opened a request or shift: %+v, phase %q", got.ShiftRequests, got.Shift.Phase)
+	}
+	evs := f.ring.Snapshot(events.Filter{Kind: events.KindBusRefusalReported}, 0)
+	if len(evs) != 1 || evs[0].Severity != events.SeverityWarning || evs[0].Session != b.Key() {
+		t.Fatalf("events = %+v, want one warning report for %s", evs, b.Key())
+	}
+}
+
+// newReplicaFixture is a role of two replicas, A the older (the one a shift asks).
+func newReplicaFixture(t *testing.T, ws string) (*listFixture, api.Session, api.Session) {
+	t.Helper()
+	role := manualHandoffRole(t.TempDir())
+	role.Replicas = 2
+	f := newListFixture(t, ws, role)
+	a := f.seed(time.Hour, 10*time.Minute, 0, 0)
+	b := api.Session{Name: "squad-" + testShiftRole + "-g1-1", Workspace: strings.TrimSuffix(f.teamKey, "/squad"), Team: "squad", Role: testShiftRole, Generation: 1, State: api.SessionRunning, CreatedAt: f.clock.Now().Add(-30 * time.Minute)}
+	seedSession(t, f.store, b)
+	return f, a, b
+}
+
+func (f *listFixture) startRunningShift(t *testing.T) {
+	t.Helper()
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+		live.Shift = api.ShiftState{Phase: api.ShiftLaunching, Roles: []string{testShiftRole}, OldGeneration: 1}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// clearHold stands for the pending request or the running shift being over.
+func (f *listFixture) clearHold() {
+	f.t.Helper()
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+		live.Shift = api.ShiftState{}
+		delete(live.ShiftRequests, testShiftRole)
+		return nil
+	}); err != nil {
+		f.t.Fatal(err)
 	}
 }
