@@ -1,10 +1,10 @@
 ## marvel get
 
-List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, account-readings, account-logins, vitals)
+List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, schedules, account-readings, account-logins, vitals, register)
 
 ### Synopsis
 
-List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, vitals).
+List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, schedules, account-readings, account-logins, vitals, register).
 
 get account-readings lists the stamped readings of each account window the daemon holds: the percent
 used, the reset time in UTC, when it was observed and the session that reported it. They are kept
@@ -182,7 +182,7 @@ marvel get <resource-type> [flags]
 
 ```
       --account string            with get account-readings: keep the accounts whose key contains this text
-      --all-clusters              with get sessions or get vitals: read every cluster in the client config, in parallel, each under its own 10 s timer
+      --all-clusters              with get sessions, get teams, get workspaces, get schedules or get vitals: read every cluster in the client config, in parallel, each under its own 10 s timer
       --columns string            sessions columns, comma-separated and in order (overrides display.session_columns); names: workspace, team, role, generation, name, state, health, composer, pane, context, cpu, rss, desk, runtime, llm, workdir, tout, rate, last-active, last-turn, age, active, tin, cr, cw, prompt, hit, spec, account, 5h, 7d, 5h-reset, 7d-reset, read, backend, cred, home, login, cluster, key, cost, wide, acct, service, rest
       --header                    print the daemon header above the sessions table even when stdout is not a terminal
       --load                      with get teams: one row per team with seats, mean ACTIVE% and limited seats

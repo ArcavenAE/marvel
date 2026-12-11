@@ -34,6 +34,7 @@ import (
 	"github.com/arcavenae/marvel/internal/hostvitals"
 	"github.com/arcavenae/marvel/internal/limitmenu"
 	"github.com/arcavenae/marvel/internal/logbuf"
+	"github.com/arcavenae/marvel/internal/mail"
 	"github.com/arcavenae/marvel/internal/panemenu"
 	"github.com/arcavenae/marvel/internal/paths"
 	"github.com/arcavenae/marvel/internal/pidfile"
@@ -48,6 +49,7 @@ import (
 	"github.com/arcavenae/marvel/internal/tmux"
 	"github.com/arcavenae/marvel/internal/usage"
 	"github.com/arcavenae/marvel/internal/view"
+	"github.com/arcavenae/marvel/internal/watcher"
 )
 
 const (
@@ -84,6 +86,10 @@ type Daemon struct {
 	// dispatchAs answers only the methods in startingAllows.
 	adoptingSince atomic.Int64
 
+	// bootCluster is the cluster entry for this daemon's socket, read at start
+	// for the resume-on-boot setting; nil reads as the defaults (on, 7 days).
+	bootCluster *config.Cluster
+
 	// exit replaces os.Exit after a stop request, for tests.
 	exit func(int)
 
@@ -100,6 +106,20 @@ type Daemon struct {
 	// registerDir is where the register's pull file is written each pass.
 	// Empty when the layout cannot be resolved, which turns the pass off.
 	registerDir string
+
+	// The watcher (docs/design/watcher-mail-age-first-slice.md). watch is nil
+	// while none runs; watchMode is the configured mode and watchCode the
+	// register code every mail cell reads while no watcher runs.
+	watch     *watcher.Watcher
+	watchMode string
+	watchCode string
+	// watcherReader, watcherNow and watcherInterval are seams a test sets;
+	// openJS dials the managed broker.
+	watcherReader   mail.MailReader
+	watchConn       *busMail
+	watcherNow      func() time.Time
+	watcherInterval time.Duration
+	openJS          func(ctx context.Context, url, user, password string) (bus.JetStream, func(), error)
 	// scheduleHistoryMax is the cluster's ceiling on a scheduled role's
 	// schedule.history; zero means the default.
 	scheduleHistoryMax int
@@ -114,6 +134,10 @@ type Daemon struct {
 	// seatStrip tracks the background strip of the tmux server environment, so a
 	// test can wait for it.
 	seatStrip sync.WaitGroup
+	// logger is where the seat env and seat secret code writes its log lines.
+	// Nil means the process-wide logger. A test sets its own, so a line written
+	// late by the strip goroutine cannot reach another test's log.
+	logger *log.Logger
 	// seatStripBound is how long a seat spawn waits for the strip; zero is the
 	// default in spawnGate.
 	seatStripBound time.Duration
@@ -894,8 +918,11 @@ func (d *Daemon) adoptAndRun(ctx context.Context, socketPath, network string) er
 	// panes converges (its fleet is running — maintain it), a team with none
 	// holds until `marvel converge`. This runs BEFORE the reconcile loop so a
 	// stale bolt can never cold-spawn a fleet on start. See aae-orc-cxdf/rwiw.
-	d.teamCtrl.RefreshLiveness()
-	if perr := d.teamCtrl.InitConvergencePosture(); perr != nil {
+	//
+	// StartCold decides which cold teams resume on boot from a snapshot taken
+	// before the reap, then reaps, holds and resumes in that order
+	// (docs/design/resume-on-boot.md section 2.2).
+	if perr := d.teamCtrl.StartCold(d.bootConfig()); perr != nil {
 		log.Printf("init convergence posture: %v", perr)
 	}
 	d.logConvergencePosture()
@@ -965,6 +992,11 @@ func (d *Daemon) adoptAndRun(ctx context.Context, socketPath, network string) er
 		defer d.wg.Done()
 		d.RunBrokerRetry(ctx, ReconcileInterval)
 	}()
+
+	// The watcher reads each interactive seat's mail on its own tick, a sibling
+	// loop and never part of the reconcile pass (docs/design/
+	// watcher-mail-age-first-slice.md).
+	d.startWatcher(ctx)
 
 	// The register's pull file is rewritten on the reconcile tick, a sibling
 	// loop so a slow write cannot hold a reconcile pass up.
@@ -1188,6 +1220,11 @@ func (d *Daemon) shutdown(teardown bool) {
 	// Flush before releasing the file handle: on the detach path the
 	// records written here are exactly what the next start adopts from.
 	// Both calls are no-ops when persistence is disabled.
+	// The alive stamp goes in first, so the file a resume on boot reads says
+	// when this daemon last ran (RB3). Teardown and detach both write it.
+	if err := d.store.PersistAliveStamp(time.Now().UTC()); err != nil && !errors.Is(err, api.ErrBoltNotOpen) {
+		log.Printf("alive stamp: %v", err)
+	}
 	if err := d.store.Checkpoint(); err != nil {
 		log.Printf("checkpoint state: %v", err)
 	}
@@ -1261,8 +1298,9 @@ var signalPID = func(pid int) error {
 
 func (d *Daemon) handleConn(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
-	// The local unix socket is the daemon owner, so it is admin.
-	d.handleRWCAs(conn, localCaller())
+	// The local unix socket is the daemon owner, so it is admin. The peer uid
+	// rides on the caller for the verbs that admit only the daemon's own user.
+	d.handleRWCAs(conn, localCallerFor(conn))
 }
 
 // handleRWC processes one request on rwc as the local admin caller. The SSH
@@ -1815,6 +1853,7 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 		if err := d.store.UpdateTeam(teamKey, func(live *api.Team) error {
 			live.ConvergencePosture = api.PostureConverge
 			live.PostureSource = api.PostureSourceOperator
+			live.PriorPosture = nil
 			live.PostureSetAt = time.Now().UTC()
 			return nil
 		}); err != nil {
@@ -1872,9 +1911,17 @@ func (d *Daemon) handleGet(params json.RawMessage) daemonrpc.Response {
 		return daemonrpc.Response{Error: fmt.Sprintf("bad params: %v", err)}
 	}
 
+	// One table says which kinds this RPC answers (aae-orc-f6y69). A name that
+	// is not in it, or whose kind another RPC reads, gets the unknown-kind
+	// error, which names every valid kind.
+	kind, ok := daemonrpc.FindGetKind(p.ResourceType)
+	if !ok || kind.Method != daemonrpc.MethodGet {
+		return daemonrpc.Response{Error: daemonrpc.UnknownGetKindError(p.ResourceType)}
+	}
+
 	var result any
-	switch p.ResourceType {
-	case "sessions", "session":
+	switch kind.Name {
+	case "sessions":
 		// Join the two truths marvel keeps about a role: live session rows
 		// plus synthetic rows for any declared role held down with no live
 		// session (crash-looping in its backoff window). Without the join a
@@ -1908,29 +1955,33 @@ func (d *Daemon) handleGet(params json.RawMessage) daemonrpc.Response {
 			d.stampPaneReads(live)
 		}
 		result = append(live, held...)
-	case "register", "registers":
+	case "register":
 		result = d.registerRows()
-	case "teams", "team":
+	case "teams":
 		result = d.store.ListTeams()
 	case "team-load":
 		// The rows the last evaluation tick computed; `get teams --load`.
 		result = d.teamCtrl.TeamLoad()
-	case "workspaces", "workspace":
+	case "workspaces":
 		result = d.store.ListWorkspaces()
-	case "endpoints", "endpoint":
+	case "endpoints":
 		result = d.store.ListEndpoints()
-	case "policies", "policy":
+	case "policies":
 		result = d.store.ListPolicies()
-	case "credentials", "credential":
+	case "credentials":
 		result = d.store.ListCredentials()
-	case "budgets", "budget":
+	case "budgets":
 		result = d.budgetRows()
 	case "account-logins":
 		result = d.accountLogins(time.Now().UTC())
 	case "account-readings":
 		result = d.accountReadingRows(p.Account, p.SinceSeconds, time.Now().UTC())
+	case "schedules":
+		result = d.scheduleRows(time.Now().UTC())
 	default:
-		return daemonrpc.Response{Error: fmt.Sprintf("unknown resource type: %s", p.ResourceType)}
+		// A kind in the table with no producer here: a table edit that forgot
+		// the daemon. TestHandleGetAnswersTableKinds catches it.
+		return daemonrpc.Response{Error: fmt.Sprintf("get %s: the daemon has no producer for this kind", kind.Name)}
 	}
 
 	return respond(result)
@@ -3293,6 +3344,7 @@ func (d *Daemon) attachServices(socketPath string) error {
 	if cl == nil {
 		return nil
 	}
+	d.bootCluster = cl
 	// The first segment of every seat URI, set before any service is attached
 	// so a named cluster with no bus still names its seats.
 	d.sessMgr.SeatCluster = cl.Name
@@ -3920,4 +3972,16 @@ func bareDigitRefusal(driver *tmux.Driver, sess api.Session, reader composer.Rea
 		return ""
 	}
 	return "claude is not showing a composer the reader can place, so the capture cannot rule out a usage-limit menu, where a digit picks an option and option 3 spends money; nothing is typed (marvel#559). To send it anyway: --allow-bare-digit"
+}
+
+// bootConfig is the cluster's resume-on-boot setting and window for StartCold.
+// A window that does not parse cannot arrive here, since config validation
+// refuses it; the default stands if it somehow does.
+func (d *Daemon) bootConfig() team.BootConfig {
+	w, err := d.bootCluster.ResumeOnBootWindow()
+	if err != nil {
+		log.Printf("resume on boot: %v; using the default window", err)
+		w = config.DefaultResumeOnBootWindow
+	}
+	return team.BootConfig{ClusterOn: d.bootCluster.ResumeOnBootEnabled(), Window: w}
 }

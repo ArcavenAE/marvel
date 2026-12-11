@@ -221,3 +221,85 @@ func countLines(t *testing.T, path string) int {
 	}
 	return bytes.Count(raw, []byte("\n"))
 }
+
+// matrixRowCells returns the adapter cells of the document's table row whose
+// first cell is label, keyed by adapter name in matrixAdapters order. The
+// table is hand-written outside the generated block, so this reads it as text.
+func matrixRowCells(t *testing.T, doc, label string) map[string]string {
+	t.Helper()
+	for _, line := range strings.Split(doc, "\n") {
+		cells := strings.Split(strings.Trim(line, "| "), " | ")
+		if len(cells) != len(matrixAdapters)+2 || strings.TrimSpace(cells[0]) != label {
+			continue
+		}
+		out := map[string]string{}
+		for i, name := range matrixAdapters {
+			out[name] = strings.TrimSpace(cells[i+1])
+		}
+		return out
+	}
+	t.Fatalf("%s has no table row %q", matrixDoc, label)
+	return nil
+}
+
+// matrixCellSaysNo reports whether a table cell reads "no", the value that says
+// an adapter does not do the thing. "none" is a different word (the Needs
+// column) and is not "no".
+func matrixCellSaysNo(cell string) bool {
+	return strings.EqualFold(strings.TrimSpace(cell), "no")
+}
+
+func TestMatrixCellSaysNoIgnoresCase(t *testing.T) {
+	t.Parallel()
+	for cell, want := range map[string]bool{
+		"no": true, " no ": true, "No": true, "NO": true, "nO": true,
+		"none": false, "None": false, "partial": false, "yes": false, "": false,
+	} {
+		if got := matrixCellSaysNo(cell); got != want {
+			t.Errorf("matrixCellSaysNo(%q) = %v, want %v", cell, got, want)
+		}
+	}
+}
+
+// An adapter that maps a role's permissions to launch flags (PermissionMapper)
+// must not read "no" in the row that says whether the flag is injected. codex
+// maps plan, auto and workspaceNetwork and refuses the rest, so its cell is
+// partial, and the Evidence bullet under the table says which modes.
+// matrixLaunchFlagRowProblems checks the launch-flag row's cells against the
+// adapters that map permissions: maps reports whether the named adapter does.
+func matrixLaunchFlagRowProblems(label string, cells map[string]string, maps func(name string) bool) []string {
+	var problems []string
+	mappers := 0
+	for _, name := range matrixAdapters {
+		if maps(name) {
+			mappers++
+		}
+		if maps(name) && matrixCellSaysNo(cells[name]) {
+			problems = append(problems, fmt.Sprintf("adapter %q implements PermissionMapper, so the row %q cannot read %q for it (docs/feature-matrix.md)", name, label, cells[name]))
+		}
+	}
+	if mappers == 0 {
+		problems = append(problems, fmt.Sprintf("no adapter implements PermissionMapper, so the row %q was not checked", label))
+	}
+	return problems
+}
+
+func TestMatrixLaunchFlagRowCheckNeedsAMapper(t *testing.T) {
+	t.Parallel()
+	cells := map[string]string{"claude": "yes", "codex": "no"}
+	problems := matrixLaunchFlagRowProblems("row", cells, func(string) bool { return false })
+	if len(problems) != 1 || !strings.Contains(problems[0], "no adapter implements PermissionMapper") {
+		t.Errorf("with no adapter implementing PermissionMapper the check must say the row was not checked, got %q", problems)
+	}
+}
+
+func TestFeatureMatrixLaunchFlagRowAgreesWithPermissionMapper(t *testing.T) {
+	t.Parallel()
+	const label = "role `permissions` injected as a launch flag"
+	cells := matrixRowCells(t, readMatrixDoc(t), label)
+	reg := NewRegistry()
+	maps := func(name string) bool { _, ok := reg.Resolve(name).(PermissionMapper); return ok }
+	for _, p := range matrixLaunchFlagRowProblems(label, cells, maps) {
+		t.Error(p)
+	}
+}

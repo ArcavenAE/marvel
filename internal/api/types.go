@@ -419,6 +419,15 @@ type Session struct {
 	// HandoffRequestedAt is when marvel asked the predecessor for a
 	// handoff, zero when it did not. Exported as MARVEL_HANDOFF_REQUESTED_AT.
 	HandoffRequestedAt time.Time `toml:"-"`
+	// DirectorStart is where marvel asks director to start this seat's mail,
+	// empty when marvel says nothing and director infers it from the lineage.
+	// The reconciler sets it to DirectorStartHead on a spawn that names no
+	// predecessor: a seat new to its team, a replica added by a scale-up, a
+	// new role, or a seat re-created after a delete. A shift, wake, crash repair
+	// and health restart name a predecessor, and a scheduled run is outside it.
+	// Exported as DIRECTOR_START (MS1, aae-orc-x2qbc). It matters only at
+	// launch, so it stays off the wire and out of the stored row.
+	DirectorStart string `json:"-" toml:"-"`
 	// ExitStatus is what tmux reported when the pane's process ended, as
 	// pane_dead_status formats it: a decimal exit code, or empty when the
 	// process died by signal or tmux lost the status (indistinguishable
@@ -894,6 +903,9 @@ type Role struct {
 	SettingsSources []string `toml:"settings_sources,omitempty"`
 	Name            string   `toml:"name"`
 	Replicas        int      `toml:"replicas"`
+	// ResumeOnBoot is this role's own resume-on-boot setting; nil reads its
+	// team's (docs/design/resume-on-boot.md section 2.5).
+	ResumeOnBoot *bool `toml:"resume_on_boot,omitempty"`
 	// Writes names the functions this role writes. A role that names one is not
 	// started while its slot carries an exposure record for it (marvel#945).
 	// Empty on every role that predates the key.
@@ -1175,6 +1187,10 @@ func (p *ShiftPolicy) HandoffRepeatGap(delivered int) time.Duration {
 const (
 	PredecessorEnv        = "MARVEL_PREDECESSOR"
 	HandoffRequestedAtEnv = "MARVEL_HANDOFF_REQUESTED_AT"
+	// DirectorStartEnv names the variable director reads to choose where a new
+	// durable starts, and DirectorStartHead is the one value marvel passes.
+	DirectorStartEnv  = "DIRECTOR_START"
+	DirectorStartHead = "head"
 	// HandoffPathEnv is the handoff file marvel watches for the seat's role,
 	// {session} filled in, set only when the role declares a handoff. A seat
 	// that writes on its own threshold, before any notice, finds the path here
@@ -1331,9 +1347,12 @@ type Team struct {
 	// Budget is the team's declared resource ceiling. The zero value
 	// declares no gate, which is every manifest written before this field
 	// existed. See budget.go and aae-orc-qiay.
-	Budget     Budget     `toml:"budget,omitempty"`
-	Generation int64      `toml:"-"`
-	Shift      ShiftState `toml:"-"`
+	Budget Budget `toml:"budget,omitempty"`
+	// ResumeOnBoot is the team's resume-on-boot setting, the default for its
+	// roles; nil reads the cluster's (docs/design/resume-on-boot.md section 2.5).
+	ResumeOnBoot *bool      `toml:"resume_on_boot,omitempty"`
+	Generation   int64      `toml:"-"`
+	Shift        ShiftState `toml:"-"`
 	// ShiftRequests holds the pending handoff request per role name, if any.
 	// Status, not spec, persisted like Shift. See ShiftRequest.
 	ShiftRequests map[string]ShiftRequest `toml:"-"`
@@ -1357,6 +1376,11 @@ type Team struct {
 	// team written before the fields existed.
 	PostureSource PostureSource `toml:"-"`
 	PostureSetAt  time.Time     `toml:"-"`
+	// PriorPosture is the posture, source and time that the start-time
+	// derivation overwrote. It is kept across further cold starts and cleared by
+	// the next non-start writer (docs/design/resume-on-boot.md section 2.1,
+	// RB2). Status, not spec. Nil when nothing was overwritten.
+	PriorPosture *PriorPosture `toml:"-"`
 	// Claims records which manifest sources have applied this team. nil means
 	// the team predates claims, or was last applied by a client that sent no
 	// source: it is never pruned (docs/design/work-prune.md section 3.2).
@@ -1471,9 +1495,24 @@ const (
 	// PostureSourceStart: the start-time derivation from live panes.
 	PostureSourceStart PostureSource = "start"
 	// PostureSourceBoot: resume on boot. Declared by RB1; nothing writes it
-	// until the boot decision lands.
+	// until the boot decision lands. That writer (RB6) must clear
+	// Team.PriorPosture, because it is a non-start writer (docs/design/
+	// resume-on-boot.md section 2.1).
 	PostureSourceBoot PostureSource = "boot"
 )
+
+// PriorPosture records a posture that a start-time derivation overwrote
+// (RB2). A second start reads it, so a team that was running keeps that fact
+// after a first cold start has written hold.
+//
+// A team written before RB1 has no posture source, so the record it leaves
+// carries an empty Source. RB5 decides how to read that: a prior with an empty
+// source is not an operator record and does not match one by name.
+type PriorPosture struct {
+	Posture ConvergencePosture `json:"posture"`
+	Source  PostureSource      `json:"source"`
+	SetAt   time.Time          `json:"set_at"`
+}
 
 // DesiredReplicas is how many seats of role r the team wants: the declared
 // count, or 0 while the team is being pruned. Read desired through it, never
@@ -1729,4 +1768,32 @@ const (
 type SpendTail struct {
 	Offset int64  `json:"offset"`
 	Inode  uint64 `json:"inode"`
+}
+
+// RoleResumesOnBoot reports whether role r of this team resumes on boot, given
+// whether its cluster has the setting on (docs/design/resume-on-boot.md section
+// 2.5). A cluster set off is a hard lock. On a cluster that is on, the most
+// specific level wins: the role's own value, else the team's, else on.
+func (t *Team) RoleResumesOnBoot(r *Role, clusterOn bool) bool {
+	if !clusterOn {
+		return false
+	}
+	if r != nil && r.ResumeOnBoot != nil {
+		return *r.ResumeOnBoot
+	}
+	if t.ResumeOnBoot != nil {
+		return *t.ResumeOnBoot
+	}
+	return true
+}
+
+// ResumesOnBoot reports whether any role of the team resumes on boot. A team
+// whose roles are all off, or that has no roles, stays held.
+func (t *Team) ResumesOnBoot(clusterOn bool) bool {
+	for i := range t.Roles {
+		if t.RoleResumesOnBoot(&t.Roles[i], clusterOn) {
+			return true
+		}
+	}
+	return false
 }

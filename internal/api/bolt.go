@@ -100,6 +100,7 @@ var allBuckets = [][]byte{
 	bucketExposureSeal,
 	bucketSuspend,
 	bucketResumeJournal,
+	bucketAlive,
 	bucketMeta,
 }
 

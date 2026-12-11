@@ -42,6 +42,12 @@ type Row struct {
 	EmptyCCExits    Cell `json:"empty_c_c_exits"`
 	BusPublishScope Cell `json:"bus.publish_scope"`
 
+	// The mail cells (R17): the watcher's reading of the seat's oldest unread
+	// mail, never mail.depth as health.
+	MailOldestAge Cell `json:"mail.oldest_age"`
+	MailLastAckAt Cell `json:"mail.last_ack_at"`
+	MailSource    Cell `json:"mail.source"`
+
 	// Duties holds one cell for each duty the seat's role declares, keyed by
 	// the full cell name, "duty." plus the duty name, the key ReadinessCells
 	// uses. A bare duty name is never a key.
@@ -70,6 +76,9 @@ func (r Row) cells() []named {
 		{"interrupt.key", r.InterruptKey},
 		{"empty_c_c_exits", r.EmptyCCExits},
 		{"bus.publish_scope", r.BusPublishScope},
+		{"mail.oldest_age", r.MailOldestAge},
+		{"mail.last_ack_at", r.MailLastAckAt},
+		{"mail.source", r.MailSource},
 	}
 	duties := make([]string, 0, len(r.Duties))
 	for d := range r.Duties {
@@ -106,9 +115,23 @@ func (r Row) Render(now time.Time) string {
 	return b.String()
 }
 
+// RenderCell prints one cell as Render does: a value while fresh, "?" once
+// expired, "-" and the reason code when there is no reading.
+func RenderCell(c Cell, now time.Time) string { return renderCell(c, now) }
+
+// noReading is a cell that holds a reason code and no value. It reads "-" even
+// when it has an observed time (a watcher that is not running names the last
+// pass it completed).
+func noReading(c Cell) bool {
+	return c.Value == "" && c.Source != "" && c.Source != SourceDeclared && ValidReason(c.Source)
+}
+
 func renderCell(c Cell, now time.Time) string {
 	if c.Source == SourceDeclared && c.State(now) != asof.None {
 		return DeclaredWord
+	}
+	if noReading(c) && c.State(now) != asof.None {
+		return asof.DashNone + " " + c.Source
 	}
 	text := c.Render(now, func(v string) string { return v })
 	if text == asof.DashNone && c.Source != "" {

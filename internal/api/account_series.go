@@ -163,7 +163,7 @@ func usablePercent(p float64) bool { return p >= 0 && p <= 1e6 }
 // sameFigure reports whether two samples of one window carry the same figure:
 // the percentage, the used figure and the reset.
 func sameFigure(a, b AccountSample) bool {
-	return equalFloat(a.UsedPercent, b.UsedPercent) && equalFloat(a.Used, b.Used) && a.ResetsAt.Equal(b.ResetsAt)
+	return equalFloat(a.UsedPercent, b.UsedPercent) && equalFloat(a.Used, b.Used) && sameReset(a.ResetsAt, b.ResetsAt)
 }
 
 func equalFloat(a, b *float64) bool {
@@ -239,7 +239,7 @@ func (s *AccountSeries) Delta(key AccountKey, window string, start, end time.Tim
 		d.Note = fmt.Sprintf("no reading within %s of the start", ReadingMaxAge)
 	case !bok:
 		d.Note = fmt.Sprintf("no reading within %s of the end", ReadingMaxAge)
-	case !a.ResetsAt.Equal(b.ResetsAt):
+	case !sameReset(a.ResetsAt, b.ResetsAt):
 		d.Rollover = true
 		d.Note = "the window reset between the two readings"
 	case *b.UsedPercent < *a.UsedPercent:

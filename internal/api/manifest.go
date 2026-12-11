@@ -103,6 +103,9 @@ type ManifestTeam struct {
 	// own. Relative values resolve against workspace.root only.
 	WorkDir string          `toml:"workdir,omitempty" yaml:"workdir,omitempty"`
 	Budget  *ManifestBudget `toml:"budget,omitempty" yaml:"budget,omitempty"`
+	// ResumeOnBoot is the team's resume-on-boot setting, the default for its
+	// roles (docs/design/resume-on-boot.md section 2.5). Nil means unset.
+	ResumeOnBoot *bool `toml:"resume_on_boot,omitempty" yaml:"resume_on_boot,omitempty"`
 	// AccountLabel is the login label every role of the team runs on unless
 	// the role declares its own. See api.Runtime.AccountLabel.
 	AccountLabel string         `toml:"account_label,omitempty" yaml:"account_label,omitempty"`
@@ -151,6 +154,9 @@ type ManifestRole struct {
 	// loads, from user, project and local. Omitted, every source loads, as
 	// before this key existed.
 	SettingsSources []string `toml:"settings_sources,omitempty" yaml:"settings_sources,omitempty"`
+	// ResumeOnBoot is the role's own resume-on-boot setting, which overrides its
+	// team's. Nil means unset.
+	ResumeOnBoot *bool `toml:"resume_on_boot,omitempty" yaml:"resume_on_boot,omitempty"`
 	// Writes names the functions the role writes. A role that names one is not
 	// started while its slot has an exposure record for it (marvel#945).
 	Writes []string `toml:"writes,omitempty" yaml:"writes,omitempty"`
@@ -1267,6 +1273,7 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 				Task:                 mr.Task,
 				SettingsSources:      mr.SettingsSources,
 				Writes:               normalizeWrites(mr.Writes),
+				ResumeOnBoot:         cloneBoolPtr(mr.ResumeOnBoot),
 			}
 			if mr.RestartPolicy != "" {
 				role.RestartPolicy = RestartPolicy(mr.RestartPolicy)
@@ -1331,14 +1338,15 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 
 		budget := mt.Budget.Budget()
 		team := &Team{
-			Name:       mt.Name,
-			Workspace:  m.Workspace.Name,
-			Roles:      roles,
-			Budget:     budget,
-			WorkDir:    teamAnchor(m.Workspace.Root, mt.WorkDir),
-			Generation: 1,
-			Claims:     claim(nil, source, now),
-			CreatedAt:  now,
+			Name:         mt.Name,
+			Workspace:    m.Workspace.Name,
+			Roles:        roles,
+			Budget:       budget,
+			ResumeOnBoot: cloneBoolPtr(mt.ResumeOnBoot),
+			WorkDir:      teamAnchor(m.Workspace.Root, mt.WorkDir),
+			Generation:   1,
+			Claims:       claim(nil, source, now),
+			CreatedAt:    now,
 		}
 		named[team.Key()] = true
 		// Update roles if team already exists; route through the store
@@ -1350,6 +1358,7 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 			if err := store.UpdateTeam(team.Key(), func(live *Team) error {
 				live.Roles = roles
 				live.Budget = budget
+				live.ResumeOnBoot = cloneBoolPtr(mt.ResumeOnBoot)
 				live.Claims = claim(live.Claims, source, now)
 				// A team the file names again stops pruning, in the same hold
 				// that claims it (docs/design/work-prune.md section 5).
@@ -1538,4 +1547,14 @@ func validSha256Hex(s string) bool {
 		}
 	}
 	return true
+}
+
+// cloneBoolPtr copies an optional setting, so a stored team and the manifest it
+// came from never share the pointer.
+func cloneBoolPtr(b *bool) *bool {
+	if b == nil {
+		return nil
+	}
+	v := *b
+	return &v
 }
