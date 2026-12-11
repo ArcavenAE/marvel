@@ -27,6 +27,19 @@ type bootWithheldRig struct {
 
 func newBootWithheldRig(t *testing.T) *bootWithheldRig {
 	t.Helper()
+	off := false
+	nightly := clockRole("Etc/UTC", shRuntime("exit 0"), nil)
+	nightly.Name = "nightly"
+	nightly.ResumeOnBoot = &off
+	extra := sleepRole("extra", 1)
+	extra.ResumeOnBoot = &off
+	return newBootWithheldRigOf(t, []api.Role{sleepRole("worker", 1), extra, nightly}, nil)
+}
+
+// newBootWithheldRigOf builds the rig for the given roles. A non-nil teamOff
+// sets the team's own resume_on_boot.
+func newBootWithheldRigOf(t *testing.T, roles []api.Role, teamSetting *bool) *bootWithheldRig {
+	t.Helper()
 	skipIfNoTmux(t)
 	store, mgr, ctrl, cleanup := setup(t)
 	t.Cleanup(cleanup)
@@ -36,13 +49,15 @@ func newBootWithheldRig(t *testing.T) *bootWithheldRig {
 	ctrl.jitter = func(time.Duration) time.Duration { return 0 }
 	openStampedStore(t, store, r.clock.Now().Add(-time.Hour))
 
-	off := false
-	nightly := clockRole("Etc/UTC", shRuntime("exit 0"), nil)
-	nightly.Name = "nightly"
-	nightly.ResumeOnBoot = &off
-	extra := sleepRole("extra", 1)
-	extra.ResumeOnBoot = &off
-	createPostureTeam(t, store, "crew", api.PostureConverge, []api.Role{sleepRole("worker", 1), extra, nightly})
+	createPostureTeam(t, store, "crew", api.PostureConverge, roles)
+	if teamSetting != nil {
+		if err := store.UpdateTeam(planTestWS+"/crew", func(live *api.Team) error {
+			live.ResumeOnBoot = teamSetting
+			return nil
+		}); err != nil {
+			t.Fatalf("set the team setting: %v", err)
+		}
+	}
 	seedLostSeat(t, store, planTestWS, "crew", r.clock.Now().Add(-24*time.Hour))
 	return r
 }
@@ -204,5 +219,112 @@ func TestBootWithheldSurvivesAnOperatorHold(t *testing.T) {
 	r.ctrl.ReconcileOnce()
 	if n := len(r.store.ListSessionsByTeamRole(planTestWS, "crew", "nightly")); n != 1 {
 		t.Errorf("after the converge the nightly role fired %d run(s) at its due time, want 1", n)
+	}
+}
+
+// TestBootWithheldReverseCase is design section 2.5's reverse case: the team's
+// setting is off and one role sets true. The team resumes, the list names the
+// other roles, and only the true role spawns or fires.
+func TestBootWithheldReverseCase(t *testing.T) {
+	off, on := false, true
+	worker := sleepRole("worker", 1)
+	worker.ResumeOnBoot = &on
+	nightly := clockRole("Etc/UTC", shRuntime("exit 0"), nil)
+	nightly.Name = "nightly"
+	r := newBootWithheldRigOf(t, []api.Role{worker, sleepRole("extra", 1), nightly}, &off)
+	if err := r.ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	if tm, _ := r.store.GetTeam(planTestWS + "/crew"); tm.PostureSource != api.PostureSourceBoot {
+		t.Fatalf("posture source = %q, want boot: a team with one true role must resume", tm.PostureSource)
+	}
+	if got := r.withheld(t); !slices.Equal(got, []string{"extra", "nightly"}) {
+		t.Errorf("BootWithheld = %v, want [extra nightly]", got)
+	}
+	r.fireTime()
+	if n := r.alive("worker"); n != 1 {
+		t.Errorf("the true role has %d seat(s), want 1", n)
+	}
+	if n := r.alive("extra"); n != 0 {
+		t.Errorf("a role inheriting the team's off spawned %d seat(s), want 0", n)
+	}
+	if n := len(r.store.ListSessionsByTeamRole(planTestWS, "crew", "nightly")); n != 0 {
+		t.Errorf("a scheduled role inheriting the team's off fired %d run(s), want 0", n)
+	}
+}
+
+// TestBootWithheldCadenceOpensNoSlotUntilAConverge: the cadence clock is the
+// third caller of the posture gate (cadence_clock.go). A withheld role with a
+// cadence opens no slot at its due time, and opens one after an operator
+// converge.
+func TestBootWithheldCadenceOpensNoSlotUntilAConverge(t *testing.T) {
+	off := false
+	watch := sleepRole("watch", 1)
+	watch.Cadence = cadenceRole().Cadence
+	watch.ResumeOnBoot = &off
+	r := newBootWithheldRigOf(t, []api.Role{sleepRole("worker", 1), watch}, nil)
+	if err := r.ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	if got := r.withheld(t); !slices.Equal(got, []string{"watch"}) {
+		t.Errorf("BootWithheld = %v, want [watch]", got)
+	}
+	slots := func() []api.CadenceSlot {
+		st, _ := r.store.GetCadenceStatus(planTestWS + "/crew/watch/sweep")
+		return st.Slots
+	}
+	openSlots := func() int {
+		n := 0
+		for _, sl := range slots() {
+			if sl.State == api.CadenceSlotOpen {
+				n++
+			}
+		}
+		return n
+	}
+
+	r.ctrl.ReconcileOnce()
+	r.clock.Advance(17*time.Minute + 30*time.Second)
+	r.ctrl.ReconcileOnce()
+	if n := openSlots(); n != 0 {
+		t.Errorf("the withheld role opened %d slot(s) at its due time, want 0", n)
+	}
+
+	if _, err := r.ctrl.SetConvergencePosture(planTestWS+"/crew", api.PostureConverge); err != nil {
+		t.Fatalf("converge: %v", err)
+	}
+	r.ctrl.ReconcileOnce()
+	r.clock.Advance(24 * time.Hour)
+	r.ctrl.ReconcileOnce()
+	if n := openSlots(); n != 1 {
+		t.Errorf("after the converge the role has %d open slot(s) at its next due time, want 1", n)
+	}
+}
+
+// TestBootWithheldSurvivesANonOperatorPostureWrite: only an operator posture
+// write clears the list. The start-time derivation (InitConvergencePosture) is
+// the other posture writer: a second pass over a resumed team that has no live
+// seat yet rewrites its posture, and must leave the list as it was. (A crash or
+// an admission refusal writes no posture, so the list is also checked after a
+// reap of the lost seat.)
+func TestBootWithheldSurvivesANonOperatorPostureWrite(t *testing.T) {
+	r := newBootWithheldRig(t)
+	if err := r.ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	want := []string{"extra", "nightly"}
+	if got := r.withheld(t); !slices.Equal(got, want) {
+		t.Errorf("BootWithheld = %v after the resume, want %v", got, want)
+	}
+	if err := r.ctrl.InitConvergencePosture(); err != nil {
+		t.Fatalf("InitConvergencePosture: %v", err)
+	}
+	if got := r.withheld(t); !slices.Equal(got, want) {
+		t.Errorf("BootWithheld = %v after a start-time posture write, want it left as it was: %v", got, want)
+	}
+	r.ctrl.ReconcileOnce()
+	r.ctrl.sessMgr.ReapDead()
+	if got := r.withheld(t); !slices.Equal(got, want) {
+		t.Errorf("BootWithheld = %v after a reap, want it left as it was: %v", got, want)
 	}
 }
