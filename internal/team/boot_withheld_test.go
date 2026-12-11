@@ -328,3 +328,28 @@ func TestBootWithheldSurvivesANonOperatorPostureWrite(t *testing.T) {
 		t.Errorf("BootWithheld = %v after a reap, want it left as it was: %v", got, want)
 	}
 }
+
+// TestBootWithheldFiringIsSkippedByTheScheduleClock: the schedule clock reads the
+// boot-withheld list itself, through roleWithheld, and records the withheld
+// firing as skipped. The spawn gate would also keep the role out, and the
+// posture alone would not (the team is converged), so a clock that reads only
+// the posture records no skip and fails here.
+func TestBootWithheldFiringIsSkippedByTheScheduleClock(t *testing.T) {
+	r := newBootWithheldRig(t)
+	if err := r.ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	if got := r.withheld(t); !slices.Contains(got, "nightly") {
+		t.Fatalf("BootWithheld = %v, want it to hold nightly", got)
+	}
+	r.fireTime()
+	skipped := 0
+	for _, ev := range r.ring.Snapshot(events.Filter{}, 400) {
+		if ev.Kind == events.KindScheduleSkipped {
+			skipped++
+		}
+	}
+	if skipped < 1 {
+		t.Errorf("schedule.skipped events = %d, want at least 1 for the withheld nightly firing", skipped)
+	}
+}
