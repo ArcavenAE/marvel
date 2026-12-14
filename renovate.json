@@ -5,6 +5,11 @@
   ],
   "packageRules": [
     {
+      "description": "golangci-lint is held at 2.15.x. mise 2026.7.18 on the fleet hosts fails the artifact attestation check on 2.16.0, so no host has a verified 2.16.0. Lift this hold when a mise release verifies the golangci-lint 2.16 attestation. It covers the mise pin and the version in ci.yml, which carries a renovate comment with the same package name.",
+      "matchDepNames": ["golangci-lint", "golangci/golangci-lint"],
+      "allowedVersions": "/^v?2\\.15\\./"
+    },
+    {
       "description": "nats-server is a runtime pin that CI and pin_test.go must match, so a version change needs its own deliberate commit. Operator ruling relayed by director 01M5JDV2P5, 2026-10-22: bump deliberately, on its own, not with Renovate and not tied to another change.",
       "matchManagers": ["mise"],
       "matchDepNames": ["github:nats-io/nats-server"],
