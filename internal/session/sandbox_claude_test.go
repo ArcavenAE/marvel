@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,7 +48,7 @@ func TestAClaudeSeatUnderARoleProfileStartsAndKeepsItsSession(t *testing.T) {
 	}
 }
 
-// SESSION_DIR is the config directory the seat really writes.
+// SESSION_DIR is the config directory the harness keeps its state in.
 func TestSandboxSessionDirForASeatWithNoPrivateHome(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -67,8 +68,8 @@ func TestSandboxSessionDirForASeatWithNoPrivateHome(t *testing.T) {
 	}
 }
 
-// A non-claude seat with no home is still refused, and so is a profile that
-// names the shim for a seat with no private home to keep its state in.
+// A non-claude seat with no home is still refused, for want of a harness home
+// it can state the write rule for.
 func TestAHarnessWithNoHomeIsStillRefused(t *testing.T) {
 	t.Parallel()
 	r := newSandboxRig(t, api.Role{}, api.PlacementLocalhost)
@@ -79,7 +80,60 @@ func TestAHarnessWithNoHomeIsStillRefused(t *testing.T) {
 		t.Fatalf("plan = %+v", plan)
 	}
 	plan.command = "'/m/marvel' 'x'"
-	if fail := r.mgr.wrapInSandbox(sess, &plan); fail == nil || fail.reason != RefusalSandboxHarness {
+	fail := r.mgr.wrapInSandbox(sess, &plan)
+	if fail == nil || fail.reason != RefusalSandboxHarness {
 		t.Fatalf("fail = %+v, want a %q refusal", fail, RefusalSandboxHarness)
+	}
+	if !strings.Contains(fail.msg, "not an absolute path") {
+		t.Errorf("refusal = %q, want the harness home or directory named as not absolute", fail.msg)
+	}
+}
+
+// A CLAUDE_CONFIG_DIR that is not absolute is refused: Clean leaves a relative
+// path or a "~/x" relative, and the write rule cannot be stated for it.
+func TestAClaudeSeatWithARelativeConfigDirIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, dir := range []string{"rel/dir", "~/x"} {
+		r := newSandboxRig(t, api.Role{}, api.PlacementLocalhost)
+		sess := claudeSession(r, map[string]string{"CLAUDE_CONFIG_DIR": dir})
+		plan := r.mgr.planLaunch(sess)
+		if plan.sandbox == nil {
+			t.Fatalf("%q: plan = %+v", dir, plan)
+		}
+		plan.command = "'/m/marvel' 'x'"
+		fail := r.mgr.wrapInSandbox(sess, &plan)
+		if fail == nil || fail.reason != RefusalSandboxHarness {
+			t.Fatalf("%q: fail = %+v, want a %q refusal", dir, fail, RefusalSandboxHarness)
+		}
+		if !strings.Contains(fail.msg, "not an absolute path") {
+			t.Errorf("%q: refusal = %q, want the not-absolute message", dir, fail.msg)
+		}
+	}
+}
+
+// A profile that names the shim is refused for a claude seat, which has no
+// private harness home to keep the shim's state in. The seat's SESSION_DIR is
+// absolute, so the refusal is the shim's own and not the not-absolute one.
+func TestAProfileNamingTheShimIsRefusedForASeatWithNoPrivateHome(t *testing.T) {
+	t.Parallel()
+	r, shim := shimRig(t, "(version 1)\n(deny default)\n(allow process-exec (literal (param \"DIRECTOR_MCP_BIN\")))\n")
+	r.mgr.LookPath = func(name string) (string, error) {
+		if name == "director-mcp" {
+			return shim, nil
+		}
+		return "", errors.New("not found")
+	}
+	sess := claudeSession(r, nil)
+	plan := r.mgr.planLaunch(sess)
+	if plan.sandbox == nil {
+		t.Fatalf("plan = %+v", plan)
+	}
+	plan.command = "'/m/marvel' 'x'"
+	fail := r.mgr.wrapInSandbox(sess, &plan)
+	if fail == nil || fail.reason != RefusalSandboxHarness {
+		t.Fatalf("fail = %+v, want a %q refusal", fail, RefusalSandboxHarness)
+	}
+	if !strings.Contains(fail.msg, "no private harness home") {
+		t.Errorf("refusal = %q, want the shim's own message", fail.msg)
 	}
 }

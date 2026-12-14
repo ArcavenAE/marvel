@@ -637,12 +637,19 @@ func (m *Manager) wrapInSandbox(sess *api.Session, plan *launchPlan) *sandboxFai
 
 // sandboxSessionDir is the directory the profile's SESSION_DIR names: the seat's
 // private harness home when marvel made one (codex, goose and opencode), and
-// otherwise the config directory the harness really writes. A claude seat has
-// no private home; it keeps its state in CLAUDE_CONFIG_DIR when the role sets
-// it, and in ~/.claude of the user marvel runs as when it does not. Stating the
-// write rule for that path, and not refusing the launch for want of a home, is
-// what lets a claude seat run under a role profile. A non-absolute result is
-// left as it is, so wrapInSandbox still refuses it.
+// otherwise the config directory claude keeps its state in. A claude seat has
+// no private home; that directory is CLAUDE_CONFIG_DIR when the role sets it,
+// and ~/.claude of the user marvel runs as when it does not. Stating the write
+// rule for it, and not refusing the launch for want of a home, is what lets a
+// claude seat run under a role profile. A non-absolute result is left as it is,
+// so wrapInSandbox still refuses it.
+//
+// The directory is not everything claude writes. With CLAUDE_CONFIG_DIR unset,
+// claude also keeps ~/.claude.json in the home directory, outside SESSION_DIR,
+// and this rule does not cover it; a profile that must let the seat write that
+// file grants it itself, through the REALHOME parameter every launch carries.
+// A limit: CLAUDE_CONFIG_DIR is read from the role's Runtime.Env only, so a
+// value a launch wrapper sets for itself is not seen.
 func sandboxSessionDir(sess *api.Session, realHome string) string {
 	if sess.HarnessHome != "" {
 		return sess.HarnessHome
