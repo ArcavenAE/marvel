@@ -68,6 +68,17 @@ Believed, from general macOS behavior, and not yet checked against marvel:
 - Launch-time approval (a login item or a background service) is a third
   mechanism with its own record.
 
+A second observed case is marvel's own `finding-marvel-3gz5`. After a macOS
+upgrade, remote cluster calls failed with "no route to host" while `nc` and
+`ping` to the same hosts worked, and the log pointed at the Local Network
+permission. macOS attributed the connection to the responsible app, the
+terminal, and not to the `marvel` binary. That finding does not establish that
+the upgrade reset the grant (the earlier state was not read), but it shows the
+grant holder may not be marvel's signed identity at all, which changes what a
+stable marvel signature can promise. It also left open whether the daemon,
+which has no responsible terminal, is subject to that permission for its own
+outbound connections.
+
 The cause of the corporate firewall prompt is not recorded as a signing
 question. Whether that binary was signed, and with what, is part of the
 probe.
