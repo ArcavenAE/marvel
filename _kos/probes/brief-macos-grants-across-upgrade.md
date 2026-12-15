@@ -69,9 +69,9 @@ for bin in "$@"; do
   [[ -f "$bin" ]] || { echo "missing: $bin"; exit 1; }
   echo "== $bin"
   echo "sha256: $(shasum -a 256 "$bin" | cut -d' ' -f1)"
-  codesign -dvv "$bin" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Signature|CodeDirectory|Flags)' || echo "codesign: no signature"
+  codesign -dvv "$bin" 2>&1 | grep -E '^(Identifier|Authority|TeamIdentifier|Signature|CodeDirectory)' || echo "codesign: no signature"
   echo "designated requirement:"
-  codesign -d -r- "$bin" 2>&1 | grep '^designated' | sed 's/^/  /'
+  codesign -d -r- "$bin" 2>&1 | grep 'designated =>' | sed 's/^/  /' || echo "  no designated requirement"
   spctl --assess --type execute -vv "$bin" 2>&1 | sed 's/^/  spctl: /' || true
 done
 ```
