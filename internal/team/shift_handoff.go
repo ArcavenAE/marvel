@@ -257,8 +257,9 @@ func (c *Controller) advanceShiftRequest(t *api.Team, role *api.Role, req api.Sh
 		if haveRead && read.complete {
 			// An automatic request, and a manual one made by --session, replaces
 			// the one seat that was asked; a manual --role request shifts the
-			// role (docs/design/per-seat-replace.md D1, D10).
-			replacing := req.Cause != api.HandoffCauseManual || req.Replace
+			// role (docs/design/per-seat-replace.md D1, D10), and so does a
+			// repaired bus credential (docs/design/bus-credential-reports.md).
+			replacing := !shiftsRole(req)
 			if req.Cause != api.HandoffCauseManual && c.autoShiftsThisTick >= maxAutoShiftsPerTick {
 				return false // the marker stays; a later tick starts the replacement
 			}
