@@ -46,6 +46,29 @@ func (f *listFixture) finalBeat(s api.Session, cause string) error {
 	return err
 }
 
+// roleRequest is the pending request of role. Requests are keyed by session.
+func roleRequest(t api.Team, role string) (api.ShiftRequest, bool) {
+	for _, req := range t.ShiftRequests {
+		if req.Role == role {
+			return req, true
+		}
+	}
+	return api.ShiftRequest{}, false
+}
+
+func roleReq(t api.Team, role string) api.ShiftRequest {
+	req, _ := roleRequest(t, role)
+	return req
+}
+
+func dropRoleRequests(t *api.Team, role string) {
+	for key, req := range t.ShiftRequests {
+		if req.Role == role {
+			delete(t.ShiftRequests, key)
+		}
+	}
+}
+
 // evalBus runs the refused-credential reader once and returns the team.
 func (f *listFixture) evalBus() api.Team {
 	f.t.Helper()
@@ -64,7 +87,7 @@ func (f *listFixture) evalBus() api.Team {
 // dropRequest stands for the shift finishing: the pending request is gone.
 func (f *listFixture) dropRequest() {
 	f.t.Helper()
-	if err := f.store.UpdateTeam(f.teamKey, func(t *api.Team) error { delete(t.ShiftRequests, testShiftRole); return nil }); err != nil {
+	if err := f.store.UpdateTeam(f.teamKey, func(t *api.Team) error { dropRoleRequests(t, testShiftRole); return nil }); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -82,7 +105,7 @@ func TestAStaleBeatAloneNeverShiftsButARepairedRecordWithOneShiftsOnce(t *testin
 		t.Fatalf("final beat: %v", err)
 	}
 	got := f.evalBus()
-	req, ok := got.ShiftRequests[testShiftRole]
+	req, ok := roleRequest(got, testShiftRole)
 	if !ok || req.Session != s.Key() || req.Cause != api.HandoffCauseBusRepaired {
 		t.Fatalf("ShiftRequests = %+v, want a %q request for %s", got.ShiftRequests, api.HandoffCauseBusRepaired, s.Key())
 	}
@@ -145,7 +168,7 @@ func TestARepairedRecordAfterTheHourStartsANewEpisode(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := f.evalBus()
-	if req, ok := got.ShiftRequests[testShiftRole]; !ok || req.Session != succ.Key() {
+	if req, ok := roleRequest(got, testShiftRole); !ok || req.Session != succ.Key() {
 		t.Fatalf("ShiftRequests = %+v, want a new request for %s after the hour", got.ShiftRequests, succ.Key())
 	}
 	if len(f.notices) != 2 {

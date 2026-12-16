@@ -453,6 +453,9 @@ func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Repla
 		case succAlive:
 			// Wait for the successor to be ready.
 		default:
+			// The next spawn names the seat that went, as a crash repair does
+			// (marvel#1402), at the generation plain reconcile spawns at.
+			c.keepRestartPredecessor(t, role.Name, t.Generation, e.Predecessor)
 			c.emitReplaceEvent(t, e, pred, events.KindShiftReplaceAborted, events.SeverityWarning,
 				fmt.Sprintf("cause=%s: both seats of the replacement of %s are gone; the role's slot is the plain reconcile's again", e.Cause, e.Predecessor))
 			c.clearReplacement(t, e)

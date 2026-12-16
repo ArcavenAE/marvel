@@ -131,11 +131,15 @@ func (c *Controller) actOnBusRecord(t *api.Team, role *api.Role, sess api.Sessio
 		return
 	}
 
-	// A pending request or a shift under way holds the record, whoever it is for:
-	// a shift is a whole role's. When the hold clears the record is dropped if its
-	// seat is gone, and otherwise the seat's own request opens.
+	// A pending request, a standing replacement or a shift under way holds the
+	// record, whoever it is for. Only what will shift the whole role marks it
+	// held: when that hold clears, a record whose seat is gone is dropped and the
+	// completed shift opens the episode. A replacement ends one seat and shifts
+	// no role. Otherwise the seat's own request opens.
 	if c.busShiftHolds(t, role) {
-		c.markBusHeld(sess)
+		if roleShiftComing(t, role) {
+			c.markBusHeld(sess)
+		}
 		return
 	}
 
@@ -151,13 +155,30 @@ func (c *Controller) busBeatStale(sess api.Session, now time.Time) bool {
 	return sess.LastBusBeat.IsZero() || now.Sub(sess.LastBusBeat) > api.BusHealthTimeout
 }
 
-// busShiftHolds reports whether a record must wait: a request is pending for the
-// role, a team shift is under way, or the team is being pruned and starts none.
+// busShiftHolds reports whether a record must wait: a request is pending for a
+// seat of the role, a replacement of the role stands, a team shift is under way,
+// or the team is being pruned and starts none.
 func (c *Controller) busShiftHolds(t *api.Team, role *api.Role) bool {
-	if _, ok := t.ShiftRequests[role.Name]; ok {
+	for _, req := range t.ShiftRequests {
+		if req.Role == role.Name {
+			return true
+		}
+	}
+	return len(replacementsOfRole(t, role.Name)) > 0 || roleShiftComing(t, role)
+}
+
+// roleShiftComing reports whether what holds a record will shift the role: a
+// team shift under way, a prune, or a pending request for a role shift.
+func roleShiftComing(t *api.Team, role *api.Role) bool {
+	if t.Shift.Phase != api.ShiftNone || t.Pruning != nil {
 		return true
 	}
-	return t.Shift.Phase != api.ShiftNone || t.Pruning != nil
+	for _, req := range t.ShiftRequests {
+		if req.Role == role.Name && shiftsRole(req) {
+			return true
+		}
+	}
+	return false
 }
 
 // startBusShift shifts the seat's role, the way a manual shift does: through the
@@ -169,7 +190,7 @@ func (c *Controller) startBusShift(t *api.Team, role *api.Role, sess api.Session
 			origin: NoticeManual,
 			detail: fmt.Sprintf("the director shim of %s left on a refused credential that was repaired", sess.Key()),
 		}, now)
-		_, ok := t.ShiftRequests[role.Name]
+		_, ok := t.ShiftRequests[sess.Key()]
 		return ok
 	}
 	if c.autoShiftsThisTick >= maxAutoShiftsPerTick {

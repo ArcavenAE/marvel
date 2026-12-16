@@ -147,7 +147,7 @@ func TestARepairedExitThatShiftsPublishesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := f.evalBus()
-	if req, ok := got.ShiftRequests[testShiftRole]; !ok || req.Cause != api.HandoffCauseBusRepaired {
+	if req, ok := roleRequest(got, testShiftRole); !ok || req.Cause != api.HandoffCauseBusRepaired {
 		t.Fatalf("ShiftRequests = %+v, want a %q request so the case under test is a shift", got.ShiftRequests, api.HandoffCauseBusRepaired)
 	}
 	f.onlySend(0)

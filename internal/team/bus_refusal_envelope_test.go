@@ -223,7 +223,7 @@ func TestARefusedRecordDoesNotOpenTheEpisodeSoARepairInsideTheHourShifts(t *test
 		t.Fatal(err)
 	}
 	got = f.evalBus()
-	if req, ok := got.ShiftRequests[testShiftRole]; !ok || req.Session != succ.Key() || req.Cause != api.HandoffCauseBusRepaired {
+	if req, ok := roleRequest(got, testShiftRole); !ok || req.Session != succ.Key() || req.Cause != api.HandoffCauseBusRepaired {
 		t.Fatalf("ShiftRequests = %+v, want a repaired request for %s", got.ShiftRequests, succ.Key())
 	}
 }
@@ -328,7 +328,7 @@ func (f *busDeliverFixture) finishShift(old api.Session) {
 	}
 	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
 		live.Shift = api.ShiftState{}
-		delete(live.ShiftRequests, testShiftRole)
+		dropRoleRequests(live, testShiftRole)
 		return nil
 	}); err != nil {
 		f.t.Fatal(err)
@@ -384,7 +384,7 @@ func TestARepairedRecordDuringAPendingRequestIsDroppedWhenItCompletesAndOpensThe
 	if err := f.finalBeat(s, api.BusBeatCauseRepaired); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.evalBus(); len(got.ShiftRequests) != 1 || got.ShiftRequests[testShiftRole].Cause != api.HandoffCauseManual {
+	if got := f.evalBus(); len(got.ShiftRequests) != 1 || roleReq(got, testShiftRole).Cause != api.HandoffCauseManual {
 		t.Fatalf("ShiftRequests = %+v, want the pending manual request alone", got.ShiftRequests)
 	}
 	f.midShift(s)
@@ -625,7 +625,7 @@ func TestAnotherRolesPendingRequestDoesNotHoldARepairedRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := f.evalBus()
-	if req, ok := got.ShiftRequests[testShiftRole]; !ok || req.Session != s.Key() || req.Cause != api.HandoffCauseBusRepaired {
+	if req, ok := roleRequest(got, testShiftRole); !ok || req.Session != s.Key() || req.Cause != api.HandoffCauseBusRepaired {
 		t.Fatalf("ShiftRequests = %+v, want %s's own repaired request beside the other role's", got.ShiftRequests, s.Key())
 	}
 }
@@ -731,7 +731,7 @@ func TestAHoldThatClearsWithTheSeatStillThereOpensItsOwnRequest(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if req := got.ShiftRequests[testShiftRole]; req.Session != a.Key() {
+				if req := roleReq(got, testShiftRole); req.Session != a.Key() {
 					t.Fatalf("setup: the manual request asks %s, want the older replica %s", req.Session, a.Key())
 				}
 			}
@@ -744,7 +744,7 @@ func TestAHoldThatClearsWithTheSeatStillThereOpensItsOwnRequest(t *testing.T) {
 			if running && len(held.ShiftRequests) != 0 {
 				t.Fatalf("a record shifted during a running shift: %+v", held.ShiftRequests)
 			}
-			if !running && (len(held.ShiftRequests) != 1 || held.ShiftRequests[testShiftRole].Session != a.Key()) {
+			if !running && (len(held.ShiftRequests) != 1 || roleReq(held, testShiftRole).Session != a.Key()) {
 				t.Fatalf("ShiftRequests = %+v, want replica A's request left alone", held.ShiftRequests)
 			}
 
@@ -757,7 +757,7 @@ func TestAHoldThatClearsWithTheSeatStillThereOpensItsOwnRequest(t *testing.T) {
 			f.clearHold()
 			f.goStale(b)
 			got := f.evalBus()
-			if req, ok := got.ShiftRequests[testShiftRole]; !ok || req.Session != b.Key() || req.Cause != api.HandoffCauseBusRepaired {
+			if req, ok := roleRequest(got, testShiftRole); !ok || req.Session != b.Key() || req.Cause != api.HandoffCauseBusRepaired {
 				t.Fatalf("ShiftRequests = %+v, want B's own repaired request once the hold clears", got.ShiftRequests)
 			}
 			if n := f.count(events.KindBusRefusalReported); n != 0 {
@@ -824,7 +824,7 @@ func (f *listFixture) clearHold() {
 	f.t.Helper()
 	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
 		live.Shift = api.ShiftState{}
-		delete(live.ShiftRequests, testShiftRole)
+		dropRoleRequests(live, testShiftRole)
 		return nil
 	}); err != nil {
 		f.t.Fatal(err)
@@ -859,7 +859,7 @@ func TestAHoldThatClearsWithTheGenerationAdvancedAndTheSeatAliveOpensItsOwnReque
 	if got.Generation != 2 {
 		t.Fatalf("setup: generation = %d, want it left at 2", got.Generation)
 	}
-	if req, ok := got.ShiftRequests[testShiftRole]; !ok || req.Session != b.Key() || req.Cause != api.HandoffCauseBusRepaired {
+	if req, ok := roleRequest(got, testShiftRole); !ok || req.Session != b.Key() || req.Cause != api.HandoffCauseBusRepaired {
 		t.Fatalf("ShiftRequests = %+v, want B's own repaired request, its seat being alive", got.ShiftRequests)
 	}
 	if n := f.count(events.KindBusRefusalReported); n != 0 {
@@ -914,7 +914,7 @@ func TestARepairedRecordOnASeatThatNeverBeatOpensItsRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := f.evalBus()
-	if req, ok := got.ShiftRequests[testShiftRole]; !ok || req.Session != s.Key() || req.Cause != api.HandoffCauseBusRepaired {
+	if req, ok := roleRequest(got, testShiftRole); !ok || req.Session != s.Key() || req.Cause != api.HandoffCauseBusRepaired {
 		t.Fatalf("ShiftRequests = %+v, want a repaired request for %s", got.ShiftRequests, s.Key())
 	}
 }

@@ -2586,6 +2586,13 @@ func askedWithoutCondition(cause string) bool {
 	return cause == api.HandoffCauseManual || cause == api.HandoffCauseBusRepaired
 }
 
+// shiftsRole reports whether a request's marker shifts the whole role rather
+// than replacing the one seat asked: a manual role shift, or a repaired bus
+// credential.
+func shiftsRole(req api.ShiftRequest) bool {
+	return !req.Replace && askedWithoutCondition(req.Cause)
+}
+
 func hasCondition(conds []api.ShiftCondition, on string) bool {
 	for _, c := range conds {
 		if c.On == on {
