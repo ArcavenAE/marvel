@@ -419,9 +419,14 @@ func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Repla
 				return
 			}
 		}
-		c.emitReplaceEvent(t, e, pred, events.KindShiftReplaceAborted, events.SeverityWarning,
-			fmt.Sprintf("cause=%s: the replacement of %s by %s stood past %s; the successor was deleted and %s keeps running",
-				e.Cause, e.Predecessor, e.Successor, c.shiftTimeout(), e.Predecessor))
+		msg := fmt.Sprintf("cause=%s: the replacement of %s by %s stood past %s; the successor was deleted and %s keeps running",
+			e.Cause, e.Predecessor, e.Successor, c.shiftTimeout(), e.Predecessor)
+		if !predAlive {
+			c.keepGonePredecessor(t, role, e)
+			msg = fmt.Sprintf("cause=%s: the replacement of %s by %s stood past %s with no ready successor, and %s is gone; the role's slot is the plain reconcile's again",
+				e.Cause, e.Predecessor, e.Successor, c.shiftTimeout(), e.Predecessor)
+		}
+		c.emitReplaceEvent(t, e, pred, events.KindShiftReplaceAborted, events.SeverityWarning, msg)
 		c.clearReplacement(t, e)
 		return
 	}
@@ -453,9 +458,7 @@ func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Repla
 		case succAlive:
 			// Wait for the successor to be ready.
 		default:
-			// The next spawn names the seat that went, as a crash repair does
-			// (marvel#1402), at the generation plain reconcile spawns at.
-			c.keepRestartPredecessor(t, role.Name, t.Generation, e.Predecessor)
+			c.keepGonePredecessor(t, role, e)
 			c.emitReplaceEvent(t, e, pred, events.KindShiftReplaceAborted, events.SeverityWarning,
 				fmt.Sprintf("cause=%s: both seats of the replacement of %s are gone; the role's slot is the plain reconcile's again", e.Cause, e.Predecessor))
 			c.clearReplacement(t, e)
@@ -491,6 +494,12 @@ func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Repla
 	}
 	c.emitSeatDrained(t, role, e, pred, e.Reason, fmt.Sprintf("handoff_present_at_drain=%t", present))
 	c.clearReplacement(t, e)
+}
+
+// keepGonePredecessor has the next spawn name the seat that went, as a crash
+// repair does (marvel#1402), at the generation plain reconcile spawns at.
+func (c *Controller) keepGonePredecessor(t *api.Team, role *api.Role, e api.Replacement) {
+	c.keepRestartPredecessor(t, role.Name, t.Generation, e.Predecessor)
 }
 
 // noteReplaceStuck says once that a ready pair stands past the shift timeout

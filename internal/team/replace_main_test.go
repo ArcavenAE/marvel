@@ -2,6 +2,7 @@ package team
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -143,7 +144,7 @@ func TestARepairedCredentialShiftsTheRoleAndNotOneSeat(t *testing.T) {
 func TestAReplacementThatLosesBothSeatsKeepsThePredecessor(t *testing.T) {
 	f := newReplFixture(t, "test-repl-bothgone", ageCond())
 	a, _ := f.pair(1, time.Hour, time.Hour, 0)
-	f.setGeneration(3) // the plain spawn is at the team's generation
+	f.setGeneration(4) // the plain spawn is at the team's generation
 	f.entry(a, 2, api.ShiftTriggerMaxAge, false, f.clock.Now())
 	if err := f.store.DeleteSession(a.Key()); err != nil {
 		t.Fatal(err)
@@ -211,5 +212,42 @@ func TestReplacementsAndBusRefusalsSurviveARestart(t *testing.T) {
 	}
 	if req := got.ShiftRequests[pred]; req.Role != testShiftRole || len(got.ShiftRequests) != 1 {
 		t.Errorf("ShiftRequests after rekey = %+v", got.ShiftRequests)
+	}
+}
+
+// Past the deadline with the successor unready and the predecessor already
+// gone, the entry clears too: the next spawn still names the predecessor, and
+// the event does not say it keeps running.
+func TestAnOverdueReplacementWhosePredecessorIsGoneKeepsIt(t *testing.T) {
+	for _, tc := range []struct {
+		name, ws  string
+		successor bool
+	}{
+		{"successor not ready", "test-repl-overdue", true},
+		{"successor never created", "test-repl-overduenone", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReplFixture(t, tc.ws, ageCond())
+			a, _ := f.pair(1, time.Hour, time.Hour, 0)
+			f.setGeneration(4)
+			f.entry(a, 2, api.ShiftTriggerMaxAge, tc.successor, f.clock.Now())
+			if err := f.store.DeleteSession(a.Key()); err != nil {
+				t.Fatal(err)
+			}
+			f.clock.Advance(f.ctrl.shiftTimeout() + time.Second)
+
+			got := f.pass()
+			if len(got.Replacements) != 0 {
+				t.Fatalf("Replacements = %+v, want the entry cleared", got.Replacements)
+			}
+			preds := f.ctrl.pendingCrashPredecessors(&got, testShiftRole, got.Generation)
+			if len(preds) != 1 || preds[0] != a.Key() {
+				t.Errorf("predecessors for the next spawn = %v, want %s", preds, a.Key())
+			}
+			aborted := f.ring.Snapshot(events.Filter{Kind: events.KindShiftReplaceAborted}, 0)
+			if len(aborted) != 1 || strings.Contains(aborted[0].Message, "keeps running") || !strings.Contains(aborted[0].Message, a.Key()+" is gone") {
+				t.Errorf("aborted events = %+v, want one that says %s is gone", aborted, a.Key())
+			}
+		})
 	}
 }
