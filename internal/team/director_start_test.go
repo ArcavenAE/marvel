@@ -186,7 +186,7 @@ func TestCrashRepairSeatLaunchesWithNoStart(t *testing.T) {
 	if len(first) != 1 {
 		t.Fatalf("setup: seats = %d, want 1", len(first))
 	}
-	// The pane's shell writes the file after ReconcileOnce returns.
+	// The pane's shell may write the file after ReconcileOnce returns.
 	launchEnv(t, dir, first[0].Name, nil)
 	known := envFiles(dir, first[0].Name)
 	if len(known) != 1 {
@@ -218,7 +218,7 @@ func TestHealthRestartSeatLaunchesWithNoStart(t *testing.T) {
 	if len(seats) != 1 {
 		t.Fatalf("setup: seats = %d, want 1", len(seats))
 	}
-	// The pane's shell writes the file after ReconcileOnce returns.
+	// The pane's shell may write the file after ReconcileOnce returns.
 	launchEnv(t, dir, seats[0].Name, nil)
 	known := envFiles(dir, seats[0].Name)
 	if len(known) != 1 {
@@ -315,7 +315,7 @@ func TestRecreatedSeatLaunchesAtTheHead(t *testing.T) {
 	if len(first) != 1 {
 		t.Fatalf("setup: seats = %d, want 1", len(first))
 	}
-	// The pane's shell writes the file after ReconcileOnce returns.
+	// The pane's shell may write the file after ReconcileOnce returns.
 	launchEnv(t, dir, first[0].Name, nil)
 	known := envFiles(dir, first[0].Name)
 	if err := mgr.Delete(first[0].Key()); err != nil {
