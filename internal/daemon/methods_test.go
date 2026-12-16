@@ -52,6 +52,9 @@ var declaredSets = map[string]string{
 	daemonrpc.MethodSuspend:           "L",
 	daemonrpc.MethodTeamHibernate:     "L",
 	daemonrpc.MethodTeamWake:          "L",
+	daemonrpc.MethodFailoverHold:      "L",
+	daemonrpc.MethodFailoverRelease:   "L",
+	daemonrpc.MethodFailoverClear:     "L",
 	daemonrpc.MethodEventsWatch:       "W",
 }
 

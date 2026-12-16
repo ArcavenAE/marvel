@@ -36,7 +36,7 @@ The distinction this document exists to hold:
 
 The ruling this rests on (2026-08-01, reaffirmed 2026-09-16): external NATS,
 marvel-supervised; embedded NATS declined; marvel owns the events, director
-owns the envelope. Section 6 of the orc's `docs/design/utility-event-plane.md`
+owns the envelope. Section 6 of the utility event plane design (outside this repository)
 made the internal-bus-as-source statement explicit: "the marvel event set is
 designed with that bus as the source of truth and NATS as one projection, not
 as if NATS were marvel's only bus." The one-bus-vs-two dissent recorded on
@@ -234,8 +234,8 @@ Ticket `aae-orc-zhx6x`, rewritten to this half only. The tap is a second
 that publishes each event to `events.marvel.<cluster>.<kind>` on the local
 broker. The ring's `Kind` constants are the subject catalog: a kind is a
 subject token, and there is no second registry to drift from the first.
-Subject shapes: orc `docs/design/parties-2026-09-16/utility-event-addresses-alignment-with-G.md`
-section 2 and `bus-address-hierarchy.md` section 3.1 (marvel events stay
+Subject shapes: section 2 of an address alignment design and section 3.1 of the
+bus address hierarchy design, both outside this repository (marvel events stay
 cluster-local; they reach the fleet tier only by supervisor lift or an
 opt-in leaf import; lifting is explicit, never automatic mirroring).
 
@@ -377,8 +377,9 @@ act (`ikxil`).
 
 ## Appendix A: marvel-builder's locate report (provenance)
 
-Copied verbatim from the scratchpad on 2026-09-16 because the scratchpad is
-not durable. Author seat: fleet-marvel-builder-g2-0. Line numbers in it are
+Copied from the scratchpad on 2026-09-16 because the scratchpad is not durable,
+verbatim except that references to files outside this repository are now
+described in words. Author seat: fleet-marvel-builder-g2-0. Line numbers in it are
 against the marvel checkout the builder read; those cited in the body above
 were re-checked against `b798131` and match.
 
@@ -409,7 +410,7 @@ were re-checked against `b798131` and match.
 >
 > Design text, in order of concreteness:
 >
-> - orc docs/design/utility-event-plane.md section 6 (2026-09-16, ruled, nothing
+> - the utility event plane design (outside this repository) section 6 (2026-09-16, ruled, nothing
 >   built). The only explicit "internal bus as source, NATS as projection"
 >   statement. Ring kind constants are the catalog; tap at warning and above onto
 >   events.marvel.<cluster>.>; two new kinds daemon.stopping and daemon.started;
@@ -435,7 +436,7 @@ were re-checked against `b798131` and match.
 >   signal path; (c) adapter typed events become primary with ring and state
 >   machine as two subscribers. Unanswered.
 > - marvel/docs/design/service-provider/{README,02-architecture,03-probes-and-roadmap}.md
->   and orc _kos/ideas/marvel-service-provider-architecture.md plus
+>   and a service provider architecture idea note outside this repository, plus
 >   _kos/nodes/frontier/question-marvel-service-provider-shape.yaml (2026-08-15,
 >   speculative, RELOCATION-PENDING to marvel/_kos). The "backplane" framing: the
 >   internal parts fabric (register, route, supervise, meter); "the reconciler,
@@ -444,9 +445,9 @@ were re-checked against `b798131` and match.
 >   (transport benchmark; lists embedded NATS as a lead, which conflicts with the
 >   2026-08-01 declined ruling), aae-orc-zsd5 (push vs poll). Dissent recorded:
 >   one-bus-vs-two.
-> - orc docs/design/state-observation-requirements.md (2026-08-25): R1 typed
+> - the state observation requirements (2026-08-25, outside this repository): R1 typed
 >   slot, R2 an active reader; the two requirements a real internal bus satisfies.
-> - orc docs/design/director-envelope-and-adapter-events.md (2026-07-05):
+> - the director envelope and adapter events design (2026-07-05, outside this repository):
 >   adapter events transport is "in-process (adapter -> session manager),
 >   optionally re-published"; envelope = director, events = marvel.
 > - Note: aae-orc-zhx6x's notes say "design in marvel/_kos", but zero zhx6x hits

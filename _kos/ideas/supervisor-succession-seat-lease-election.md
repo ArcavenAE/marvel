@@ -25,7 +25,7 @@
 - **Specimen:** bd `aae-orc-nzh7c`.
 - **Reconciled with:** the agent-identifiers party recommendation
   (2026-09-26, seven seats; bd `aae-orc-ep8n3`), received after the first
-  draft as director's summary, and orc `docs/design/bus-address-hierarchy.md`
+  draft as director's summary, and the bus address hierarchy design, kept outside this repository
   (the fleet, cluster, slot, inst tokens adopted 2026-09-16). This doc now uses
   their names; see "Reconciliation with the agent-identifiers recommendation"
   below. Two items still wait on the operator's rulings and stay marked

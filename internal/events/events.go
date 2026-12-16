@@ -207,10 +207,20 @@ const (
 	// team's supervisor roles may spawn (section 6, step 1). Message carries
 	// the checks that were skipped, if any.
 	KindTeamWaking Kind = "team.waking"
+	// KindFailoverHeld and KindFailoverReleased record a person's hold or
+	// release of a failover policy or of an account as a failover target
+	// (docs/design/account-failover-policy.md section 2.1).
+	KindFailoverHeld     Kind = "failover.held"
+	KindFailoverReleased Kind = "failover.released"
 	// KindTeamWoken records that a woken team's last seat started and the
 	// hibernate mark cleared (section 6, step 4). Message names the seats
 	// started fresh, and the supervisors not up by their health timeout.
 	KindTeamWoken Kind = "team.woken"
+	// KindTeamResumedOnBoot records that daemon start set a cold team to
+	// converge because it was running before the host or the daemon went away
+	// (docs/design/resume-on-boot.md section 2.3). Message names the roles
+	// withheld, if any.
+	KindTeamResumedOnBoot Kind = "team.resumed-on-boot"
 	// KindShiftHandoffUndelivered records, once per transition from delivered
 	// to undelivered, that the escalation could not be published to the team's
 	// supervisor. Message carries the error (handoff-missing-delivery.md, H5).
@@ -448,6 +458,11 @@ const (
 	// directory: a pattern name no record names, or the recorded legacy file of a
 	// seat that has ended. It names the file, never its contents.
 	KindSecretFileSwept Kind = "secret.file.swept"
+	// KindBusRefusalReported is a refused-credential report from a seat's shim
+	// that marvel does not turn into a shift: a refusal that outlasted the shim's
+	// bound, or a second repair of the same role inside the episode hour. It names
+	// the cause code, never a credential (marvel#1730).
+	KindBusRefusalReported Kind = "bus.refusal-reported"
 	// KindReconcileLeft records that a daemon found marvel-* tmux state
 	// it does not own and left it running, which is the default posture
 	// ratified 2026-08-07.
@@ -651,7 +666,10 @@ var allKinds = []Kind{
 	KindShiftHandoffMissing,
 	KindTeamHibernated,
 	KindTeamWaking,
+	KindFailoverHeld,
+	KindFailoverReleased,
 	KindTeamWoken,
+	KindTeamResumedOnBoot,
 	KindShiftHandoffUndelivered,
 	KindShiftHoldReleased,
 	KindShiftSeatDrained,
@@ -707,6 +725,7 @@ var allKinds = []Kind{
 	KindSecretFileRestored,
 	KindSecretFileClear,
 	KindSecretFileSwept,
+	KindBusRefusalReported,
 	KindReconcileLeft,
 	KindSecretDirInTemp,
 	KindCredentialPut,

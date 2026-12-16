@@ -1,0 +1,31 @@
+# Built from a raw claude 2.1.345 capture of the prompt (80 columns, escapes and
+# colors, sha256 11a0556545db63bff0a4eaaf5f3193bbfe885ba2854e324cfc756889e96a7358,
+# internal/devchan/testdata/claude-2.1.345-dev-channels.raw). The sample beside
+# this file is that capture with its color sequences removed, which is the form
+# the watchdog reads: capture-pane -p -J prints no escape, and Normalize refuses
+# one. The footer row is lower case in the real screen ("enter to confirm", "esc
+# to cancel"); the 2.1.310 rows this pattern started from have it capitalized.
+#
+# The rows are the 2.1.310 rows with that footer: option 1, option 2, one blank
+# row, the footer. The "Channels:" line is left out, so another channel name
+# still matches and parks; the answer (internal/devchan) acts only on the exact
+# director line. The variable span is the cursor column, bounded to 1 character
+# (var_runes).
+#
+# Range: 2.1.345 only. The reason is "other", as at 2.1.310.
+id: dev-channels-consent
+version: 1
+harness: claude
+harness_version: 2.1.345
+version_range:
+  min: 2.1.345
+  max: 2.1.345
+state: parked
+reason: other
+sample_width: 80
+var_runes: 1
+rows:
+  - "  {{var}} 1. I am using this for local development"
+  - "  {{var}} 2. Exit"
+  - ""
+  - "  enter to confirm · esc to cancel"

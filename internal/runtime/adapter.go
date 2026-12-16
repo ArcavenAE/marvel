@@ -611,6 +611,9 @@ func constructedEnvQuiet(ctx *LaunchContext, quiet bool) map[string]string {
 	if ctx.Session.Predecessor != "" {
 		env[api.PredecessorEnv] = ctx.Session.Predecessor
 	}
+	if ctx.Session.DirectorStart != "" {
+		env[api.DirectorStartEnv] = ctx.Session.DirectorStart
+	}
 	if !ctx.Session.HandoffRequestedAt.IsZero() {
 		env[api.HandoffRequestedAtEnv] = ctx.Session.HandoffRequestedAt.UTC().Format(time.RFC3339)
 	}

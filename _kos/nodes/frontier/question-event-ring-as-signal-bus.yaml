@@ -130,7 +130,7 @@ content: |
     metering without touching the ring's shape.
 
   Provenance note: this node's evidence comes from an agent-operated
-  recon campaign (orc issues #239, #242) rather than a marvel session.
+  recon campaign (two issues outside this repository) rather than a marvel session.
   Scope was measurement only; no fix or schema was proposed.
 
   HARVEST 2026-11-17 (read at main b7c1f891). "Nothing reads the ring at all"

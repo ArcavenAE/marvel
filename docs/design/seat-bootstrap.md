@@ -319,7 +319,7 @@ out until every line passes or is ruled acceptable:
     that root, `WorkDirSource = root`, and `CLAUDE.md` still loads.
 13. Trust by ancestor, operator-run by hand with marvel not involved: open
     Claude Code in a new child of a trusted directory that has no key of its
-    own (`<orc root>/sb0-child`) and record whether the trust dialog
+    own (`sb0-child`, under the parent checkout) and record whether the trust dialog
     appears, once for a plain child and once for a child that is its own
     git repository. The reviewer measured on 2.1.288 that the walk stops at
     the git root (the git child gets the dialog, the plain child does not);

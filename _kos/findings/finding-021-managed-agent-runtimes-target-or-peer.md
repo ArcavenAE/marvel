@@ -4,7 +4,7 @@
 - **Status:** captured. Ruling made; the central premise of the probe brief was checked and partly refuted; the vendor arms diverge and are split.
 - **Probe:** documentation study (AWS Bedrock AgentCore devguide, Google Cloud Gemini Enterprise Agent Platform docs, both read 2026-08-09) plus a code read of this repository at `0886801`. No cloud resources were provisioned and nothing was spent, so every vendor capability below is documented-only unless it says otherwise.
 - **bd:** aae-orc-1s7y
-- **Prior art extended, not re-derived:** orc `_kos/ideas/agentcore-crosswalk.md` (2026-07-17), which ran AgentCore against the platform vision as an external audit. This is the inverse reading: marvel as the thing deployed or composed.
+- **Prior art extended, not re-derived:** an AgentCore crosswalk (2026-07-17, kept outside this repository), which ran AgentCore against the platform vision as an external audit. This is the inverse reading: marvel as the thing deployed or composed.
 
 ## The ruling
 

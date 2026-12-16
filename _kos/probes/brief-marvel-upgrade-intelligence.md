@@ -51,7 +51,7 @@
 
 ## Sources
 
-Code: marvel bc327df. Issues: marvel#339, #143, #485, #486, #495; PR #482; the third cluster's bring-up issue. Graph: `elem-staged-activation-upgrades`, finding-042, finding-061, `docs/design/bus-as-service.md` section 5, orc `_kos/ideas/marvel-staged-activation-upgrades.md`.
+Code: marvel bc327df. Issues: marvel#339, #143, #485, #486, #495; PR #482; the third cluster's bring-up issue. Graph: `elem-staged-activation-upgrades`, finding-042, finding-061, `docs/design/bus-as-service.md` section 5, a staged activation idea note outside this repository.
 
 Prior art:
 - Pluto: https://pluto.docs.fairwinds.com/advanced/
