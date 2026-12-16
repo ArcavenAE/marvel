@@ -220,11 +220,15 @@ func (c *Controller) publishedClause(sessKey string) string {
 
 // causeClause says, in the envelope's text, why the seat was asked.
 func causeClause(role *api.Role, req api.ShiftRequest) string {
-	if req.Cause == api.ShiftTriggerContextPressure {
+	switch req.Cause {
+	case api.ShiftTriggerContextPressure:
 		return "had a context nearly full"
-	}
-	if req.Cause == api.HandoffCauseHibernate {
+	case api.HandoffCauseHibernate:
 		return "was asked to write its handoff for a hibernate"
+	case api.HandoffCauseBusRepaired:
+		return "had its bus credential repaired"
+	case api.HandoffCauseManual:
+		return "was asked by an operator to write its handoff for a shift"
 	}
 	for _, cond := range role.Shift.Conditions() {
 		if cond.On == api.ShiftTriggerMaxAge {
