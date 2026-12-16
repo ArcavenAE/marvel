@@ -2492,10 +2492,10 @@ roles:
 			if !ok || req.Role != role.Name {
 				continue
 			}
-			// A manual request names no condition: an operator asked, so the
-			// policy cannot have removed the cause, and it is advanced on a role
-			// that declares no automatic trigger at all (marvel#1447).
-			if req.Cause != api.HandoffCauseManual && !hasCondition(conds, req.Cause) {
+			// A request no condition asked for (askedWithoutCondition) is kept
+			// whatever the policy declares, and advanced on a role that declares
+			// no automatic trigger at all (marvel#1447).
+			if !askedWithoutCondition(req.Cause) && !hasCondition(conds, req.Cause) {
 				// The policy that asked no longer declares the cause.
 				c.dropShiftRequest(t, key, holdReasonPolicyRemoved)
 				continue
@@ -2576,6 +2576,14 @@ func (c *Controller) normalizeShiftRequests(t *api.Team) {
 		return
 	}
 	fix(t.ShiftRequests)
+}
+
+// askedWithoutCondition reports whether a handoff request's cause is one no
+// shift condition declares: an operator asked (manual), or a seat's refused bus
+// credential was repaired (docs/design/bus-credential-reports.md). A policy
+// cannot have removed such a cause.
+func askedWithoutCondition(cause string) bool {
+	return cause == api.HandoffCauseManual || cause == api.HandoffCauseBusRepaired
 }
 
 func hasCondition(conds []api.ShiftCondition, on string) bool {
