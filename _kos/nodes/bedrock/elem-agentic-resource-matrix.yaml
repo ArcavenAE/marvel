@@ -25,7 +25,8 @@ content: |
   the prop; this node is the ratification record.
 
   Operator-ratified 2026-08-01 (marvel remap governance interview,
-  round 1; section 4 of the remap record). Promoted from
+  round 1; section 4 of the 2026-08 remap record, kept outside this
+  repository). Promoted from
   the orc idea file.
 edges:
   - target: elem-k8s-resource-model

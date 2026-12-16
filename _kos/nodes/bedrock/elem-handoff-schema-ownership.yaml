@@ -12,7 +12,8 @@ content: |
   - kos/packs may shape templates later.
 
   Operator-ratified 2026-08-01 (marvel remap governance interview,
-  round 3; section 4 of the remap record).
+  round 3; section 4 of the 2026-08 remap record, kept outside this
+  repository).
 edges:
   - target: question-shifts
     type: derives

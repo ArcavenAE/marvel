@@ -29,7 +29,7 @@ Last updated: 2026-04-13 (session-017: runtime adapters, mrvl://, release pipeli
 Resource types map k8s concepts to agent orchestration: Workspace (namespace),
 Session (pod), Runtime (container image), Team (deployment), Endpoint (service),
 Pack (configmap), Host (node). TOML manifests, reconciliation loop.
-Evidence: implemented and working in MVP. ADR-003.
+Evidence: implemented and working in MVP. See ADR-003.
 
 ### B2: tmux as Session Substrate
 Agents are processes in tmux panes. Start, stop, restart, health check, capture

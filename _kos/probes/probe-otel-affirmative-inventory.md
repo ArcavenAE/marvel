@@ -368,7 +368,7 @@ declares one gauge, `marvel.agent.context_window_percent`. Nothing in the daemon
 imports the package. Its only importer in the tree is `cmd/simulator`, which
 records simulated engine values into the gauge through `engine.OnRecord`. There
 is no collector, no trace export, and no ingest path, and the OTEL funnel is
-HELD per section 2 of the remap record. Marvel is an OTEL
+HELD per section 2 of the 2026-08 remap record (kept outside this repository). Marvel is an OTEL
 producer of one simulated gauge. That is the whole of it today.
 
 (This corrects the frontier node's phrasing in one small way: the node says the

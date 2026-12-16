@@ -377,8 +377,9 @@ act (`ikxil`).
 
 ## Appendix A: marvel-builder's locate report (provenance)
 
-Copied verbatim from the scratchpad on 2026-09-16 because the scratchpad is
-not durable. Author seat: fleet-marvel-builder-g2-0. Line numbers in it are
+Copied from the scratchpad on 2026-09-16 because the scratchpad is not durable,
+verbatim except that references to files outside this repository are now
+described in words. Author seat: fleet-marvel-builder-g2-0. Line numbers in it are
 against the marvel checkout the builder read; those cited in the body above
 were re-checked against `b798131` and match.
 

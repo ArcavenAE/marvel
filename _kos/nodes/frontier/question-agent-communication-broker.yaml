@@ -34,7 +34,7 @@ content: |
   protocol).
 
   **2026-08-01 ruling (marvel remap governance interview, round 2; section 4
-  of the remap record):** external NATS,
+  of the 2026-08 remap record, kept outside this repository):** external NATS,
   marvel-supervised as a declared workload (the same supervision
   pattern as the sidecar-collector spike, `aae-orc-h6ck`). Embedded
   NATS declined; nats-server becomes a runtime dependency via
