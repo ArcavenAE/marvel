@@ -150,8 +150,8 @@ content: |
     multi-host (question-multi-host), where more daemons mean more
     exposed ports rather than one.
 
-  Provenance note: evidence from an agent-operated recon campaign (orc
-  issues #239, #243) rather than a marvel session. Measurement only; no
+  Provenance note: evidence from an agent-operated recon campaign (two issues
+  outside this repository) rather than a marvel session. Measurement only; no
   fix proposed and the trust-model and bus questions left to their
   owners.
 

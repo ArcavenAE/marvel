@@ -468,7 +468,7 @@ The adopted shape (roadmap M2): an **external NATS bus, supervised by
 marvel as a declared workload**. Marvel stays thin and nats-server becomes
 a runtime dependency; embedded NATS was declined. Marvel owns the events,
 director owns the envelope. Ruling: roadmap milestone M2 and sections 2 and 4
-of the remap record. Envelope draft v1 is kept with them, outside this
+of the 2026-08 remap record. Envelope draft v1 is kept with them, outside this
 repository. Open question:
 `_kos/nodes/frontier/question-agent-communication-broker.yaml`.
 
