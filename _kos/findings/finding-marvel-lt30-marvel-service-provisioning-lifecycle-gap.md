@@ -31,7 +31,7 @@ Each of these is a stage marvel's record does not cover: first configuration (th
 | Monitor (health, status) | bus only; adopted entries get a read-only probe | `bus-as-service.md` section 3, MS-7a |
 | Install (put the binary on the host) | no | none |
 | First configure (config, store, users, launch environment on a new host) | bus only: marvel renders the managed broker's config and users | `bus-as-service.md`; nothing for any other provider |
-| Upgrade (a new provider version) | a vision line only | `bus-as-service.md` "Upgrade"; orc idea `marvel-staged-activation-upgrades.md` |
+| Upgrade (a new provider version) | a vision line only | `bus-as-service.md` "Upgrade"; a staged activation idea note outside this repository |
 | Persist across a reboot (marvel's own daemon, and so everything it supervises) | no; the admin guide says "or with systemd, launchd, etc." | `docs/admin-guide.md`, "Background daemon" |
 | bd as a provider | open question | `question-bd-managed-extended-service` |
 | Breadth (task, kv, file, secret classes) | ideas | `_kos/ideas/services-catalog.md`, `marvel-service-classes-beyond-the-bus.md` |

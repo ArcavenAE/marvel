@@ -75,7 +75,7 @@ checkout):
   refresh, and so does an entry of an unsupported type; nothing is skipped,
   so the current view stays and `view.refresh-failed` names the entry. A
   relative symlink that resolves inside the tree is extracted as a link, as
-  aae-orc's `.agents/skills/*` links (`../../.claude/skills/...`) need.
+  the relative skill links in the parent checkout need.
   Relaxing absolute links (kept dangling, or rewritten, never followed) is
   deferred until a viewed repository needs it; on 2026-10-06 none of marvel,
   director, kos or role library tracked a symlink at all.

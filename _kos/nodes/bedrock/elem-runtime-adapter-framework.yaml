@@ -98,7 +98,7 @@ content: |
   "three adapters with graded integration depth" and enumerated
   forestage, claude, and generic. Six are registered. The roster is
   load-bearing for `elem-runtime-names-harness`, which `derives` from
-  this node, and orc `docs/marvel-remap-2026-08.md` section 1 lists
+  this node, and section 1 of the remap record lists
   "six runtime adapters (claude, codex, opencode, forestage,
   simulator, generic) behind one 12-kind event vocabulary" as shipped
   since roadmap rev-2. The evidence line also read "9 tests, 606

@@ -3,8 +3,8 @@
 Probe: `probe-token-quota-pause-recovery.md` (this PR). Specimen: kinu,
 2026-09-28 23:58Z to 2026-09-30 03:48Z. Evidence gathered by
 arcaven-research-supervisor-g5-0 (bus, hub monitor, daemon log, marvel read
-verbs, handoffs, transcripts; working notes in the orc's
-`.session/research/2026-09-30-token-pause-recovery/`, not committed) and by
+verbs, handoffs, transcripts; working notes kept outside this repository,
+not committed) and by
 arcaven-supervisor-g5-0 (the E8 restarts, 2026-09-30 04:00 to 04:07Z). Code
 claims verified by this seat against marvel origin/main b1f4953.
 

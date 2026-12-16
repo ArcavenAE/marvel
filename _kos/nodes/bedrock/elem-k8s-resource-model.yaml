@@ -24,7 +24,7 @@ content: |
   Manifests are TOML by default (YAML also supported per `elem-yaml-manifest-support`).
   Reconciliation loop drives desired → actual state convergence.
 
-  Evidence: implemented and working in MVP. ADR: orc decisions/adr-003.
+  Evidence: implemented and working in MVP. ADR-003.
 
   **Demotion record (2026-08-01, operator-ratified at vision adoption):**
   the k8s analogy is demoted from governing frame to mechanics footnote.
@@ -32,8 +32,8 @@ content: |
   the reconciliation loop, and resource types. The governing frame is
   the agentic resource matrix (`elem-agentic-resource-matrix`); the
   mapping table above remains a mechanics reference, not the pitch and
-  not where design attention starts. Ruling: orc
-  docs/marvel-remap-2026-08.md section 4, round 1.
+  not where design attention starts. Ruling: section 4, round 1, of the
+  remap record.
 edges:
   - target: aae-orc::elem-marvel-control-plane
     type: implements

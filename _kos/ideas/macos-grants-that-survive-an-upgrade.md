@@ -34,7 +34,7 @@ both open:
    (a property of marvel's code).
 
 Reading 2 runs into two fixed limits. Seats do not install launchd agents,
-login items or cron entries (aae-orc `.claude/rules/no-launchd-or-cron.md`),
+login items or cron entries (a standing fleet rule),
 and nobody edits the TCC database. The second limit is also a property of
 macOS: a grant that a program can write for itself would not be a consent.
 So reading 1 is the likelier home of any answer, and reading 2 mostly

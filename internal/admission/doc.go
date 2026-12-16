@@ -104,5 +104,5 @@
 // like a five-line addition. It is not: a vital sign becomes a gate only
 // through a ratified written decision, and structural validity is the only
 // thing that may gate without one. The behavior trigger for that moment is
-// aae-orc's .claude/rules/diagnostic-not-gate.md.
+// the rule that a diagnostic is not a gate.
 package admission

@@ -10,7 +10,7 @@ delete-on-failed-kill fix as #376 (issue #364); issues #365 and #364 are
 still open. Whether 0 is legal desired state (section 5, #335) is not
 ruled. Moved here from the author's local notes so the recommendation has
 a git home. The identifiers recommendation it cites (R1, R2) is at
-aae-orc `docs/design/agent-identifiers-and-work-queues.md`.
+an agent identifiers and work queues design kept outside this repository.
 
 ## 1. Negative counts: confirmed and filed as ArcavenAE/marvel#365
 

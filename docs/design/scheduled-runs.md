@@ -38,7 +38,7 @@ does not survive a respawn.
 |---|---|---|
 | Schedule (CronJob) | `CLAUDE.md` "Model-only, not implemented"; `_kos/nodes/bedrock/elem-k8s-resource-model.yaml` row "CronJob / Schedule / Timed agent tasks" | model-only: no type, code or CLI |
 | The open question | `_kos/nodes/frontier/question-scheduled-cues.yaml` | frontier. Asks whether marvel owns the clock or only a freshness alarm, what a cue delivers to an interactive seat, and where "last ran" lives |
-| Headless completion (ADR-010) | orc `decisions/adr-010-headless-completion-semantics.md`; marvel #244 (`OccupiesReplicaSlot`, `internal/api/budget.go:252`), #246 (writes `succeeded` from the tmux exit status) | **built**. A headless run that exits cleanly holds its replica slot and is not refilled |
+| Headless completion (ADR-010) | ADR-010 (outside this repository); marvel #244 (`OccupiesReplicaSlot`, `internal/api/budget.go:252`), #246 (writes `succeeded` from the tmux exit status) | **built**. A headless run that exits cleanly holds its replica slot and is not refilled |
 | Headless launch | `internal/runtime/claude.go:94-125` | built: `--print --output-format stream-json --verbose`, `--permission-mode` from the role |
 | Stream metering | `internal/usage` | built for headless: tokens per run are observable |
 | Admission | `internal/admission/admission.go:89-93` | built: triggers `apply`, `scale`, `run`, `shift`, `reconcile`; team budgets refuse over-budget growth |
@@ -53,8 +53,8 @@ does not survive a respawn.
 | What | Where | Bearing |
 |---|---|---|
 | Resource model | orc ADR-003, amended by ADR-010 | a new role field or resource is a resource-model change, so it is ratified, not emergent (ADR-007) |
-| Vision | orc `vision.md` line 410: "Scheduling by what actually constrains agents ... context pressure, token spend" | spend, not CPU, is the budget a schedule must respect |
-| Gap 1 | orc `vision.md` line 458, operator attention routing | a scheduled run that ends in a GATE is attention demand; the run should report, not interrupt |
+| Vision | platform vision, line 410: "Scheduling by what actually constrains agents ... context pressure, token spend" | spend, not CPU, is the budget a schedule must respect |
+| Gap 1 | platform vision, line 458, operator attention routing | a scheduled run that ends in a GATE is attention demand; the run should report, not interrupt |
 | Director timers | aae-orc-7vw44 (open): shim `set_timer` | a cue into a live seat is director's, on the bus |
 | Bus scheduling | aae-orc-aubd6 (open): EVENTS_MARVEL with `allow_msg_schedules` | the planned bus path for marvel's events |
 | Quota pause | marvel finding-056 (on marvel#408, not yet merged) | the seats that ran into the account limit were the ones with scheduled tasks; it proposes shedding scheduled work first |
@@ -421,8 +421,7 @@ in docs and trap/detect DST-based timezones in runtime and offer alternative
 fixed time but allow user to ack and use DST anyways".
 
 - **The resource-model change: RULED, amend ADR-010.** The amendment is drafted
-  in the orc's `decisions/adr-010-headless-completion-semantics.md` in its own
-  orc PR, and S-1 depends on it merging.
+  in its own pull request outside this repository, and S-1 depends on it merging.
 - **Interim for the board refresh: RULED, Option A.** Renew the session timer
   by hand on a calendar reminder until S-5, and accept the risk until then.
   (Option B, a host timer outside marvel, is not taken.)
