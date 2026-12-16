@@ -4,7 +4,7 @@ Design for review. No code lands until this doc is reviewed.
 
 **INTERIM.** Everything here is replaced when the session certificate becomes
 the bus and heartbeat credential (aae-orc-5yqw3; the 2026-09-16 ruling in the
-orc's `docs/design/fleet-ca-and-bus-auth.md` section 3.1: "two live
+fleet CA and bus auth design (outside this repository), section 3.1: "two live
 credentials on one session is a defect"). Section 7 lists what is thrown away
 then and what carries over.
 

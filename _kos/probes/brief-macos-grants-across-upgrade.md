@@ -36,7 +36,7 @@ H4. If H1 holds, marvel can compare the designated requirement of the running bi
 | Protected-folder prompt charged to the marvel daemon | observed, and handled by a deny block | aae-orc I-703; marvel#1574 section 13 (the tcc deny block, `tools/sandbox/tcc-deny-block.sh` in aae-orc) |
 | Local Network permission blocking remote cluster calls after an OS upgrade; macOS attributed the connection to the terminal (the responsible app), not to `marvel`; `nc` and `ping` succeeded | observed once; whether the upgrade reset the grant is inferred, and the daemon's own outbound case is untested | READ `_kos/findings/finding-marvel-3gz5-macos-local-network-permission-blocks-remote-cluster.md`, sections "Reading" and "Limits" |
 | Incoming connections held for a new marvel binary until the operator allowed it in the application firewall | observed once, cause found by director | aae-orc ask 01M9KEGZPE1KKMPTMW1RSS5VTY (cancelled when the cause was found) |
-| Seats install no launchd agent, login item or cron entry | ruled | aae-orc `.claude/rules/no-launchd-or-cron.md` |
+| Seats install no launchd agent, login item or cron entry | ruled | a standing fleet rule |
 | Upgrade path: `marvel upgrade`, `marvel daemon reexec` (re-exec at its own path) | built | READ `CLAUDE.md` CLI section; study `_kos/probes/brief-marvel-upgrade-intelligence.md` |
 | Which install channels ship a signed binary | not read | to measure (step A2) |
 

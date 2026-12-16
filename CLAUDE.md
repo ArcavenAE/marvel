@@ -467,9 +467,9 @@ What exists today:
 The adopted shape (roadmap M2): an **external NATS bus, supervised by
 marvel as a declared workload**. Marvel stays thin and nats-server becomes
 a runtime dependency; embedded NATS was declined. Marvel owns the events,
-director owns the envelope. Ruling: orc `docs/roadmap.md` M2 and
-`docs/marvel-remap-2026-08.md` sections 2 and 4. Envelope draft v1: orc
-`docs/design/director-envelope-and-adapter-events.md`. Open question:
+director owns the envelope. Ruling: roadmap milestone M2 and sections 2 and 4
+of the 2026-08 remap record. Envelope draft v1 is kept with them, outside this
+repository. Open question:
 `_kos/nodes/frontier/question-agent-communication-broker.yaml`.
 
 The broker is declared in the client config as a cluster **Services**
@@ -542,7 +542,7 @@ What exists:
   populates. Its only importer is `cmd/simulator`. Treat it as a stub.
 
 There is no collector, no trace export, and no ingest path. The OTEL
-funnel is explicitly HELD (orc `docs/marvel-remap-2026-08.md` section 2).
+funnel is explicitly HELD (section 2 of the remap record, kept outside this repository).
 Design question:
 `_kos/nodes/frontier/question-marvel-otel-architecture.yaml`.
 
@@ -554,8 +554,7 @@ Marvel has no pack subsystem: no `marvel pack` command, no `internal/pack`,
 no Pack type. Prior prose here documented six commands that were never
 built.
 
-Pack management is phased across sideshow and marvel per orc
-`decisions/adr-008-pack-management-phased-sideshow-marvel.md` (accepted
+Pack management is phased across sideshow and marvel per ADR-008 (accepted
 2026-08-01, supersedes ADR-002). **Now:** sideshow installs packs; marvel
 consumes what is on the host filesystem as-is. **Next:** marvel manifests
 declare which packs a workspace needs, and marvel or a marvel agent
@@ -712,7 +711,7 @@ Before starting the next cycle, verify:
 - [ ] Bedrock/frontier/graveyard NODES updated if state changed —
       edit `_kos/nodes/{bedrock,frontier,graveyard}/*.yaml`, NOT charter
       prose. Charter is renderer output (per orc F22,
-      `brief-charter-as-projection-renderer.md`, `kos charter render`).
+      `kos charter render`).
       Subrepo extension tracked in aae-orc-gezz; until it ships, treat
       charter sections outside `<!-- backdrop -->` blocks as read-only
       and edit the underlying nodes.

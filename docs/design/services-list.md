@@ -8,10 +8,9 @@
   record and its section 9 plan). First committed slice of the shape
   sketched in `docs/design/service-provider/` (README, 01, 02, 03); that set
   stays speculative and this document supersedes nothing in it.
-- **Evidence:** `<orchestrator>/_bmad-output/party-mode/bus-as-service-2026-09-16/`
-  (party J, move 2) and
-  `<orchestrator>/_bmad-output/party-mode/marvel-services-rerun-2026-09-16/{litellm,pair,switchyard}/report.md`
-  (the three re-runs whose first moves converged on one generalization).
+- **Evidence:** the bus-as-service party (party J, move 2) and the three
+  marvel-services re-runs (liteLLM, PAIR and Switchyard), whose first moves
+  converged on one generalization; the reports are kept outside this repository.
 
 **What this decides.** Marvel gets one cluster-level list of the services
 it runs, adopts, or reaches, each entry carrying `class`, `provider`, `mode`,

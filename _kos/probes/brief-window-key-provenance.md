@@ -282,5 +282,5 @@ file a new issue.
 - `_kos/probes/study-router-and-backend-layering.md` §24–27
 - `_kos/findings/finding-016-effective-autocompact-window-is-the-predictive-denominator.md`
 - marvel PR #179; ArcavenAE/marvel#181
-- orc `_kos/nodes/frontier/question-silent-success-instruments.yaml`
+- an open question node on silent-success instruments, outside this repository
 - bd: aae-orc-l8v1, aae-orc-bv7m, aae-orc-yfn2, aae-orc-wyza, aae-orc-rm6o

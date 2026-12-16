@@ -3,8 +3,8 @@
 Work: aae-orc-b69n (the contract lane). Date: 2026-09-13.
 PRs: marvel #248 @415d65e (envelope schema, frozen), #249 @19efa39 (Go
 codegen), #250 @28eeca6 (event-vocabulary twin). Related: director#13
-(the shim emitter refresh), beadle#62 (the Rust envelope half), aae-orc
-PR #313 (`_kos/ideas/agent-roles-recommended-shape.md`, the role party).
+(the shim emitter refresh), beadle#62 (the Rust envelope half), and the role
+party's own pull request, outside this repository.
 
 This records the lessons from the b69n contract lane that a session stall
 would otherwise lose. Four of them lived only in coordination messages until

@@ -171,8 +171,8 @@ the repair path exists — it is just never triggered by an upgrade.
 The reproducing topology is not an exotic edge case. It is a channel marvel is
 deliberately adopting, and one the fleet already runs.
 
-**Existing proof on this machine.** The orchestrator's own
-`<orchestrator>/mise.toml` installs an ArcavenAE binary this exact
+**Existing proof on this machine.** The parent checkout's own
+`mise.toml` installs an ArcavenAE binary this exact
 way:
 
 ```toml
