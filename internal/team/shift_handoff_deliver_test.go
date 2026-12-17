@@ -39,12 +39,18 @@ type fakePublisher struct {
 	fail  error
 	block bool
 	extra []sentExtra
+	// failTo refuses the sends to one recipient: "seat:<agent id>",
+	// "role:<team>" or "director:".
+	failTo map[string]error
 }
 
 func (p *fakePublisher) PublishRoleInbox(ctx context.Context, ws, team, role string, env envelope.Envelope, msgID string) error {
 	p.mu.Lock()
 	p.calls++
 	fail, block := p.fail, p.block
+	if fail == nil {
+		fail = p.failTo["role:"+team]
+	}
 	p.mu.Unlock()
 	if block {
 		<-ctx.Done()
@@ -74,6 +80,9 @@ func (p *fakePublisher) record(ctx context.Context, kind, ws, team, who string, 
 	p.mu.Lock()
 	p.calls++
 	fail, block := p.fail, p.block
+	if fail == nil {
+		fail = p.failTo[kind+":"+who]
+	}
 	p.mu.Unlock()
 	if block {
 		<-ctx.Done()

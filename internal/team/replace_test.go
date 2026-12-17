@@ -126,6 +126,7 @@ func (f *replFixture) tick() api.Team {
 	f.ctrl.evaluateShiftTriggers(&team)
 	team = f.team()
 	f.ctrl.advanceReplacements(&team)
+	f.ctrl.publishStuckNotices()
 	f.assertSibling()
 	return f.team()
 }
@@ -907,7 +908,8 @@ func TestReplaceStuckIsPublishedToTheSupervisorOnce(t *testing.T) {
 }
 
 // A bus that refuses the stuck notice delays it and does not lose it: the
-// envelope is tried on each tick until it goes, and the event is said once.
+// envelope is tried again after an interval until it goes, and the event is
+// said once.
 func TestReplaceStuckPublishIsRetriedUntilTheBusTakesIt(t *testing.T) {
 	f := newReplFixture(t, "test-repl-stuckretry", ageCond())
 	pub := &fakePublisher{fail: errors.New("bus is down")}
@@ -937,10 +939,14 @@ func TestReplaceStuckPublishIsRetriedUntilTheBusTakesIt(t *testing.T) {
 	}
 
 	tick(1, 0)
+	tick(1, 0)
+	f.clock.Advance(api.DefaultShiftHandoffWindow)
 	tick(2, 0)
 	pub.mu.Lock()
 	pub.fail = nil
 	pub.mu.Unlock()
+	tick(2, 0)
+	f.clock.Advance(api.DefaultShiftHandoffWindow)
 	tick(3, 1)
 	tick(3, 1)
 	tick(3, 1)

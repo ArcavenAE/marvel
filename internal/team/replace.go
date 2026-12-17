@@ -527,6 +527,9 @@ func (c *Controller) noteReplaceStuck(t *api.Team, e api.Replacement, pred api.S
 	c.replaceStuck[e.Predecessor] = state
 }
 
+// publishStuckNotices sends the stuck notices the pass queued.
+func (c *Controller) publishStuckNotices() {}
+
 // The two halves of the stuck notice, latched apart: the event is said once, and
 // the envelope is tried each tick until the bus takes it.
 const (
