@@ -6,13 +6,13 @@ import (
 	"slices"
 )
 
-// BearerEnvKeys are the keys of env that would rest a literal credential, in
-// order: those BackendBearerEnv names, with a value. An exactly empty value
-// pins a competing key off and puts nothing at rest, so it is not one.
+// BearerEnvKeys are the keys of env that carry a literal credential, in order:
+// those BackendBearerEnv names, whatever their value. Launch drops such a key by
+// name and a backend overlay refuses it, so an empty value does nothing either.
 func BearerEnvKeys(env map[string]string) []string {
 	var keys []string
 	for _, k := range slices.Sorted(maps.Keys(env)) {
-		if env[k] != "" && BackendBearerEnv(k) {
+		if BackendBearerEnv(k) {
 			keys = append(keys, k)
 		}
 	}
