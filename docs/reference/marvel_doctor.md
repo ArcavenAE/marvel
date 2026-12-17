@@ -8,7 +8,8 @@ Check this host for what a first run needs, and say what is missing.
 
 doctor prints one line per check, and a fix line under each failure. A stage
 with nothing configured reads SKIP, not FAIL. Name a manifest to check its
-harness commands, their logins and the director shim.
+harness commands, their logins and the director shim, and to be warned of a codex
+role whose CODEX_HOME marvel replaces.
 
 The install lines report what the role-library install and the director installs
 record as their version, and the last line the installed-copies job logged for

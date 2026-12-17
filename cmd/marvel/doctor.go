@@ -117,6 +117,7 @@ func runDoctor(w io.Writer, in doctorInput) int {
 	checkSocket(r, in)
 	checkNats(r, in)
 	checkShim(r, in)
+	checkCodexHome(r, in)
 	checkKeys(r, in)
 	checkSeats(r, in)
 	checkInstalled(r, in)
@@ -530,6 +531,29 @@ func checkShim(r *doctorReport, in doctorInput) {
 	r.line(statPass, "shim", "director-mcp found", "")
 }
 
+// codexHomeReplaced reports a codex runtime whose env sets CODEX_HOME. marvel
+// gives a codex seat a private home and puts it in that variable over the
+// role's value (marvel#1754). adapter is the exact name the registry resolves.
+func codexHomeReplaced(adapter string, env map[string]string) bool {
+	_, set := env["CODEX_HOME"]
+	return set && adapter == "codex"
+}
+
+// checkCodexHome warns for each such role in the named manifest; the live seats
+// are read in checkSeats. Neither prints the value.
+func checkCodexHome(r *doctorReport, in doctorInput) {
+	if in.Manifest == nil {
+		return
+	}
+	for _, t := range in.Manifest.Teams {
+		for _, role := range t.Roles {
+			if codexHomeReplaced(role.Runtime.AdapterName(), role.Runtime.Env) {
+				r.line(statWarn, "codex-home", fmt.Sprintf("team %s role %s sets CODEX_HOME, which marvel replaces with the seat's private home; the login comes from the daemon's CODEX_HOME or ~/.codex", t.Name, role.Name), "")
+			}
+		}
+	}
+}
+
 func checkKeys(r *doctorReport, in doctorInput) {
 	if _, err := os.Stat(in.Home.Home); err != nil {
 		r.line(statSkip, "keys", "no marvel home yet; nothing to audit", "")
@@ -579,6 +603,10 @@ func checkSeats(r *doctorReport, in doctorInput) {
 		if keys := api.EnvPlaceholderKeys(s.Runtime.Env); len(keys) > 0 {
 			r.line(statWarn, "env-placeholder", fmt.Sprintf("seat %s holds the redaction marker %s in env %s; it was applied from a tracked copy, so apply the manifest that holds the real values", s.Name, api.EnvPlaceholder, strings.Join(keys, ", ")), "")
 		}
+		// A harness home says the seat was given its private home.
+		if s.HarnessHome != "" && codexHomeReplaced(s.Runtime.Name, s.Runtime.Env) {
+			r.line(statWarn, "codex-home", fmt.Sprintf("seat %s was given its private home in place of the role's CODEX_HOME; it is signed in from the daemon's CODEX_HOME or ~/.codex", s.Name), "")
+		}
 		name := "seat " + s.Name
 		switch s.Pane {
 		case "prompt":
@@ -608,7 +636,8 @@ func doctorCmd() *cobra.Command {
 
 doctor prints one line per check, and a fix line under each failure. A stage
 with nothing configured reads SKIP, not FAIL. Name a manifest to check its
-harness commands, their logins and the director shim.
+harness commands, their logins and the director shim, and to be warned of a codex
+role whose CODEX_HOME marvel replaces.
 
 The install lines report what the role-library install and the director installs
 record as their version, and the last line the installed-copies job logged for
