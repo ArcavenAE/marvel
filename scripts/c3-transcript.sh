@@ -74,8 +74,9 @@ mb() {
   cd "$scratch/w" && exec "${clean_env[@]}" "$scratch/bin/marvel" --socket "$sock" "$@"
 }
 
-# bounded runs a command for at most the given number of seconds and returns 124
-# if it had to end it. Give it mb: a command with a subshell around its exec would
+# bounded runs a command for the given number of seconds, and less than one
+# more, and returns 124 if it had to end it. SECONDS counts whole seconds, so
+# the test is ">" and not ">=", which gives up to a second early (marvel#1689). Give it mb: a command with a subshell around its exec would
 # leave marvel running when the TERM reached the subshell.
 bounded() {
   local limit=$1 bounded_pid end
@@ -84,7 +85,7 @@ bounded() {
   bounded_pid=$!
   end=$((SECONDS + limit))
   while kill -0 "$bounded_pid" 2>/dev/null; do
-    if ((SECONDS >= end)); then
+    if ((SECONDS > end)); then
       kill -TERM "$bounded_pid" 2>/dev/null || true
       wait "$bounded_pid" 2>/dev/null || true
       echo "c3-transcript: no answer within ${limit}s: $*" >&2
