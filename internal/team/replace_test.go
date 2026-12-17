@@ -3,6 +3,7 @@ package team
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -934,5 +935,43 @@ func TestReplaceNeverReusesAReservedSuccessorName(t *testing.T) {
 		if e.Successor == fmt.Sprintf("%s/squad-%s-g1-%d", f.ws(), testShiftRole, next) {
 			t.Fatalf("nextIndex = %d takes the name %s that an entry reserved", next, e.Successor)
 		}
+	}
+}
+
+// A shift in flight carries its requests in Shift.HandoffRequests. The load that
+// moves Team.ShiftRequests to session keys must move them too, or shiftLaunch
+// misses the request and the successor loses its stamp once.
+func TestLoadRekeysAShiftInFlightsRequests(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "marvel.db")
+	store := api.NewStore()
+	if err := store.OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	createTeamFixture(t, store, "test-rekey-flight", "squad", []api.Role{shiftTriggerRole()})
+	seat := "test-rekey-flight/squad-" + testShiftRole + "-g1-0"
+	asked := listEpoch.Add(-time.Minute)
+	if err := store.UpdateTeam("test-rekey-flight/squad", func(live *api.Team) error {
+		live.Shift.HandoffRequests = map[string]api.ShiftRequest{
+			testShiftRole: {Session: seat, RequestedAt: asked},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CloseBolt(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := api.NewStore()
+	if err := reopened.OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.CloseBolt() })
+	got, err := reopened.GetTeam("test-rekey-flight/squad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, ok := got.Shift.HandoffRequests[seat]
+	if _, old := got.Shift.HandoffRequests[testShiftRole]; !ok || old || !req.RequestedAt.Equal(asked) || req.Role != testShiftRole {
+		t.Fatalf("Shift.HandoffRequests = %+v, want one entry keyed %s with role %s and the original time", got.Shift.HandoffRequests, seat, testShiftRole)
 	}
 }

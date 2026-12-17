@@ -193,14 +193,9 @@ func TestReplacementsAndBusRefusalsSurviveARestart(t *testing.T) {
 	}
 	cleanup()
 
-	store2, ctrl2, cleanup2 := setupWithBolt(t, path)
+	store2, _, cleanup2 := setupWithBolt(t, path)
 	t.Cleanup(cleanup2)
 	got, err := store2.GetTeam(ws + "/squad")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctrl2.normalizeShiftRequests(&got)
-	got, err = store2.GetTeam(ws + "/squad")
 	if err != nil {
 		t.Fatal(err)
 	}

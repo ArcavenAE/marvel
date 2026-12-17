@@ -234,10 +234,10 @@ func (c *Controller) autoReplace(t *api.Team, role *api.Role, sess api.Session, 
 	}
 	log.Printf("replace: %s", msg)
 	hold := ""
+	c.autoShiftsThisTick++
 	if req.Cause == api.HandoffCauseManual {
 		hold = holdReasonOperator
 	} else {
-		c.autoShiftsThisTick++
 		events.Emit(c.Events, events.Event{
 			Kind:       events.KindShiftAutoTriggered,
 			Workspace:  t.Workspace,

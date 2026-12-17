@@ -260,11 +260,15 @@ func (c *Controller) advanceShiftRequest(t *api.Team, role *api.Role, req api.Sh
 			// role (docs/design/per-seat-replace.md D1, D10), and so does a
 			// repaired bus credential (docs/design/bus-credential-reports.md).
 			replacing := !shiftsRole(req)
-			if req.Cause != api.HandoffCauseManual && c.autoShiftsThisTick >= maxAutoShiftsPerTick {
-				return false // the marker stays; a later tick starts the replacement
+			// A role shift is refused while any replacement of the team stands.
+			// Wait with the marker left where it is, so nothing announces a
+			// shift that cannot start.
+			if _, standing := ReplacementRefusal(t); standing && !replacing {
+				return false
 			}
-			if !replacing && c.autoShiftsThisTick >= maxAutoShiftsPerTick {
-				return false // the marker stays; a later tick starts the shift
+			// Every start counts against the per-tick cap (D7).
+			if c.autoShiftsThisTick >= maxAutoShiftsPerTick {
+				return false // the marker stays; a later tick starts it
 			}
 			msg := fmt.Sprintf("cause=%s: session %s wrote its handoff (%s ends in the marker), requested %s",
 				req.Cause, sess.Key(), path, req.RequestedAt.Format(time.RFC3339))

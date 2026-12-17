@@ -1094,7 +1094,6 @@ func (c *Controller) reconcileTeam(t *api.Team) {
 	// interrupts an in-flight shift. A shift it initiates this tick is driven
 	// by reconcileShift on the next tick, the same one-tick handoff the
 	// operator path takes (handleShift initiates, the next reconcile drives).
-	c.normalizeShiftRequests(t)
 	c.evaluateShiftTriggers(t)
 
 	// Read the refused-credential records the director shims left (marvel#1730).
@@ -2540,42 +2539,6 @@ roles:
 			}
 		}
 	}
-}
-
-// normalizeShiftRequests rekeys requests a daemon of an earlier version stored
-// by role name, one per role, to the session key they are held under now. The
-// role the old key named is kept on the request. Caller holds c.mu.
-func (c *Controller) normalizeShiftRequests(t *api.Team) {
-	stale := false
-	for key, req := range t.ShiftRequests {
-		if key != req.Session {
-			stale = true
-			break
-		}
-	}
-	if !stale {
-		return
-	}
-	fix := func(m map[string]api.ShiftRequest) {
-		for key, req := range m {
-			if key == req.Session {
-				continue
-			}
-			if req.Role == "" {
-				req.Role = key
-			}
-			delete(m, key)
-			m[req.Session] = req
-		}
-	}
-	if err := c.store.UpdateTeam(t.Key(), func(live *api.Team) error {
-		fix(live.ShiftRequests)
-		return nil
-	}); err != nil {
-		log.Printf("shift: %s: rekey handoff requests: %v", t.Key(), err)
-		return
-	}
-	fix(t.ShiftRequests)
 }
 
 // askedWithoutCondition reports whether a handoff request's cause is one no
