@@ -47,7 +47,7 @@ the age of the reading. A - means no reading. Sessions on one account repeat the
 cells; nothing is summed or averaged across rows. On a cluster-set read the ACCOUNT
 key folds in the cluster, so its keys differ from a single-cluster read.
 
-SERVICE (opt-in, --columns service) is a set: RUNTIME, BACKEND, CRED, HOME and LOGIN,
+SERVICE (opt-in, --columns service) is a set: RUNTIME, BACKEND, CRED, AUTHHOME and LOGIN,
 which say in words which account a session spends against: harness, backend,
 credential source, the account home, then the login label the role or team declared
 with account_label. The backend is the one the environment resolved to, written
@@ -183,7 +183,7 @@ marvel get <resource-type> [flags]
 ```
       --account string            with get account-readings: keep the accounts whose key contains this text
       --all-clusters              with get sessions, get teams, get workspaces, get schedules or get vitals: read every cluster in the client config, in parallel, each under its own 10 s timer
-      --columns string            sessions columns, comma-separated and in order (overrides display.session_columns); names: workspace, team, role, generation, name, state, health, composer, pane, context, cpu, rss, desk, runtime, llm, workdir, tout, rate, last-active, last-turn, age, active, tin, cr, cw, prompt, hit, spec, account, 5h, 7d, 5h-reset, 7d-reset, read, backend, cred, home, login, cluster, key, cost, wide, acct, service, rest
+      --columns string            sessions columns, comma-separated and in order (overrides display.session_columns); names: workspace, team, role, generation, name, state, health, composer, pane, context, cpu, rss, desk, runtime, llm, workdir, tout, rate, last-active, last-turn, age, active, tin, cr, cw, prompt, hit, spec, account, 5h, 7d, 5h-reset, 7d-reset, read, backend, cred, authhome, login, cluster, key, cost, wide, acct, service, rest
       --header                    print the daemon header above the sessions table even when stdout is not a terminal
       --load                      with get teams: one row per team with seats, mean ACTIVE% and limited seats
       --no-trunc                  print RUNTIME and WORKDIR in full instead of cutting them to fit

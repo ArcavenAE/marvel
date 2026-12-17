@@ -48,7 +48,7 @@ func svcCells(t *testing.T, sessions ...api.Session) map[string]string {
 // they show only when asked for (svccol-1). The composite SERVICE cell is gone;
 // service and acct stay as named sets.
 func TestServiceColumnIsOptInNotWide(t *testing.T) {
-	for _, name := range []string{"backend", "cred", "home", "login"} {
+	for _, name := range []string{"backend", "cred", "authhome", "login"} {
 		if _, ok := lookupSessionColumn(name); !ok {
 			t.Errorf("%s is not a registered column", name)
 		}

@@ -1331,7 +1331,7 @@ the age of the reading. A - means no reading. Sessions on one account repeat the
 cells; nothing is summed or averaged across rows. On a cluster-set read the ACCOUNT
 key folds in the cluster, so its keys differ from a single-cluster read.
 
-SERVICE (opt-in, --columns service) is a set: RUNTIME, BACKEND, CRED, HOME and LOGIN,
+SERVICE (opt-in, --columns service) is a set: RUNTIME, BACKEND, CRED, AUTHHOME and LOGIN,
 which say in words which account a session spends against: harness, backend,
 credential source, the account home, then the login label the role or team declared
 with account_label. The backend is the one the environment resolved to, written
