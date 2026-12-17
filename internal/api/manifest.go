@@ -545,6 +545,11 @@ func validateManifest(m *Manifest) (*Manifest, error) {
 			if r.Runtime.Image == "" && r.Runtime.Command == "" {
 				return nil, fmt.Errorf("parse manifest: team[%d].role[%d].runtime needs image or command", i, j)
 			}
+			// A literal secret in codex args would be stored and logged on every
+			// spawn, so it is refused before anything is stored.
+			if err := CodexSecretArgRefusal(Runtime{Name: r.Runtime.AdapterName(), Command: r.Runtime.Command, Args: r.Runtime.Args}); err != nil {
+				return nil, fmt.Errorf("parse manifest: team %s role %s: %w", t.Name, r.Name, err)
+			}
 			// A negative window would silently produce a negative
 			// denominator and a nonsense percentage; 0 means unset.
 			if r.Runtime.ContextWindow < 0 {
