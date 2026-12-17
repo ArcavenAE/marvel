@@ -332,7 +332,9 @@ func cellOf(t *testing.T, column string, s api.Session) string {
 }
 
 // A seat whose role or declared account names a login home, and no helper,
-// prints login-dir. A record from before the home record goes by the role env.
+// prints login-dir once marvel looked and saw no inherited name. A record from
+// before the home record goes by the role env. Where the names were never
+// checked, marvel does not know that nothing outranks the home.
 func TestServiceSourceLoginDirForDeclaredHome(t *testing.T) {
 	legacy := homedSession("a", api.HomeFromRole, "/h/alt")
 	legacy.HomeSource, legacy.HomePath = "", ""
@@ -341,8 +343,13 @@ func TestServiceSourceLoginDirForDeclaredHome(t *testing.T) {
 		"account": homedSession("a", api.HomeFromAccount, "/h/b"),
 		"legacy":  legacy,
 	} {
+		s.AmbientBearer = api.AmbientBearerNone
 		if got := cellOf(t, "cred", s); got != "login-dir" {
 			t.Errorf("%s: CRED = %q, want login-dir", name, got)
+		}
+		s.AmbientBearer = ""
+		if got := cellOf(t, "cred", s); got != "login-dir:?" {
+			t.Errorf("%s, never checked: CRED = %q, want login-dir:?", name, got)
 		}
 	}
 }
@@ -470,5 +477,15 @@ func TestAuthhomeControlCharactersAreNotDrawn(t *testing.T) {
 	}
 	if want := "a\uFFFD[31mb\uFFFDc (tmux)"; !strings.Contains(table, want) {
 		t.Errorf("table = %q, want it to hold %q", table, want)
+	}
+}
+
+// The help says what login-dir claims, and what it does not.
+func TestGetHelpNamesLoginDir(t *testing.T) {
+	long := strings.Join(strings.Fields(getCmd().Long), " ")
+	for _, want := range []string{"login-dir means", "login-dir:?"} {
+		if !strings.Contains(long, want) {
+			t.Errorf("the get help lacks %q", want)
+		}
 	}
 }

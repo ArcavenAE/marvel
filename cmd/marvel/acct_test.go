@@ -292,6 +292,7 @@ func TestAcctAllClustersWithOneClusterFolds(t *testing.T) {
 // credential source, so its hash does not move.
 func TestLoginDirLeavesAccountKeyHashUnchanged(t *testing.T) {
 	s := homedSession("a", api.HomeFromRole, "/acct/a")
+	s.AmbientBearer = api.AmbientBearerNone
 	if got := serviceSource(s); got != "login-dir" {
 		t.Errorf("CRED = %q, want login-dir", got)
 	}
