@@ -488,3 +488,21 @@ func TestAccountRowsLeaveOutAWindowWithNoPercent(t *testing.T) {
 		t.Fatalf("rows = %+v, want the five_hour row only", rows)
 	}
 }
+
+// A declared account and a spawned seat on the same login are one account, so
+// they share one row. A spawned seat carries the source the manager stamps.
+func TestDeclaredAccountAndItsSeatShareOneRow(t *testing.T) {
+	t.Parallel()
+	seat := accountSession("a", "claude")
+	seat.Runtime.Env = map[string]string{"CLAUDE_CONFIG_DIR": "/logins/skippy"}
+	seat.BackendCredentialSource = api.ResolveBackendCredentialSource(api.BackendOverlay{})
+	declared := []api.Account{declaredAcct("skippy-ultra", "/logins/skippy")}
+
+	rows := accountRowsWith(api.NewAccountReadings(), []api.Session{seat}, declared, acctT0, 0)
+	if len(rows) != 1 {
+		t.Fatalf("got %d rows, want one shared by the declared account and its seat: %+v", len(rows), rows)
+	}
+	if !strings.Contains(rows[0].Note, "skippy-ultra") {
+		t.Errorf("the shared row does not name the declared account: note = %q", rows[0].Note)
+	}
+}
