@@ -59,6 +59,9 @@
           "PID": 7,
           "LastHeartbeat": "2026-01-02T03:04:05Z",
           "LastBusBeat": "2026-01-02T03:04:05Z",
+          "BusRefusedAt": "2026-01-02T03:04:05Z",
+          "BusRefusedCause": "BusRefusedCause",
+          "BusRefusedHeld": true,
           "cost_total_usd": 1.5,
           "cost_samples": [
             {

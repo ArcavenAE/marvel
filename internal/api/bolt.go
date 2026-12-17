@@ -56,7 +56,19 @@ var (
 	bucketSessions   = []byte("sessions")
 	bucketEndpoints  = []byte("endpoints")
 	bucketPolicies   = []byte("policies")
-	bucketRoleHealth = []byte("role_health")
+	// bucketAccounts is new in a schema-compatible way: OpenBolt creates a
+	// missing bucket, so an older database opens unchanged, and an older binary
+	// leaves the bucket alone.
+	bucketAccounts = []byte("accounts")
+	// bucketFailovers holds the stored failover policies (I-1076 FO3), new in
+	// the same schema-compatible way as bucketAccounts.
+	bucketFailovers = []byte("failovers")
+	// bucketFailoverOverrides and bucketFailoverHolds hold the account override
+	// records and the failover holds (I-1104 FO5), new in the same
+	// schema-compatible way.
+	bucketFailoverOverrides = []byte("failover_overrides")
+	bucketFailoverHolds     = []byte("failover_holds")
+	bucketRoleHealth        = []byte("role_health")
 	// bucketScheduleStatus is new in a schema-compatible way: OpenBolt
 	// creates a missing bucket, so an older database opens unchanged.
 	bucketScheduleStatus = []byte("schedule_status")
@@ -87,6 +99,10 @@ var allBuckets = [][]byte{
 	bucketSessions,
 	bucketEndpoints,
 	bucketPolicies,
+	bucketAccounts,
+	bucketFailovers,
+	bucketFailoverOverrides,
+	bucketFailoverHolds,
 	bucketRoleHealth,
 	bucketScheduleStatus,
 	bucketCadenceStatus,
@@ -95,6 +111,7 @@ var allBuckets = [][]byte{
 	bucketExposureSeal,
 	bucketSuspend,
 	bucketResumeJournal,
+	bucketAlive,
 	bucketMeta,
 }
 
@@ -360,6 +377,57 @@ func (s *Store) rehydrate() error {
 				return err
 			}
 			s.policies[p.Key()] = &p
+			return nil
+		}); err != nil {
+			return err
+		}
+		// Declared accounts
+		if err := tx.Bucket(bucketAccounts).ForEach(func(_, v []byte) error {
+			var a Account
+			if err := json.Unmarshal(v, &a); err != nil {
+				return fmt.Errorf("unmarshal account: %w", err)
+			}
+			if err := ValidateName("account", a.Name); err != nil {
+				s.skipRehydrated(fmt.Errorf("accounts %q: %w", a.Name, err))
+				return nil
+			}
+			s.accounts[a.Name] = &a
+			return nil
+		}); err != nil {
+			return err
+		}
+		// Failover policies
+		if err := tx.Bucket(bucketFailovers).ForEach(func(_, v []byte) error {
+			var f Failover
+			if err := json.Unmarshal(v, &f); err != nil {
+				return fmt.Errorf("unmarshal failover: %w", err)
+			}
+			if err := ValidateName("failover", f.Name); err != nil {
+				s.skipRehydrated(fmt.Errorf("failovers %q: %w", f.Name, err))
+				return nil
+			}
+			s.failovers[f.Key()] = &f
+			return nil
+		}); err != nil {
+			return err
+		}
+		// Failover overrides and holds
+		if err := tx.Bucket(bucketFailoverOverrides).ForEach(func(_, v []byte) error {
+			var o FailoverOverride
+			if err := json.Unmarshal(v, &o); err != nil {
+				return fmt.Errorf("unmarshal failover override: %w", err)
+			}
+			s.failoverOverrides[o.Key()] = &o
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := tx.Bucket(bucketFailoverHolds).ForEach(func(_, v []byte) error {
+			var h FailoverHold
+			if err := json.Unmarshal(v, &h); err != nil {
+				return fmt.Errorf("unmarshal failover hold: %w", err)
+			}
+			s.failoverHolds[h.Key()] = &h
 			return nil
 		}); err != nil {
 			return err

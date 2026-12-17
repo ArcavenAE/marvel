@@ -4,8 +4,8 @@
 // slot is <role>-<idx>. The generation and instance are liveness facts and
 // never ride in the name, so a shift keeps the URI. Every identifier marvel
 // stamps for a seat is cut from Build's output; a string assembled by hand
-// elsewhere is a defect (aae-orc docs/design/seat-identity-grammar.md,
-// section 3 and CAND-ID-6).
+// elsewhere is a defect (section 3 and CAND-ID-6 of the seat identity
+// grammar, kept outside this repository).
 package seaturi
 
 import (

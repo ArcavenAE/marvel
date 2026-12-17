@@ -9,16 +9,17 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(homeguard.Run(m)) }
 
-// The framework carries only the usage-limit row. Each further screen joins the
-// table in its own change, once its capture exists.
-func TestTableCarriesOnlyTheUsageLimitRow(t *testing.T) {
+// The table carries the usage-limit row and the dev-channels consent row. Each
+// further screen joins the table in its own change, once its capture exists.
+func TestTableCarriesTheUsageLimitAndDevChannelsRows(t *testing.T) {
 	rows := Rows()
-	if len(rows) != 1 {
-		t.Fatalf("%d rows, want 1", len(rows))
+	if len(rows) != 2 {
+		t.Fatalf("%d rows, want 2", len(rows))
 	}
-	r := rows[0]
-	if r.ID != "usage-limit" || r.Action != ActionKey {
-		t.Errorf("row = %+v, want id usage-limit with the key action", r)
+	for i, id := range []string{"usage-limit", "dev-channels-consent"} {
+		if rows[i].ID != id || rows[i].Action != ActionKey {
+			t.Errorf("row %d = %+v, want id %s with the key action", i, rows[i], id)
+		}
 	}
 }
 

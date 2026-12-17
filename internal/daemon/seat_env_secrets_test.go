@@ -36,9 +36,7 @@ func TestLoadSeatEnvKeepsADeclaredSecretOutOfTheServerAndPanes(t *testing.T) {
 			bin := t.TempDir()
 			log := filepath.Join(bin, "calls")
 			script := "#!/bin/sh\necho \"ARGS $@\" >> '" + log + "'\nenv | cut -d= -f1 | sed 's/^/ENV /' >> '" + log + "'\n"
-			if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(script), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			writeExecutable(t, filepath.Join(bin, "tmux"), []byte(script))
 			t.Setenv("PATH", bin+":/usr/bin:/bin")
 			t.Setenv("BEADS_DOLT_PASSWORD", "mxfake-0042")
 			drv, err := tmux.NewDriver()

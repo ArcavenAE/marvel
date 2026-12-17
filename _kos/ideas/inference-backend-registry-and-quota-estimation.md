@@ -5,7 +5,7 @@ nothing else here is measured.**
 
 Captured: 2026-09-25
 Source: operator request, relayed by director; research-supervisor synthesis.
-Demand-side sibling: orc `_kos/ideas/workload-queue-depth-and-capacity.md`
+Demand-side sibling: an idea note on workload queue depth and capacity, outside this repository
 (work and queues). This file is the supply side: backend capacity and quota.
 Neither duplicates the other; a scale or move decision needs both.
 Related: `router-and-backend-as-first-class-concepts.md`,
@@ -15,8 +15,8 @@ Related: `router-and-backend-as-first-class-concepts.md`,
 `probe-rate-limit-headroom-channel-catalog.md` (bd aae-orc-reif),
 `finding-050-backend-usage-limit-observability.md`,
 `memory-pressure-and-emergency-messages.md` (marvel#349),
-`fleet-throughput-as-the-objective-function.md`, orc
-`marvel-agentic-resource-matrix.md` (rows 2, 4, 17), orc `finding-220`
+`fleet-throughput-as-the-objective-function.md`, the agentic resource matrix
+idea note outside this repository (rows 2, 4, 17), orc `finding-220`
 (cross-cluster work migration), ADR-007, ADR-009.
 
 ## The operator's words

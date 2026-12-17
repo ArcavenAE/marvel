@@ -214,7 +214,7 @@ var sessionTargetAllow = map[string]string{}
 // added here on purpose, in review.
 var paneEntryPoints = map[string]bool{
 	"HasPane": true, "PaneStatus": true, "PanePID": true, "KillPane": true,
-	"SendKeys": true, "CapturePane": true, "CapturePaneJoined": true,
+	"SendKeys": true, "CapturePane": true, "CapturePaneJoined": true, "CapturePaneRangeJoined": true,
 	"CapturePaneEscapes": true, "Repaint": true, "CapturePaneRange": true,
 	"CapturePaneRangeEscapes": true, "PaneForeground": true, "paneStillAt": true,
 }

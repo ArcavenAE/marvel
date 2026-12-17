@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"bytes"
 	"encoding/json"
 	"log"
 	"os"
@@ -21,9 +20,11 @@ const (
 )
 
 // seatSecretDaemon is a daemon with a store and a driver on a tmux that does
-// nothing, reading the given cluster config. The log is captured so a test can
-// prove no value reached it.
-func seatSecretDaemon(t *testing.T, yaml string) (*Daemon, *bytes.Buffer) {
+// nothing, reading the given cluster config. The daemon writes to its own
+// logger, captured here so a test can prove no value reached it. It is not the
+// process-wide logger: the strip goroutine can write after the test is over, and
+// a shared sink would take the line into the next test.
+func seatSecretDaemon(t *testing.T, yaml string) (*Daemon, *lockedBuf) {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -42,10 +43,8 @@ func seatSecretDaemon(t *testing.T, yaml string) (*Daemon, *bytes.Buffer) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-	return &Daemon{driver: drv, store: api.NewStore()}, &buf
+	buf := new(lockedBuf)
+	return &Daemon{driver: drv, store: api.NewStore(), logger: log.New(buf, "", log.LstdFlags)}, buf
 }
 
 // At start the daemon moves a declared secret out of its own environment into

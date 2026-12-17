@@ -149,9 +149,9 @@ content: |
   completion as ready, and a daemon advisory below tmux 3.5.
 
   Provenance note: this node's evidence comes from an agent-operated
-  recon campaign (orc issue #239) rather than from a marvel session.
-  The runs it descends from are orc docs/runs/marvel-run-01/run-01.md
-  and run-01b.md; the defects filed from them are ArcavenAE/marvel#201
+  recon campaign (an issue outside this repository) rather than from a marvel
+  session. The runs it descends from are marvel-run-01, runs 01 and 01b,
+  recorded outside this repository; the defects filed from them are ArcavenAE/marvel#201
   (re-pay), #202 (inject submit), #203 (papercuts, item 2 is cell 2's
   reported-running gap). Scope was recon only: no fix was proposed and
   the campaign explicitly reserved the comms/bus layer to the

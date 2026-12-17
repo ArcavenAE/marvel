@@ -24,9 +24,9 @@ func (c *Controller) reconcileCadenceClock(teams []api.Team) {
 	declared := make(map[string]bool)
 	for i := range teams {
 		t := &teams[i]
-		withheld := c.postureWithholds(t)
 		for j := range t.Roles {
 			role := &t.Roles[j]
+			withheld := c.roleWithheld(t, role.Name)
 			for _, cad := range role.Cadence {
 				key := t.Workspace + "/" + t.Name + "/" + role.Name + "/" + cad.Name
 				declared[key] = true
@@ -84,7 +84,7 @@ func (c *Controller) stepCadenceClock(t *api.Team, role *api.Role, cad api.Caden
 		s := step.Skipped
 		why := "the newest due time was past starting_deadline " + cad.StartingDeadline.String()
 		if s.Reason == api.CadenceSkipPosture {
-			why = "the team's convergence posture is hold and nothing in it is live; marvel converge starts it"
+			why = "withheld by the convergence posture (hold with nothing live) or by a resume on boot that left the role out; marvel converge starts it"
 		}
 		emit(events.KindCadenceSlotSkipped, events.SeverityWarning,
 			fmt.Sprintf("cadence %s: skipped slot %s, due %s, covering %d due time(s): %s", cad.Name, s.ID, s.DueAt.Format(time.RFC3339), s.Missed, why))

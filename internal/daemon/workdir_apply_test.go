@@ -32,6 +32,7 @@ teams:
 // applyWithRoot posts a manifest with the workspace_root param the CLI sends.
 func applyWithRoot(t *testing.T, d *Daemon, manifest, root string) daemonrpc.Response {
 	t.Helper()
+	requireSandboxExec(t)
 	m := map[string]any{"manifest_data": []byte(manifest)}
 	if root != "" {
 		m["workspace_root"] = root
@@ -269,5 +270,43 @@ func TestHandleApplyStampsOperatorPosture(t *testing.T) {
 	}
 	if team.PostureSetAt.Before(before) || team.PostureSetAt.After(time.Now().UTC()) {
 		t.Errorf("PostureSetAt = %v, want between %v and now", team.PostureSetAt, before)
+	}
+}
+
+// An apply is an operator posture write, so it clears the roles a resume on boot
+// withheld (docs/design/resume-on-boot.md section 2.5, RB9): the next explicit
+// command starts them, as it does today.
+func TestApplyClearsTheRolesAResumeOnBootWithheld(t *testing.T) {
+	d := newHandlerDaemon(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if resp := applyWithRoot(t, d, workDirManifestYAML, root); resp.Error != "" {
+		t.Fatalf("first apply: %s", resp.Error)
+	}
+	if err := d.store.UpdateTeam("placed/crew", func(live *api.Team) error {
+		live.PostureSource = api.PostureSourceBoot
+		live.BootWithheld = []string{"crew"}
+		return nil
+	}); err != nil {
+		t.Fatalf("mark the team as resumed on boot: %v", err)
+	}
+
+	if resp := applyWithRoot(t, d, workDirManifestYAML, root); resp.Error != "" {
+		t.Fatalf("second apply: %s", resp.Error)
+	}
+	team, err := d.store.GetTeam("placed/crew")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(team.BootWithheld) != 0 {
+		t.Errorf("BootWithheld = %v after an apply, want empty", team.BootWithheld)
+	}
+	if team.PostureSource != api.PostureSourceOperator {
+		t.Errorf("PostureSource = %q after an apply, want operator", team.PostureSource)
 	}
 }

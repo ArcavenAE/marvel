@@ -34,9 +34,7 @@ func TestLoadSeatEnvReachesTheDriversPanes(t *testing.T) {
 			}
 			bin := t.TempDir()
 			log := filepath.Join(bin, "calls")
-			if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\necho \"$@\" >> '"+log+"'\n"), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			writeExecutable(t, filepath.Join(bin, "tmux"), []byte("#!/bin/sh\necho \"$@\" >> '"+log+"'\n"))
 			t.Setenv("PATH", bin+":/usr/bin:/bin")
 			drv, err := tmux.NewDriver()
 			if err != nil {

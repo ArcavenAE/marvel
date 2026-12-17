@@ -452,7 +452,7 @@ a path. Decision 3's override is the seam it would use. Belongs to
 
 ## References
 
-- Probe: `aae-orc::_kos/probes/brief-marvel-runtime-socket-placement.md`
+- Probe: the runtime socket placement brief, outside this repository
 - Node: `_kos/nodes/frontier/question-daemon-isolation-boundary.yaml`
 - Work: `aae-orc-t6da`, `aae-orc-mh6g`, `aae-orc-kvcs`, `aae-orc-4bz2`,
   `aae-orc-sqh0`

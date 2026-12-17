@@ -118,7 +118,7 @@ director `sim/requirements.md` R-71 through R-86 and `sim/design/identity-at-spa
 `question-agent-communication-broker` (the 2026-08-01 ruling);
 `question-multi-host` (charter F5); `question-marvel-service-provider-shape`;
 `docs/design/daemon-isolation.md`; finding-020, finding-022, finding-025;
-orc `docs/design/director-envelope-and-adapter-events.md`;
+the director envelope and adapter events design (outside this repository);
 ArcavenAE/director issues #3 and #4.
 
 ## 2026-09-14: the global tier is designed and its hub is running

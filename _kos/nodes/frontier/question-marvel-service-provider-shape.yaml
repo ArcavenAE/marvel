@@ -10,7 +10,7 @@ content: |
   subject. An orc copy under the same id exists as a mis-file from the
   session and is marked relocation-pending there (see finding-131 id
   collision, finding-132 move-with-forwarding, finding-133 cross-graph
-  awareness in <orchestrator>/_kos; the orc copy is retained as a pointer until the
+  awareness in the parent graph; the orc copy is retained as a pointer until the
   move primitive exists).
 
   THE QUESTION. How should marvel be structured so it can extend services
@@ -180,7 +180,7 @@ tags:
   - agent-contract
 notes: >
   Authoritative home (marvel is the subject, per the corrected subject test in
-  aae-orc CLAUDE.md Multi-Repo Probes). Full prose: docs/design/service-provider/.
+  the orchestrator's multi-repo probe rule). Full prose: docs/design/service-provider/.
   Related bd: aae-orc-dqhf, aae-orc-vxn8, aae-orc-b64o and the probe tickets
   above. The aae-orc copy of this id is a mis-file, relocation-pending; this
   copy is authoritative.

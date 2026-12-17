@@ -523,3 +523,21 @@ func TestAccountantReadingDeclaresItsProducer(t *testing.T) {
 		t.Errorf("ContextSource = %q, want %q", got.ContextSource, ContextSourceAccountant)
 	}
 }
+
+// TestCloneTeamSharesNoBootWithheld pins the copy of the boot-withheld list. The
+// struct copy in cloneTeam carries the slice header, so only an explicit clone
+// keeps the store's list and a snapshot's list apart; without it a caller that
+// edits a snapshot rewrites the stored team without the store's lock.
+func TestCloneTeamSharesNoBootWithheld(t *testing.T) {
+	t.Parallel()
+	team := &Team{Name: "t", Workspace: "w", BootWithheld: []string{"nightly", "extra"}}
+	c := cloneTeam(team)
+	c.BootWithheld[0] = "changed"
+	if team.BootWithheld[0] != "nightly" {
+		t.Errorf("editing the copy's BootWithheld changed the original: %v", team.BootWithheld)
+	}
+	team.BootWithheld[1] = "also-changed"
+	if c.BootWithheld[1] != "extra" {
+		t.Errorf("editing the original's BootWithheld changed the copy: %v", c.BootWithheld)
+	}
+}
