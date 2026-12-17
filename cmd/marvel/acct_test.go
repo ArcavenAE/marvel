@@ -287,3 +287,15 @@ func TestAcctAllClustersWithOneClusterFolds(t *testing.T) {
 		t.Errorf("the 7D%% figure did not survive a cluster-set read:\n%s", out)
 	}
 }
+
+// login-dir is a word in the display. The account key is built from the stored
+// credential source, so its hash does not move.
+func TestLoginDirLeavesAccountKeyHashUnchanged(t *testing.T) {
+	s := homedSession("a", api.HomeFromRole, "/acct/a")
+	if got := serviceSource(s); got != "login-dir" {
+		t.Errorf("CRED = %q, want login-dir", got)
+	}
+	if got := acctKey(clientAccountKey(s)); got != "0d0988" {
+		t.Errorf("key = %q, want 0d0988 (the key of an ambient seat on /acct/a)", got)
+	}
+}
