@@ -204,7 +204,7 @@ func TestDeclaredAccountsSurviveARestart(t *testing.T) {
 func TestADeclaredAccountHasTheKeyOfASeatOnTheSameLogin(t *testing.T) {
 	t.Parallel()
 	seat := func(env map[string]string) Session {
-		return Session{Runtime: Runtime{Name: "claude", Env: env}, BackendResolved: BackendDefaultName}
+		return Session{Runtime: Runtime{Name: "claude", Env: env}, BackendResolved: BackendDefaultName, BackendCredentialSource: BackendCredentialAmbient}
 	}
 	for _, tc := range []struct {
 		name string
