@@ -5,7 +5,7 @@
 Nothing was run, and no live state file or log was read.
 **Placement:** marvel. The subject is what marvel core keeps at rest from a role's runtime args; codex
 is an object.
-**Source:** a read-only custody review raised by the I-1244 assessment (its item I1); codex's config
+**Source:** a read-only custody review raised by an assessment (ask I-1244); codex's config
 schema and CLI override source; the codex config pages on learn.chatgpt.com, read 2026-12-17.
 **Companion:** finding-marvel-7m0d, on CRED. A planned codex credential-source classifier there reads
 declared `-c` keys, and should depend on the refusal proposed here.
@@ -50,12 +50,23 @@ line, so a bearer token passed as an arg puts marvel core outside the rule witho
 - **Env has the same gap at apply.** By reading, apply has no literal-bearer env check. The stored
   record keeps Env values on purpose (`internal/api/redact.go:146` to `:149`), so a refused
   `*_API_KEY` value already sits in both buckets by the time launch refuses it.
-- **Today.** No role in a sampled deployment passes such a key. Its codex roles use `auth.command`
-  with `auth.args` naming a keychain item, which the custody rule permits.
+
+## How to check
+
+A role that passes `-c model_providers.<id>.experimental_bearer_token=<placeholder>` to codex keeps
+that text wherever args are kept. Use a placeholder, never a real token, on a build without #1757:
+
+```bash
+marvel get teams -o json
+```
+
+From the code above, the role's args show the text as written. A role that uses codex's
+`auth.command` with `auth.args`, or `env_key`, passes a pointer or a name instead, which the custody
+rule permits.
 
 ## Verdict
 
-At risk. The rule holds in practice today, and nothing enforces it for args, or for env at apply.
+At risk. At 3edda6bb nothing enforces the rule for args, or for env at apply.
 
 ## Remedies weighed
 
@@ -63,7 +74,7 @@ At risk. The rule holds in practice today, and nothing enforces it for args, or 
   `-c` keys listed above, logging the key only. Add the apply-time literal-bearer env check in the same
   PR or the next.
   - Cost: about a day.
-  - No sampled role changes.
+  - No change for a role that passes a helper pointer or a variable name.
   - Every refused shape has a helper alternative: `auth.command`/`auth.args`; `env_key` or
     `bearer_token_env_var` with the value delivered through `seat_secrets`; `env_http_headers`.
   - Gap: other harnesses take secrets in other args, such as a JSON MCP config with headers or env, so

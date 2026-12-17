@@ -1,27 +1,31 @@
 # finding-marvel-7m0d: CRED names how a credential is declared, not which login a seat runs under
 
 **Date:** 2026-12-17
-**Confidence:** frontier. Read from code at marvel main 3edda6bb and from one live
-`marvel get sessions` read on one host; the vendor behavior is documented, not observed.
+**Confidence:** frontier. Read from code at marvel main 3edda6bb; the vendor behavior is
+documented, not observed.
 **Placement:** marvel. The subject is marvel's session columns and account key; Claude Code
 and codex are objects.
-**Source:** a 5ptdd assessment (ask I-1244) with a design party of five panelists over four
+**Source:** an assessment (ask I-1244) with a design party of five panelists over four
 rounds; docs/design/service-column.md; ArcavenAE/marvel#1752 (draft) and #1476;
 code.claude.com/docs/en/authentication, read 2026-12-17.
 **Companion:** finding-marvel-ebff, on codex bearer tokens in role args.
 
 ## Why this matters
 
-The SERVICE columns exist to show which login a seat runs under, and on one cluster CRED printed
-`ambient` on every seat, including seats whose role names a non-default login home. An operator
-reading the column cannot tell a seat on a login it was given from one that inherited whatever was
-around.
+The SERVICE columns exist to show which login a seat runs under, and CRED reads `ambient` even for
+a seat whose role names a non-default login home. An operator reading the column cannot tell a seat
+on a login it was given from one that inherited whatever was around.
 
-## What was observed
+## How to check
 
-On one host, `marvel get sessions` showed 25 of 25 sessions with CRED `ambient`, no inherited
-bearer names, and no declared login label. Eight Claude Code seats named a non-default
-`CLAUDE_CONFIG_DIR`; HOME and ACCOUNT told those apart from the other 17, and CRED did not.
+Apply a team with two Claude Code roles that declare no credential helper, one setting
+`CLAUDE_CONFIG_DIR` in its env and one not, then run:
+
+```bash
+marvel get sessions --columns name,runtime,cred,home,account
+```
+
+From the code below, both rows read `ambient` under CRED, while HOME and ACCOUNT tell them apart.
 
 ## Why
 
@@ -35,7 +39,8 @@ bearer names, and no declared login label. Eight Claude Code seats named a non-d
   vocabulary, not the display.
 - HOME (`service.go:119-132`) prints the home from the recorded account home or the role's
   `CLAUDE_CONFIG_DIR`. A home set in the tmux environment or by a launch wrapper is not recorded,
-  and HOME then prints `default-home` (`internal/session/sandbox_launch.go:651-652`).
+  and HOME then prints `default-home` (`cmd/marvel/service.go:121-122`, through the home that
+  `AccountKeyOf` derives, `internal/api/account.go:70-74`).
 - Claude Code's documented precedence ranks `ANTHROPIC_PROFILE`, when set, above the stored login.
   marvel does not read that variable. Settings files can also set these variables, which a probe of
   the tmux environment cannot see.
@@ -45,14 +50,14 @@ bearer names, and no declared login label. Eight Claude Code seats named a non-d
 Fixed by ArcavenAE/marvel#1756 (39a0b042), which closed ArcavenAE/marvel#1753. The rest of this
 section describes 3edda6bb, before that fix.
 
-A declared account's key leaves the credential source empty
-(`internal/api/account_declared.go:51-62`), while every spawned seat is stamped `ambient`
-(`internal/session/manager.go:1574-1581`). Account rows join on the whole key as a map key, so all four fields must be equal
+A declared account's key left the credential source empty
+(`internal/api/account_declared.go:51-62` at 3edda6bb), while every spawned seat whose role
+declares no source was stamped `ambient` (`internal/session/manager.go:1574-1581`). Account rows join on the whole key as a map key, so all four fields must be equal
 (`internal/daemon/account_rows.go:62-99`, maps keyed by `api.AccountKey` at `:68-73`), so a declared account and the seats on its login make two
 rows, and readings and failover for the declared account look under a key no seat uses. The test
 meant to show the keys agree builds its seat without the stamp
-(`internal/api/account_declared_test.go:204-226`). This was read in code, not seen on a cluster,
-since the host checked declares no account.
+(`internal/api/account_declared_test.go:204-226`). This was read in code and not reproduced on a
+cluster.
 
 ## What a design party recommended (5 panelists, 4 rounds, no open split)
 
