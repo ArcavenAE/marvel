@@ -49,6 +49,9 @@ type Manager struct {
 	// environment a session's pane inherits; nil means the driver. A test sets
 	// it to make tmux unable to answer.
 	BearerReader func(tmuxSession, name string) tmux.BearerPresence
+	// HomeReader reads the value of a config home variable in the tmux
+	// environment. Nil asks the driver; tests set it.
+	HomeReader func(tmuxSession, name string) (string, tmux.BearerPresence)
 	// LookPath finds the container runtime CLI; nil means exec.LookPath.
 	LookPath func(string) (string, error)
 	// GOOS is the host OS a sandbox profile is checked against; empty means the

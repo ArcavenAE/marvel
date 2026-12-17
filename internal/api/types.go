@@ -701,7 +701,12 @@ type Session struct {
 	// through SetAmbientBearer, which refuses anything outside that set. Absence
 	// is not proof of no key: a harness setting or a later environment change is
 	// outside what was read. Status, not spec; it takes no part in AccountKey.
-	AmbientBearer  string `toml:"-" json:"ambient_bearer,omitempty"`
+	AmbientBearer string `toml:"-" json:"ambient_bearer,omitempty"`
+	// HomeSource says where a claude seat's config home came from, and HomePath
+	// is that home. Both are empty for other runtimes. Written at spawn through
+	// SetHome. Neither is part of the account key.
+	HomeSource     HomeSource `toml:"-" json:"home_source,omitempty"`
+	HomePath       string     `toml:"-" json:"home_path,omitempty"`
 	SessionMetrics `toml:"-"`
 	SessionContext `toml:"-"`
 }

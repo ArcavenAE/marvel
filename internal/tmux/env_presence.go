@@ -64,3 +64,9 @@ func (d *Driver) showEnvironment(name string, scope ...string) (state BearerPres
 	// final: the scope answered, and the answer is no value.
 	return BearerAbsent, false
 }
+
+// EnvValue returns the value of name in the environment a new pane of session
+// would inherit, for the few names marvel may read a value of.
+func (d *Driver) EnvValue(session, name string) (string, BearerPresence) {
+	return "", BearerUnknown
+}
