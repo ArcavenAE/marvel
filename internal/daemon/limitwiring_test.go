@@ -293,6 +293,7 @@ func TestEveryKeyPressInTheDaemonIsInventoried(t *testing.T) {
 		"*Daemon.notifyHandoff": 1, // the max-age handoff request, after the pre-flight
 		"sendInject":            2, // the operator's inject: clear key, then the text; handleInjectAs hands it the driver
 		"limitSender":           1, // the limit action's digit
+		"devChannelsSender":     1, // the dev-channels answer's Enter, on the selected option 1
 	}
 	got := map[string]int{}
 	p := parseDaemon(t)
@@ -352,6 +353,8 @@ func TestDriverIsReachedOnlyThroughTheInventory(t *testing.T) {
 		"preflightRefusal driver.CapturePaneJoined":                  true,
 		"bareDigitRefusal driver.CapturePaneEscapes":                 true,
 		"limitSender drv.SendKeys":                                   true,
+		"devChannelsSender drv.SendKeys":                             true, // the one Enter of the dev-channels answer
+		"*Daemon.newDevChannelsAnswer d.driver.CapturePaneJoined":    true, // read-only: confirms the prompt went
 		"sendInject drv.SendKeys":                                    true,
 		"*Daemon.newLimitAction d.driver.CapturePaneJoined":          true,
 		"*Daemon.paneMenuSource d.driver.CapturePaneJoined":          true,
@@ -366,11 +369,12 @@ func TestDriverIsReachedOnlyThroughTheInventory(t *testing.T) {
 		"*Daemon.productionCollector drv.PanePIDs":                   true, // read-only, through the unguarded view
 	}
 	wantValue := map[string]bool{
-		"*Daemon.handleInjectAs": true, // preflightRefusal(d.driver, ...), bareDigitRefusal(d.driver, ...), sendInject(d.driver, ...)
-		"*Daemon.notifyHandoff":  true, // preflightRefusal(d.driver, ...)
-		"*Daemon.newLimitAction": true, // limitSender(d.driver)
-		"*Daemon.loadSeatEnv":    true, // d.driver == nil: the guard for a daemon built without a driver
-		"*Daemon.paneSource":     true, // returned as composerPane (three reads, no keys), for paneReads.refresh and stamp
+		"*Daemon.handleInjectAs":       true, // preflightRefusal(d.driver, ...), bareDigitRefusal(d.driver, ...), sendInject(d.driver, ...)
+		"*Daemon.notifyHandoff":        true, // preflightRefusal(d.driver, ...)
+		"*Daemon.newLimitAction":       true, // limitSender(d.driver)
+		"*Daemon.newDevChannelsAnswer": true, // devChannelsSender(d.driver)
+		"*Daemon.loadSeatEnv":          true, // d.driver == nil: the guard for a daemon built without a driver
+		"*Daemon.paneSource":           true, // returned as composerPane (three reads, no keys), for paneReads.refresh and stamp
 	}
 	wiring := map[string]bool{"CapturePaneJoined": true, "PaneForeground": true}
 	p := parseDaemon(t)
@@ -394,7 +398,7 @@ func TestDriverIsReachedOnlyThroughTheInventory(t *testing.T) {
 				if !wantUse[key] {
 					t.Errorf("%s: %s is not in the driver inventory", file, key)
 				}
-				if (file == "panemenu.go" || file == "limitaction.go") && x == "d.driver" && !wiring[sel.Sel.Name] {
+				if (file == "panemenu.go" || file == "limitaction.go" || file == "devchan.go") && x == "d.driver" && !wiring[sel.Sel.Name] {
 					t.Errorf("%s: wiring file calls d.driver.%s; only CapturePaneJoined and PaneForeground", file, sel.Sel.Name)
 				}
 				selOfSel[sel.X] = true
@@ -515,8 +519,7 @@ func TestDaemonCannotReachBehindTheBuiltSourceOrAction(t *testing.T) {
 	p.each(func(file string, n ast.Node) bool {
 		switch x := n.(type) {
 		case *ast.ImportSpec:
-			path, _ := strconv.Unquote(x.Path.Value)
-			if path == "reflect" || path == "unsafe" {
+			if path, banned := bannedImport(x); banned {
 				t.Errorf("%s imports %s; the daemon package may not use reflection or unsafe pointers", file, path)
 			}
 		case *ast.TypeAssertExpr:
@@ -534,6 +537,60 @@ func TestDaemonCannotReachBehindTheBuiltSourceOrAction(t *testing.T) {
 		}
 		return true
 	})
+}
+
+// bannedImport reports whether an import is reflect or unsafe, whatever its
+// alias (named, dot or blank).
+func bannedImport(x *ast.ImportSpec) (string, bool) {
+	path, _ := strconv.Unquote(x.Path.Value)
+	return path, path == "reflect" || path == "unsafe"
+}
+
+// The import ban is what keeps a new non-test file from overwriting the keychain
+// seams through reflect.ValueOf(d).Elem().Set(...) or an unsafe.Pointer cast, forms
+// that name no counted identifier. Each banned import, in each alias form, is
+// flagged, and an ordinary import is not.
+func TestImportBanFlagsReflectAndUnsafeInEveryForm(t *testing.T) {
+	t.Parallel()
+	flagged := func(src string) []string {
+		f, err := parser.ParseFile(token.NewFileSet(), "x.go", src, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, im := range f.Imports {
+			if path, banned := bannedImport(im); banned {
+				out = append(out, path)
+			}
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name, src string
+		want      []string
+	}{
+		{"reflect", "package daemon\nimport \"reflect\"\n", []string{"reflect"}},
+		{"reflect aliased", "package daemon\nimport r \"reflect\"\n", []string{"reflect"}},
+		{"reflect blank", "package daemon\nimport _ \"reflect\"\n", []string{"reflect"}},
+		{"reflect dot", "package daemon\nimport . \"reflect\"\n", []string{"reflect"}},
+		{"unsafe", "package daemon\nimport \"unsafe\"\n", []string{"unsafe"}},
+		{"unsafe aliased", "package daemon\nimport u \"unsafe\"\n", []string{"unsafe"}},
+		{"unsafe in a group", "package daemon\nimport (\n\t\"fmt\"\n\t\"unsafe\"\n)\n", []string{"unsafe"}},
+		{"reflect raw string", "package daemon\nimport `reflect`\n", []string{"reflect"}},
+		{"unsafe raw string", "package daemon\nimport `unsafe`\n", []string{"unsafe"}},
+		{"unsafe aliased raw string", "package daemon\nimport u `unsafe`\n", []string{"unsafe"}},
+		{"unsafe escaped", "package daemon\nimport \"uns\\x61fe\"\n", []string{"unsafe"}},
+		{"unsafe aliased escaped", "package daemon\nimport u \"uns\\x61fe\"\n", []string{"unsafe"}},
+		{"reflect escaped", "package daemon\nimport \"refl\\x65ct\"\n", []string{"reflect"}},
+		{"reflect aliased escaped", "package daemon\nimport r \"refl\\x65ct\"\n", []string{"reflect"}},
+		{"both", "package daemon\nimport (\n\t\"reflect\"\n\t\"unsafe\"\n)\n", []string{"reflect", "unsafe"}},
+		{"neither", "package daemon\nimport (\n\t\"fmt\"\n\t\"go/types\"\n)\n", nil},
+	} {
+		got := flagged(c.src)
+		if strings.Join(got, ",") != strings.Join(c.want, ",") {
+			t.Errorf("%s: flagged %v, want %v", c.name, got, c.want)
+		}
+	}
 }
 
 func keysOf(m map[string]bool) []string {
@@ -781,7 +838,8 @@ func TestNoNewRouteIntoTheDaemonsOwnSocket(t *testing.T) {
 		}
 	}
 	// The import ban lives in execImportViolations (limitwiring_exec_test.go),
-	// with its one pinned exception: os/exec in reexec_handoff.go.
+	// with its three pinned exceptions: os/exec in reexec_handoff.go,
+	// attach_exec.go and keychain_access.go.
 	for _, v := range execImportViolations(p) {
 		t.Error(v)
 	}

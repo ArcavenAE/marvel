@@ -554,7 +554,11 @@ func (m *Manager) wrapInSandbox(sess *api.Session, plan *launchPlan) *sandboxFai
 	if issue := shapeIssue(plan.command, true); issue != "" {
 		return f(RefusalSandboxShape, "its launch command holds %s, so the profile cannot be put in front of one simple command", issue)
 	}
-	home, work := sess.HarnessHome, sess.WorkDir
+	realHome, err := m.realHome()
+	if err != nil || !filepath.IsAbs(realHome) {
+		return f(RefusalSandboxHarness, "the home of the user marvel runs as is not known")
+	}
+	home, work := sandboxSessionDir(sess, realHome), sess.WorkDir
 	if !filepath.IsAbs(home) || !filepath.IsAbs(work) {
 		return f(RefusalSandboxHarness, "the seat's harness home or directory is not an absolute path, and the profile's write rule cannot be stated for it")
 	}
@@ -562,10 +566,6 @@ func (m *Manager) wrapInSandbox(sess *api.Session, plan *launchPlan) *sandboxFai
 		if within(sb.copyPath, tree) {
 			return f(RefusalSandboxProfile, "marvel's own profile directory sits inside a tree the seat may write (%s)", tree)
 		}
-	}
-	realHome, err := m.realHome()
-	if err != nil || !filepath.IsAbs(realHome) {
-		return f(RefusalSandboxHarness, "the home of the user marvel runs as is not known")
 	}
 	params := map[string]string{
 		"SESSION_DIR": home,
@@ -581,6 +581,9 @@ func (m *Manager) wrapInSandbox(sess *api.Session, plan *launchPlan) *sandboxFai
 			if shim, err = m.resolveBinary(sandboxShimCommand); err != nil {
 				return f(RefusalSandboxHarness, "its profile names %s and %s cannot be resolved: %v", sandboxShimParam, sandboxShimCommand, err)
 			}
+		}
+		if sess.HarnessHome == "" {
+			return f(RefusalSandboxHarness, "its profile names %s and the seat has no private harness home to keep the shim's state in", sandboxShimParam)
 		}
 		params[sandboxShimParam] = shim
 		state := filepath.Join(home, sandboxStateDir)
@@ -630,6 +633,34 @@ func (m *Manager) wrapInSandbox(sess *api.Session, plan *launchPlan) *sandboxFai
 	}
 	plan.command = b.String() + " " + plan.command
 	return nil
+}
+
+// sandboxSessionDir is the directory the profile's SESSION_DIR names: the seat's
+// private harness home when marvel made one (codex, goose and opencode), and
+// otherwise the config directory claude keeps its state in. A claude seat has
+// no private home; that directory is CLAUDE_CONFIG_DIR when the role sets it,
+// and ~/.claude of the user marvel runs as when it does not. Stating the write
+// rule for it, and not refusing the launch for want of a home, is what lets a
+// claude seat run under a role profile. A non-absolute result is left as it is,
+// so wrapInSandbox still refuses it.
+//
+// The directory is not everything claude writes. With CLAUDE_CONFIG_DIR unset,
+// claude also keeps ~/.claude.json in the home directory, outside SESSION_DIR,
+// and this rule does not cover it; a profile that must let the seat write that
+// file grants it itself, through the REALHOME parameter every launch carries.
+// A limit: CLAUDE_CONFIG_DIR is read from the role's Runtime.Env only, so a
+// value a launch wrapper sets for itself is not seen.
+func sandboxSessionDir(sess *api.Session, realHome string) string {
+	if sess.HarnessHome != "" {
+		return sess.HarnessHome
+	}
+	if sess.Runtime.Name != "claude" {
+		return ""
+	}
+	if dir := sess.Runtime.Env["CLAUDE_CONFIG_DIR"]; dir != "" {
+		return filepath.Clean(dir)
+	}
+	return filepath.Join(realHome, ".claude")
 }
 
 // loopbackPort returns the port of a NATS URL that names this host by a loopback

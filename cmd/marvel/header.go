@@ -112,6 +112,9 @@ func renderHeader(h headerInfo, now time.Time) string {
 			fmt.Fprintf(&b, "mrvl://  %s\n", line)
 		}
 		fmt.Fprintf(&b, "bus      %s\n", busLine(h.Status.Bus, now))
+		if h.Status.Watcher != "" {
+			fmt.Fprintf(&b, "watcher  %s\n", h.Status.Watcher)
+		}
 	}
 	b.WriteString("\n")
 	return b.String()

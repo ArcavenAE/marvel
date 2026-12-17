@@ -8,8 +8,8 @@
 // internal/runtime/events. Process spawning, tmux attachment, stdin
 // injection, and the full Instance implementation are follow-on work.
 //
-// The mapping sketch in <orchestrator>/docs/design/director-envelope-and-adapter-events.md
-// §3.3 was verified against real fixtures from claude 2.1.201 (see
+// The mapping sketch, §3.3 of a specification kept outside this
+// repository, was verified against real fixtures from claude 2.1.201 (see
 // testdata/); divergences from that sketch are documented in
 // mapping.md alongside this package.
 package claudecode

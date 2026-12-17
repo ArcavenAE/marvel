@@ -6,7 +6,7 @@
   dispatch is an OBJECT from director. Filed in the marvel graph per the subject
   test.
 - **Related:** role-library idea `naked-role-shape`; director idea
-  `one-shot-dispatch-to-naked-seats`; aae-orc SOUL.md section 9 (same work,
+  `one-shot-dispatch-to-naked-seats`; SOUL section 9 (same work,
   fewer tokens).
 
 ## The observation
@@ -17,7 +17,7 @@ tools, and reduce the context use for one shot processes for specialized
 actions, in addition to leveraging deterministic scripts and tools to reduce
 token useage/output".
 
-Every seat today starts with the full harness load: the orc CLAUDE.md and its
+Every seat today starts with the full harness load: the parent checkout's instructions file and its
 imported rules, the user CLAUDE.md, the memory index, every installed skill's
 listing, and every MCP server's tool schemas. A seat that only has to publish
 one page or check one PR pays for all of that on every model call. On kinu on

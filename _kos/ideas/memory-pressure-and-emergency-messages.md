@@ -18,7 +18,7 @@
   `question-healthchecks`, `question-shifts`, `question-shift-triggers`,
   `shift-change-succession-protocol.md`, and crash-loop backoff
   (`noteCrashAndBackoff`). Orc parent frame:
-  `_kos/ideas/marvel-agentic-resource-matrix.md`.
+  the agentic resource matrix idea note, kept outside this repository.
 
 ## 0. The one-sentence version
 

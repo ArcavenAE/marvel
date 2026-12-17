@@ -1052,3 +1052,26 @@ name = "squad"
 		t.Errorf("%s = %q, want the declared path with {session} filled", api.HandoffPathEnv, got)
 	}
 }
+
+// DIRECTOR_START is set only when the reconciler asked for it, and a value the
+// role declares still wins (MS1, aae-orc-x2qbc).
+func TestBaseEnvCarriesDirectorStartOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
+
+	if v, ok := baseEnv(testContext())[api.DirectorStartEnv]; ok {
+		t.Errorf("a seat marvel said nothing about has %s=%q, want it absent", api.DirectorStartEnv, v)
+	}
+
+	ctx := testContext()
+	ctx.Session.DirectorStart = api.DirectorStartHead
+	env := baseEnv(ctx)
+	if got := env[api.DirectorStartEnv]; got != "head" {
+		t.Errorf("%s = %q, want head", api.DirectorStartEnv, got)
+	}
+
+	ctx.Role.Runtime.Env = map[string]string{api.DirectorStartEnv: "all"}
+	MergeDeclaredEnv(env, ctx.Session.Name, "role env", ctx.Role.Runtime.Env)
+	if got := env[api.DirectorStartEnv]; got != "all" {
+		t.Errorf("%s = %q, want the role's own value to win", api.DirectorStartEnv, got)
+	}
+}

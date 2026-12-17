@@ -1,5 +1,7 @@
 {
   "session_key": "session_key",
   "session_token": "session_token",
-  "source": "source"
+  "source": "source",
+  "refused": true,
+  "cause": "cause"
 }

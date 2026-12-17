@@ -129,6 +129,7 @@ func TestCellNamesCoverTheRow(t *testing.T) {
 		"role", "team", "harness", "host", "alive", "pane.alive",
 		"harness.version", "harness.covered", "harness.reader",
 		"interrupt.key", "empty_c_c_exits", "bus.publish_scope",
+		"mail.oldest_age", "mail.last_ack_at", "mail.source",
 		"duty.ack", "duty.first-turn",
 	}
 	if !reflect.DeepEqual(got, want) {

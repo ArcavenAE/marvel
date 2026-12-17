@@ -27,6 +27,7 @@ import (
 // The daemon also reports what it scrubbed, names only.
 func TestSeatUnderDirtyDaemonIsCleanAndHeartbeats(t *testing.T) {
 	skipIfNoTmux(t)
+	requireSandboxExec(t)
 	for _, n := range seatenv.InheritedSessionEnv {
 		t.Setenv(n, "placeholder")
 	}

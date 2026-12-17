@@ -197,6 +197,13 @@ func TestLoadRefusesMoreThanOneVariableSpanPerRow(t *testing.T) {
 // each held at the development-channels prompt; the cwd was masked before the
 // capture was stored. No key was sent to any of them. The record is a
 // draft document in the orchestrator repo (sha256 prefix a1035e61c992).
+//
+// claude/2.1.345/dev-channels-consent is the one exception, and it is RECONSTRUCTED,
+// not captured: it is built from an 8-line excerpt kinu read at 03:44Z on 2026-12-11,
+// with the blank rows and the cursor column restored from the 2.1.310 sample. It
+// ships only so a draft PR can be tested, and no merge happens on it: the raw 2.1.345
+// capture, with its version and sha256, replaces the pattern and its sample first
+// (director, 2026-12-11). When it does, this paragraph is replaced by the capture record.
 func TestOnlyCapturedPatternSetsShip(t *testing.T) {
 	sets, err := LoadEmbedded()
 	if err != nil {
@@ -206,7 +213,7 @@ func TestOnlyCapturedPatternSetsShip(t *testing.T) {
 	for _, p := range sets {
 		names = append(names, p.Harness+"/"+p.HarnessVersion+"/"+p.ID)
 	}
-	if got, want := strings.Join(names, ","), "claude/2.1.290/logged-out,claude/2.1.310/dev-channels-consent"; got != want {
+	if got, want := strings.Join(names, ","), "claude/2.1.290/logged-out,claude/2.1.310/dev-channels-consent,claude/2.1.345/dev-channels-consent"; got != want {
 		t.Fatalf("shipped pattern sets = %q, want %q. A set is a claim that a real harness drew that screen: add its P-WD1 capture record (harness version, pane_current_command, how it was isolated) to this test's comment and name it here", got, want)
 	}
 }

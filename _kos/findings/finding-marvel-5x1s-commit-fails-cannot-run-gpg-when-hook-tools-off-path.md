@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-10
 **Confidence:** frontier. The trigger is observed; the source of the gpg wording is not.
-**Placement:** marvel. The subject is marvel's lefthook pre-commit hook and the PATH it assumes; without that hook the friction does not arise. The seat environment and git's wording are objects. The alternative, the orc's `_kos/findings`, was rejected because no fleet-wide convention is the subject.
+**Placement:** marvel. The subject is marvel's lefthook pre-commit hook and the PATH it assumes; without that hook the friction does not arise. The seat environment and git's wording are objects. The alternative, the parent orchestrator's findings, was rejected because no fleet-wide convention is the subject.
 **Source:** builder seat, marvel#1393 (aae-orc-aeuo1), 2026-11-10. Two failed commit attempts, then one that landed.
 
 ## Symptom

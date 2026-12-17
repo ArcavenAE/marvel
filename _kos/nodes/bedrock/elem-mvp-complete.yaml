@@ -19,7 +19,7 @@ content: |
   Single-host, in-memory state. Persistence is open
   (`question-persistence`). Multi-host is open (`question-multi-host`).
 
-  Evidence: marvel-mvp-probe (orc `sprint/rd/`), 2 probe cycles
+  Evidence: marvel-mvp-probe (a sprint record outside this repository), 2 probe cycles
   complete.
 edges:
   - target: elem-k8s-resource-model

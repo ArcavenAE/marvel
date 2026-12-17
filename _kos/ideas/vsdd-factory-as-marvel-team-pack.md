@@ -59,9 +59,9 @@ speed, and other factors.**
   to take plugin-packaged work, remove the limiting shape, and deliver it as a
   sideshow pack, and it names a future multi-agent conversion. This idea is
   that conversion, stated concretely.
-- **orc `_kos/ideas/post-plugin-pack-delivery.md`.** What sideshow installs when the
+- **The post-plugin pack delivery idea** (outside this repository). What sideshow installs when the
   factory outgrows the plugin envelope (vsdd-factory#410 and its children).
-- **orc `_kos/ideas/marvel-agentic-resource-matrix.md`.** "marvel is the substrate that
+- **The agentic resource matrix idea** (outside this repository). "marvel is the substrate that
   vsdd-factory #410's `replatform` disposition asks for." Arm B is a
   replatformed run.
 - **orc finding-168, role library roles for dark-factory operations.** The role
