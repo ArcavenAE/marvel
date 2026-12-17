@@ -906,6 +906,49 @@ func TestReplaceStuckIsPublishedToTheSupervisorOnce(t *testing.T) {
 	}
 }
 
+// A bus that refuses the stuck notice delays it and does not lose it: the
+// envelope is tried on each tick until it goes, and the event is said once.
+func TestReplaceStuckPublishIsRetriedUntilTheBusTakesIt(t *testing.T) {
+	f := newReplFixture(t, "test-repl-stuckretry", ageCond())
+	pub := &fakePublisher{fail: errors.New("bus is down")}
+	f.ctrl.Publisher = pub
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+		live.Roles = append(live.Roles, api.Role{Name: testSupervisorRole, Replicas: 1, Runtime: api.Runtime{Name: "claude", Command: "claude"}})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := f.pair(1, time.Hour, time.Hour, 0)
+	if err := f.ctrl.ReplaceSession(f.teamKey, a.Key(), ShiftOpts{NoHandoff: true}); err != nil {
+		t.Fatal(err)
+	}
+	f.ready(f.onlyEntry(f.team()).Successor)
+	f.failKill[a.Key()] = true
+	f.clock.Advance(defaultShiftTimeout + time.Minute)
+	tick := func(wantTries, wantSent int) {
+		t.Helper()
+		f.tick()
+		pub.mu.Lock()
+		tries, sent := pub.calls, len(pub.sent)
+		pub.mu.Unlock()
+		if tries != wantTries || sent != wantSent {
+			t.Fatalf("publish tries = %d, envelopes sent = %d, want %d and %d", tries, sent, wantTries, wantSent)
+		}
+	}
+
+	tick(1, 0)
+	tick(2, 0)
+	pub.mu.Lock()
+	pub.fail = nil
+	pub.mu.Unlock()
+	tick(3, 1)
+	tick(3, 1)
+	tick(3, 1)
+	if n := f.count(events.KindShiftReplaceStuck); n != 1 {
+		t.Fatalf("replace-stuck events = %d across five ticks, want exactly 1", n)
+	}
+}
+
 // Blocking review finding: nextIndex counted only session rows, so a successor
 // name an entry had reserved, with no row yet (the create refused, a gate held),
 // could be chosen again, by a second replacement or by the plain spawn.
