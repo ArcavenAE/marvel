@@ -3,6 +3,7 @@ package team
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -900,38 +901,40 @@ func TestReplaceNeverReusesAReservedSuccessorName(t *testing.T) {
 	}
 }
 
-// A shift in flight across an upgrade carries its requests keyed by role. The
-// rekey that moves Team.ShiftRequests to session keys must move them too, or
-// shiftLaunch misses the request and the successor loses its stamp once.
-func TestNormalizeRekeysAShiftInFlightsRequests(t *testing.T) {
-	f := newListFixture(t, "test-rekey-flight", shiftTriggerRole())
-	s := f.seed(time.Hour, time.Hour, 0, 0)
-	asked := f.clock.Now().Add(-time.Minute)
-	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+// A shift in flight carries its requests in Shift.HandoffRequests. The load that
+// moves Team.ShiftRequests to session keys must move them too, or shiftLaunch
+// misses the request and the successor loses its stamp once.
+func TestLoadRekeysAShiftInFlightsRequests(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "marvel.db")
+	store := api.NewStore()
+	if err := store.OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	createTeamFixture(t, store, "test-rekey-flight", "squad", []api.Role{shiftTriggerRole()})
+	seat := "test-rekey-flight/squad-" + testShiftRole + "-g1-0"
+	asked := listEpoch.Add(-time.Minute)
+	if err := store.UpdateTeam("test-rekey-flight/squad", func(live *api.Team) error {
 		live.Shift.HandoffRequests = map[string]api.ShiftRequest{
-			testShiftRole: {Session: s.Key(), RequestedAt: asked},
+			testShiftRole: {Session: seat, RequestedAt: asked},
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	team, err := f.store.GetTeam(f.teamKey)
+	if err := store.CloseBolt(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := api.NewStore()
+	if err := reopened.OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.CloseBolt() })
+	got, err := reopened.GetTeam("test-rekey-flight/squad")
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.ctrl.normalizeShiftRequests(&team)
-	got, err := f.store.GetTeam(f.teamKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req, ok := got.Shift.HandoffRequests[s.Key()]
+	req, ok := got.Shift.HandoffRequests[seat]
 	if _, old := got.Shift.HandoffRequests[testShiftRole]; !ok || old || !req.RequestedAt.Equal(asked) || req.Role != testShiftRole {
-		t.Fatalf("Shift.HandoffRequests = %+v, want one entry keyed %s with role %s and the original time", got.Shift.HandoffRequests, s.Key(), testShiftRole)
-	}
-	// reconcileShift runs on the team value passed in, in the same tick, and
-	// shiftLaunch reads the stamp from it: that copy is rekeyed too.
-	mem, ok := team.Shift.HandoffRequests[s.Key()]
-	if _, old := team.Shift.HandoffRequests[testShiftRole]; !ok || old || !mem.RequestedAt.Equal(asked) {
-		t.Fatalf("in-memory Shift.HandoffRequests = %+v, want one entry keyed %s with the original time", team.Shift.HandoffRequests, s.Key())
+		t.Fatalf("Shift.HandoffRequests = %+v, want one entry keyed %s with role %s and the original time", got.Shift.HandoffRequests, seat, testShiftRole)
 	}
 }
