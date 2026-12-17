@@ -2245,8 +2245,8 @@ func joinSecretNotes(old, add string) string {
 // hands the path down; the adapter reports back whether it used it.
 func (m *Manager) planLaunch(sess *api.Session) launchPlan {
 	plan := m.planLaunchBase(sess)
-	m.applyAccountOverride(sess, &plan)
-	m.recordHomeSource(sess, tmuxSessionName(sess.Workspace))
+	accountHome, fromAccount := m.applyAccountOverride(sess, &plan)
+	m.recordHomeSource(sess, tmuxSessionName(sess.Workspace), accountHome, fromAccount)
 	return plan
 }
 
@@ -2257,15 +2257,19 @@ func (m *Manager) planLaunch(sess *api.Session) launchPlan {
 // no env, changes nothing. The account env is operator-declared like a role's, so
 // it goes through runtime.MergeDeclaredEnv and is refused the same keys: the
 // identity credentials, a literal bearer, and where the seat reaches marvel.
-func (m *Manager) applyAccountOverride(sess *api.Session, plan *launchPlan) {
+// It returns the config home the account env set, so the record of the launch
+// is taken from the same read as the launch.
+func (m *Manager) applyAccountOverride(sess *api.Session, plan *launchPlan) (configHome string, set bool) {
 	env := m.store.AccountEnvForSeat(sess.Workspace, sess.Team, sess.Role)
 	if len(env) == 0 {
-		return
+		return "", false
 	}
 	if plan.env == nil {
 		plan.env = make(map[string]string, len(env))
 	}
 	runtime.MergeDeclaredEnv(plan.env, sess.Name, "account env", env)
+	configHome, set = env[claudeConfigDirName]
+	return configHome, set
 }
 
 func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {

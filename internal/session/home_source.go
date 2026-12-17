@@ -12,12 +12,12 @@ const claudeConfigDirName = "CLAUDE_CONFIG_DIR"
 // It runs after the override is laid on the plan, so the word is right for an
 // overridden seat. Only CLAUDE_CONFIG_DIR's value is read, and it is not logged.
 // The record is diagnostic: the account key does not read it.
-func (m *Manager) recordHomeSource(sess *api.Session, tmuxSess string) {
+func (m *Manager) recordHomeSource(sess *api.Session, tmuxSess, accountHome string, fromAccount bool) {
 	if sess.Runtime.Name != "claude" {
 		return
 	}
-	if dir, ok := m.store.AccountEnvForSeat(sess.Workspace, sess.Team, sess.Role)[claudeConfigDirName]; ok {
-		_ = sess.SetHome(api.HomeFromAccount, dir)
+	if fromAccount {
+		_ = sess.SetHome(api.HomeFromAccount, accountHome)
 		return
 	}
 	if dir, ok := sess.Runtime.Env[claudeConfigDirName]; ok {
