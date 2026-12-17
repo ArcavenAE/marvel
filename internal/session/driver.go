@@ -10,10 +10,10 @@ import (
 // sessions and panes in memory, so a test that needs only the manager's side of
 // tmux can run with no tmux server (I-458 row 8).
 //
-// The manager calls nine methods itself: the eight listed here and KillPane.
+// The manager calls ten methods itself: the nine listed here and KillPane.
 // It also hands the driver to the runtime's tmux instance, which asks for a
 // runtime.PaneController (NewPaneAt, KillPane, SendKeys, CapturePane), so the
-// interface embeds it and carries twelve methods in all: the eight listed and
+// interface embeds it and carries thirteen methods in all: the nine listed and
 // the controller's four (NewPaneAt, KillPane, SendKeys, CapturePane).
 type TmuxDriver interface {
 	ListSessions() ([]string, error)
@@ -24,6 +24,8 @@ type TmuxDriver interface {
 	PaneStatus(paneID string) (tmux.PaneStatus, error)
 	PaneStatuses() (map[string]tmux.PaneStatus, error)
 	BearerPresence(session, name string) tmux.BearerPresence
+	// EnvValue is the one value read, for a config home (CLAUDE_CONFIG_DIR).
+	EnvValue(session, name string) (string, tmux.BearerPresence)
 	runtime.PaneController
 }
 

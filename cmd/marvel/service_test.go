@@ -299,3 +299,12 @@ func TestGetHelpAcctFoldNamesAClusterSetRead(t *testing.T) {
 		t.Error("the get help still says \"read of several clusters\"; one configured cluster under --all-clusters also folds")
 	}
 }
+
+// An inherited ANTHROPIC_PROFILE name prints as its own kind.
+func TestServiceSourcePrintsAmbientProfile(t *testing.T) {
+	s := svcSession("a", "", api.BackendDefaultName, api.BackendCredentialAmbient, "", "")
+	s.AmbientBearer = "profile"
+	if got, want := svcCells(t, s)["a"], "claude default ambient:profile default-home"; got != want {
+		t.Errorf("cell = %q, want %q", got, want)
+	}
+}

@@ -185,6 +185,10 @@ func (d *Driver) BearerPresence(session, name string) tmux.BearerPresence {
 	return tmux.BearerUnknown
 }
 
+func (d *Driver) EnvValue(session, name string) (string, tmux.BearerPresence) {
+	return "", tmux.BearerUnknown
+}
+
 // Exit ends the pane's process with the given status and keeps the pane, as
 // remain-on-exit does, so a test can read the exit the way it reads a real one.
 func (d *Driver) Exit(paneID, status string) {
