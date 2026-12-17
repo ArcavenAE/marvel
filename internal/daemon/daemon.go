@@ -2545,6 +2545,9 @@ func (d *Daemon) handleRun(params json.RawMessage) daemonrpc.Response {
 	if err := api.CodexSecretArgRefusal(api.Runtime{Name: p.RuntimeCommand, Command: p.RuntimeCommand, Args: p.RuntimeArgs}); err != nil {
 		return daemonrpc.Response{Error: "run refused: " + err.Error()}
 	}
+	if err := api.BearerEnvRefusal(p.Env); err != nil {
+		return daemonrpc.Response{Error: "run refused: " + err.Error()}
+	}
 
 	// Ensure workspace exists.
 	ws := &api.Workspace{Name: p.Workspace, CreatedAt: time.Now().UTC()}
