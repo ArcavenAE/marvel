@@ -126,9 +126,10 @@ func declaresLoginHome(s api.Session) bool {
 // ambient:? and never its own text, since a reply can come from another daemon
 // version.
 //
-// Where a login home was declared, plain ambient reads login-dir, an inherited
-// name that outranks the home reads ambient:<kinds>!login-dir, and login-dir:?
-// says tmux could not say whether one does. A codex seat prints ? for ambient,
+// Where a login home was declared, a seat that was checked and held no name
+// reads login-dir, an inherited name that outranks the home reads
+// ambient:<kinds>!login-dir, and login-dir:? says marvel does not know whether
+// one does: the names were never checked, or tmux could not say. A codex seat prints ? for ambient,
 // since marvel has no classifier for how it obtains its credential. The cell
 // names; it does not gate anything.
 func serviceSource(s api.Session) string {
@@ -144,12 +145,14 @@ func serviceSource(s api.Session) string {
 	}
 	declared := declaresLoginHome(s)
 	switch b := s.AmbientBearer; {
-	case b == "", b == api.AmbientBearerNone:
+	case b == "" && !declared:
+		return src
+	case b == api.AmbientBearerNone:
 		if declared {
 			return loginDirWord
 		}
 		return src
-	case b == api.AmbientBearerUnknown, !api.ValidAmbientBearer(b):
+	case b == "", b == api.AmbientBearerUnknown, !api.ValidAmbientBearer(b):
 		if declared {
 			return loginDirWord + ":" + unknownWord
 		}
