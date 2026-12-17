@@ -137,6 +137,7 @@ func TestContextPressureWithoutMarkerEscalatesAndNeverShifts(t *testing.T) {
 
 	// Q5: a marker written after the escalation does not shift the seat; it is
 	// held for the supervisor (marvel#453).
+	f.ctrl.handoffProbes.wait() // no read from before the write is left
 	writeHandoff(t, dir, s.Name, "late\nEND HANDOFF\n")
 	f.clock.Advance(time.Minute)
 	f.evaluate()
