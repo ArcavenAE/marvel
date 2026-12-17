@@ -127,6 +127,9 @@ func validateAccounts(accounts []ManifestAccount) error {
 				return fmt.Errorf("parse manifest: account[%d].env has an empty key", i)
 			}
 		}
+		if err := BearerEnvRefusal(a.Env); err != nil {
+			return fmt.Errorf("parse manifest: account %q: %w", a.Name, err)
+		}
 	}
 	return nil
 }

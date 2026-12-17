@@ -550,6 +550,11 @@ func validateManifest(m *Manifest) (*Manifest, error) {
 			if err := CodexSecretArgRefusal(Runtime{Name: r.Runtime.AdapterName(), Command: r.Runtime.Command, Args: r.Runtime.Args}); err != nil {
 				return nil, fmt.Errorf("parse manifest: team %s role %s: %w", t.Name, r.Name, err)
 			}
+			// A literal credential in env would be stored with the team, so it
+			// is refused before anything is stored.
+			if err := BearerEnvRefusal(r.Runtime.Env); err != nil {
+				return nil, fmt.Errorf("parse manifest: team %s role %s: %w", t.Name, r.Name, err)
+			}
 			// A negative window would silently produce a negative
 			// denominator and a nonsense percentage; 0 means unset.
 			if r.Runtime.ContextWindow < 0 {
