@@ -156,6 +156,12 @@ func TestMaxAgeRequestsHandoffThenShiftsOnMarker(t *testing.T) {
 	if got = f.evaluate(); got.Shift.Phase != api.ShiftNone {
 		t.Fatalf("phase = %q, want none: the marker is not the last line", got.Shift.Phase)
 	}
+	// The tick above only started the read of that file; this one applies it.
+	f.ctrl.handoffProbes.wait()
+	f.clock.Advance(time.Minute)
+	if got = f.evaluate(); got.Shift.Phase != api.ShiftNone {
+		t.Fatalf("phase = %q, want none: the read of a marker that is not the last line says no", got.Shift.Phase)
+	}
 
 	f.ctrl.handoffProbes.wait()
 	writeHandoff(t, dir, s.Name, "notes\nEND HANDOFF\n")
