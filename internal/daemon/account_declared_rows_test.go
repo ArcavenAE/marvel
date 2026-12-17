@@ -44,6 +44,7 @@ func TestADeclaredAccountOnTheSameLoginAsASeatIsOneRow(t *testing.T) {
 	t.Parallel()
 	seat := accountSession("a", "claude")
 	seat.Runtime.Env = map[string]string{"CLAUDE_CONFIG_DIR": "/logins/skippy"}
+	seat.BackendCredentialSource = api.BackendCredentialAmbient
 	rows := accountRowsWith(api.NewAccountReadings(), []api.Session{seat}, []api.Account{declaredAcct("skippy-ultra", "/logins/skippy")}, acctT0, 0)
 	if len(rows) != 1 {
 		t.Fatalf("rows = %+v, want one row for the one login", rows)

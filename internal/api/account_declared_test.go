@@ -204,7 +204,7 @@ func TestDeclaredAccountsSurviveARestart(t *testing.T) {
 func TestADeclaredAccountHasTheKeyOfASeatOnTheSameLogin(t *testing.T) {
 	t.Parallel()
 	seat := func(env map[string]string) Session {
-		return Session{Runtime: Runtime{Name: "claude", Env: env}, BackendResolved: BackendDefaultName}
+		return Session{Runtime: Runtime{Name: "claude", Env: env}, BackendResolved: BackendDefaultName, BackendCredentialSource: BackendCredentialAmbient}
 	}
 	for _, tc := range []struct {
 		name string
@@ -222,5 +222,37 @@ func TestADeclaredAccountHasTheKeyOfASeatOnTheSameLogin(t *testing.T) {
 	if (Account{Name: "a", Harness: "claude", Env: map[string]string{"CLAUDE_CONFIG_DIR": "/x"}}).AccountKey() ==
 		(Account{Name: "b", Harness: "claude", Env: map[string]string{"CLAUDE_CONFIG_DIR": "/y"}}).AccountKey() {
 		t.Error("two logins share a key")
+	}
+}
+
+// A spawned seat carries a credential source: the manager stamps one on every
+// session, "ambient" when the role declares none. The declared account on the
+// same login must still have that seat's key.
+func TestADeclaredAccountHasTheKeyOfASpawnStampedSeat(t *testing.T) {
+	t.Parallel()
+	stamped := ResolveBackendCredentialSource(BackendOverlay{})
+	claude := Session{
+		Runtime:                 Runtime{Name: "claude", Env: map[string]string{"CLAUDE_CONFIG_DIR": "/logins/skippy"}},
+		BackendResolved:         BackendDefaultName,
+		BackendCredentialSource: stamped,
+	}
+	// A codex seat's login is the home its private home links from.
+	codex := Session{
+		Runtime:                 Runtime{Name: "codex"},
+		BackendResolved:         BackendDefaultName,
+		BackendCredentialSource: stamped,
+		AccountHome:             "/logins/cx",
+	}
+	for _, tc := range []struct {
+		name string
+		acct Account
+		seat Session
+	}{
+		{"claude", Account{Name: "a", Harness: "claude", Env: map[string]string{"CLAUDE_CONFIG_DIR": "/logins/skippy"}}, claude},
+		{"codex", Account{Name: "c", Harness: "codex", Env: map[string]string{"CODEX_HOME": "/logins/cx"}}, codex},
+	} {
+		if got, want := tc.acct.AccountKey(), AccountKeyOf(tc.seat); got != want {
+			t.Errorf("%s: declared account key = %+v, want the spawned seat's key %+v", tc.name, got, want)
+		}
 	}
 }

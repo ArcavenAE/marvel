@@ -51,10 +51,10 @@ var configHomeEnv = map[string]string{"claude": "CLAUDE_CONFIG_DIR", "codex": "C
 // AccountKey is the key the readings and the seats use for this login, so a
 // declared account and a seat on the same login are one account in every view.
 // It is derived the way AccountKeyOf derives it for a seat: the default
-// backend, no credential source, and the config home the env names, spelled
-// one way.
+// backend, the ambient credential source a spawn stamps on a role that
+// declares none, and the config home the env names, spelled one way.
 func (a Account) AccountKey() AccountKey {
-	key := AccountKey{Harness: a.Harness, Backend: BackendDefaultName}
+	key := AccountKey{Harness: a.Harness, Backend: BackendDefaultName, CredentialSource: BackendCredentialAmbient}
 	if name, ok := configHomeEnv[a.Harness]; ok {
 		key.ConfigHome = canonicalConfigDir(a.Harness, a.Env[name])
 	}
