@@ -150,6 +150,7 @@ func TestMaxAgeRequestsHandoffThenShiftsOnMarker(t *testing.T) {
 	}
 
 	// A file whose last line is not the marker is not a handoff.
+	f.ctrl.handoffProbes.wait() // no read from before the write is left
 	writeHandoff(t, dir, s.Name, "notes\nEND HANDOFF\nmore notes\n")
 	f.clock.Advance(time.Minute)
 	if got = f.evaluate(); got.Shift.Phase != api.ShiftNone {
