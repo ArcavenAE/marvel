@@ -85,7 +85,7 @@ bounded() {
   bounded_pid=$!
   end=$((SECONDS + limit))
   while kill -0 "$bounded_pid" 2>/dev/null; do
-    if ((SECONDS > end)); then
+    if ((SECONDS >= end)); then
       kill -TERM "$bounded_pid" 2>/dev/null || true
       wait "$bounded_pid" 2>/dev/null || true
       echo "c3-transcript: no answer within ${limit}s: $*" >&2
