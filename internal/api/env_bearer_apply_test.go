@@ -55,19 +55,16 @@ func TestApplyRefusesALiteralBearerInAccountEnv(t *testing.T) {
 	}
 }
 
-// An exactly empty value pins a competing key off and puts nothing at rest, and
-// a helper pointer is not a credential. A value of only whitespace is refused.
-func TestApplyKeepsAnEmptyBearerValueAndHelperPointers(t *testing.T) {
+// Launch drops a bearer key by its name whatever its value, and a backend
+// overlay refuses it, so an empty value pins nothing off and is refused too. A
+// helper pointer is not a credential.
+func TestApplyRefusesAnEmptyBearerValueAndKeepsHelperPointers(t *testing.T) {
 	t.Parallel()
-	for label, manifest := range map[string][]byte{
-		"empty role":    roleEnvTOML("ANTHROPIC_API_KEY", ""),
-		"empty account": accountEnvTOML("ANTHROPIC_API_KEY", ""),
-		"helper":        roleEnvTOML("MARVEL_BACKEND_API_KEY_HELPER", "/usr/local/bin/helper"),
-	} {
-		if _, err := ParseManifestBytes(manifest); err != nil {
-			t.Errorf("%s: refused: %v", label, err)
-		}
+	if _, err := ParseManifestBytes(roleEnvTOML("MARVEL_BACKEND_API_KEY_HELPER", "/usr/local/bin/helper")); err != nil {
+		t.Errorf("helper: refused: %v", err)
 	}
-	refusedEnv(t, "whitespace role", roleEnvTOML("ANTHROPIC_API_KEY", "  "), "ANTHROPIC_API_KEY")
-	refusedEnv(t, "whitespace account", accountEnvTOML("ANTHROPIC_API_KEY", " "), "ANTHROPIC_API_KEY")
+	for _, value := range []string{"", "  "} {
+		refusedEnv(t, fmt.Sprintf("role %q", value), roleEnvTOML("ANTHROPIC_API_KEY", value), "ANTHROPIC_API_KEY")
+		refusedEnv(t, fmt.Sprintf("account %q", value), accountEnvTOML("ANTHROPIC_API_KEY", value), "ANTHROPIC_API_KEY")
+	}
 }

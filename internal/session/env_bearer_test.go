@@ -17,7 +17,7 @@ func TestCreateDropsALiteralBearerFromTheStoredRecord(t *testing.T) {
 	if err := store.CreateWorkspace(&api.Workspace{Name: "ws"}); err != nil {
 		t.Fatal(err)
 	}
-	roleEnv := map[string]string{"ANTHROPIC_API_KEY": sentinel, "EDITOR": "vi", "OPENAI_API_KEY": ""}
+	roleEnv := map[string]string{"ANTHROPIC_API_KEY": sentinel, "EDITOR": "vi", "EMPTY_SETTING": "", "OPENAI_API_KEY": ""}
 	sess := &api.Session{
 		Name: "agent-0", Workspace: "ws", Team: "agents", Role: "worker",
 		Runtime: api.Runtime{Name: "sleep", Command: "sleep", Args: []string{"300"}, Env: roleEnv},
@@ -34,7 +34,10 @@ func TestCreateDropsALiteralBearerFromTheStoredRecord(t *testing.T) {
 	if _, held := got.Runtime.Env["ANTHROPIC_API_KEY"]; held {
 		t.Error("the stored session record holds the refused key")
 	}
-	if v, ok := got.Runtime.Env["OPENAI_API_KEY"]; !ok || v != "" || got.Runtime.Env["EDITOR"] != "vi" {
+	if _, held := got.Runtime.Env["OPENAI_API_KEY"]; held {
+		t.Error("the stored session record holds an empty refused key")
+	}
+	if v, ok := got.Runtime.Env["EMPTY_SETTING"]; !ok || v != "" || got.Runtime.Env["EDITOR"] != "vi" {
 		t.Errorf("the other env did not survive: keys kept = %d", len(got.Runtime.Env))
 	}
 	if roleEnv["ANTHROPIC_API_KEY"] != sentinel {
