@@ -64,7 +64,7 @@ var sessionColumnRegistry = []sessionColumn{
 	{name: "read", header: "READ", pick: func(r sessionRow) string { return r.read }},
 	{name: "backend", header: "BACKEND", pick: func(r sessionRow) string { return r.backend }},
 	{name: "cred", header: "CRED", pick: func(r sessionRow) string { return r.cred }},
-	{name: "home", header: "HOME", pick: func(r sessionRow) string { return r.home }},
+	{name: "authhome", header: "AUTHHOME", pick: func(r sessionRow) string { return r.home }},
 	{name: "login", header: "LOGIN", pick: func(r sessionRow) string { return r.login }},
 	{name: "cluster", header: "CLUSTER", pick: func(r sessionRow) string { return r.cluster }},
 	{name: "key", header: "KEY", pick: func(r sessionRow) string { return r.key }},
@@ -73,7 +73,7 @@ var sessionColumnRegistry = []sessionColumn{
 
 // optInColumns are registered and selectable but not in the default table.
 // The width fit's wide tier is where they show by default.
-var optInColumns = map[string]bool{"composer": true, "pane": true, "workdir": true, "tout": true, "rate": true, "tin": true, "cr": true, "cw": true, "prompt": true, "hit": true, "last-turn": true, "spec": true, "account": true, "5h": true, "7d": true, "5h-reset": true, "7d-reset": true, "read": true, "backend": true, "cred": true, "home": true, "login": true, "cluster": true, "key": true, "cost": true, "cpu": true, "rss": true, "desk": true, "runtime": true}
+var optInColumns = map[string]bool{"composer": true, "pane": true, "workdir": true, "tout": true, "rate": true, "tin": true, "cr": true, "cw": true, "prompt": true, "hit": true, "last-turn": true, "spec": true, "account": true, "5h": true, "7d": true, "5h-reset": true, "7d-reset": true, "read": true, "backend": true, "cred": true, "authhome": true, "login": true, "cluster": true, "key": true, "cost": true, "cpu": true, "rss": true, "desk": true, "runtime": true}
 
 // wantsComposer reports whether the COMPOSER or PANE column is selected. Only
 // then does the listing ask the daemon to read each seat's pane; both are
@@ -104,7 +104,7 @@ var wideSessionColumns = []string{
 var columnSets = map[string][]string{
 	columnSetWide: wideSessionColumns,
 	"acct":        {"account", "7d", "7d-reset", "read"},
-	"service":     {"runtime", "backend", "cred", "home", "login"},
+	"service":     {"runtime", "backend", "cred", "authhome", "login"},
 }
 
 // columnSetNames lists the sets in a fixed order for the error text.
@@ -170,8 +170,15 @@ func validColumnNames() string {
 	return strings.Join(names, ", ")
 }
 
-// lookupSessionColumn finds a column by long name.
+// columnAliases are former column names, kept because an unknown name is an
+// error and a saved preference may hold one.
+var columnAliases = map[string]string{"home": "authhome"}
+
+// lookupSessionColumn finds a column by long name or a former one.
 func lookupSessionColumn(name string) (sessionColumn, bool) {
+	if current, ok := columnAliases[name]; ok {
+		name = current
+	}
 	for _, c := range sessionColumnRegistry {
 		if c.name == name {
 			return c, true

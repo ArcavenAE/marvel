@@ -18,6 +18,11 @@ func svcSession(name string, intended, resolved api.Backend, src api.BackendCred
 	s.BackendCredentialSource = src
 	s.AccountHome = home
 	s.Runtime.AccountLabel = label
+	// A current record with no account home is one where marvel looked for a
+	// home at spawn and found none.
+	if home == "" {
+		s.HomeSource = api.HomeNone
+	}
 	return s
 }
 
@@ -43,7 +48,7 @@ func svcCells(t *testing.T, sessions ...api.Session) map[string]string {
 // they show only when asked for (svccol-1). The composite SERVICE cell is gone;
 // service and acct stay as named sets.
 func TestServiceColumnIsOptInNotWide(t *testing.T) {
-	for _, name := range []string{"backend", "cred", "home", "login"} {
+	for _, name := range []string{"backend", "cred", "authhome", "login"} {
 		if _, ok := lookupSessionColumn(name); !ok {
 			t.Errorf("%s is not a registered column", name)
 		}
@@ -306,5 +311,181 @@ func TestServiceSourcePrintsAmbientProfile(t *testing.T) {
 	s.AmbientBearer = "profile"
 	if got, want := svcCells(t, s)["a"], "claude default ambient:profile default-home"; got != want {
 		t.Errorf("cell = %q, want %q", got, want)
+	}
+}
+
+// homedSession is an ambient claude session whose spawn record says where its
+// home came from. A role source also carries the variable in the role env.
+func homedSession(name string, source api.HomeSource, path string) api.Session {
+	s := svcSession(name, "", api.BackendDefaultName, api.BackendCredentialAmbient, "", "")
+	s.HomeSource, s.HomePath = source, path
+	if source == api.HomeFromRole {
+		s.Runtime.Env = map[string]string{"CLAUDE_CONFIG_DIR": path}
+	}
+	return s
+}
+
+func cellOf(t *testing.T, column string, s api.Session) string {
+	t.Helper()
+	cells := cellsOf(t, column, s)[s.Name]
+	return strings.Join(cells, "  ")
+}
+
+// A seat whose role or declared account names a login home, and no helper,
+// prints login-dir once marvel looked and saw no inherited name. A record from
+// before the home record goes by the role env. Where the names were never
+// checked, marvel does not know that nothing outranks the home.
+func TestServiceSourceLoginDirForDeclaredHome(t *testing.T) {
+	legacy := homedSession("a", api.HomeFromRole, "/h/alt")
+	legacy.HomeSource, legacy.HomePath = "", ""
+	for name, s := range map[string]api.Session{
+		"role":    homedSession("a", api.HomeFromRole, "/h/alt"),
+		"account": homedSession("a", api.HomeFromAccount, "/h/b"),
+		"legacy":  legacy,
+	} {
+		s.AmbientBearer = api.AmbientBearerNone
+		if got := cellOf(t, "cred", s); got != "login-dir" {
+			t.Errorf("%s: CRED = %q, want login-dir", name, got)
+		}
+		s.AmbientBearer = ""
+		if got := cellOf(t, "cred", s); got != "login-dir:?" {
+			t.Errorf("%s, never checked: CRED = %q, want login-dir:?", name, got)
+		}
+	}
+}
+
+// An inherited bearer or named profile outranks a declared home, and the cell
+// marks it. A bearer tmux could not report is not claimed as a shadow.
+func TestServiceSourceShadowedLoginDir(t *testing.T) {
+	for bearer, want := range map[string]string{
+		"api-key":         "ambient:api-key!login-dir",
+		"profile":         "ambient:profile!login-dir",
+		"api-key+profile": "ambient:api-key+profile!login-dir",
+		"unknown":         "login-dir:?",
+		"SENTINEL":        "login-dir:?",
+	} {
+		s := homedSession("a", api.HomeFromRole, "/h/alt")
+		s.AmbientBearer = bearer
+		if got := cellOf(t, "cred", s); got != want {
+			t.Errorf("bearer %q: CRED = %q, want %q", bearer, got, want)
+		}
+	}
+}
+
+// Where nothing declared a home the cell is as before, and so is a declared
+// source other than ambient. This pins behavior and passes without the change.
+func TestServiceSourceAmbientWithoutHomeUnchanged(t *testing.T) {
+	for _, source := range []api.HomeSource{api.HomeFromTmux, api.HomeNone, api.HomeUnknown, ""} {
+		s := homedSession("a", source, "")
+		if source == api.HomeFromTmux {
+			s.HomePath = "/h/alt"
+		}
+		if got := cellOf(t, "cred", s); got != "ambient" {
+			t.Errorf("source %q: CRED = %q, want ambient", source, got)
+		}
+		s.AmbientBearer = "api-key"
+		if got := cellOf(t, "cred", s); got != "ambient:api-key" {
+			t.Errorf("source %q: CRED = %q, want ambient:api-key", source, got)
+		}
+	}
+	helper := homedSession("a", api.HomeFromRole, "/h/alt")
+	helper.BackendCredentialSource = api.BackendCredentialAWSProfile
+	if got := cellOf(t, "cred", helper); got != "aws-profile" {
+		t.Errorf("helper: CRED = %q, want aws-profile", got)
+	}
+	goose := svcSession("a", "", api.BackendDefaultName, api.BackendCredentialAmbient, "/h/g", "")
+	goose.Runtime.Name = "goose"
+	if got := cellOf(t, "cred", goose); got != "ambient" {
+		t.Errorf("goose: CRED = %q, want ambient", got)
+	}
+}
+
+// marvel has no classifier for how a codex seat obtains its credential, so it
+// prints ? where it would print ambient. A declared source still prints.
+func TestServiceSourceCodexPrintsUnknown(t *testing.T) {
+	s := svcSession("a", "", api.BackendDefaultName, api.BackendCredentialAmbient, "/h/c", "")
+	s.Runtime.Name = "codex"
+	for _, bearer := range []string{"", "none", "api-key", "unknown"} {
+		s.AmbientBearer = bearer
+		if got := cellOf(t, "cred", s); got != "?" {
+			t.Errorf("bearer %q: CRED = %q, want ?", bearer, got)
+		}
+	}
+	s.BackendCredentialSource = api.BackendCredentialAWSProfile
+	if got := cellOf(t, "cred", s); got != "aws-profile" {
+		t.Errorf("declared source: CRED = %q, want aws-profile", got)
+	}
+}
+
+// Where marvel could not see a claude seat's home it prints ?, never a guessed
+// default-home.
+func TestAuthhomeUnknownProvenancePrintsQuestion(t *testing.T) {
+	legacyRole := homedSession("a", api.HomeFromRole, "/h/alt")
+	legacyRole.HomeSource, legacyRole.HomePath = "", ""
+	codex := svcSession("a", "", api.BackendDefaultName, api.BackendCredentialAmbient, "", "")
+	codex.Runtime.Name, codex.HomeSource = "codex", ""
+	for name, tc := range map[string]struct {
+		s    api.Session
+		want string
+	}{
+		"unknown":            {homedSession("a", api.HomeUnknown, ""), "?"},
+		"before the record":  {homedSession("a", "", ""), "?"},
+		"outside the set":    {homedSession("a", "elsewhere", "/h/x"), "?"},
+		"looked, found none": {homedSession("a", api.HomeNone, ""), "default-home"},
+		"legacy role home":   {legacyRole, "alt"},
+		"codex":              {codex, "default-home"},
+	} {
+		if got := cellOf(t, "home", tc.s); got != tc.want {
+			t.Errorf("%s: AUTHHOME = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+// A home that came from the tmux environment is marked, since no manifest
+// names it.
+func TestAuthhomeFromTmuxIsMarked(t *testing.T) {
+	if got := cellOf(t, "home", homedSession("a", api.HomeFromTmux, "/h/alt")); got != "alt (tmux)" {
+		t.Errorf("AUTHHOME = %q, want %q", got, "alt (tmux)")
+	}
+	a := homedSession("a", api.HomeFromTmux, "/a/x")
+	b := homedSession("b", api.HomeFromRole, "/b/x")
+	got := cellsOf(t, "home", a, b)
+	for name, want := range map[string]string{"a": "/a/x (tmux)", "b": "/b/x"} {
+		if strings.Join(got[name], "  ") != want {
+			t.Errorf("%s: AUTHHOME = %q, want %q", name, got[name], want)
+		}
+	}
+}
+
+// A declared account's override wins over the role's home at launch, so the
+// cell shows the home the record holds and not the role's.
+func TestAuthhomeAccountHomeFromRecord(t *testing.T) {
+	s := homedSession("a", api.HomeFromAccount, "/h/account-b")
+	s.Runtime.Env = map[string]string{"CLAUDE_CONFIG_DIR": "/h/role-a"}
+	if got := cellOf(t, "home", s); got != "account-b" {
+		t.Errorf("AUTHHOME = %q, want account-b", got)
+	}
+}
+
+// A home path read from tmux can hold any byte. The drawn table carries none
+// of its control characters.
+func TestAuthhomeControlCharactersAreNotDrawn(t *testing.T) {
+	s := homedSession("a", api.HomeFromTmux, "/h/a\x1b[31mb\nc")
+	table := renderSessionTableCols([]api.Session{s}, drawableColumns(columnsOrFatal(t, "name,home", nil)))
+	if strings.ContainsRune(table, 0x1b) || strings.Count(table, "\n") != 2 {
+		t.Errorf("the table carries a control character from the path: %q", table)
+	}
+	if want := "a\uFFFD[31mb\uFFFDc (tmux)"; !strings.Contains(table, want) {
+		t.Errorf("table = %q, want it to hold %q", table, want)
+	}
+}
+
+// The help says what login-dir claims, and what it does not.
+func TestGetHelpNamesLoginDir(t *testing.T) {
+	long := strings.Join(strings.Fields(getCmd().Long), " ")
+	for _, want := range []string{"login-dir means", "login-dir:?"} {
+		if !strings.Contains(long, want) {
+			t.Errorf("the get help lacks %q", want)
+		}
 	}
 }

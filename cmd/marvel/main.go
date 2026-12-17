@@ -1331,7 +1331,7 @@ the age of the reading. A - means no reading. Sessions on one account repeat the
 cells; nothing is summed or averaged across rows. On a cluster-set read the ACCOUNT
 key folds in the cluster, so its keys differ from a single-cluster read.
 
-SERVICE (opt-in, --columns service) is a set: RUNTIME, BACKEND, CRED, HOME and LOGIN,
+SERVICE (opt-in, --columns service) is a set: RUNTIME, BACKEND, CRED, AUTHHOME and LOGIN,
 which say in words which account a session spends against: harness, backend,
 credential source, the account home, then the login label the role or team declared
 with account_label. The backend is the one the environment resolved to, written
@@ -1347,6 +1347,10 @@ For a session on the operator's own login the source reads ambient:api-key+oauth
 when those variable names were set in the tmux environment at spawn (names only, never
 values); plain ambient means none were seen or the session was spawned before it was
 recorded, and ambient:? means tmux could not say.
+Where a role or declared account names a login home, login-dir means the names
+were checked at spawn and none was seen, so the seat uses the declared home,
+ambient:<kind>!login-dir means one was seen that outranks it, and login-dir:?
+means marvel does not know.
 Absence is not proof of no key. To list seats that inherited a key:
   marvel get sessions -o json | jq '.[] | select(.ambient_bearer // "" | test("^(api-key|auth-token|oauth-token)"))'
 
