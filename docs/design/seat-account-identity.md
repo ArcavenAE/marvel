@@ -131,8 +131,15 @@ A restored login is not a working seat. After a stamp move, each seat on that di
 
 ### 5.4 The epoch and the clock
 
-- **The clock compared is the harness's.** `profileFetchedAt` is milliseconds since the epoch written by the harness into the record. The one rule that refuses or alarms on time, `stale`, compares one harness stamp with another (the epoch), never a stamp with marvel's own clock, so clock skew cannot fire it. The `mismatch` and `unreadable` rules compare no time. marvel's own clock is used in three places, none of which refuses: the age shown for `aged` (below), which compares the stamp with marvel's clock for display only; the progress bound after a stamp move (5.3), which raises a warning; and the schedule of the health pass and the hourly type read (5.2).
-- **The epoch** is, per directory, the newest `profileFetchedAt` marvel has read, persisted in the daemon's store with the marvel time it was first seen. It survives a daemon restart. On the first read of a directory there is no epoch; the record read becomes it and is shown as `baseline`.
+- **Which clock each time check uses.** `profileFetchedAt` is milliseconds since the epoch written by the harness into the record. The only time comparison that can refuse is `stale` (refused at cast, `mismatch` for a running seat). It compares one harness stamp with another (the epoch), never a stamp with marvel's own clock, so clock skew cannot make marvel refuse a cast or move a seat to `mismatch`. The `mismatch` and `unreadable` rules compare no time. marvel's own clock is used in these places, and none of them refuses:
+  - the age shown for `aged` (below): the stamp against marvel's clock, for display only;
+  - the age of a directory's last type read at cast (5.1 step 5): past its bound the cast proceeds and the result is shown as `type-unread`;
+  - the progress bound after a stamp move (5.3): a warning, `account.no-progress`;
+  - the schedules of the health pass, the login-expiry `auth status` read and the hourly type read (5.2);
+  - the first-seen time kept with the epoch (next item): shown, never compared;
+  - the time on each event and on the per-pass history (6.1, section 12): recorded, never compared;
+  - the per-host measurement of section 9, which compares stamps with seat start times by hand and refuses nothing.
+- **The epoch** is, per directory, the newest `profileFetchedAt` marvel has read, persisted in the daemon's store with the marvel time it was first seen. `marvel doctor` shows that time, so an operator can see when marvel first saw the stamp; it is never compared. The epoch survives a daemon restart. On the first read of a directory there is no epoch; the record read becomes it and is shown as `baseline`.
 - **`stale`:** the stamp read is older than the epoch: the record went backward (a restored or copied `.claude.json`). Refused at cast, `mismatch` for a running seat. This is all `stale` catches. A credential replaced while the record stands still leaves the stamp equal to the epoch and is not `stale`; section 7.2 says what catches it and what does not.
 - **`aged`:** the stamp is older than a display bound (proposed 24 hours by marvel's clock at the time of the read) and equal to the epoch. The cast proceeds and the age is shown. A seat start does not refetch the profile (section 2) and marvel cannot make the harness refetch it, so refusing on age would refuse every cast on a quiet directory until a person signed in again.
 
