@@ -1707,6 +1707,7 @@ func commitLaunchRecord(live, sess *api.Session, paneID string, pid int) {
 	live.BackendResolved = sess.BackendResolved
 	live.BackendCredentialSource = sess.BackendCredentialSource
 	live.AmbientBearer = sess.AmbientBearer
+	live.HomeSource, live.HomePath = sess.HomeSource, sess.HomePath
 	live.BackendOverlayPath = sess.BackendOverlayPath
 	// The projected file this launch was started with, kept so a policy
 	// edit still reaches it after the projection directory moves.
@@ -2245,6 +2246,7 @@ func joinSecretNotes(old, add string) string {
 func (m *Manager) planLaunch(sess *api.Session) launchPlan {
 	plan := m.planLaunchBase(sess)
 	m.applyAccountOverride(sess, &plan)
+	m.recordHomeSource(sess, tmuxSessionName(sess.Workspace))
 	return plan
 }
 
