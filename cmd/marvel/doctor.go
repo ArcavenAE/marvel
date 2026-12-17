@@ -637,7 +637,9 @@ func doctorCmd() *cobra.Command {
 doctor prints one line per check, and a fix line under each failure. A stage
 with nothing configured reads SKIP, not FAIL. Name a manifest to check its
 harness commands, their logins and the director shim, and to be warned of a codex
-role whose CODEX_HOME marvel replaces.
+role whose CODEX_HOME marvel replaces. With or without a manifest, a live seat
+gets the same warning when the seats are read, it is a codex seat, its env sets
+CODEX_HOME and it has a harness home.
 
 The install lines report what the role-library install and the director installs
 record as their version, and the last line the installed-copies job logged for
