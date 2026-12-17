@@ -49,6 +49,10 @@ type DaemonStatus struct {
 	// remote one included, cannot compute it. Absent when the daemon has no
 	// driver, and from a daemon older than this field.
 	TmuxSocket string `json:"tmux_socket,omitempty"`
+	// Watcher is the watcher's mode, off or report (docs/design/
+	// watcher-mail-age-first-slice.md, 2.3). Absent from a daemon older than
+	// this field.
+	Watcher string `json:"watcher,omitempty"`
 	// Bus is the same value bus.status returns, absent when the cluster has
 	// no bus.
 	Bus *bus.Status `json:"bus,omitempty"`
@@ -139,6 +143,7 @@ func (d *Daemon) handleDaemonStatus() daemonrpc.Response {
 		}
 	}
 	st.TmuxSocket = d.driver.Socket()
+	st.Watcher = d.watchMode
 	if d.timing != nil {
 		rep := d.timing.Report()
 		st.Timings = &rep

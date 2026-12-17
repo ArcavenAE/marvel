@@ -27,9 +27,7 @@ func gateDaemon(t *testing.T, delay string) (*Daemon, string) {
 	bin := t.TempDir()
 	done := filepath.Join(bin, "stripped")
 	script := "#!/bin/sh\nsleep " + delay + "\necho \"$@\" >> '" + done + "'\n"
-	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeExecutable(t, filepath.Join(bin, "tmux"), []byte(script))
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	t.Setenv(seatSecretVar, "mxfake-0042")
 	drv, err := tmux.NewDriver()

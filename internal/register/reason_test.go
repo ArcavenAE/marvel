@@ -10,7 +10,7 @@ import (
 // firstList is the vocabulary the spec owner ruled for the first build
 // (Amendment 9): the words section 4 names, and nothing else. A later code is
 // added in the PR that first emits it, and this list changes with it.
-var firstList = []string{"declared", "host:unapproved", "no-turn-reader", "unmeasured"}
+var firstList = []string{"declared", "global-tier-ungranted", "host:unapproved", "mail-unknown", "no-managed-bus", "no-turn-reader", "unmeasured", "watcher-not-run", "watcher-off"}
 
 func TestReasonsAreTheFirstList(t *testing.T) {
 	got := Reasons()

@@ -355,3 +355,22 @@ func TestTheNoteReachesTheStoredSession(t *testing.T) {
 		t.Errorf("stored note = %q, want %q", got.TCCDenyNote, sess.TCCDenyNote)
 	}
 }
+
+// The daemon's tests probe sandbox-exec with the profile a session is staged
+// with, so a seat that holds the same deny does not skip them. The profile is
+// the one stageTCCOnly writes, less the work-directory carve-out.
+func TestTCCDenyProfileIsTheProfileASessionIsStagedWith(t *testing.T) {
+	t.Parallel()
+	home, err := currentHome()
+	if err != nil {
+		t.Skipf("no home to render a profile for: %v", err)
+	}
+	want := "(version 1)\n(allow default)\n" + tccDenyBlock(home, networkMounts(), nil)
+	got, err := TCCDenyProfile()
+	if err != nil {
+		t.Fatalf("TCCDenyProfile: %v", err)
+	}
+	if got != want {
+		t.Errorf("TCCDenyProfile =\n%s\nwant\n%s", got, want)
+	}
+}

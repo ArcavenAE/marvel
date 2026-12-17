@@ -1,0 +1,234 @@
+package api
+
+import (
+	"maps"
+	"slices"
+	"sort"
+	"time"
+)
+
+// The failover override record and the holds (I-1104 FO5, aae-orc-yzukv):
+// design sections 2.1 and 5.1.
+
+// FailoverOverride says a policy's scope runs on another account. It lives in
+// the daemon's store, not in the manifest, so an apply does not clear it.
+type FailoverOverride struct {
+	Workspace  string    `json:"workspace"`
+	Policy     string    `json:"policy"`
+	Team       string    `json:"team"`
+	Roles      []string  `json:"roles,omitempty"`
+	From       string    `json:"from"`
+	To         string    `json:"to"`
+	ResetAt    time.Time `json:"reset_at,omitempty"`
+	RecordPath string    `json:"record_path,omitempty"`
+	SetAt      time.Time `json:"set_at"`
+}
+
+// Key is the store key: one override per policy.
+func (o FailoverOverride) Key() string { return o.Workspace + "/" + o.Policy }
+
+// Hold kinds.
+const (
+	FailoverHoldPolicy  = "policy"
+	FailoverHoldAccount = "account"
+)
+
+// FailoverHold is a hold set by a person on the host: on one policy, or on one
+// account as a target.
+type FailoverHold struct {
+	Kind      string    `json:"kind"`
+	Workspace string    `json:"workspace,omitempty"`
+	Name      string    `json:"name"`
+	By        string    `json:"by"`
+	At        time.Time `json:"at"`
+}
+
+// Key is the store key: a policy hold is "policy/<workspace>/<name>" and an
+// account hold is "account/<name>".
+func (h FailoverHold) Key() string {
+	if h.Kind == FailoverHoldAccount {
+		return FailoverHoldAccount + "/" + h.Name
+	}
+	return FailoverHoldPolicy + "/" + h.Workspace + "/" + h.Name
+}
+
+// PutFailoverOverride stores an override, replacing one of the same policy.
+func (s *Store) PutFailoverOverride(o *FailoverOverride) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := *o
+	c.Roles = slices.Clone(o.Roles)
+	if err := s.persistPut(bucketFailoverOverrides, c.Key(), c); err != nil {
+		return err
+	}
+	s.failoverOverrides[c.Key()] = &c
+	return nil
+}
+
+func cloneFailoverOverride(o *FailoverOverride) FailoverOverride {
+	out := *o
+	out.Roles = slices.Clone(o.Roles)
+	return out
+}
+
+// ListFailoverOverrides returns snapshots of the stored overrides, sorted by
+// key.
+func (s *Store) ListFailoverOverrides() []FailoverOverride {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]FailoverOverride, 0, len(s.failoverOverrides))
+	for _, o := range s.failoverOverrides {
+		out = append(out, cloneFailoverOverride(o))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key() < out[j].Key() })
+	return out
+}
+
+// ClearFailoverOverride removes a policy's override and reports whether there
+// was one. It removes the record only: no hold, policy or seat changes.
+func (s *Store) ClearFailoverOverride(workspace, policy string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := FailoverOverride{Workspace: workspace, Policy: policy}.Key()
+	if _, ok := s.failoverOverrides[key]; !ok {
+		return false, nil
+	}
+	if err := s.persistDelete(bucketFailoverOverrides, key); err != nil {
+		return false, err
+	}
+	delete(s.failoverOverrides, key)
+	return true, nil
+}
+
+// covers reports whether the override's scope holds a seat of the role.
+func (o *FailoverOverride) covers(workspace, team, role string) bool {
+	if o.Workspace != workspace || o.Team != team {
+		return false
+	}
+	return len(o.Roles) == 0 || slices.Contains(o.Roles, role)
+}
+
+// AccountEnvForSeat is the env of the account a seat's role is overridden onto,
+// or nil when no override covers the seat or the account declares no env. When
+// two overrides cover one seat, the one with the lower key wins; scopes do not
+// overlap within a manifest source, so this only orders a rare cross-source case.
+func (s *Store) AccountEnvForSeat(workspace, team, role string) map[string]string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	keys := make([]string, 0, len(s.failoverOverrides))
+	for k, o := range s.failoverOverrides {
+		if o.covers(workspace, team, role) {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	sort.Strings(keys)
+	a, ok := s.accounts[s.failoverOverrides[keys[0]].To]
+	if !ok {
+		return nil
+	}
+	return maps.Clone(a.Env)
+}
+
+// HoldFailover stores a hold and reports whether it was new. A hold already
+// held keeps its first holder and time.
+func (s *Store) HoldFailover(h FailoverHold) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.failoverHolds[h.Key()]; ok {
+		return false, nil
+	}
+	if err := s.persistPut(bucketFailoverHolds, h.Key(), h); err != nil {
+		return false, err
+	}
+	s.failoverHolds[h.Key()] = &h
+	return true, nil
+}
+
+// ReleaseFailover removes a hold and reports whether there was one. For an
+// account hold the workspace is ignored.
+func (s *Store) ReleaseFailover(kind, workspace, name string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := FailoverHold{Kind: kind, Workspace: workspace, Name: name}.Key()
+	if _, ok := s.failoverHolds[key]; !ok {
+		return false, nil
+	}
+	if err := s.persistDelete(bucketFailoverHolds, key); err != nil {
+		return false, err
+	}
+	delete(s.failoverHolds, key)
+	return true, nil
+}
+
+// ListFailoverHolds returns snapshots of the stored holds, sorted by key.
+func (s *Store) ListFailoverHolds() []FailoverHold {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]FailoverHold, 0, len(s.failoverHolds))
+	for _, h := range s.failoverHolds {
+		out = append(out, *h)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key() < out[j].Key() })
+	return out
+}
+
+// FailoverStateFor is what the store knows of a policy's scope: the account an
+// override puts it on, the reset recorded then, the hold on the policy and the
+// held accounts. Moves, faults and busy are not recorded yet (FO6).
+func (s *Store) FailoverStateFor(p Failover) FailoverState {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.failoverStateLocked(p)
+}
+
+func (s *Store) failoverStateLocked(p Failover) FailoverState {
+	var st FailoverState
+	if o, ok := s.failoverOverrides[p.Key()]; ok {
+		st.Current = o.To
+		st.RecordedResetAt = o.ResetAt
+	}
+	_, st.Held = s.failoverHolds[FailoverHold{Kind: FailoverHoldPolicy, Workspace: p.Workspace, Name: p.Name}.Key()]
+	for _, h := range s.failoverHolds {
+		if h.Kind == FailoverHoldAccount {
+			if st.HeldAccounts == nil {
+				st.HeldAccounts = map[string]bool{}
+			}
+			st.HeldAccounts[h.Name] = true
+		}
+	}
+	return st
+}
+
+// FailoverView is a stored policy as get failovers shows it: the policy, the
+// hold on it, and the holds on the accounts it lists.
+type FailoverView struct {
+	Failover
+	Hold         *FailoverHold  `json:"hold,omitempty"`
+	HeldAccounts []FailoverHold `json:"held_accounts,omitempty"`
+}
+
+// ListFailoverViews returns a view per stored policy, sorted by key. A view
+// carries the hold on the policy and the holds on the accounts it lists.
+func (s *Store) ListFailoverViews() []FailoverView {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]FailoverView, 0, len(s.failovers))
+	for _, f := range s.failovers {
+		v := FailoverView{Failover: cloneFailover(f)}
+		if h, ok := s.failoverHolds[FailoverHold{Kind: FailoverHoldPolicy, Workspace: f.Workspace, Name: f.Name}.Key()]; ok {
+			c := *h
+			v.Hold = &c
+		}
+		for _, a := range f.Accounts {
+			if h, ok := s.failoverHolds[FailoverHold{Kind: FailoverHoldAccount, Name: a}.Key()]; ok {
+				v.HeldAccounts = append(v.HeldAccounts, *h)
+			}
+		}
+		out = append(out, v)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key() < out[j].Key() })
+	return out
+}

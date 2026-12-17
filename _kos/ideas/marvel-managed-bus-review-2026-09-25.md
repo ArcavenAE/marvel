@@ -17,8 +17,8 @@ Citations are against origin/main (marvel `1df684c`, director `d458f30`, orc
 **Yes, and it is already the ruled shape, and mostly built.** The operator's
 framing agrees with the 2026-08-01 ruling: "EXTERNAL NATS, marvel-supervised
 (declared workload ...). Marvel stays thin; nats-server becomes a runtime
-dependency via mise/brew" (orc `docs/marvel-remap-2026-08.md:167-172`,
-`docs/roadmap.md:82-86`).
+dependency via mise/brew" (lines 167-172 of the remap record and lines 82-86
+of the roadmap, both kept outside this repository).
 
 Managed mode does most of it today:
 

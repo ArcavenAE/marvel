@@ -1,0 +1,31 @@
+## marvel failover
+
+Hold or release an account failover policy or account, or clear its override
+
+### Synopsis
+
+Switches for account failover, set by a person on the host (design section 2.1).
+
+hold <workspace/name>    the policy is evaluated and shown, but starts no move
+hold --account <name>    no policy moves a scope onto that account
+release ...              the same targets, put back
+clear <workspace/name>   remove the policy's account override record; it changes
+                         no hold, policy or seat
+
+hold and release are local only, and an apply never clears a hold.
+
+### Options inherited from parent commands
+
+```
+      --cluster string       named cluster from ~/.marvel/config.yaml
+  -i, --identity string      private key file for SSH auth (overrides cluster identity)
+      --marvel-home string   marvel's state root, an absolute path (default ~/.marvel); sets $MARVEL_HOME, and the flag wins over the variable
+      --socket string        explicit daemon address (overrides --cluster)
+```
+
+### SEE ALSO
+
+* [marvel](marvel.md)	 - Agent orchestration control plane
+* [marvel failover clear](marvel_failover_clear.md)	 - Clear a policy's account override record
+* [marvel failover hold](marvel_failover_hold.md)	 - Hold a policy, or an account as a target
+* [marvel failover release](marvel_failover_release.md)	 - Release a hold

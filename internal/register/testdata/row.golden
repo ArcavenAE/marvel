@@ -11,5 +11,8 @@ harness.reader     declared
 interrupt.key      declared
 empty_c_c_exits    -
 bus.publish_scope  declared
+mail.oldest_age    -
+mail.last_ack_at   -
+mail.source        -
 duty.ack           - unmeasured
 duty.first-turn    proven

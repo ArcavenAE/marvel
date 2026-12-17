@@ -151,15 +151,26 @@ The daemon evaluates every enabled policy on a timer (default each minute) and o
 
 | decision | when |
 |---|---|
-| `hold: no-reading` | The current account is metered and its reading is `none`. |
-| `hold: stale` | Its reading is `stale`, or older than `fresh_within`. Never act; the last number and age are shown. |
+| `hold: no-reading` | The current account is metered and its reading is `none`, or the reading has no window named by `window`, or that window carries no reset time. The status line says which of the last two it was. |
+| `hold: stale` | Its reading is `stale`, or older than `fresh_within`, or the window's reset has passed since the reading was taken (now is `resets_at` plus 1 s or later; the 1 s absorbs the jitter of `resets_at` across reads). Never act; the last number and age are shown. |
 | `hold: below` | Fresh, below `at_or_above`. |
 | `hold: near-reset` | Fresh, at or above the bar, reset within `reset_more_than`: ride it out. |
 | `hold: cooldown` | The last move was less than `cooldown` ago, or `max_moves_per_window` is used. |
-| `hold: no-target` | No later account is eligible: a metered target needs a fresh reading below `failback.below` (or below 80% when failback is not `below`); an unmetered target is eligible unless its last move ended in a fault. |
+| `hold: no-target` | No later account is eligible, or the target of a failback (the primary) is held. Eligible means a metered target needs a fresh reading below `failback.below` (or below 80% when failback is not `below`); an unmetered target is eligible unless its last move ended in a fault. |
+| `hold: failback-wait` | The scope is off its primary, and the failback is not due: `failback.mode` is `none`, or `when` is not met yet (`reset` not come, or the primary's fresh reading not below `below`, or no fresh reading of it). |
 | `hold: fault` | A fault state holds (below). |
 | `hold: busy` | A shift, a move or an apply is in progress in the scope. |
 | `propose: failover` / `propose: failback` | All checks pass. In `dry-run` this is the end: the event is emitted and nothing moves. In `enabled`, the move starts. |
+
+Rows are read in the order the table lists them, after a hold on the policy, except that a failback reads `hold: failback-wait` before the cooldown. The first row that holds is the decision. A fault or a move in progress with no reading of the current account therefore shows `hold: no-reading`: marvel reports no state on an account it has not read. A policy whose primary account is not metered has no reading to trigger on and shows `hold: no-reading`, with a status line that says the account is not metered.
+
+A scope on an account other than its primary reads a failback that is due before the failover rows of that account: with the scope on a middle account over the bar and the recorded reset past, the proposal is `propose: failback`, not a failover to the next account. A failback that is not due leaves the failover rows in force when the current account is metered and has a later account, and otherwise shows `hold: failback-wait`.
+
+A failback is judged by the same cooldown, fault, busy and held rows, in this order: a hold on the policy, whether the failback is due (`hold: failback-wait`), a hold on the primary account, the cooldown, a fault, then a move in progress. A failback is not a move away from the primary, so `max_moves_per_window` does not count against it; a second failover, from the account the first one moved to onward, is a move away from the primary and does.
+
+Readings chosen where section 2.1 can be read two ways: a hold on an account stops every move onto it, failback included, and shows as `hold: no-target`, the label an account hold has in the table, while `hold: held` is only for a hold on the policy. A reset that passed less than the 1 s jitter ago is not yet passed, so a reading whose reset passed half a second ago shows `hold: near-reset`, not `hold: stale`.
+
+Edges: a reading exactly at `at_or_above` acts; a reset exactly `reset_more_than` away is near; a reading exactly `fresh_within` old is fresh; a move exactly `cooldown` ago is outside the cooldown; a metered target exactly at its bar (80, or `failback.below`) is not below it.
 
 Fault states, checked before and after every move: both teams live (`swap-team`); neither live; a role in scope with a seat whose account does not match the override (`relogin`); a move left part done. A fault never resolves itself: it is shown, an event is emitted, and the policy holds until `marvel failover clear <policy>` after a person has looked.
 

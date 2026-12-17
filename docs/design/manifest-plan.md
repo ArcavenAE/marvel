@@ -15,8 +15,8 @@ Design for review. No code lands until this doc is reviewed.
   cluster's bring-up issue).
 - Worked out in a three-round party with five seats (distributed systems,
   harness internals, runtime substrate, AI finops, AI security). The record,
-  with every seat's replies, the per-round checks and the vote, is in the
-  orc's `_bmad-output/party-mode/marvel-dry-run-2026-10-03/`.
+  with every seat's replies, the per-round checks and the vote, is kept
+  outside this repository.
 - Checked against marvel `origin/main` 03dd483; the cited lines are
   unchanged at 889e49a.
 - Refreshed 2026-10-19 against `origin/main` f1fe67f, after the operator ruled

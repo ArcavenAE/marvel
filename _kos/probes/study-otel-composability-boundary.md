@@ -8,7 +8,7 @@ and H (degradation and sovereignty)
 **Measured on:** marvel `1003277` (main, 2026-09-12), read in a worktree; no
 harness was driven
 **Refs:** `study-otel-topology-options.md` (fkvv), finding-008, finding-037,
-`probe-otel-affirmative-inventory.md` (e06y), orc SOUL.md sections 1, 2, 3, 6
+`probe-otel-affirmative-inventory.md` (e06y), SOUL sections 1, 2, 3, 6
 and 8, orc ADR-007, orc ADR-009, marvel B2
 **Sibling:** `study-otel-control-loop-signals.md` (24oy) carries the allowlist
 this document leans on for "what marvel keeps"
@@ -353,6 +353,6 @@ ratification is the operator's act).
 - `probe-otel-affirmative-inventory.md` (this repo)
 - `_kos/findings/finding-008-harness-native-telemetry.md`
 - `_kos/findings/finding-037-codex-ignores-otel-env-but-takes-per-process-config.md`
-- orc `SOUL.md` sections 1, 2, 3, 6, 8; orc `decisions/adr-007`, `adr-009`
+- SOUL sections 1, 2, 3, 6, 8; ADR-007, ADR-009
 - [OTel Collector configuration: environment variable substitution](https://opentelemetry.io/docs/collector/configuration/)
 - [Claude Code monitoring (OTEL_LOG_USER_PROMPTS)](https://docs.anthropic.com/en/docs/claude-code/monitoring-usage)

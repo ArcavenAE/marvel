@@ -1,0 +1,40 @@
+# value
+mail.oldest_age    300
+mail.last_ack_at   never
+mail.source        seatmail; local: age on the reader's clock; local: no live durable
+# value with an ack
+mail.oldest_age    180
+mail.last_ack_at   2026-11-06T11:57:00Z
+mail.source        seatmail
+# nothing unread
+mail.oldest_age    0
+mail.last_ack_at   never
+mail.source        seatmail; local: no durable
+# watcher-off
+mail.oldest_age    - watcher-off
+mail.last_ack_at   - watcher-off
+mail.source        - watcher-off
+# watcher-not-run
+mail.oldest_age    - watcher-not-run
+mail.last_ack_at   - watcher-not-run
+mail.source        - watcher-not-run
+# no-managed-bus
+mail.oldest_age    - no-managed-bus
+mail.last_ack_at   - no-managed-bus
+mail.source        - no-managed-bus
+# mail-unknown
+mail.oldest_age    - mail-unknown
+mail.last_ack_at   - mail-unknown
+mail.source        - mail-unknown
+# global-tier-ungranted
+mail.oldest_age    - global-tier-ungranted
+mail.last_ack_at   - global-tier-ungranted
+mail.source        - global-tier-ungranted
+# past valid_until
+mail.oldest_age    ?
+mail.last_ack_at   ?
+mail.source        ?
+# a field unknown
+mail.oldest_age    - mail-unknown
+mail.last_ack_at   - mail-unknown
+mail.source        - mail-unknown

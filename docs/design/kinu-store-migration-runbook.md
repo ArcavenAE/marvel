@@ -61,8 +61,8 @@ window after it. Written to assume the upgrade goes badly.
 4. **Quiet.** No shift, scheduled run, or `marvel work` apply is in flight.
 5. **The start directory, decided by the operator.** Two branches:
    - **Accept the move (default, no writes).** Each team's next spawn starts
-     in `<orchestrator>` instead of the tmux server's cwd. Today that cwd is
-     `<orchestrator>/marvel-wt-318`, a feature-branch worktree
+     in the parent checkout instead of the tmux server's cwd. Today that cwd is
+     `marvel-wt-318` under it, a feature-branch worktree
      (`feat/backend-swaps-overlay-writer`), so today's start directory looks
      accidental, and the move may be the correction. Nothing is applied.
    - **Declare roots (operator-attended, before the window).** `marvel work`

@@ -464,8 +464,8 @@ touching the capability gap.
 `.goreleaser.yml:15`; `.github/workflows/ci.yml:102`;
 `marvel/_kos/probes/decision-brief-kxce-substrate.md:77`;
 `marvel/_kos/nodes/bedrock/elem-tmux-session-substrate.yaml`;
-orc `vision.md:311`, `docs/roadmap.md:148`, `docs/marvel-remap-2026-08.md:29`;
-`.claude/rules/upstream-claim-gate.md`.
+the platform vision (line 311), the roadmap (line 148), the remap record (line
+29) and the upstream claim rule, all kept outside this repository.
 
 **Primary-source, read 2026-09-04 via the GitHub REST API:**
 `cedar-policy/cedar-go` (repo metadata, releases v1.5.0–v1.8.0, tags, commits,

@@ -1,0 +1,48 @@
+id: question-macos-grants-across-upgrade
+type: question
+confidence: frontier
+title: "Does a macOS permission that marvel needs survive a marvel upgrade, and can marvel tell when it will not?"
+tags:
+  - marvel
+  - macos
+  - signing
+  - upgrade
+  - permission
+content: |
+  The operator asked (ask I-1175, 2026-12-15) whether marvel could install
+  or manage a macOS system permission so that an upgrade does not trigger a
+  re-approval when the permission has not changed. The cost is operator
+  time: each prompt needs someone at the host.
+
+  The question is testable because macOS decides it, and macOS can be
+  observed. It splits in three:
+
+  1. WHICH permissions does marvel meet today (TCC classes, the application
+     firewall, local network, launch-time approval), and which of them
+     prompt again after an upgrade.
+  2. WHAT each one keys a grant to: the designated requirement of the
+     signing identity, the code hash, or the path. The release workflow
+     signs with a Developer ID identity and the identifier
+     com.arcavenae.marvel when SIGNING_ENABLED is true; whether every
+     install channel carries that signature is not yet read.
+  3. WHETHER marvel can detect that the permission set is unchanged across
+     two builds and say so before the swap, without writing a grant.
+
+  Fixed limits: no launchd agent, login item or cron entry installed by a
+  seat, and no edit of the TCC database.
+
+  Nothing here is ruled. The idea file holds what is read and what is only
+  believed; the probe brief holds the method and a proposed at-host script
+  that no seat runs.
+
+  Prior art: aae-orc I-703 (a protected-folder prompt charged to the marvel
+  daemon) and marvel#1574 section 13 (the tcc deny block).
+edges:
+  - target: question-permission-model
+    type: supports
+    note: "that node is marvel's own capability model; this one is what macOS asks of marvel, which marvel does not control"
+provenance:
+  created_by: agent
+  session: marvel-kos-idea-i1175-2026-12-15
+  created_at: "2026-12-15"
+  discovered_from: macos-grants-that-survive-an-upgrade

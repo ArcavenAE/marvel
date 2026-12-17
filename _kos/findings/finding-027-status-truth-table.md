@@ -11,7 +11,7 @@ one row per cell, per-cell evidence, no blurring of cases, and deliberately no
 conclusion that names a fix. The one structural claim below (§5) is the
 requirements statement the brief asked for, not a proposed patch.
 
-Related: orc `docs/runs/marvel-run-01/run-01.md` and `run-01b.md`;
+Related: marvel-run-01, runs 01 and 01b (records kept outside this repository);
 ArcavenAE/marvel#201, #202, #203.
 
 ---

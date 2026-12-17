@@ -85,7 +85,7 @@ content: |
   the same uid and can reach both namespaces. Scoping them is not an
   authorization boundary and must not be described as one.
 
-  Probe: `aae-orc::_kos/probes/brief-marvel-runtime-socket-placement.md`
+  Probe: the runtime socket placement brief, outside this repository
   (run 1 recorded 2026-08-06, corrected and closed 2026-08-07). The
   probe is complete. The one change shipped at the time of writing, PR
   #118, was attribution rather than isolation.

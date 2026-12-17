@@ -59,6 +59,12 @@ type Manifest struct {
 	Teams     []ManifestTeam     `toml:"team"      yaml:"teams"`
 	Endpoints []ManifestEndpoint `toml:"endpoint"   yaml:"endpoints"`
 	Policies  []ManifestPolicy   `toml:"policy"     yaml:"policies"`
+	// Accounts names the logins the cluster knows about (I-690 AL4, design
+	// docs/design/account-failover-policy.md section 2).
+	Accounts []ManifestAccount `toml:"account" yaml:"accounts"`
+	// Failovers says when a team moves between accounts (I-1076 FO3). Parsed,
+	// validated and stored; nothing acts on it yet.
+	Failovers []ManifestFailover `toml:"failover" yaml:"failovers"`
 }
 
 // ManifestPolicy is a policy section of a manifest — a named Claude Code
@@ -100,6 +106,9 @@ type ManifestTeam struct {
 	// own. Relative values resolve against workspace.root only.
 	WorkDir string          `toml:"workdir,omitempty" yaml:"workdir,omitempty"`
 	Budget  *ManifestBudget `toml:"budget,omitempty" yaml:"budget,omitempty"`
+	// ResumeOnBoot is the team's resume-on-boot setting, the default for its
+	// roles (docs/design/resume-on-boot.md section 2.5). Nil means unset.
+	ResumeOnBoot *bool `toml:"resume_on_boot,omitempty" yaml:"resume_on_boot,omitempty"`
 	// AccountLabel is the login label every role of the team runs on unless
 	// the role declares its own. See api.Runtime.AccountLabel.
 	AccountLabel string         `toml:"account_label,omitempty" yaml:"account_label,omitempty"`
@@ -148,6 +157,9 @@ type ManifestRole struct {
 	// loads, from user, project and local. Omitted, every source loads, as
 	// before this key existed.
 	SettingsSources []string `toml:"settings_sources,omitempty" yaml:"settings_sources,omitempty"`
+	// ResumeOnBoot is the role's own resume-on-boot setting, which overrides its
+	// team's. Nil means unset.
+	ResumeOnBoot *bool `toml:"resume_on_boot,omitempty" yaml:"resume_on_boot,omitempty"`
 	// Writes names the functions the role writes. A role that names one is not
 	// started while its slot has an exposure record for it (marvel#945).
 	Writes []string `toml:"writes,omitempty" yaml:"writes,omitempty"`
@@ -485,6 +497,12 @@ func validateManifest(m *Manifest) (*Manifest, error) {
 		if err := validatePolicySettingsFile(i, p); err != nil {
 			return nil, fmt.Errorf("parse manifest: %w", err)
 		}
+	}
+	if err := validateAccounts(m.Accounts); err != nil {
+		return nil, err
+	}
+	if err := validateFailovers(m); err != nil {
+		return nil, err
 	}
 	teamNames := make(map[string]bool, len(m.Teams))
 	for i, t := range m.Teams {
@@ -1138,6 +1156,23 @@ func (m *Manifest) Apply(store *Store) error {
 // sweep under one lock hold, after the team loop succeeds.
 func (m *Manifest) ApplyFrom(store *Store, source string) error {
 	now := time.Now().UTC()
+	// A policy whose scope meets another of the same manifest is refused at
+	// parse, in validateFailovers. A policy that another manifest source
+	// declares or holds the scope of is refused here, before anything is
+	// written. A stored policy this source omits is disabled in the same
+	// critical section and holds no scope. There is no delete path yet.
+	failovers, err := m.resolveFailovers()
+	if err != nil {
+		return err
+	}
+	for i := range failovers {
+		failovers[i].Source = source
+	}
+	// The check and the writes are one critical section of the store, so a
+	// refused apply writes nothing and two sources cannot both pass the check.
+	if err := store.ApplyFailovers(m.Workspace.Name, source, failovers, now); err != nil {
+		return err
+	}
 	named := map[string]bool{}
 
 	ws := &Workspace{Name: m.Workspace.Name, Root: m.Workspace.Root, Placement: Placement(m.Workspace.Placement), Scope: m.Workspace.Scope, CreatedAt: now}
@@ -1203,6 +1238,21 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 		}
 	}
 
+	// Declared accounts are cluster-wide: a name replaces the stored one, and an
+	// account the manifest omits stays stored (there is no delete path yet).
+	for _, ma := range m.Accounts {
+		if err := store.PutAccount(&Account{
+			Name:      ma.Name,
+			Harness:   ma.Harness,
+			Env:       ma.Env,
+			Metered:   ma.MeteredOrDefault(),
+			Windows:   slices.Clone(ma.Windows),
+			CreatedAt: now,
+		}); err != nil {
+			return fmt.Errorf("apply account %s: %w", ma.Name, err)
+		}
+	}
+
 	for _, mt := range m.Teams {
 		var roles []Role
 		for _, mr := range mt.Roles {
@@ -1246,6 +1296,7 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 				Task:                 mr.Task,
 				SettingsSources:      mr.SettingsSources,
 				Writes:               normalizeWrites(mr.Writes),
+				ResumeOnBoot:         cloneBoolPtr(mr.ResumeOnBoot),
 			}
 			if mr.RestartPolicy != "" {
 				role.RestartPolicy = RestartPolicy(mr.RestartPolicy)
@@ -1310,14 +1361,15 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 
 		budget := mt.Budget.Budget()
 		team := &Team{
-			Name:       mt.Name,
-			Workspace:  m.Workspace.Name,
-			Roles:      roles,
-			Budget:     budget,
-			WorkDir:    teamAnchor(m.Workspace.Root, mt.WorkDir),
-			Generation: 1,
-			Claims:     claim(nil, source, now),
-			CreatedAt:  now,
+			Name:         mt.Name,
+			Workspace:    m.Workspace.Name,
+			Roles:        roles,
+			Budget:       budget,
+			ResumeOnBoot: cloneBoolPtr(mt.ResumeOnBoot),
+			WorkDir:      teamAnchor(m.Workspace.Root, mt.WorkDir),
+			Generation:   1,
+			Claims:       claim(nil, source, now),
+			CreatedAt:    now,
 		}
 		named[team.Key()] = true
 		// Update roles if team already exists; route through the store
@@ -1329,6 +1381,7 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 			if err := store.UpdateTeam(team.Key(), func(live *Team) error {
 				live.Roles = roles
 				live.Budget = budget
+				live.ResumeOnBoot = cloneBoolPtr(mt.ResumeOnBoot)
 				live.Claims = claim(live.Claims, source, now)
 				// A team the file names again stops pruning, in the same hold
 				// that claims it (docs/design/work-prune.md section 5).
@@ -1517,4 +1570,14 @@ func validSha256Hex(s string) bool {
 		}
 	}
 	return true
+}
+
+// cloneBoolPtr copies an optional setting, so a stored team and the manifest it
+// came from never share the pointer.
+func cloneBoolPtr(b *bool) *bool {
+	if b == nil {
+		return nil
+	}
+	v := *b
+	return &v
 }
