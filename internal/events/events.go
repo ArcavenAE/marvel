@@ -150,9 +150,9 @@ const (
 	// yet. Once per change (marvel#609).
 	KindViewRetentionHeld Kind = "view.retention-held"
 	// KindCodexTrust records the folder trust a codex seat was seeded with, once
-	// per spawn, in a workspace that lists trusted_folders: outcome trusted or
-	// untrusted, and for untrusted the reason. Granting trust is what an
-	// operator audits (marvel#684).
+	// per spawn: outcome trusted or untrusted, and for untrusted the reason.
+	// Granting trust is what an operator audits (marvel#684), and an untrusted
+	// seed is why a seat stops at codex's folder prompt.
 	KindCodexTrust Kind = "codex.trust"
 	// KindWatchdogControl records one watchdog pattern's positive control at
 	// start: the pattern run against its own sample. Info on a pass, warning
