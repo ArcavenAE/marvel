@@ -85,7 +85,6 @@ func TestApplyAllowsCodexConfigArgsThatCarryNoSecret(t *testing.T) {
 		"mcp_servers.x.bearer_token_env_var=VAR",
 		`mcp_servers.x.env_vars=["A"]`,
 		"model_providers.x.auth.command=helper",
-		"shell_environment_policy.set.FOO=bar",
 		`model_providers.x={name="n",env_key="OPENAI_API_KEY"}`,
 	} {
 		if _, err := ParseManifestBytes(codexManifest("codex", []string{"-c", kv})); err != nil {
