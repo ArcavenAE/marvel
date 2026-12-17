@@ -258,3 +258,19 @@ func TestReplaceStuckRetriesOnlyTheRecipientThatFailed(t *testing.T) {
 		t.Fatalf("director envelopes = %d, want 1", n)
 	}
 }
+
+// The pass itself sends what it queued.
+func TestReplaceStuckIsSentByTheReconcilePass(t *testing.T) {
+	f := newReplFixture(t, "test-stuck-pass", ageCond())
+	f.addRole(stuckSupRole(1))
+	pub := &fakePublisher{}
+	f.ctrl.Publisher = pub
+	f.makeStuck()
+	f.clock.Advance(defaultShiftTimeout + time.Minute)
+
+	f.ctrl.ReconcileOnce()
+
+	if _, sent := tries(pub); sent != 1 {
+		t.Fatalf("envelopes after one reconcile pass = %d, want 1", sent)
+	}
+}
