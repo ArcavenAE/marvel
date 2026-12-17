@@ -206,15 +206,17 @@ func TestSeederFailsClosedOnAGitError(t *testing.T) {
 	}
 }
 
-// A workspace that lists nothing behaves as before and records nothing.
-func TestSeederWithNoListedFoldersIsTodaysSeedAndNoEvent(t *testing.T) {
+// A workspace that lists nothing seeds as before, untrusted, and says so: a
+// seat stopped at codex's folder prompt is otherwise untraceable.
+func TestSeederWithNoListedFoldersSeedsUntrustedAndSaysWhy(t *testing.T) {
 	dir := t.TempDir()
 	cfg, evs := seedFor(t, dir, nil)
 	if projects := projectsOf(t, cfg); len(projects) != 1 || projects[dir]["trust_level"] != "untrusted" {
 		t.Fatalf("projects = %v, want only %s untrusted", projects, dir)
 	}
-	if len(evs) != 0 {
-		t.Fatalf("events = %+v, want none when nothing is listed", evs)
+	if len(evs) != 1 || evs[0].Kind != events.KindCodexTrust ||
+		!strings.Contains(evs[0].Message, "seeded untrusted") || !strings.Contains(evs[0].Message, "no trusted folders listed") {
+		t.Fatalf("events = %+v, want one codex.trust, untrusted, no trusted folders listed", evs)
 	}
 }
 
