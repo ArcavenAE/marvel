@@ -129,9 +129,9 @@ func declaresLoginHome(s api.Session) bool {
 // Where a login home was declared, a seat that was checked and held no name
 // reads login-dir, an inherited name that outranks the home reads
 // ambient:<kinds>!login-dir, and login-dir:? says marvel does not know whether
-// one does: the names were never checked, or tmux could not say. A codex seat prints ? for ambient,
-// since marvel has no classifier for how it obtains its credential. The cell
-// names; it does not gate anything.
+// one does: the names were never checked, or tmux could not say. A codex seat
+// prints ? for ambient, since marvel has no classifier for how it obtains its
+// credential. The cell names; it does not gate anything.
 func serviceSource(s api.Session) string {
 	if s.BackendCredentialSource == "" {
 		return "-"

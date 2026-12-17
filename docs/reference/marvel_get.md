@@ -63,9 +63,10 @@ For a session on the operator's own login the source reads ambient:api-key+oauth
 when those variable names were set in the tmux environment at spawn (names only, never
 values); plain ambient means none were seen or the session was spawned before it was
 recorded, and ambient:? means tmux could not say.
-Where a role or declared account names a login home, login-dir means none were
-seen (declared, never checked against the login), ambient:<kind>!login-dir means
-one was seen that outranks it, and login-dir:? means marvel does not know.
+Where a role or declared account names a login home, login-dir means the names
+were checked at spawn and none was seen, so the seat uses the declared home,
+ambient:<kind>!login-dir means one was seen that outranks it, and login-dir:?
+means marvel does not know.
 Absence is not proof of no key. To list seats that inherited a key:
   marvel get sessions -o json | jq '.[] | select(.ambient_bearer // "" | test("^(api-key|auth-token|oauth-token)"))'
 
