@@ -113,6 +113,20 @@ Running `claude auth status --json` once per seat at spawn would observe `authMe
 
 If the operator wants it later, the shape is: opt-in per cluster, at spawn only (never on a `get` path), under the seat's own `CLAUDE_CONFIG_DIR`, with a 2 s bound, keeping only those three fields, and shown as `observed` beside a declared label when the two differ.
 
+### 3.4 `login-dir` is a declaration
+
+Added 2026-12-17 (marvel#1761 and its follow-up). Where a role or a declared account names a login home and no helper, the credential cell reads `login-dir`. It records what the manifest says. marvel does not open the directory, does not run the harness to ask who is signed in, and does not compare the directory with any login.
+
+**What can outrank it unseen.** A reading of Claude Code's [authentication page](https://code.claude.com/docs/en/authentication), read 2026-12-17, and of what marvel reads. None of it was tested on a live seat.
+
+- `apiKeyHelper` in a settings file ranks above the stored `/login`.
+- A credential variable or a cloud provider selection set in a settings file, or set by a launch wrapper or a shell startup file, is not in the environment marvel looked at.
+- A Claude apps gateway sign-in is used in place of the stored login.
+
+**Console sign-ins.** The same page says separate directories do not keep two Claude Console sign-ins without an API key apart, because that kind of sign-in is stored outside the configuration directory. Two seats with different homes can spend one such sign-in.
+
+**Codex.** The home cell is the seed source of the seat's private home: the home its `auth.json` is linked from, which is the daemon's `CODEX_HOME` or `~/.codex`. It is not the private home, which differs for every seat.
+
 ## 4. Every cell is diagnostic
 
 Nothing reads SERVICE to gate a spawn, a scale or a merge. No colour or mark acts on it. It is a view (SOUL section 8, ADR-007).

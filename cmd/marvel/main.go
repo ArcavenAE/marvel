@@ -1351,6 +1351,15 @@ Where a role or declared account names a login home, login-dir means the names
 were checked at spawn and none was seen, so the seat uses the declared home,
 ambient:<kind>!login-dir means one was seen that outranks it, and login-dir:?
 means marvel does not know.
+login-dir is a declaration: marvel does not open that directory or ask the harness
+who is signed in. By Claude Code's documentation (code.claude.com/docs/en/authentication,
+read 2026-12-17) and by what marvel reads, not tested, these can outrank the stored
+login unseen: an apiKeyHelper, a credential variable or a cloud provider set in a
+settings file, a variable a launch wrapper or shell startup file sets, and a Claude
+apps gateway sign-in. Console sign-ins made without an API key are stored outside the
+configuration directory, so two directories do not keep them apart.
+For a codex seat AUTHHOME is the home its auth.json is linked from (the daemon's
+CODEX_HOME or ~/.codex), not the seat's private home.
 Absence is not proof of no key. To list seats that inherited a key:
   marvel get sessions -o json | jq '.[] | select(.ambient_bearer // "" | test("^(api-key|auth-token|oauth-token)"))'
 
