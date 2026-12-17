@@ -33,7 +33,7 @@ What it does not claim: no read open to marvel asks the provider "whose account 
 | A seat start refetches the profile | one seat's spawn time against its directory's `profileFetchedAt`, one host | **no**, in that case: the seat started about 16 hours after the directory's stamp, and the stamp had not moved. The record is the provider's answer as of its stamp, which can be older than the seat |
 | Claude Code can enforce an organization itself | **text search of the binary only** | the setting names `forceLoginOrgUUID` and `forceLoginMethod`, and the strings "Your authentication token belongs to organization ... permitted organization" and "oauth_organization_mismatch". The help text describes them as managed-settings keys; whether a per-seat value is honored, and when the check runs, is not shown (probe P2) |
 | A usage read is answered for the credential in use | `finding-marvel-s8ej-usage-read-methods`, method (b) | a zero-token `get_usage` control request through the harness. On the hosts measured, an Enterprise login returned a monthly credit figure and no 5h or 7d window; a Max login returned 5h and 7d windows. The reply names `subscription_type` and no account id |
-| A directory name identifies an account | three hosts' directory inventories (section 10) | **no.** One directory name was a Max login on one host and a signed-out directory on another; one Enterprise organization held two different users on two hosts |
+| A directory name identifies an account | three hosts' directory inventories (section 10 uses invented hosts modeled on them) | **no.** One directory name was a Max login on one host and a signed-out directory on another; one Enterprise organization held two different users on two hosts |
 
 Every binary check reads code text, not a credential. Nothing here ran a login, a logout, or a network call with a credential.
 
@@ -111,7 +111,7 @@ After the existing login check (`seat-bootstrap.md`, "The login check") and befo
 1. Read the four fields. A missing file, a missing `oauthAccount`, or an empty UUID is `unreadable`.
 2. Compare with the role's declared `expect`. Any difference is `mismatch`.
 3. Compare the stamp with the directory's epoch (5.4). A stamp that went backward is `stale`.
-4. Run `claude auth status --json` as `native-checks.md` section 2.1 runs it, and keep only `loggedIn`, `orgId` and `subscriptionType`. `loggedIn: false` is `unreadable`. An `orgId` or type that differs from the record is `mismatch`. An equal value adds no proof until probe P5 shows its source.
+4. Run `claude auth status --json` as `native-checks.md` section 2.1 runs it, and keep only `loggedIn`, `orgId` and `subscriptionType`. `loggedIn: false` is `unreadable`. An `orgId` or type that differs from the record is `mismatch`. An equal value adds no proof until probe P5 shows its source: if `auth status` reads the organization from the record, it agrees with the record whatever the credential is, so this step cannot catch a credential of another organization (7.2).
 5. Where the directory's last type read (5.2) is older than its bound, the cast does not wait for one; the result is shown as `type-unread` and the next read follows.
 6. `match`, `aged`, `baseline` and `type-unread` let the cast proceed, each shown as itself. Anything else refuses the cast with the reason word, like a refused trust step, and emits `account.identity-refused`.
 
@@ -127,11 +127,11 @@ A moved `profileFetchedAt` is recorded as `account.login-observed`, with the dec
 
 marvel also looks for a sign-in it can see without the record: a `/login` command in a seat's transcript, which the watchdog's transcript lookup already locates (`findTranscript`, `internal/daemon/watchdog.go`). A transcript `/login` with no moved stamp on that seat's directory raises `account.login-unrecorded`, the case where the sign-in changed a credential the record did not follow (7.2).
 
-A restored login is not a working seat. After a login event, the seat's next turn must make progress within a bound (proposed 10 minutes: a context or transcript change, which the watchdog already reads). If it does not, emit `account.login-no-progress`.
+A restored login is not a working seat. After a login event, the seat's next turn must make progress within a bound (proposed 10 minutes: a context or transcript change, which the watchdog already reads). If it does not, emit `account.login-no-progress`. A moved stamp is read as a login event, but if the harness also refetches the profile without a sign-in (on a token refresh, for one), that refetch arms the same bound, and an idle seat would raise the warning with no login behind it. Probe P1 measures whether such refetches happen; until it reports, `login-no-progress` stays a warning and a stamp move is not called a sign-in anywhere else.
 
 ### 5.4 The epoch and the clock
 
-- **The clock compared is the harness's.** `profileFetchedAt` is milliseconds since the epoch written by the harness into the record. marvel compares one stamp with another stamp, never a stamp with marvel's own clock, so clock skew between the two cannot fire a rule.
+- **The clock compared is the harness's.** `profileFetchedAt` is milliseconds since the epoch written by the harness into the record. Every rule that refuses or alarms compares one stamp with another stamp, never a stamp with marvel's own clock, so clock skew between the two cannot fire a refusal or an alarm. The one use of marvel's clock is the age shown for `aged` below, a display that never refuses.
 - **The epoch** is, per directory, the newest `profileFetchedAt` marvel has read, persisted in the daemon's store with the marvel time it was first seen. It survives a daemon restart. On the first read of a directory there is no epoch; the record read becomes it and is shown as `baseline`.
 - **`stale`:** the stamp read is older than the epoch: the record went backward (a restored or copied `.claude.json`). Refused at cast, `mismatch` for a running seat. This is all `stale` catches. A credential replaced while the record stands still leaves the stamp equal to the epoch and is not `stale`; section 7.2 says what catches it and what does not.
 - **`aged`:** the stamp is older than a display bound (proposed 24 hours by marvel's clock at the time of the read) and equal to the epoch. The cast proceeds and the age is shown. A seat start does not refetch the profile (section 2) and marvel cannot make the harness refetch it, so refusing on age would refuse every cast on a quiet directory until a person signed in again.
@@ -168,7 +168,7 @@ Each of these refuses a cast and is never `match`:
 - the directory has no `oauthAccount` (signed out);
 - the file is missing, unreadable or not JSON, or the four fields are absent or empty;
 - `CLAUDE_CONFIG_DIR` is set but names a directory that does not exist, so the harness would fall to another login;
-- `auth status` reports `loggedIn: false`, or names an organization or type the record does not;
+- `auth status` reports `loggedIn: false`, or names an organization or type the record does not (a difference refuses; an agreement proves nothing about the credential until P5, see 7.2);
 - the role names an account the manifest does not declare (a structural error, refused at `apply`).
 
 ## 7. The trapdoors, and what is not caught
@@ -185,9 +185,11 @@ Each of these refuses a cast and is never `match`:
 | A record restored or copied over a newer one | the stamp goes backward: `stale` |
 | A credential of another account type behind an unchanged record | the hourly `get_usage` shape (5.2), within the hour |
 
+A credential of another organization of the same type, behind an unchanged record, is not in this table: the `auth status` comparison of 5.1 step 4 catches it only if probe P5 shows that `orgId` comes from the credential (7.2).
+
 ### 7.2 Not caught, until a probe says otherwise
 
-- **A credential replaced by another account of the same type, with no profile fetch in that directory.** The record still names the old account, the stamp does not move, `auth status` still reads logged in, its organization matches if the new account is in the same organization, and the `get_usage` shape matches the type. Nothing marvel reads names the new account. A transcript `/login` raises `account.login-unrecorded` (5.3) if the sign-in ran in a seat, but a sign-in outside any seat leaves no trace marvel reads. Probe P6 asks whether any read open to marvel names the account behind the credential; if none does, this stays a documented limit.
+- **A credential replaced by another account of the same type, with no profile fetch in that directory.** This holds whether the new account is in the same organization or in another one. The record still names the old account, the stamp does not move, `auth status` still reads logged in, and the `get_usage` shape matches the type. While P5 is unmeasured, `auth status` may take `orgId` from the record, so its organization matches the record even when the new account is in another organization; only if P5 shows the read is bound to the credential does a swap into another organization become `mismatch` at 5.1 step 4. Nothing marvel reads names the new account. A transcript `/login` raises `account.login-unrecorded` (5.3) if the sign-in ran in a seat, but a sign-in outside any seat leaves no trace marvel reads. Probe P6 asks whether any read open to marvel names the account behind the credential; if none does, this stays a documented limit.
 - **Two directories that share one keychain item.** If two config directories can resolve to one credential item, a sign-in in directory B changes what directory A authenticates with, while A's record and stamp stand still and A reads `match`. How the 2.1.351 keychain item is keyed has not been checked. Probe P7 measures it. Until it reports, this case is listed here; where B's sign-in ran in a seat, its transcript `/login` raises `account.login-unrecorded` for A only if marvel ties the two directories together, which P7 also decides.
 - **An inherited bearer variable** (`ambient_bearer` not `none`). The record describes the OAuth login only; such a seat is `unreadable` for identity unless the role declares that source.
 
@@ -210,9 +212,9 @@ Read-only, for each directory a seat uses and for the default login:
 
 No login, logout or config write is part of it.
 
-## 10. Test cases from three hosts
+## 10. Test cases: three example hosts
 
-Each case is the shape of a real host, with the details left out.
+The hosts below are invented examples for test design. Each is modeled on a pattern seen while measuring, and no detail of a real host is kept.
 
 | Host | Directories in use | Default login | The case it tests |
 |---|---|---|---|
@@ -269,7 +271,7 @@ Each carries the author's recommended default, and each recommendation is valid 
 
 None has run. Each is read-only or operator-run in scratch directories.
 
-- **P1. When the profile is refetched.** Record `profileFetchedAt` per directory hourly for two days alongside the login-expiry reads, and note token refreshes. Decides R4's display bound.
+- **P1. When the profile is refetched.** Record `profileFetchedAt` per directory hourly for two days alongside the login-expiry reads, and note token refreshes. Decides R4's display bound, and whether a stamp moves without a sign-in, which would arm `login-no-progress` with no login behind it (5.3).
 - **P2. `forceLoginOrgUUID` per seat.** Operator-run in a scratch directory: does a value in a `--settings` file change anything, and does the harness refuse at start (not only at login) a token of another organization? Decides R6 and possibly R1.
 - **P3. A sign-in inside a seat.** Operator-run in a scratch directory: do `oauthAccount` and `profileFetchedAt` change at once, and does another seat on the same directory see the change at its next turn? 5.3 and 7.1 rest on it.
 - **P4. Cost.** The health-pass read is one small file read per directory, and the type read one `get_usage` per directory per hour; measure both on the busiest host.
