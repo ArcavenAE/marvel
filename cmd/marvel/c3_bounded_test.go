@@ -148,3 +148,40 @@ func TestC3BoundedEndsMarvelItselfWhenItsTimeRunsOut(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 }
+
+// bounded never gives up before its limit has passed. SECONDS counts whole
+// seconds and the first tick can come right after the call, so ending a command
+// takes limit+1 ticks; with limit ticks a command started late in a second was
+// ended almost at once, too soon for the stub above to record its pid
+// (marvel#1689). The test owns the clock: once SECONDS is unset it is a plain
+// variable, and the stand-in sleep that bounded calls is what advances it, one
+// tick at a time, so no load on the host changes the result.
+func TestC3BoundedNeverEndsShortOfItsLimit(t *testing.T) {
+	bounded, ok := c3Func(readC3Script(t), "bounded")
+	if !ok {
+		t.Fatal("scripts/c3-transcript.sh does not define bounded() as a top-level function")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatalf("bash is needed to run the script's own helpers: %v", err)
+	}
+	for _, limit := range []int{1, 5} {
+		prog := "set -euo pipefail\nunset SECONDS\nSECONDS=100\n" +
+			"sleep() { SECONDS=$((SECONDS + 1)); }\n" + bounded +
+			"rc=0\nbounded " + strconv.Itoa(limit) + " /bin/sleep 10 2>/dev/null || rc=$?\n" +
+			"echo \"rc=$rc ticks=$((SECONDS - 100))\"\n"
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		cmd := exec.CommandContext(ctx, bash, "-c", prog)
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+		out, err := cmd.CombinedOutput()
+		cancel()
+		if err != nil {
+			t.Fatalf("bounded %d did not run: %v\n%s", limit, err, out)
+		}
+		want := "rc=124 ticks=" + strconv.Itoa(limit+1)
+		if got := strings.TrimSpace(string(out)); got != want {
+			t.Errorf("bounded %d: %q, want %q: it must not end a command before SECONDS has ticked %d times", limit, got, want, limit+1)
+		}
+	}
+}

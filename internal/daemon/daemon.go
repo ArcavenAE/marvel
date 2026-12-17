@@ -2540,6 +2540,15 @@ func (d *Daemon) handleRun(params json.RawMessage) daemonrpc.Response {
 		return daemonrpc.Response{Error: werr.Error()}
 	}
 
+	// An ad-hoc run takes its args from the caller, so the manifest check never
+	// saw them. Refused before anything is stored.
+	if err := api.CodexSecretArgRefusal(api.Runtime{Name: p.RuntimeCommand, Command: p.RuntimeCommand, Args: p.RuntimeArgs}); err != nil {
+		return daemonrpc.Response{Error: "run refused: " + err.Error()}
+	}
+	if err := api.BearerEnvRefusal(p.Env); err != nil {
+		return daemonrpc.Response{Error: "run refused: " + err.Error()}
+	}
+
 	// Ensure workspace exists.
 	ws := &api.Workspace{Name: p.Workspace, CreatedAt: time.Now().UTC()}
 	_ = d.store.CreateWorkspace(ws)

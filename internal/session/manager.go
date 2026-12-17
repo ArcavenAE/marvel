@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1476,6 +1477,9 @@ func (m *Manager) Create(sess *api.Session) error {
 	if err := m.checkEnvPlaceholder(sess); err != nil {
 		return err
 	}
+	if err := m.checkSecretArgs(sess); err != nil {
+		return err
+	}
 	image, inContainer, err := m.containerPlacement(sess)
 	if err != nil {
 		return err
@@ -1484,6 +1488,9 @@ func (m *Manager) Create(sess *api.Session) error {
 	// from a plan that carries no sandbox (see unwrappedProfiledLaunch).
 	profiled := m.roleNamesSandbox(sess)
 	if err := m.checkSandbox(sess); err != nil {
+		return err
+	}
+	if err := dropBearerEnv(sess); err != nil {
 		return err
 	}
 	sess.State = api.SessionPending
@@ -1837,6 +1844,53 @@ func (m *Manager) checkEnvPlaceholder(sess *api.Session) error {
 	msg := fmt.Sprintf("not started: %s/%s: %s; apply the manifest that holds the real values", sess.Team, sess.Role, why)
 	m.noteRefusal(sess, key, RefusalEnvPlaceholder, events.KindSessionPlacementRefused, "", msg)
 	return fmt.Errorf("refuse to start session %s: %s: %w", sess.Key(), why, ErrEnvPlaceholderRefused)
+}
+
+// dropBearerEnv leaves literal credentials out of the session's env before the
+// record is stored. Apply and run refuse them first; this covers a team record
+// stored before that check. Launch already leaves them out of the pane, so the
+// seat runs as it did. A role with a backend overlay is refused instead, as the
+// overlay builder refuses it, so that dropping the key cannot start it. The
+// session gets its own copy: the map is shared with the role. Only key names
+// are logged.
+func dropBearerEnv(sess *api.Session) error {
+	keys := api.BearerEnvKeys(sess.Runtime.Env)
+	if len(keys) == 0 {
+		return nil
+	}
+	if backendOverlayEnabled(sess.Runtime.Backend) {
+		return fmt.Errorf("create session %s: build backend overlay: %s carries a literal credential; declare a helper pointer (awsCredentialExport or apiKeyHelper) instead", sess.Key(), keys[0])
+	}
+	env := maps.Clone(sess.Runtime.Env)
+	for _, k := range keys {
+		delete(env, k)
+		log.Printf("warning: session %s: env %q left out of the session record, it carries a literal credential; remove it from the role and apply again (ADR-009)", sess.Key(), k)
+	}
+	sess.Runtime.Env = env
+	return nil
+}
+
+// secretArgRefusalSuffix keys the secret-argument refusal apart from the others.
+const secretArgRefusalSuffix = "#secret-arg"
+
+// checkSecretArgs refuses a spawn whose codex args would carry a literal secret.
+// Apply and run refuse them first; this covers a team record stored before that
+// check and every path that spawns from a stored spec. It runs before the row
+// is stored and before the launch command is logged. It is here and not in the
+// codex adapter because a failed Prepare falls back to a direct launch of the
+// same args.
+func (m *Manager) checkSecretArgs(sess *api.Session) error {
+	key := sess.Workspace + "/" + sess.Team + "/" + sess.Role + secretArgRefusalSuffix
+	m.refusedMu.Lock()
+	defer m.refusedMu.Unlock()
+	err := api.CodexSecretArgRefusal(sess.Runtime)
+	if err == nil {
+		delete(m.refused, key)
+		return nil
+	}
+	msg := fmt.Sprintf("not started: %s/%s: %v; change the role's args and apply again", sess.Team, sess.Role, err)
+	m.noteRefusal(sess, key, RefusalSecretArg, events.KindSessionPlacementRefused, "", msg)
+	return fmt.Errorf("refuse to start session %s: %w: %w", sess.Key(), err, ErrPlacementRefused)
 }
 
 // harnessHomeRefusalSuffix keys the harness home refusal apart from the
@@ -3535,6 +3589,7 @@ const (
 	RefusalHarnessHome      = "harness home"
 	RefusalPrivateDir       = "private directory"
 	RefusalEnvPlaceholder   = "env placeholder"
+	RefusalSecretArg        = "secret arg"
 	// The reasons a profiled spawn is refused; all key under #sandbox.
 	RefusalSandboxHost      = "sandbox host"
 	RefusalSandboxProfile   = "sandbox profile"
