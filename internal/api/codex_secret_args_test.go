@@ -152,3 +152,85 @@ func TestApplyAllowsOnlyTheCredentialProviderEnvList(t *testing.T) {
 		}
 	}
 }
+
+// refusedIn asserts that each value of shapes is refused in every argument form,
+// naming key and never carrying the sentinel.
+func refusedIn(t *testing.T, forms []string, shapes []struct{ kv, key string }) {
+	t.Helper()
+	for _, form := range forms {
+		for _, s := range shapes {
+			shown := strings.ReplaceAll(s.kv, secretSentinel, "<value>")
+			_, err := ParseManifestBytes(codexManifest("codex", codexArgForms[form](s.kv)))
+			if err == nil {
+				t.Errorf("%s %s: accepted, want a refusal", form, shown)
+				continue
+			}
+			if !strings.Contains(err.Error(), s.key) {
+				t.Errorf("%s %s: error does not name %s: %v", form, shown, s.key, err)
+			}
+			if strings.Contains(err.Error(), secretSentinel) {
+				t.Errorf("%s %s: error carries the value", form, shown)
+			}
+		}
+	}
+}
+
+// The exempted path holds a list of variable names, so anything else there is
+// refused: it would be stored and logged like any other value.
+func TestApplyRefusesAnythingButAStringListAtTheCredentialEnv(t *testing.T) {
+	t.Parallel()
+	var shapes []struct{ kv, key string }
+	for _, key := range []string{"features.network_proxy.credentials.n.env", "profiles.p.features.network_proxy.credentials.n.env"} {
+		for _, v := range []string{`"` + secretSentinel + `"`, secretSentinel, "12345", `["NAME",1]`, `["NAME",{X="` + secretSentinel + `"}]`} {
+			shapes = append(shapes, struct{ kv, key string }{key + "=" + v, key})
+		}
+	}
+	refusedIn(t, []string{"-c k=v", "--config=k=v"}, shapes)
+}
+
+// OTLP exporter headers carry authorization values (openai/codex 03c1097d
+// schema), so a headers segment is refused at any depth.
+func TestApplyRefusesExporterHeaders(t *testing.T) {
+	t.Parallel()
+	var shapes []struct{ kv, key string }
+	for _, exporter := range []string{"otel.exporter", "otel.metrics_exporter", "otel.trace_exporter"} {
+		for _, proto := range []string{"otlp-http", "otlp-grpc"} {
+			key := exporter + "." + proto + ".headers"
+			shapes = append(shapes,
+				struct{ kv, key string }{key + ".Authorization=" + secretSentinel, key},
+				struct{ kv, key string }{exporter + "={" + proto + `={headers={Authorization="` + secretSentinel + `"}}}`, key},
+			)
+		}
+	}
+	refusedIn(t, []string{"-c k=v", "--config k=v"}, shapes)
+	if _, err := ParseManifestBytes(codexManifest("codex", []string{"-c", `model_providers.x.env_http_headers={Authorization="VAR"}`})); err != nil {
+		t.Errorf("env_http_headers was refused: %v", err)
+	}
+}
+
+// A table or array the decoder rejects cannot be walked for key names, so it is
+// refused rather than let through.
+func TestApplyRefusesAMalformedTableValue(t *testing.T) {
+	t.Parallel()
+	refusedIn(t, []string{"-c k=v", "--config=k=v"}, []struct{ kv, key string }{
+		{`mcp_servers.x={env={K="` + secretSentinel + `"}`, "mcp_servers.x"},
+		{`mcp_servers.x={K=` + secretSentinel + `}`, "mcp_servers.x"},
+		{`mcp_servers.x=[{K="` + secretSentinel + `"}`, "mcp_servers.x"},
+		{`mcp_servers.x=  {env=` + secretSentinel, "mcp_servers.x"},
+	})
+}
+
+// Key names are matched without regard to case.
+func TestApplyRefusesSecretKeysInAnyCase(t *testing.T) {
+	t.Parallel()
+	refusedIn(t, []string{"-c k=v"}, []struct{ kv, key string }{
+		{"MCP_SERVERS.x.ENV.K=" + secretSentinel, "MCP_SERVERS.x.ENV"},
+		{"model_providers.x.Experimental_Bearer_Token=" + secretSentinel, "model_providers.x.Experimental_Bearer_Token"},
+		{`mcp_servers.x={Env={K="` + secretSentinel + `"}}`, "mcp_servers.x.Env"},
+		{"Profiles.p.Shell_Environment_Policy.SET.K=" + secretSentinel, "Profiles.p.Shell_Environment_Policy.SET"},
+		{`Features.Network_Proxy.Credentials.n.ENV="` + secretSentinel + `"`, "Features.Network_Proxy.Credentials.n.ENV"},
+	})
+	if _, err := ParseManifestBytes(codexManifest("codex", []string{"-c", `Features.Network_Proxy.Credentials.n.ENV=["NAME"]`})); err != nil {
+		t.Errorf("the exempted path was refused in another case: %v", err)
+	}
+}
