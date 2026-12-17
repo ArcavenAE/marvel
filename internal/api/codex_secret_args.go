@@ -13,18 +13,27 @@ import (
 // codexSecretSegments are the codex config key names under which a value can be
 // a literal credential. A key is refused when any segment of its path is exactly
 // one of these, so env_key, env_vars and env_http_headers stay allowed. The one
-// exception is in codexEnvNameList.
+// exception is in codexEnvNameList. Segments are matched without regard to case,
+// so the names here are lower case.
 var codexSecretSegments = map[string]bool{
 	"experimental_bearer_token": true,
 	"bearer_token":              true,
 	"env":                       true,
 	"http_headers":              true,
-	"query_params":              true,
+	// OTLP exporter headers, under otel.exporter, otel.metrics_exporter and
+	// otel.trace_exporter (openai/codex 03c1097d schema).
+	"headers":      true,
+	"query_params": true,
 }
 
 // codexSecretKey reports whether the config key at path, holding value, is
 // refused.
 func codexSecretKey(path []string, value any) bool {
+	lower := make([]string, len(path))
+	for i, seg := range path {
+		lower[i] = strings.ToLower(seg)
+	}
+	path = lower
 	// shell_environment_policy.set puts literal values into the seat's
 	// environment, with or without a profile.
 	if p := codexUnprofiled(path); len(p) == 2 && p[0] == "shell_environment_policy" && p[1] == "set" {
@@ -36,19 +45,15 @@ func codexSecretKey(path []string, value any) bool {
 // codexEnvNameList reports whether path is a network proxy credential's env,
 // which is a list of variable names and not values (openai/codex 03c1097d,
 // codex-rs/core/config.schema.json, CredentialProviderConfig). Exactly that
-// path, with or without a profile, and only while it holds no table.
+// path, with or without a profile, and only while it holds an array of strings:
+// anything else there is a value like any other. path is lower case.
 func codexEnvNameList(path []string, value any) bool {
 	p := codexUnprofiled(path)
 	if len(p) != 5 || p[0] != "features" || p[1] != "network_proxy" || p[2] != "credentials" || p[4] != "env" {
 		return false
 	}
-	switch t := value.(type) {
-	case map[string]any, []map[string]any:
-		return false
-	case []any:
-		return !slices.ContainsFunc(t, func(e any) bool { _, table := e.(map[string]any); return table })
-	}
-	return true
+	list, ok := value.([]any)
+	return ok && !slices.ContainsFunc(list, func(e any) bool { _, name := e.(string); return !name })
 }
 
 // codexUnprofiled is path without a leading profiles.<name>.
@@ -103,7 +108,8 @@ func codexSecretArgKey(rt Runtime) string {
 		// A value that is not TOML is a plain string to codex and leaves doc
 		// empty. The decode error is dropped because it can quote the value.
 		var doc map[string]any
-		if _, err := toml.Decode("v = "+value, &doc); err != nil {
+		_, decodeErr := toml.Decode("v = "+value, &doc)
+		if decodeErr != nil {
 			doc = nil
 		}
 		var segs, path []string
@@ -121,6 +127,11 @@ func codexSecretArgKey(rt Runtime) string {
 			if codexSecretKey(path, held) {
 				return strings.Join(path, ".")
 			}
+		}
+		// A table or array the decoder rejects cannot be walked for its key
+		// names, so it is refused.
+		if v := strings.TrimSpace(value); decodeErr != nil && (strings.HasPrefix(v, "{") || strings.HasPrefix(v, "[")) {
+			return strings.Join(segs, ".")
 		}
 		// An inline table or array carries keys of its own.
 		if found := codexSecretKeyIn(doc["v"], path); found != "" {
