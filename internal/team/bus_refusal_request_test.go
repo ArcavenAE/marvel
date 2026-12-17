@@ -44,6 +44,7 @@ func TestARepairedRequestLivesThroughTheTriggerPass(t *testing.T) {
 				t.Fatalf("phase = %q before the marker, want none", got.Shift.Phase)
 			}
 
+			f.ctrl.handoffProbes.wait() // no read from before the write is left
 			writeHandoff(t, dir, s.Name, "notes\nEND HANDOFF\n")
 			tick() // starts the read of the handoff
 			f.ctrl.handoffProbes.wait()
