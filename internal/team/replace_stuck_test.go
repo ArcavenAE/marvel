@@ -220,17 +220,14 @@ func TestReplaceStuckSupervisorSeatTellsTheOthers(t *testing.T) {
 	}
 	var seats []string
 	for _, e := range pub.seats() {
-		seats = append(seats, e.role)
+		seats = append(seats, e.role) // the fake records a seat's agent id here
+		if want := "agent://squad/" + e.role; e.env.Recipient.Address != want {
+			t.Errorf("envelope to %s is addressed %q, want %q", e.role, e.env.Recipient.Address, want)
+		}
 	}
 	slices.Sort(seats)
-	want := []string{"agent://squad/squad-supervisor-g1-1", "agent://squad/squad-supervisor-g1-2"}
-	if len(seats) != 2 || seats[0] == seats[1] {
+	if want := []string{"squad-supervisor-g1-1", "squad-supervisor-g1-2"}; !slices.Equal(seats, want) {
 		t.Fatalf("seats told = %v, want %v", seats, want)
-	}
-	for _, s := range seats {
-		if s == "squad-supervisor-g1-0" {
-			t.Fatalf("the stuck seat was told of itself: %v", seats)
-		}
 	}
 	if len(pub.sent) != 1 || pub.sent[0].team != "peer" || len(pub.director()) != 1 {
 		t.Fatalf("role envelopes = %+v, director = %d, want one to team peer and one to the director", pub.sent, len(pub.director()))
