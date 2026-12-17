@@ -68,17 +68,31 @@ func codexUnprofiled(path []string) []string {
 // would put a literal secret in runtime.args, which marvel writes to its state
 // file and its log (ADR-009). It judges key names only, as BackendBearerEnv
 // does, and its error carries the key path and never a value.
+//
+// Every segment is judged, names the operator chose included, so a server or
+// table named env or headers is refused too. The error says so, because the
+// remedy is to rename it. Matching by position in the codex schema would allow
+// those names, and is not done here.
 func CodexSecretArgRefusal(rt Runtime) error {
-	key := codexSecretArgKey(rt)
+	key, undecodable := codexSecretArgKey(rt)
 	if key == "" {
 		return nil
 	}
-	return fmt.Errorf("codex config key %q may carry a literal secret and is refused in args; use auth.command, env_key, bearer_token_env_var or env_http_headers", key)
+	if undecodable {
+		return fmt.Errorf("codex config key %q holds a table or array that does not decode, so its key names cannot be checked; it is refused in args", key)
+	}
+	// A key refused by name ends in the segment that matched.
+	why := ""
+	if seg := key[strings.LastIndex(key, ".")+1:]; codexSecretSegments[strings.ToLower(seg)] {
+		why = fmt.Sprintf(" (segment %q; rename a server or table you gave that name)", seg)
+	}
+	return fmt.Errorf("codex config key %q may carry a literal secret and is refused in args%s; use auth.command, env_key, bearer_token_env_var or env_http_headers", key, why)
 }
 
 // codexSecretArgKey returns the path of the first refused config key in the
-// args, including args written inside the command word, or "".
-func codexSecretArgKey(rt Runtime) string {
+// args, including args written inside the command word, or "". undecodable
+// reports that it was refused because its value could not be read.
+func codexSecretArgKey(rt Runtime) (key string, undecodable bool) {
 	words := strings.Fields(rt.Command)
 	codex := rt.Name == "codex"
 	if len(words) > 0 {
@@ -86,7 +100,7 @@ func codexSecretArgKey(rt Runtime) string {
 		words = words[1:]
 	}
 	if !codex {
-		return ""
+		return "", false
 	}
 	args := append(words, rt.Args...)
 	for i, a := range args {
@@ -125,20 +139,20 @@ func codexSecretArgKey(rt Runtime) string {
 				held = doc["v"]
 			}
 			if codexSecretKey(path, held) {
-				return strings.Join(path, ".")
+				return strings.Join(path, "."), false
 			}
 		}
 		// A table or array the decoder rejects cannot be walked for its key
 		// names, so it is refused.
 		if v := strings.TrimSpace(value); decodeErr != nil && (strings.HasPrefix(v, "{") || strings.HasPrefix(v, "[")) {
-			return strings.Join(segs, ".")
+			return strings.Join(segs, "."), true
 		}
 		// An inline table or array carries keys of its own.
 		if found := codexSecretKeyIn(doc["v"], path); found != "" {
-			return found
+			return found, false
 		}
 	}
-	return ""
+	return "", false
 }
 
 // codexSecretKeyIn walks the key names of a decoded value under path.
