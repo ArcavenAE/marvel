@@ -93,3 +93,63 @@ func TestApplyAllowsCodexConfigArgsThatCarryNoSecret(t *testing.T) {
 		}
 	}
 }
+
+// shell_environment_policy.set puts literal values into the seat's environment,
+// so it is refused like the other secret-bearing keys, with or without a profile.
+func TestApplyRefusesShellEnvironmentPolicySet(t *testing.T) {
+	t.Parallel()
+	shapes := []struct{ kv, key string }{
+		{"shell_environment_policy.set.NAME=" + secretSentinel, "shell_environment_policy.set"},
+		{`shell_environment_policy.set={NAME="` + secretSentinel + `"}`, "shell_environment_policy.set"},
+		{`shell_environment_policy={set={NAME="` + secretSentinel + `"}}`, "shell_environment_policy.set"},
+		{"profiles.p.shell_environment_policy.set.NAME=" + secretSentinel, "profiles.p.shell_environment_policy.set"},
+		{`profiles.p={shell_environment_policy={set={NAME="` + secretSentinel + `"}}}`, "profiles.p.shell_environment_policy.set"},
+	}
+	for form, args := range codexArgForms {
+		for _, s := range shapes {
+			_, err := ParseManifestBytes(codexManifest("codex", args(s.kv)))
+			if err == nil {
+				t.Errorf("%s %s: accepted, want a refusal", form, s.key)
+				continue
+			}
+			if !strings.Contains(err.Error(), s.key) {
+				t.Errorf("%s %s: error does not name the key: %v", form, s.key, err)
+			}
+			if strings.Contains(err.Error(), secretSentinel) {
+				t.Errorf("%s %s: error carries the value", form, s.key)
+			}
+		}
+	}
+}
+
+// A network proxy credential's env is a list of variable names (openai/codex
+// 03c1097d, CredentialProviderConfig), so that exact path is allowed. The same
+// segment anywhere else, or a table under it, is still refused.
+func TestApplyAllowsOnlyTheCredentialProviderEnvList(t *testing.T) {
+	t.Parallel()
+	for _, kv := range []string{
+		`features.network_proxy.credentials.n.env=["NAME"]`,
+		`profiles.p.features.network_proxy.credentials.n.env=["NAME"]`,
+		`features.network_proxy.credentials.n={env=["NAME"]}`,
+		"shell_environment_policy.inherit=core",
+		"shell_environment_policy.ignore_default_excludes=true",
+	} {
+		if _, err := ParseManifestBytes(codexManifest("codex", []string{"-c", kv})); err != nil {
+			t.Errorf("%s: refused: %v", kv, err)
+		}
+	}
+	for _, kv := range []string{
+		"features.network_proxy.credentials.n.env.X=" + secretSentinel,
+		`features.network_proxy.credentials.n.env={X="` + secretSentinel + `"}`,
+		`features.network_proxy.credentials.n.env=[{X="` + secretSentinel + `"}]`,
+		"features.network_proxy.credentials.env=" + secretSentinel,
+		"features.network_proxy.credentials.n.sub.env=" + secretSentinel,
+		"features.other.credentials.n.env=" + secretSentinel,
+		"x.features.network_proxy.credentials.n.env=" + secretSentinel,
+		"features.network_proxy.credentials.n.http_headers=" + secretSentinel,
+	} {
+		if _, err := ParseManifestBytes(codexManifest("codex", []string{"-c", kv})); err == nil {
+			t.Errorf("accepted, want a refusal: %s", strings.ReplaceAll(kv, secretSentinel, "<value>"))
+		}
+	}
+}
