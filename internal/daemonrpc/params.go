@@ -113,6 +113,9 @@ type RunParams struct {
 type ShiftParams struct {
 	TeamKey string `json:"team_key"`
 	Role    string `json:"role,omitempty"`
+	// Session replaces this one seat, leaving its siblings running
+	// (docs/design/per-seat-replace.md D10). It excludes Role.
+	Session string `json:"session,omitempty"`
 	// NoHandoff shifts without asking the seat for the handoff its role
 	// declares (marvel#1447).
 	NoHandoff bool `json:"no_handoff,omitempty"`

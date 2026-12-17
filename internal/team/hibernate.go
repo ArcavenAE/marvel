@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -110,9 +111,13 @@ func (c *Controller) Hibernate(teamKey string, opt HibernateOptions) (HibernateR
 		}
 		rep.Roles = append(rep.Roles, role.Name)
 		rep.Seats += len(c.runningSeats(&t, role))
-		if req, ok := t.ShiftRequests[role.Name]; ok {
+		for _, key := range slices.Sorted(maps.Keys(t.ShiftRequests)) {
+			req := t.ShiftRequests[key]
+			if req.Role != role.Name {
+				continue
+			}
 			log.Printf("hibernate: %s superseded the open %s handoff request on role %s", teamKey, req.Cause, role.Name)
-			c.dropShiftRequest(&t, role.Name, "")
+			c.dropShiftRequest(&t, key, "")
 		}
 	}
 	return rep, nil

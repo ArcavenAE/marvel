@@ -36,7 +36,7 @@ func TestARepairedRequestLivesThroughTheTriggerPass(t *testing.T) {
 			for range 3 {
 				got = tick()
 			}
-			req, ok := got.ShiftRequests[testShiftRole]
+			req, ok := roleRequest(got, testShiftRole)
 			if !ok || req.Session != s.Key() || req.Cause != api.HandoffCauseBusRepaired {
 				t.Fatalf("ShiftRequests = %+v after three ticks, want the %q request for %s still pending", got.ShiftRequests, api.HandoffCauseBusRepaired, s.Key())
 			}
@@ -52,7 +52,7 @@ func TestARepairedRequestLivesThroughTheTriggerPass(t *testing.T) {
 			if got.Shift.Phase == api.ShiftNone {
 				t.Fatalf("no shift started after the marker; ShiftRequests = %+v", got.ShiftRequests)
 			}
-			if carried := got.Shift.HandoffRequests[testShiftRole]; carried.Session != s.Key() {
+			if carried := got.Shift.HandoffRequests[s.Key()]; carried.Session != s.Key() {
 				t.Errorf("Shift.HandoffRequests = %+v, want the request for %s moved into the shift", got.Shift.HandoffRequests, s.Key())
 			}
 		})

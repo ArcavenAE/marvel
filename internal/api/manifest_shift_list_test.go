@@ -373,7 +373,8 @@ func TestShiftRequestAndLineageSurviveBolt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if req := team.ShiftRequests["worker"]; req.Session != "ws/squad-worker-g1-0" || !req.RequestedAt.Equal(asked) || req.NoticeUndelivered != "refused: update menu" {
+	// Stored under the role name; the load moves it to the session key.
+	if req := team.ShiftRequests["ws/squad-worker-g1-0"]; req.Role != "worker" || !req.RequestedAt.Equal(asked) || req.NoticeUndelivered != "refused: update menu" {
 		t.Fatalf("ShiftRequests after rehydrate = %+v", team.ShiftRequests)
 	}
 	if got := team.Roles[0].Shift; got == nil || len(got.Any) != 1 || got.Any[0].MaxAge != 8*time.Hour || got.Handoff != policy.Handoff {

@@ -49,8 +49,8 @@ func TestAHandoffWrittenBeforeTheRequestDoesNotShiftTheSeat(t *testing.T) {
 	f.evaluate()
 	f.ctrl.handoffProbes.wait()
 	f.clock.Advance(time.Minute)
-	if got := f.evaluate(); got.Shift.Phase != api.ShiftLaunching {
-		t.Fatalf("phase = %q, want launching once the handoff is rewritten after the request", got.Shift.Phase)
+	if got := f.evaluate(); len(got.Replacements) != 1 {
+		t.Fatalf("replacements = %+v, want one once the handoff is rewritten after the request", got.Replacements)
 	}
 }
 
@@ -71,8 +71,8 @@ func TestAHandoffWrittenAfterTheRequestShiftsTheSeat(t *testing.T) {
 	f.evaluate()
 	f.ctrl.handoffProbes.wait()
 	f.clock.Advance(time.Minute)
-	if got := f.evaluate(); got.Shift.Phase != api.ShiftLaunching {
-		t.Fatalf("phase = %q, want launching", got.Shift.Phase)
+	if got := f.evaluate(); len(got.Replacements) != 1 {
+		t.Fatalf("replacements = %+v, want one", got.Replacements)
 	}
 }
 
@@ -125,7 +125,7 @@ func TestAStaleHandoffEscalatesAtTheWindowAndNeverShifts(t *testing.T) {
 	if got.Shift.Phase != api.ShiftNone {
 		t.Fatalf("phase = %q, want none", got.Shift.Phase)
 	}
-	if !got.ShiftRequests[testShiftRole].Escalated {
+	if !soleRequest(got).Escalated {
 		t.Fatal("the request should be escalated once the window passed with only a stale handoff")
 	}
 	if n := f.count(events.KindShiftHandoffMissing); n != 1 {
@@ -154,8 +154,8 @@ func TestAHandoffStampedEarlierInTheRequestsSecondShiftsTheSeat(t *testing.T) {
 	f.evaluate()
 	f.ctrl.handoffProbes.wait()
 	f.clock.Advance(time.Minute)
-	if got := f.evaluate(); got.Shift.Phase != api.ShiftLaunching {
-		t.Fatalf("phase = %q, want launching: the file is stamped in the request's second", got.Shift.Phase)
+	if got := f.evaluate(); len(got.Replacements) != 1 {
+		t.Fatalf("replacements = %+v, want one: the file is stamped in the request's second", got.Replacements)
 	}
 }
 

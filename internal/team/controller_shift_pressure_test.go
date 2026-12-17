@@ -40,7 +40,7 @@ func TestContextPressureRequestsHandoffThenShiftsOnMarker(t *testing.T) {
 	if len(f.origins) != 1 || f.origins[0] != NoticeContextPressure {
 		t.Fatalf("origins = %q, want [%s]", f.origins, NoticeContextPressure)
 	}
-	req, ok := got.ShiftRequests[testShiftRole]
+	req, ok := soleRequestOK(got)
 	if !ok || req.Session != s.Key() || req.Cause != api.ShiftTriggerContextPressure || !req.RequestedAt.Equal(listEpoch) {
 		t.Fatalf("ShiftRequests = %+v, want a context-pressure request for %s at %v", got.ShiftRequests, s.Key(), listEpoch)
 	}
@@ -64,11 +64,11 @@ func TestContextPressureRequestsHandoffThenShiftsOnMarker(t *testing.T) {
 	f.ctrl.handoffProbes.wait()
 	f.clock.Advance(time.Minute)
 	got = f.evaluate()
-	if got.Shift.Phase != api.ShiftLaunching {
-		t.Fatalf("phase = %q, want launching once the marker is the last line", got.Shift.Phase)
+	if len(got.Replacements) != 1 || got.Shift.Phase != api.ShiftNone {
+		t.Fatalf("replacements = %+v, phase = %q, want one replacement and no shift once the marker is the last line", got.Replacements, got.Shift.Phase)
 	}
-	if req := got.Shift.HandoffRequests[testShiftRole]; req.Session != s.Key() || req.Cause != api.ShiftTriggerContextPressure {
-		t.Fatalf("Shift.HandoffRequests = %+v, want the pressure request carried into the shift", got.Shift.HandoffRequests)
+	if e := got.Replacements[s.Key()]; e.Predecessor != s.Key() || e.Cause != api.ShiftTriggerContextPressure {
+		t.Fatalf("Replacements = %+v, want the pressure replacement of %s", got.Replacements, s.Key())
 	}
 	auto := f.ring.Snapshot(events.Filter{Kind: events.KindShiftAutoTriggered}, 0)
 	if len(auto) != 1 || !strings.Contains(auto[0].Message, "cause=context-pressure") {
@@ -111,7 +111,7 @@ func TestContextPressureWithoutMarkerEscalatesAndNeverShifts(t *testing.T) {
 	if len(evs) != 1 || !strings.Contains(evs[0].Message, "cause=context-pressure") {
 		t.Fatalf("handoff-missing = %+v, want one naming cause=context-pressure", evs)
 	}
-	if !got.ShiftRequests[testShiftRole].Escalated {
+	if !soleRequest(got).Escalated {
 		t.Fatal("request should be marked escalated")
 	}
 	f.ctrl.handoffProbes.wait()

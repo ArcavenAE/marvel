@@ -298,6 +298,7 @@ func (s *Store) rehydrate() error {
 					log.Printf("rehydrate: team %s role %s is a stored scheduled role refused now and is held: %s", t.Key(), t.Roles[i].Name, why)
 				}
 			}
+			t.rekeyShiftRequests()
 			s.teams[t.Key()] = &t
 			return nil
 		}); err != nil {

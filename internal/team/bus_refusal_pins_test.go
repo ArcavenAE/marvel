@@ -176,7 +176,7 @@ func TestARepairedRecordWhileARequestIsPendingLeavesTheRequestAlone(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	was, ok := before.ShiftRequests[testShiftRole]
+	was, ok := roleRequest(before, testShiftRole)
 	if !ok || len(f.notices) != 1 {
 		t.Fatalf("setup: ShiftRequests = %+v, notices %q, want one pending manual request", before.ShiftRequests, f.notices)
 	}
@@ -186,7 +186,7 @@ func TestARepairedRecordWhileARequestIsPendingLeavesTheRequestAlone(t *testing.T
 		t.Fatal(err)
 	}
 	got := f.evalBus()
-	now, ok := got.ShiftRequests[testShiftRole]
+	now, ok := roleRequest(got, testShiftRole)
 	if !ok || now.Cause != api.HandoffCauseManual || !now.RequestedAt.Equal(was.RequestedAt) || len(f.notices) != 1 {
 		t.Fatalf("the pending request changed: %+v (was %+v), notices %q", got.ShiftRequests, was, f.notices)
 	}

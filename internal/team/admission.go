@@ -193,6 +193,17 @@ func (c *Controller) admitShift(t *api.Team, roles []string) admission.Verdict {
 			}
 		}
 	}
+	return c.admitWant(t, want)
+}
+
+// admitSeat is admitShift for one replacement: it asks for one seat, not the
+// role's replica count (docs/design/per-seat-replace.md D7, F11). Caller holds
+// c.mu.
+func (c *Controller) admitSeat(t *api.Team) admission.Verdict {
+	return c.admitWant(t, 1)
+}
+
+func (c *Controller) admitWant(t *api.Team, want int) admission.Verdict {
 	req := admission.Request{Want: want, Kind: admission.Growth, Overlap: true}
 	if c.Snapshots == nil {
 		live := api.CountAlive(c.store.ListSessionsByTeam(t.Workspace, t.Name))
