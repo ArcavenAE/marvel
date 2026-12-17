@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"os"
@@ -146,5 +147,53 @@ func TestC3BoundedEndsMarvelItselfWhenItsTimeRunsOut(t *testing.T) {
 			t.Fatalf("marvel (pid %d) is still running after bounded gave up on it: the TERM went to a shell that was not marvel", pid)
 		}
 		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// bounded never gives up before its limit has passed. It counts whole SECONDS,
+// so a deadline of SECONDS+limit expires up to a second early, and a command
+// started late in a second is ended almost at once: too soon for the stub in
+// the test above to record its pid (marvel#1689). The program waits for
+// SECONDS to tick and then most of a second more, so the call always starts
+// late in a second.
+func TestC3BoundedNeverEndsShortOfItsLimit(t *testing.T) {
+	bounded, ok := c3Func(readC3Script(t), "bounded")
+	if !ok {
+		t.Fatal("scripts/c3-transcript.sh does not define bounded() as a top-level function")
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatalf("bash is needed to run the script's own helpers: %v", err)
+	}
+	prog := "set -euo pipefail\n" + bounded +
+		"s=$SECONDS; while ((SECONDS == s)); do :; done\nsleep 0.9\n" +
+		"echo start\nrc=0\nbounded 1 sleep 10 2>/dev/null || rc=$?\necho \"rc=$rc\"\n"
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bash, "-c", prog)
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH")}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	lines := bufio.NewScanner(out)
+	if !lines.Scan() || lines.Text() != "start" {
+		t.Fatalf("the program printed %q, want start", lines.Text())
+	}
+	start := time.Now()
+	if !lines.Scan() || lines.Text() != "rc=124" {
+		t.Fatalf("the program printed %q, want rc=124", lines.Text())
+	}
+	took := time.Since(start)
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	// The margin covers the delay in reading the start line.
+	if took < 900*time.Millisecond {
+		t.Errorf("bounded 1 gave up after %v, before its limit of 1s had passed", took.Round(10*time.Millisecond))
 	}
 }
