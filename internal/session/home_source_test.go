@@ -120,3 +120,44 @@ func TestCommitLaunchRecordCarriesTheHome(t *testing.T) {
 	commitLaunchRecord(live, &api.Session{HomeSource: api.HomeFromTmux, HomePath: tmuxHome}, "%1", 1)
 	wantHome(t, live, api.HomeFromTmux, tmuxHome)
 }
+
+// onAccountEnvLog runs do once, at the first line the account env merge logs.
+type onAccountEnvLog struct{ do func() }
+
+func (w *onAccountEnvLog) Write(p []byte) (int, error) {
+	if w.do != nil && bytes.Contains(p, []byte("account env")) {
+		do := w.do
+		w.do = nil
+		do()
+	}
+	return len(p), nil
+}
+
+// The recorded home is the one the launch used, even when the account changes
+// while the launch is being planned. The account env carries a key the merge
+// refuses, so the merge writes a warning, and the writer changes the account at
+// that point.
+func TestHomeProvenanceRecordsTheHomeTheLaunchUsed(t *testing.T) {
+	mgr := homeSourceManager(t, &homeReads{state: tmux.BearerAbsent})
+	put := func(dir string) {
+		a := api.Account{Name: "acct-b", Harness: "claude", Metered: true, Env: map[string]string{"CLAUDE_CONFIG_DIR": dir, "NATS_URL": "refused"}}
+		if err := mgr.store.PutAccount(&a); err != nil {
+			t.Error(err)
+		}
+	}
+	put("/logins/b")
+	putOverride(t, mgr, "worker")
+	fired := false
+	log.SetOutput(&onAccountEnvLog{do: func() { fired = true; put("/logins/changed") }})
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	sess := sessionFor("worker", "claude")
+	plan := mgr.planLaunch(sess)
+	if !fired {
+		t.Fatal("setup: the account env merge logged nothing, so the account never changed")
+	}
+	if got := plan.env["CLAUDE_CONFIG_DIR"]; got != "/logins/b" {
+		t.Fatalf("setup: the launch used %q, want /logins/b", got)
+	}
+	wantHome(t, sess, api.HomeFromAccount, "/logins/b")
+}
