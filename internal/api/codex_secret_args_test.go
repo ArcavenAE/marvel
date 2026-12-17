@@ -234,3 +234,52 @@ func TestApplyRefusesSecretKeysInAnyCase(t *testing.T) {
 		t.Errorf("the exempted path was refused in another case: %v", err)
 	}
 }
+
+// A name the operator chose can match a refused segment. The refusal stands, and
+// the error says which segment matched and that such a name must be renamed.
+func TestApplyRefusalNamesTheSegmentAndTheRename(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ kv, key, segment string }{
+		{`mcp_servers.headers.command="` + secretSentinel + `"`, "mcp_servers.headers", "headers"},
+		{`mcp_servers.ENV.command="` + secretSentinel + `"`, "mcp_servers.ENV", "ENV"},
+		{`mcp_servers={headers={command="` + secretSentinel + `"}}`, "mcp_servers.headers", "headers"},
+	} {
+		shown := strings.ReplaceAll(c.kv, secretSentinel, "<value>")
+		_, err := ParseManifestBytes(codexManifest("codex", []string{"-c", c.kv}))
+		if err == nil {
+			t.Errorf("%s: accepted, want a refusal", shown)
+			continue
+		}
+		for _, want := range []string{`"` + c.key + `"`, `segment "` + c.segment + `"`, "rename"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: error lacks %s: %v", shown, want, err)
+			}
+		}
+		if strings.Contains(err.Error(), secretSentinel) {
+			t.Errorf("%s: error carries the value", shown)
+		}
+	}
+}
+
+// Rename advice is only for a segment that matched by name. The shell
+// environment rule and an undecodable value are refused for other reasons.
+func TestApplyRefusalGivesNoRenameAdviceWithoutANameMatch(t *testing.T) {
+	t.Parallel()
+	for kv, want := range map[string]string{
+		"shell_environment_policy.set.K=" + secretSentinel: `"shell_environment_policy.set"`,
+		`mcp_servers.x={K=` + secretSentinel + `}`:         "does not decode",
+	} {
+		shown := strings.ReplaceAll(kv, secretSentinel, "<value>")
+		_, err := ParseManifestBytes(codexManifest("codex", []string{"-c", kv}))
+		if err == nil {
+			t.Errorf("%s: accepted, want a refusal", shown)
+			continue
+		}
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: error lacks %s: %v", shown, want, err)
+		}
+		if strings.Contains(err.Error(), "rename") || strings.Contains(err.Error(), secretSentinel) {
+			t.Errorf("%s: error carries rename advice or the value", shown)
+		}
+	}
+}
