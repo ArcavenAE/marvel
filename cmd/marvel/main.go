@@ -1351,13 +1351,22 @@ Where a role or declared account names a login home, login-dir means the names
 were checked at spawn and none was seen, so the seat uses the declared home,
 ambient:<kind>!login-dir means one was seen that outranks it, and login-dir:?
 means marvel does not know.
-login-dir is a declaration: marvel does not open that directory or ask the harness
-who is signed in. By Claude Code's documentation (code.claude.com/docs/en/authentication,
-read 2026-12-17) and by what marvel reads, not tested, these can outrank the stored
-login unseen: an apiKeyHelper, a credential variable or a cloud provider set in a
-settings file, a variable a launch wrapper or shell startup file sets, and a Claude
-apps gateway sign-in. Console sign-ins made without an API key are stored outside the
+login-dir is a declaration: marvel does not open that directory, and marvel get
+does not ask the harness who is signed in. Claude Code's documentation
+(code.claude.com/docs/en/authentication, read 2026-12-17; not tested here) ranks
+these above the stored login: ANTHROPIC_AUTH_TOKEN, ANTHROPIC_API_KEY,
+CLAUDE_CODE_OAUTH_TOKEN, an apiKeyHelper setting, and a cloud provider selected with
+CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX or CLAUDE_CODE_USE_FOUNDRY. It says
+a settings file can set CLAUDE_CODE_OAUTH_TOKEN, and that a Claude apps gateway
+sign-in is used in place of all of them. This is marvel's reading, not on the cited
+page: marvel does not see what a settings file, a launch wrapper or a shell startup
+file sets. Console sign-ins made without an API key are stored outside the
 configuration directory, so two directories do not keep them apart.
+CRED reads ? for a codex seat on an ambient source, since marvel cannot tell how
+codex obtains its credential. AUTHHOME reads <name> (tmux) where a claude seat's
+role and account named no home and the tmux environment held CLAUDE_CONFIG_DIR at
+spawn. AUTHHOME reads ? where marvel cannot tell: tmux could not say, or the seat
+was spawned before the home was recorded and its role env names none.
 For a codex seat AUTHHOME is the home its auth.json is linked from (the daemon's
 CODEX_HOME or ~/.codex), not the seat's private home.
 Absence is not proof of no key. To list seats that inherited a key:

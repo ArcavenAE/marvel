@@ -497,7 +497,7 @@ func TestGetHelpSaysLoginDirIsDeclared(t *testing.T) {
 	long := strings.Join(strings.Fields(getCmd().Long), " ")
 	for _, want := range []string{
 		"login-dir is a declaration",
-		"does not open that directory or ask the harness who is signed in",
+		"marvel does not open that directory, and marvel get does not ask the harness who is signed in",
 		"For a codex seat AUTHHOME is the home its auth.json is linked from",
 		"code.claude.com/docs/en/authentication, read 2026-12-17",
 	} {
@@ -514,11 +514,26 @@ func TestGetHelpNamesWhatOutranksLoginDir(t *testing.T) {
 	for _, want := range []string{
 		"not tested",
 		"apiKeyHelper",
-		"set in a settings file",
+		"a settings file can set CLAUDE_CODE_OAUTH_TOKEN",
+		"marvel's reading, not on the cited page",
 		"cloud provider",
 		"launch wrapper",
 		"gateway sign-in",
 		"Console sign-ins made without an API key",
+	} {
+		if !strings.Contains(long, want) {
+			t.Errorf("the get help lacks %q", want)
+		}
+	}
+}
+
+// The forms a cell can print that the word lists do not explain.
+func TestGetHelpExplainsTheOtherServiceForms(t *testing.T) {
+	long := strings.Join(strings.Fields(getCmd().Long), " ")
+	for _, want := range []string{
+		"CRED reads ? for a codex seat on an ambient source",
+		"AUTHHOME reads <name> (tmux)",
+		"AUTHHOME reads ? where marvel cannot tell",
 	} {
 		if !strings.Contains(long, want) {
 			t.Errorf("the get help lacks %q", want)
