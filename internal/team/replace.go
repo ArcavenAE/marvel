@@ -502,22 +502,6 @@ func (c *Controller) keepGonePredecessor(t *api.Team, role *api.Role, e api.Repl
 	c.keepRestartPredecessor(t, role.Name, t.Generation, e.Predecessor)
 }
 
-// noteReplaceStuck says once that a ready pair stands past the shift timeout
-// with its predecessor still not deleted, so the team's supervisor knows the
-// kill keeps failing. It deletes nothing and clears nothing: the retry goes on.
-func (c *Controller) noteReplaceStuck(t *api.Team, e api.Replacement, pred api.Session, overdue bool) {
-	if !overdue || c.replaceStuck[e.Predecessor] {
-		return
-	}
-	if c.replaceStuck == nil {
-		c.replaceStuck = make(map[string]bool)
-	}
-	c.replaceStuck[e.Predecessor] = true
-	c.emitReplaceEvent(t, e, pred, events.KindShiftReplaceStuck, events.SeverityWarning,
-		fmt.Sprintf("cause=%s: the successor %s is ready but %s is still not deleted after %s; the delete is retried each tick and nothing else is touched",
-			e.Cause, e.Successor, e.Predecessor, c.shiftTimeout()))
-}
-
 // renameSuccessor chooses the next free index for an entry whose successor
 // name a failed row holds, and stores it on the entry.
 func (c *Controller) renameSuccessor(t *api.Team, role *api.Role, e api.Replacement, pred api.Session) api.Replacement {

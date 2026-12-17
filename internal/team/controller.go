@@ -75,10 +75,14 @@ type Controller struct {
 	// handoffProbes runs the max-age handoff marker reads (shift_handoff.go).
 	handoffProbes handoffProbes
 
-	// replaceStuck latches the replacements whose stuck event was emitted, by
-	// predecessor key, so one is said once. In memory: a restart says it again.
-	// Guarded by mu.
-	replaceStuck map[string]bool
+	// replaceStuck is what has been said about each stuck replacement, by
+	// predecessor key: whether the event was emitted, which recipients took the
+	// envelope or refused it, and its place in line. stuckDue is the pairs this
+	// pass queued to publish for, and stuckSeq hands out places in line
+	// (replace_stuck.go). In memory: a restart says it again. Guarded by mu.
+	replaceStuck map[string]*stuckNotice
+	stuckDue     []stuckDue
+	stuckSeq     uint64
 
 	// handoffDirs is the handoff directory held open for each pending request
 	// (handoff_dirs.go). Guarded by mu.
@@ -667,6 +671,7 @@ func (c *Controller) reconcileOnceLocked() []string {
 	// fleet-wide cap (maxAutoShiftsPerTick) applies across every team this
 	// pass, not per team. See evaluateShiftTriggers.
 	c.autoShiftsThisTick = 0
+	c.stuckDue = nil
 
 	teams := c.store.ListTeams()
 	c.dropStaleRefusals(teams)
@@ -679,6 +684,8 @@ func (c *Controller) reconcileOnceLocked() []string {
 	for i := range teams {
 		c.reconcileTeam(&teams[i])
 	}
+	// After every team, so the pass's few attempts go to the longest waiting.
+	c.publishStuckNotices()
 	c.reconcileScheduleFreshness(teams)
 	return c.prunedThisTick
 }

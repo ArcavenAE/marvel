@@ -126,6 +126,7 @@ func (f *replFixture) tick() api.Team {
 	f.ctrl.evaluateShiftTriggers(&team)
 	team = f.team()
 	f.ctrl.advanceReplacements(&team)
+	f.ctrl.publishStuckNotices()
 	f.assertSibling()
 	return f.team()
 }
@@ -866,6 +867,91 @@ func TestShiftCarriesEachSeatsRequestBySession(t *testing.T) {
 	}
 	if _, okB := got[b.Key()]; !okB || len(got) != 2 {
 		t.Fatalf("Shift.HandoffRequests = %+v, want both seats' requests, keyed by session", got)
+	}
+}
+
+// Review finding 1, delivery: the escalation reaches the team's supervisor role
+// on the bus, once, with the predecessor and successor named, and a standing
+// failure repeats nothing.
+func TestReplaceStuckIsPublishedToTheSupervisorOnce(t *testing.T) {
+	f := newReplFixture(t, "test-repl-stuckenv", ageCond())
+	pub := &fakePublisher{}
+	f.ctrl.Publisher = pub
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+		live.Roles = append(live.Roles, api.Role{Name: testSupervisorRole, Replicas: 1, Runtime: api.Runtime{Name: "claude", Command: "claude"}})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := f.pair(1, time.Hour, time.Hour, 0)
+	if err := f.ctrl.ReplaceSession(f.teamKey, a.Key(), ShiftOpts{NoHandoff: true}); err != nil {
+		t.Fatal(err)
+	}
+	e := f.onlyEntry(f.team())
+	f.ready(e.Successor)
+	f.failKill[a.Key()] = true
+	f.clock.Advance(defaultShiftTimeout + time.Minute)
+	for range 3 {
+		f.tick()
+	}
+	pub.mu.Lock()
+	sent := append([]sentEnvelope(nil), pub.sent...)
+	pub.mu.Unlock()
+	if len(sent) != 1 {
+		t.Fatalf("envelopes sent = %d across three ticks past the deadline, want exactly 1", len(sent))
+	}
+	got := sent[0]
+	data, _ := got.env.Content.Data.(string)
+	if got.role != testSupervisorRole || !strings.Contains(data, a.Key()) || !strings.Contains(data, e.Successor) {
+		t.Fatalf("envelope to role %q: %q, want the supervisor role and both seats named", got.role, data)
+	}
+}
+
+// A bus that refuses the stuck notice delays it and does not lose it: the
+// envelope is tried again after an interval until it goes, and the event is
+// said once.
+func TestReplaceStuckPublishIsRetriedUntilTheBusTakesIt(t *testing.T) {
+	f := newReplFixture(t, "test-repl-stuckretry", ageCond())
+	pub := &fakePublisher{fail: errors.New("bus is down")}
+	f.ctrl.Publisher = pub
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+		live.Roles = append(live.Roles, api.Role{Name: testSupervisorRole, Replicas: 1, Runtime: api.Runtime{Name: "claude", Command: "claude"}})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := f.pair(1, time.Hour, time.Hour, 0)
+	if err := f.ctrl.ReplaceSession(f.teamKey, a.Key(), ShiftOpts{NoHandoff: true}); err != nil {
+		t.Fatal(err)
+	}
+	f.ready(f.onlyEntry(f.team()).Successor)
+	f.failKill[a.Key()] = true
+	f.clock.Advance(defaultShiftTimeout + time.Minute)
+	tick := func(wantTries, wantSent int) {
+		t.Helper()
+		f.tick()
+		pub.mu.Lock()
+		tries, sent := pub.calls, len(pub.sent)
+		pub.mu.Unlock()
+		if tries != wantTries || sent != wantSent {
+			t.Fatalf("publish tries = %d, envelopes sent = %d, want %d and %d", tries, sent, wantTries, wantSent)
+		}
+	}
+
+	tick(1, 0)
+	tick(1, 0)
+	f.clock.Advance(api.DefaultShiftHandoffWindow)
+	tick(2, 0)
+	pub.mu.Lock()
+	pub.fail = nil
+	pub.mu.Unlock()
+	tick(2, 0)
+	f.clock.Advance(api.DefaultShiftHandoffWindow)
+	tick(3, 1)
+	tick(3, 1)
+	tick(3, 1)
+	if n := f.count(events.KindShiftReplaceStuck); n != 1 {
+		t.Fatalf("replace-stuck events = %d across five ticks, want exactly 1", n)
 	}
 }
 
