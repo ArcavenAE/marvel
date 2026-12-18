@@ -675,3 +675,26 @@ func cpRuleOf(err error) string {
 	}
 	return ""
 }
+
+// A relative root stays relative through EvalSymlinks, so the walk over its
+// ancestors would end at "." and match nothing. A root that is not absolute is
+// refused as C12 before the walk, whether or not the owner or marvel listed it.
+func TestCPJailRefusesARootThatIsNotAbsolute(t *testing.T) {
+	for _, path := range []string{"owned", "./owned", "../owned", "."} {
+		t.Run(path, func(t *testing.T) {
+			f := newJailFixture(t)
+			f.roots = []cpRoot{{Class: "seat workdir", Path: path}}
+			_, err := f.open()
+			r := wantRule(t, err, "C12")
+			if !strings.Contains(r.Detail, "not absolute") || !strings.Contains(r.Detail, "seat workdir") {
+				t.Errorf("detail %q does not name the class and say the root is not absolute", r.Detail)
+			}
+		})
+	}
+	f := newJailFixture(t)
+	_, err := f.open("relative-root")
+	r := wantRule(t, err, "C12")
+	if !strings.Contains(r.Detail, "owner-listed") || !strings.Contains(r.Detail, "not absolute") {
+		t.Errorf("detail %q does not name an owner-listed root that is not absolute", r.Detail)
+	}
+}

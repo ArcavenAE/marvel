@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -27,6 +28,9 @@ func TestCPGuardWorkspaceOverTheByteLimitIsADigestWhenTheCharacterCountIsNot(t *
 	if l["workspace_len"] != float64(len(name)) || l["workspace_sha256"] != sha256Hex(name) {
 		t.Errorf("line %v lacks the workspace's byte length and digest", l)
 	}
+	if evs := f.events.all(); len(evs) != 1 || evs[0].Workspace != "" {
+		t.Errorf("events %+v, want one that names no workspace", evs)
+	}
 }
 
 func TestCPGuardPathOverTheByteLimitIsADigestWhenTheCharacterCountIsNot(t *testing.T) {
@@ -44,4 +48,12 @@ func TestCPGuardPathOverTheByteLimitIsADigestWhenTheCharacterCountIsNot(t *testi
 	if l["path_len"] != float64(len(path)) || l["path_sha256"] != sha256Hex(path) {
 		t.Errorf("line %v lacks the path's byte length and digest", l)
 	}
+	evs := f.events.all()
+	if len(evs) != 1 {
+		t.Fatalf("%d events, want 1", len(evs))
+	}
+	if want := fmt.Sprintf("path_sha256=%s path_len=%d", sha256Hex(path), len(path)); !strings.Contains(evs[0].Message, want) {
+		t.Errorf("event message %q lacks %q", evs[0].Message, want)
+	}
+	noPathText(t, "event", evs[0].Message, path)
 }
