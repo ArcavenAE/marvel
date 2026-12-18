@@ -33,9 +33,12 @@ if (( status != 2 )); then
 fi
 
 # On a CI runner goreleaser colors its output and wraps the property name in
-# escape codes, so strip them before reading names.
+# escape codes, so strip them before reading names. Every CSI sequence goes
+# (color, erase-line, cursor moves, mode switches). OSC sequences, such as an
+# OSC 8 hyperlink, are not stripped: they leave the name garbled, which fails
+# closed by naming it as a property not on the allow-list.
 esc="$(printf '\033')"
-plain="$(printf '%s\n' "$out" | sed "s/${esc}\[[0-9;]*m//g")"
+plain="$(printf '%s\n' "$out" | sed "s/${esc}\[[0-9;?]*[A-Za-z]//g")"
 
 # Property names: the first word after "DEPRECATED:" on each such line.
 props="$(printf '%s\n' "$plain" | sed -n 's/.*DEPRECATED:[[:space:]]*\([^[:space:]]*\).*/\1/p')"
@@ -52,7 +55,9 @@ allowed="$(sed -e 's/#.*//' "$allow" | awk 'NF { print $1 }')"
 # are walked with a for loop over newline-split words, not a loop fed by a
 # here-string: a here-string needs a temp file in bash 3.2 and zsh, and where
 # the shell cannot make one the loop reads nothing, bad stays 0 and a
-# deprecation passes. set -f keeps a name from being read as a glob.
+# deprecation passes. set -f keeps a name from being read as a glob. set -f and
+# IFS stay set to the end of the script, which is safe: nothing runs after the
+# loops but exit.
 set -f
 IFS=$'\n'
 bad=0
