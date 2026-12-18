@@ -194,3 +194,34 @@ func TestCPGuardEventForAnOverLengthPathCarriesTheRealDigestAndLength(t *testing
 	b, _ := json.Marshal(evs[0])
 	noPathText(t, "event", string(b), "zz-pad")
 }
+
+// The first rejected values: a path of 1025 bytes and a workspace of 256 are one
+// byte past each limit, so a cut written one byte too wide records them as
+// written. The tests before this pin 1024 and 1026 and 255 and 5000, which a cut
+// at max+1 still passes.
+func TestCPGuardFirstBytePastThePathLimitIsADigest(t *testing.T) {
+	f := newCPFixture(t)
+	first := strings.Repeat("a/", 510) + "a.env"
+	if len(first) != 1025 {
+		t.Fatalf("test path is %d bytes, want 1025", len(first))
+	}
+	_, err := f.guard.Admit(f.call("file.put", first))
+	wantCPRefusal(t, err, "C2")
+	l := f.auditLines()[0]
+	if p, _ := l["path"].(string); p != "" || l["path_len"] != float64(len(first)) || l["path_sha256"] != sha256Hex(first) {
+		t.Errorf("a path one byte past the limit: line %v, want a digest and a length and no path", l)
+	}
+}
+
+func TestCPGuardFirstByteOverTheWorkspaceLimitIsADigest(t *testing.T) {
+	f := newCPFixture(t)
+	first := strings.Repeat("w", 256)
+	c := f.call("file.put", "a.txt")
+	c.Workspace = first
+	_, err := f.guard.Admit(c)
+	wantCPRefusal(t, err, "A3")
+	l := f.auditLines()[0]
+	if w, _ := l["workspace"].(string); w != "" || l["workspace_len"] != float64(256) || l["workspace_sha256"] != sha256Hex(first) {
+		t.Errorf("a workspace of 256 bytes: line %v, want a digest and a length and no name", l)
+	}
+}
