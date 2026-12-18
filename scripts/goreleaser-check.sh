@@ -42,9 +42,15 @@ fi
 # Allowed names: the first word of each non-comment line.
 allowed="$(sed -e 's/#.*//' "$allow" | awk 'NF { print $1 }')"
 
+# Whole-name match, with no pipe into a quiet grep: under pipefail that grep can
+# lose to SIGPIPE and read a match as none (script_pipefail_test.go).
 bad=0
 while IFS= read -r p; do
-  if ! printf '%s\n' "$allowed" | grep -Fxq -- "$p"; then
+  found=0
+  while IFS= read -r a; do
+    [[ "$a" == "$p" ]] && found=1
+  done <<< "$allowed"
+  if (( ! found )); then
     echo "goreleaser check: deprecated property not on the allow-list: $p" >&2
     bad=1
   fi
