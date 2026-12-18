@@ -140,6 +140,29 @@ func TestGoreleaserCheckReadsAPropertyNameThroughColorCodes(t *testing.T) {
 	}
 }
 
+// The strip removes CSI sequences in general, not only the color ones (SGR):
+// an erase-line ESC[K or a cursor move beside the name must not garble it
+// (review 6417748032, N2). OSC sequences, such as an OSC 8 hyperlink, are not
+// stripped: the script fails closed on them, naming the garbled property.
+func TestGoreleaserCheckReadsAPropertyNameThroughNonColorEscapes(t *testing.T) {
+	for _, tc := range []struct{ name, line string }{
+		{"erase-line before the name", strings.Replace(depBrews, "DEPRECATED:  brews", "DEPRECATED:  \x1b[Kbrews", 1)},
+		{"erase-line after the name", strings.Replace(depBrews, "brews  should", "brews\x1b[K  should", 1)},
+		{"cursor move and erase around the name", strings.Replace(depBrews, "DEPRECATED:  brews  should", "DEPRECATED:  \x1b[2K\x1b[1Gbrews\x1b[?25h  should", 1)},
+	} {
+		code, out := runGoreleaserCheck(t, checkHead+tc.line+depTail, 2)
+		if code != 0 {
+			t.Errorf("%s: brews is on the allow-list, want exit 0, got %d:\n%s", tc.name, code, out)
+		}
+	}
+	// A new property through the same codes still fails and is named whole.
+	line := strings.Replace(depNfpms, "nfpms.builds  should", "nfpms.builds\x1b[K  should", 1)
+	code, out := runGoreleaserCheck(t, checkHead+line+depTail, 2)
+	if code == 0 || !strings.Contains(out, "not on the allow-list: nfpms.builds") {
+		t.Errorf("a new property beside an erase-line must fail and be named without the code; got exit %d:\n%s", code, out)
+	}
+}
+
 // stepBlock returns the text of the named step of the goreleaser-check job in
 // ci.yml, from its "- name:" line to the next step.
 func stepBlock(t *testing.T, name string) string {
