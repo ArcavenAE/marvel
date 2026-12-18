@@ -365,6 +365,14 @@ func TestEarlyReturnLintSaysWhenItCannotResolveAReceiver(t *testing.T) {
 	}
 }
 
+func TestEarlyReturnLintTracksAnEnvironmentVariableByObject(t *testing.T) {
+	t.Parallel()
+	assertEarlyReturnFlagged(t, "earlyreturn_envvars", []string{
+		"fixture_test.go:TestEarlyGetenvDirectNextLine",
+		"fixture_test.go:TestEarlyGetenvAfterAConstant",
+	}, "a variable carries the environment only while it holds an os.Getenv or exec.LookPath result; one overwritten with a constant, or an inner variable of the same name, tests something else, so its bare return must not be flagged")
+}
+
 // The no-skips.sh header says what the script counts, so a reader does not
 // take "every test ran" for more than skip events in go test -json, and it
 // names the check that covers the early return.
