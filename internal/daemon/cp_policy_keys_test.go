@@ -143,7 +143,6 @@ func TestCPPolicyKeyBelowALeafIsUnknown(t *testing.T) {
 // The walk itself, on paths the decoder cannot produce: a key below a leaf is
 // not a key, whatever the library did with it.
 func TestCPKnownKeyPathWalksTheSchema(t *testing.T) {
-	typ := reflect.TypeOf(cpPolicy{})
 	for _, tc := range []struct {
 		path []string
 		want bool
@@ -165,7 +164,7 @@ func TestCPKnownKeyPathWalksTheSchema(t *testing.T) {
 		{[]string{"k1"}, false},
 		{nil, true},
 	} {
-		if got := cpKnownKeyPath(typ, tc.path); got != tc.want {
+		if got := cpKnownKeyPath(cpPolicyKeys, tc.path); got != tc.want {
 			t.Errorf("cpKnownKeyPath(%q) = %v, want %v", tc.path, got, tc.want)
 		}
 	}
@@ -183,5 +182,59 @@ func TestCPGuardRefusesAKeyInAnotherCase(t *testing.T) {
 	}
 	for _, l := range f.logLines() {
 		noPathText(t, "log line", l, "Jail")
+	}
+}
+
+// The key schema is written out because the daemon package may not use
+// reflection. This test is the tie: the paths the table allows are exactly the
+// toml names the structs declare, so a field added to a struct and not to the
+// table (or the reverse) fails here.
+func TestCPKeySchemaMatchesTheStructTags(t *testing.T) {
+	fromStructs := map[string]bool{}
+	var walk func(typ reflect.Type, prefix string)
+	walk = func(typ reflect.Type, prefix string) {
+		for i := 0; i < typ.NumField(); i++ {
+			f := typ.Field(i)
+			name, _, _ := strings.Cut(f.Tag.Get("toml"), ",")
+			if name == "" {
+				t.Fatalf("field %s has no toml tag", f.Name)
+			}
+			path := prefix + name
+			fromStructs[path] = true
+			ft := f.Type
+			switch ft.Kind() {
+			case reflect.Map:
+				walk(ft.Elem(), path+".*.")
+			case reflect.Slice:
+				if ft.Elem().Kind() == reflect.Struct {
+					walk(ft.Elem(), path+".")
+				}
+			}
+		}
+	}
+	walk(reflect.TypeOf(cpPolicy{}), "")
+	fromTable := map[string]bool{}
+	var tree func(n *cpKeyNode, prefix string)
+	tree = func(n *cpKeyNode, prefix string) {
+		for name, c := range n.fields {
+			fromTable[prefix+name] = true
+			tree(c, prefix+name+".")
+		}
+		if n.named != nil {
+			tree(n.named, prefix+"*.")
+		}
+	}
+	tree(cpPolicyKeys, "")
+	// The map level names its table: "workspaces.*" is a path in the table that
+	// the struct walk reaches as the map's elements.
+	for p := range fromStructs {
+		if !fromTable[p] {
+			t.Errorf("the struct declares %q and the key table does not", p)
+		}
+	}
+	for p := range fromTable {
+		if !fromStructs[p] {
+			t.Errorf("the key table allows %q and no struct declares it", p)
+		}
 	}
 }

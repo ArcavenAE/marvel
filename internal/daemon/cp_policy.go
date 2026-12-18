@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -76,7 +75,7 @@ func decodeCPPolicy(data []byte) (cpPolicy, error) {
 	// one key also land on one field in map order. Only the exact names in the
 	// schema are keys, at every depth.
 	for _, k := range md.Keys() {
-		if !cpKnownKeyPath(reflect.TypeOf(p), k) {
+		if !cpKnownKeyPath(cpPolicyKeys, k) {
 			return cpPolicy{}, fmt.Errorf("the cp policy has an unknown key %q", k.String())
 		}
 	}
@@ -86,37 +85,49 @@ func decodeCPPolicy(data []byte) (cpPolicy, error) {
 	return p, nil
 }
 
-// cpKnownKeyPath reports whether a key path names fields of t by their exact
-// toml tags. A map of tables takes any name at its level, and an array of
-// tables continues into its element's fields.
-func cpKnownKeyPath(t reflect.Type, path []string) bool {
+// cpKeyNode is one level of the policy's key schema. A table has fields, each
+// an exact name; a map of tables takes any name at its level and continues into
+// named; a leaf has neither. The daemon package may not use reflection, so the
+// schema is written out, and a test ties it to the struct tags.
+type cpKeyNode struct {
+	fields map[string]*cpKeyNode
+	named  *cpKeyNode
+}
+
+var (
+	cpLeafKey    = &cpKeyNode{}
+	cpCallerKeys = &cpKeyNode{fields: map[string]*cpKeyNode{
+		"id": cpLeafKey, "directions": cpLeafKey, "put_prefixes": cpLeafKey, "get_prefixes": cpLeafKey,
+	}}
+	cpWorkspaceKeys = &cpKeyNode{fields: map[string]*cpKeyNode{
+		"jail": cpLeafKey, "directions": cpLeafKey, "refuse_roots": cpLeafKey, "daily_bytes": cpLeafKey,
+		// An array of tables: its elements' fields continue the same path.
+		"callers": cpCallerKeys,
+	}}
+	cpPolicyKeys = &cpKeyNode{fields: map[string]*cpKeyNode{
+		"enabled":    cpLeafKey,
+		"workspaces": {named: cpWorkspaceKeys},
+	}}
+)
+
+// cpKnownKeyPath reports whether a key path names fields of the schema by
+// their exact names.
+func cpKnownKeyPath(n *cpKeyNode, path []string) bool {
 	for len(path) > 0 {
-		switch t.Kind() {
-		case reflect.Struct:
-			f, ok := cpFieldByTag(t, path[0])
+		switch {
+		case n.fields != nil:
+			child, ok := n.fields[path[0]]
 			if !ok {
 				return false
 			}
-			t, path = f.Type, path[1:]
-		case reflect.Map:
-			t, path = t.Elem(), path[1:]
-		case reflect.Slice:
-			t = t.Elem()
+			n, path = child, path[1:]
+		case n.named != nil:
+			n, path = n.named, path[1:]
 		default:
 			return false
 		}
 	}
 	return true
-}
-
-func cpFieldByTag(t reflect.Type, name string) (reflect.StructField, bool) {
-	for i := 0; i < t.NumField(); i++ {
-		f := t.Field(i)
-		if tag, _, _ := strings.Cut(f.Tag.Get("toml"), ","); tag == name {
-			return f, true
-		}
-	}
-	return reflect.StructField{}, false
 }
 
 // cpBadValue is a policy value the daemon cannot use. It names the field and
