@@ -68,88 +68,116 @@ jobs:
         run: |
           set -euo pipefail
 
-          # One read, no poll. A release newer than 35 minutes may not have
-          # reached the tap yet (its sync runs every 15 minutes), so the
-          # newest older one is the one checked.
+          # One release list, no poll. A release newer than 35 minutes may not
+          # have reached the tap yet (its sync runs every 15 minutes), so each
+          # channel checks its newest release older than that. Pre-releases
+          # are checked: every alpha is one.
           RELEASES=$(gh release list --repo ArcavenAE/marvel --limit 30 --json tagName,publishedAt,isDraft)
-          TAG=$(echo "$RELEASES" | jq -r --argjson age "$MIN_AGE_SECONDS" '
-            (now - $age) as $cut
-            | [.[] | select((.isDraft | not) and ((.publishedAt | fromdateiso8601) < $cut))]
-            | sort_by(.publishedAt) | last | .tagName // empty')
-          if [[ -z "$TAG" ]]; then
-            echo "no release to check"
-            exit 0
-          fi
-          echo "Checking the tap formula against $TAG or newer"
 
-          case "$TAG" in
-            alpha-*) FORMULA=marvel ;;
-            v*) FORMULA=marvel-rc ;;
-            *)
-              echo "::error::release tag $TAG is neither alpha-* nor v*, so no tap formula is known for it"
-              exit 1
-              ;;
-          esac
+          check_channel() {
+            local PREFIX="$1" FORMULA="$2" TAG TEXT FTAG CHECKED_AT FORMULA_AT WANT SUMS GOT BAD PAIRS URL SHA ASSET WANT_SHA
+            TAG=$(echo "$RELEASES" | jq -r --arg p "$PREFIX" --argjson age "$MIN_AGE_SECONDS" '
+              (now - $age) as $cut
+              | [.[] | select((.isDraft | not) and (.tagName | startswith($p)) and ((.publishedAt | fromdateiso8601) < $cut))]
+              | sort_by(.publishedAt) | last | .tagName // empty') || {
+              echo "::error::could not read the release list for $PREFIX*"
+              return 1
+            }
+            if [[ -z "$TAG" ]]; then
+              echo "no release to check for $PREFIX* ($FORMULA)"
+              return 0
+            fi
+            echo "Checking Formula/$FORMULA.rb against $TAG or newer"
 
-          TEXT=$(gh api "repos/arcavenae/homebrew-tap/contents/Formula/$FORMULA.rb" -H "Accept: application/vnd.github.raw+json")
+            TEXT=$(gh api "repos/arcavenae/homebrew-tap/contents/Formula/$FORMULA.rb" -H "Accept: application/vnd.github.raw+json") || {
+              echo "::error::could not read Formula/$FORMULA.rb from the tap"
+              return 1
+            }
 
-          # The tap's sync takes the newest alpha, so the formula usually names
-          # a release newer than the one checked. The checked release is a
-          # floor: the formula's own tag, read from its first url, must be that
-          # release or a later one, and the formula is then compared with that
-          # tag's release.
-          FTAG=$(printf '%s\n' "$TEXT" | sed -nE 's|^[[:space:]]*url "[^"]*/releases/download/([^/"]*)/[^"]*".*|\1|p' | head -1)
-          if [[ -z "$FTAG" ]]; then
-            echo "::error::Formula/$FORMULA.rb has no release url, so it names no release"
-            exit 1
-          fi
-          CHECKED_AT=$(echo "$RELEASES" | jq -r --arg t "$TAG" '[.[] | select(.tagName == $t)] | first | .publishedAt')
-          FORMULA_AT=$(echo "$RELEASES" | jq -r --arg t "$FTAG" '[.[] | select(.tagName == $t)] | first | .publishedAt // empty')
-          if [[ -z "$FORMULA_AT" || "$FORMULA_AT" < "$CHECKED_AT" ]]; then
-            echo "::error::the tap is behind: Formula/$FORMULA.rb names $FTAG, which is older than $TAG or not among the newest 30 releases"
-            exit 1
-          fi
+            # A function called with || runs without set -e, so each read below
+            # ends the check itself when it fails.
+            #
+            # The tap's sync takes the newest release, so the formula usually
+            # names one newer than the one checked. The checked release is a
+            # floor: the formula's own tag, read from its first url, must be
+            # that release or a later one, and the formula is then compared
+            # with that tag's release.
+            FTAG=$(printf '%s\n' "$TEXT" | sed -nE 's|^[[:space:]]*url "[^"]*/releases/download/([^/"]*)/[^"]*".*|\1|p' | head -1)
+            if [[ -z "$FTAG" ]]; then
+              echo "::error::Formula/$FORMULA.rb has no release url, so it names no release"
+              return 1
+            fi
+            CHECKED_AT=$(echo "$RELEASES" | jq -r --arg t "$TAG" '[.[] | select(.tagName == $t)] | first | .publishedAt') || return 1
+            FORMULA_AT=$(echo "$RELEASES" | jq -r --arg t "$FTAG" '[.[] | select(.tagName == $t)] | first | .publishedAt // empty') || return 1
+            if [[ -z "$FORMULA_AT" || "$FORMULA_AT" < "$CHECKED_AT" ]]; then
+              echo "::error::the tap is behind: Formula/$FORMULA.rb names $FTAG, which is older than $TAG or not among the newest 30 releases"
+              return 1
+            fi
 
-          case "$FTAG" in
-            alpha-*) WANT="0.1.0-${FTAG//-/.}" ;;
-            v*) WANT="${FTAG#v}" ;;
-            *)
-              echo "::error::Formula/$FORMULA.rb names $FTAG, which is neither alpha-* nor v*"
-              exit 1
-              ;;
-          esac
-          SUMS=$(gh release download "$FTAG" --repo ArcavenAE/marvel --pattern checksums.txt --output -)
+            case "$FTAG" in
+              alpha-*) WANT="0.1.0-${FTAG//-/.}" ;;
+              v*) WANT="${FTAG#v}" ;;
+              *)
+                echo "::error::Formula/$FORMULA.rb names $FTAG, which is neither alpha-* nor v*"
+                return 1
+                ;;
+            esac
+            if ! SUMS=$(gh release download "$FTAG" --repo ArcavenAE/marvel --pattern checksums.txt --output -); then
+              echo "::error::could not download checksums.txt of $FTAG"
+              return 1
+            fi
 
-          BAD=0
-          GOT=$(printf '%s\n' "$TEXT" | sed -nE 's/^[[:space:]]*version "([^"]*)".*/\1/p' | head -1)
-          if [[ "$GOT" != "$WANT" ]]; then
-            echo "::error::Formula/$FORMULA.rb version is \"$GOT\", want \"$WANT\" for $FTAG"
-            BAD=1
-          fi
-
-          PAIRS=0
-          while IFS=$'\t' read -r URL SHA; do
-            [[ -n "$URL" ]] || continue
-            PAIRS=$((PAIRS + 1))
-            ASSET="${URL##*/}"
-            if [[ "$URL" != */releases/download/"$FTAG"/* ]]; then
-              echo "::error::Formula/$FORMULA.rb url $URL does not name $FTAG"
+            BAD=0
+            GOT=$(printf '%s\n' "$TEXT" | sed -nE 's/^[[:space:]]*version "([^"]*)".*/\1/p' | head -1)
+            if [[ "$GOT" != "$WANT" ]]; then
+              echo "::error::Formula/$FORMULA.rb version is \"$GOT\", want \"$WANT\" for $FTAG"
               BAD=1
             fi
-            WANT_SHA=$(printf '%s\n' "$SUMS" | awk -v a="$ASSET" '$2 == a { print $1 }')
-            if [[ "$SHA" != "$WANT_SHA" ]]; then
-              echo "::error::Formula/$FORMULA.rb sha256 for $ASSET is $SHA, checksums.txt of $FTAG has \"$WANT_SHA\""
+
+            PAIRS=0
+            while IFS=$'\t' read -r URL SHA; do
+              [[ -n "$URL" ]] || continue
+              PAIRS=$((PAIRS + 1))
+              ASSET="${URL##*/}"
+              if [[ "$URL" != */releases/download/"$FTAG"/* ]]; then
+                echo "::error::Formula/$FORMULA.rb url $URL does not name $FTAG"
+                BAD=1
+              fi
+              if [[ ! "$SHA" =~ ^[0-9a-f]{64}$ ]]; then
+                echo "::error::Formula/$FORMULA.rb has no sha256 digest for $ASSET (found \"$SHA\"), so it is never compared"
+                BAD=1
+                continue
+              fi
+              WANT_SHA=$(printf '%s\n' "$SUMS" | awk -v a="$ASSET" '$2 == a { print $1 }')
+              if [[ -z "$WANT_SHA" ]]; then
+                echo "::error::checksums.txt of $FTAG has no entry for $ASSET"
+                BAD=1
+              elif [[ "$SHA" != "$WANT_SHA" ]]; then
+                echo "::error::Formula/$FORMULA.rb sha256 for $ASSET is $SHA, checksums.txt of $FTAG has \"$WANT_SHA\""
+                BAD=1
+              fi
+            done < <(printf '%s\n' "$TEXT" | awk '
+              /^[[:space:]]*url "/ {
+                if (u != "") print u "\t"
+                match($0, /"[^"]*"/); u = substr($0, RSTART + 1, RLENGTH - 2); next
+              }
+              /^[[:space:]]*sha256[[:space:]]/ {
+                if (match($0, /"[^"]*"/)) v = substr($0, RSTART + 1, RLENGTH - 2); else { v = $2 }
+                print u "\t" v; u = ""
+              }
+              END { if (u != "") print u "\t" }')
+            if [[ "$PAIRS" -eq 0 ]]; then
+              echo "::error::Formula/$FORMULA.rb has no url and sha256 pair to compare with $FTAG"
               BAD=1
             fi
-          done < <(printf '%s\n' "$TEXT" | awk '
-            /^[[:space:]]*url "/ { match($0, /"[^"]*"/); u = substr($0, RSTART + 1, RLENGTH - 2); next }
-            /^[[:space:]]*sha256 "/ { match($0, /"[^"]*"/); print u "\t" substr($0, RSTART + 1, RLENGTH - 2) }')
-          if [[ "$PAIRS" -eq 0 ]]; then
-            echo "::error::Formula/$FORMULA.rb has no url and sha256 pair to compare with $FTAG"
-            BAD=1
-          fi
 
-          if [[ "$BAD" -ne 0 ]]; then
-            exit 1
-          fi
-          echo "Formula/$FORMULA.rb matches $FTAG ($PAIRS assets)."
+            if [[ "$BAD" -ne 0 ]]; then
+              return 1
+            fi
+            echo "Formula/$FORMULA.rb matches $FTAG ($PAIRS assets)."
+          }
+
+          FAILED=0
+          check_channel alpha- marvel || FAILED=1
+          check_channel v marvel-rc || FAILED=1
+          exit "$FAILED"
