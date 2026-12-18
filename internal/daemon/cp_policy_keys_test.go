@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -135,6 +136,37 @@ func TestCPPolicyKeyBelowALeafIsUnknown(t *testing.T) {
 	} {
 		if p, err := decodeCPPolicy([]byte(doc)); err == nil {
 			t.Errorf("%q decoded to %+v", doc, p)
+		}
+	}
+}
+
+// The walk itself, on paths the decoder cannot produce: a key below a leaf is
+// not a key, whatever the library did with it.
+func TestCPKnownKeyPathWalksTheSchema(t *testing.T) {
+	typ := reflect.TypeOf(cpPolicy{})
+	for _, tc := range []struct {
+		path []string
+		want bool
+	}{
+		{[]string{"enabled"}, true},
+		{[]string{"enabled", "x"}, false},
+		{[]string{"Enabled"}, false},
+		{[]string{"workspaces"}, true},
+		{[]string{"workspaces", "any name"}, true},
+		{[]string{"workspaces", "any name", "jail"}, true},
+		{[]string{"workspaces", "any name", "jail", "x"}, false},
+		{[]string{"workspaces", "n", "Jail"}, false},
+		{[]string{"workspaces", "n", "directions", "x"}, false},
+		{[]string{"workspaces", "n", "callers"}, true},
+		{[]string{"workspaces", "n", "callers", "id"}, true},
+		{[]string{"workspaces", "n", "callers", "ID"}, false},
+		{[]string{"workspaces", "n", "callers", "id", "x"}, false},
+		{[]string{"workspaces", "n", "callers", "k1"}, false},
+		{[]string{"k1"}, false},
+		{nil, true},
+	} {
+		if got := cpKnownKeyPath(typ, tc.path); got != tc.want {
+			t.Errorf("cpKnownKeyPath(%q) = %v, want %v", tc.path, got, tc.want)
 		}
 	}
 }
