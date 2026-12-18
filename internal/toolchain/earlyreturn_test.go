@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
+	"unicode/utf8"
 )
 
 // earlyReturnTests returns the Test functions in the *_test.go files of dir
@@ -21,9 +23,11 @@ import (
 // scripts/no-skips.sh cannot see it.
 //
 // The check reads one idiom, an if whose condition calls one of those five
-// functions and whose block returns with no reporting call. It does not see an
-// early return behind any other condition, so a clean result is not a claim
-// that every test runs to its end.
+// functions, or tests a variable set from one of them earlier in the function,
+// and whose block returns with no reporting call. A reporting call counts only
+// when it is made on a *testing.T or testing.TB parameter the function or one
+// of its closures holds. It does not see an early return behind any other
+// condition, so a clean result is not a claim that every test runs to its end.
 func earlyReturnTests(dir string) ([]string, error) {
 	files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
 	if err != nil {
@@ -38,10 +42,10 @@ func earlyReturnTests(dir string) ([]string, error) {
 		}
 		for _, d := range file.Decls {
 			fn, ok := d.(*ast.FuncDecl)
-			if !ok || fn.Recv != nil || fn.Body == nil || !strings.HasPrefix(fn.Name.Name, "Test") {
+			if !ok || fn.Recv != nil || fn.Body == nil || !isTestName(fn.Name.Name) {
 				continue
 			}
-			if hasEnvReturn(fn.Body) {
+			if hasEnvReturn(fn) {
 				flagged = append(flagged, filepath.Base(f)+":"+fn.Name.Name)
 			}
 		}
@@ -65,27 +69,114 @@ var reportCalls = map[string]bool{
 	"Skip": true, "Skipf": true, "SkipNow": true,
 }
 
-func hasEnvReturn(body *ast.BlockStmt) bool {
-	found := false
-	ast.Inspect(body, func(n ast.Node) bool {
-		ifs, ok := n.(*ast.IfStmt)
-		if !ok || found {
-			return !found
+// isTestName is Go's rule for a test function: "Test", then the end of the
+// name or a character that is not a lowercase letter. Testhelper is a helper
+// that go test never runs.
+func isTestName(name string) bool {
+	rest, ok := strings.CutPrefix(name, "Test")
+	if !ok {
+		return false
+	}
+	if rest == "" {
+		return true
+	}
+	r, _ := utf8.DecodeRuneInString(rest)
+	return !unicode.IsLower(r)
+}
+
+// isTestingParam reports whether a parameter type is *testing.T or testing.TB.
+func isTestingParam(e ast.Expr) bool {
+	if star, ok := e.(*ast.StarExpr); ok {
+		e = star.X
+	}
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	id, ok := sel.X.(*ast.Ident)
+	return ok && id.Name == "testing" && (sel.Sel.Name == "T" || sel.Sel.Name == "TB")
+}
+
+// testingParams collects the names of the *testing.T and testing.TB parameters
+// of fn and of every function literal inside it.
+func testingParams(fn *ast.FuncDecl) map[string]bool {
+	names := map[string]bool{}
+	add := func(ft *ast.FuncType) {
+		if ft.Params == nil {
+			return
 		}
-		env := false
-		check := func(x ast.Node) {
-			ast.Inspect(x, func(m ast.Node) bool {
-				if sel, ok := m.(*ast.SelectorExpr); ok {
-					if id, ok := sel.X.(*ast.Ident); ok && envCalls[id.Name+"."+sel.Sel.Name] {
-						env = true
+		for _, f := range ft.Params.List {
+			if !isTestingParam(f.Type) {
+				continue
+			}
+			for _, n := range f.Names {
+				names[n.Name] = true
+			}
+		}
+	}
+	add(fn.Type)
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if lit, ok := n.(*ast.FuncLit); ok {
+			add(lit.Type)
+		}
+		return true
+	})
+	return names
+}
+
+// hasEnvCall reports whether x holds one of the environment calls.
+func hasEnvCall(x ast.Node) bool {
+	env := false
+	ast.Inspect(x, func(m ast.Node) bool {
+		if sel, ok := m.(*ast.SelectorExpr); ok {
+			if id, ok := sel.X.(*ast.Ident); ok && envCalls[id.Name+"."+sel.Sel.Name] {
+				env = true
+			}
+		}
+		return true
+	})
+	return env
+}
+
+// usesAny reports whether x names one of the identifiers in set.
+func usesAny(x ast.Node, set map[string]bool) bool {
+	used := false
+	ast.Inspect(x, func(m ast.Node) bool {
+		if id, ok := m.(*ast.Ident); ok && set[id.Name] {
+			used = true
+		}
+		return true
+	})
+	return used
+}
+
+func hasEnvReturn(fn *ast.FuncDecl) bool {
+	tnames := testingParams(fn)
+	envVars := map[string]bool{}
+	found := false
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		if as, ok := n.(*ast.AssignStmt); ok {
+			for _, r := range as.Rhs {
+				if hasEnvCall(r) {
+					for _, l := range as.Lhs {
+						if id, ok := l.(*ast.Ident); ok && id.Name != "_" {
+							envVars[id.Name] = true
+						}
 					}
 				}
-				return true
-			})
+			}
+			return true
 		}
-		check(ifs.Cond)
-		if ifs.Init != nil {
-			check(ifs.Init)
+		ifs, ok := n.(*ast.IfStmt)
+		if !ok {
+			return true
+		}
+		env := hasEnvCall(ifs.Cond) || usesAny(ifs.Cond, envVars)
+		if ifs.Init != nil && hasEnvCall(ifs.Init) {
+			env = true
 		}
 		if !env {
 			return true
@@ -99,7 +190,9 @@ func hasEnvReturn(body *ast.BlockStmt) bool {
 				returns = true
 			case *ast.CallExpr:
 				if sel, ok := v.Fun.(*ast.SelectorExpr); ok && reportCalls[sel.Sel.Name] {
-					reports = true
+					if id, ok := sel.X.(*ast.Ident); ok && tnames[id.Name] {
+						reports = true
+					}
 				}
 			}
 			return true
