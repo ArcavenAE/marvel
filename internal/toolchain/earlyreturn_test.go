@@ -213,6 +213,45 @@ func TestEarlyReturnLintFlagsAnEnvironmentConditionedReturn(t *testing.T) {
 	}
 }
 
+func assertEarlyReturnFlagged(t *testing.T, dir string, want []string, hint string) {
+	t.Helper()
+	got, err := earlyReturnTests(filepath.Join("testdata", dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("flagged %v, want exactly %v; %s", got, want, hint)
+	}
+}
+
+func TestEarlyReturnLintReadsGoTestNames(t *testing.T) {
+	t.Parallel()
+	assertEarlyReturnFlagged(t, "earlyreturn_names", []string{
+		"fixture_test.go:Test",
+		"fixture_test.go:Test0",
+		"fixture_test.go:Test_Snake",
+	}, "go test runs Test, Test0 and Test_Snake, so they are linted; it does not run Testhelper, whose lowercase letter after Test makes it a helper, so it must not be flagged")
+}
+
+func TestEarlyReturnLintCountsOnlyAReportOnATestingParam(t *testing.T) {
+	t.Parallel()
+	assertEarlyReturnFlagged(t, "earlyreturn_receivers", []string{
+		"fixture_test.go:TestEarlyErrStringIsNotAReport",
+		"fixture_test.go:TestEarlyOtherReceiverError",
+		"fixture_test.go:TestEarlyOtherReceiverSkip",
+	}, "an Error, Fatal or Skip call on a logger or on err.Error() does not report the test, so its bare return must be flagged; a report on a *testing.T or testing.TB parameter under any name, including a subtest's, must not be")
+}
+
+func TestEarlyReturnLintFollowsAResultCheckedOnTheNextLine(t *testing.T) {
+	t.Parallel()
+	assertEarlyReturnFlagged(t, "earlyreturn_nextline", []string{
+		"fixture_test.go:TestEarlyGetenvNextLine",
+		"fixture_test.go:TestEarlyLookPathNextLine",
+	}, "a result taken from exec.LookPath or os.Getenv on one line and tested by an if on the next is the same idiom, so its bare return must be flagged; one that reports first, or tests a variable no environment call set, must not be")
+}
+
 // The no-skips.sh header says what the script counts, so a reader does not
 // take "every test ran" for more than skip events in go test -json, and it
 // names the check that covers the early return.
