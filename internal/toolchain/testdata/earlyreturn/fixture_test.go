@@ -54,13 +54,21 @@ func TestEarlyInSubtest(t *testing.T) {
 	})
 }
 
-// Not flagged: the controls.
+// Not flagged: the controls. TestSkipsThenReturns holds a return beside t.Skip, so
+// the reporting-call rule is what keeps it out.
 
 func TestSkips(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("linux only")
 	}
 	t.Error("checks something")
+}
+
+func TestSkipsThenReturns(t *testing.T) {
+	if _, err := exec.LookPath("nats-server"); err != nil {
+		t.Skip("needs nats-server")
+		return
+	}
 }
 
 func TestFailsOnTheWrongHost(t *testing.T) {
