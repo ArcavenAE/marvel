@@ -32,8 +32,13 @@ if (( status != 2 )); then
   exit 1
 fi
 
+# On a CI runner goreleaser colors its output and wraps the property name in
+# escape codes, so strip them before reading names.
+esc="$(printf '\033')"
+plain="$(printf '%s\n' "$out" | sed "s/${esc}\[[0-9;]*m//g")"
+
 # Property names: the first word after "DEPRECATED:" on each such line.
-props="$(printf '%s\n' "$out" | sed -n 's/.*DEPRECATED:[[:space:]]*\([^[:space:]]*\).*/\1/p')"
+props="$(printf '%s\n' "$plain" | sed -n 's/.*DEPRECATED:[[:space:]]*\([^[:space:]]*\).*/\1/p')"
 if [[ -z "$props" ]]; then
   echo "goreleaser check exited 2 but named no deprecated property" >&2
   exit 1
