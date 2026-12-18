@@ -4,6 +4,9 @@
   reviewed and its rulings are made. Tracks marvel#452. Run as 3ptdd (a
   three-round party, then the standard lifecycle); the party record is in
   section 9.
+- **Built:** tickets 1 to 4 have merged. Ticket 5 (D11), the lift of the apply
+  and scale refusal of max-age on a role with several replicas, lands with
+  marvel#452, so max-age works on any replica count.
 - **Amended 2026-10-04 on the operator's rulings** (section 7). Ruling 1
   was reversed from its default: context pressure never replaces a seat
   without an observed handoff. D7, D8, D9, section 4, the tests for ticket 4
