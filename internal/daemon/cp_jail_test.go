@@ -171,6 +171,27 @@ func TestCPJailSiblingWithACommonPrefixIsNotRefused(t *testing.T) {
 	f.must(os.Mkdir(sibling, 0o755))
 	f.roots = []cpRoot{{Class: "marvel home", Path: sibling}}
 	f.mustOpen() // a string prefix is not a containment test
+	// The other way round: the root's name is a prefix of the jail's name.
+	f.jail = sibling
+	f.roots = []cpRoot{{Class: "marvel home", Path: filepath.Join(f.base, "jail")}}
+	f.mustOpen()
+}
+
+// A root spelled in another case from the jail's real path still holds it, on a
+// volume that ignores case.
+func TestCPJailInsideARootSpelledInAnotherCase(t *testing.T) {
+	f := newJailFixture(t)
+	f.must(os.Mkdir(filepath.Join(f.jail, "sub"), 0o755))
+	upper := filepath.Join(f.base, "JAIL")
+	if fi, err := os.Stat(upper); err != nil {
+		t.Skip("this volume is case-sensitive")
+	} else if jfi, _ := os.Stat(f.jail); !os.SameFile(fi, jfi) {
+		t.Skip("this volume is case-sensitive")
+	}
+	f.jail = filepath.Join(f.jail, "sub")
+	f.roots = []cpRoot{{Class: "marvel home", Path: upper}}
+	_, err := f.open()
+	wantRule(t, err, "C12")
 }
 
 // A root listed by a symlink is the same directory: identity, not spelling.
@@ -472,7 +493,8 @@ func TestCPJailReservedDirectoryIsCreatedAndVerified(t *testing.T) {
 
 func TestCPJailReservedDirectoryRefusedWhenNotRight(t *testing.T) {
 	for name, setup := range map[string]func(f *jailFixture, p string){
-		"a regular file": func(f *jailFixture, p string) { f.write(p, "x") },
+		"a regular file":              func(f *jailFixture, p string) { f.write(p, "x") },
+		"a regular file of mode 0700": func(f *jailFixture, p string) { f.write(p, "x"); f.must(os.Chmod(p, 0o700)) },
 		"a link to an inside dir": func(f *jailFixture, p string) {
 			f.must(os.Mkdir(filepath.Join(f.jail, "real"), 0o700))
 			f.must(os.Symlink(filepath.Join(f.jail, "real"), p))
