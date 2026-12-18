@@ -46,6 +46,9 @@ type cpService struct {
 	flock func(d *os.File, wait time.Duration) error
 	// lockWait bounds the wait for the placement lock. Zero means the default.
 	lockWait time.Duration
+	// replyBound is the reply bound a file.get must fit under (I3). Nil means
+	// the client's own bound, daemonrpc.MaxReplyBytes. A test lowers it.
+	replyBound func() int64
 
 	slots chan struct{}
 
@@ -104,6 +107,17 @@ func (s *cpService) charge(adm *cpAdmission, call cpCall) *cpRefusal {
 	if call.Method == daemonrpc.MethodFilePut {
 		n = max(call.Bytes, 0)
 	}
+	return s.spend(adm, n, call.Method == daemonrpc.MethodFileGet)
+}
+
+// spend adds n bytes to the workspace's count for the UTC day, or refuses when
+// they do not fit (I4). A get is admitted with n of zero, since the size of the
+// file is not known until it is open, so with spent set the count must also be
+// below the budget: a spent budget refuses a get before the file is opened.
+func (s *cpService) spend(adm *cpAdmission, n int64, spent bool) *cpRefusal {
+	if adm.DailyBytes <= 0 {
+		return nil
+	}
 	today := s.guard.env.Now().UTC().Format("2006-01-02")
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -115,7 +129,7 @@ func (s *cpService) charge(adm *cpAdmission, call cpCall) *cpRefusal {
 		s.day = today
 		clear(s.used)
 	}
-	if n > adm.DailyBytes-s.used[adm.Workspace] {
+	if n > adm.DailyBytes-s.used[adm.Workspace] || (spent && s.used[adm.Workspace] >= adm.DailyBytes) {
 		return cpRefuseCheck("I4", "budget", "the workspace's daily byte budget is spent")
 	}
 	s.used[adm.Workspace] += n

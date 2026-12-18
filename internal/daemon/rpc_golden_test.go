@@ -82,6 +82,8 @@ var rpcGoldens = map[string]func() any{
 	"heartbeat.params":         func() any { return &heartbeatParams{} },
 	"bus.beat.params":          func() any { return &api.BusBeatRequest{} },
 	"handoff.put.params":       func() any { return &api.HandoffPutRequest{} },
+	"file.get.params":          func() any { return &api.FileGetRequest{} },
+	"file.get.result":          func() any { return &api.FileGetResult{} },
 	"file.put.params":          func() any { return &api.FilePutRequest{} },
 	"file.put.result":          func() any { return &api.FilePutResult{} },
 	"handoff.put.result":       func() any { return &api.HandoffPutResult{} },

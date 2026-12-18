@@ -200,6 +200,11 @@ func init() {
 		daemonrpc.MethodFilePut: {
 			Handle: func(d *Daemon, p json.RawMessage, c caller) daemonrpc.Response { return d.handleFilePut(p, c) },
 		},
+		// file.get reads one regular file from the owner's jail, under the same
+		// policy and the same scope limit as file.put.
+		daemonrpc.MethodFileGet: {
+			Handle: func(d *Daemon, p json.RawMessage, c caller) daemonrpc.Response { return d.handleFileGet(p, c) },
+		},
 		daemonrpc.MethodHeartbeat: {
 			Handle:   func(d *Daemon, p json.RawMessage, _ caller) daemonrpc.Response { return d.handleHeartbeat(p) },
 			Deferred: true,
