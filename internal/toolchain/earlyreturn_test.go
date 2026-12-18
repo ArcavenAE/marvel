@@ -496,6 +496,24 @@ func TestEarlyReturnLintKeepsAMarkThroughAConditionalReassignment(t *testing.T) 
 	}, "a reassignment inside an if, a loop or a case may not run, so the variable can still hold the environment result at the check and its bare return must be flagged; an unconditional reassignment in the block that set the mark ends it, so that test must not be flagged")
 }
 
+func TestEarlyReturnLintReadsAnAliasedTestingImport(t *testing.T) {
+	t.Parallel()
+	assertEarlyReturnFlagged(t, "earlyreturn_aliased", []string{
+		"fixture_test.go:TestEarlyInAnAliasedSubtest",
+	}, "a parameter of type *tst.T under import tst \"testing\" is a testing parameter, so its subtest body is read and its bare return flagged, and a t.Skip on it reports the test, so that test must not be flagged")
+}
+
+func TestEarlyReturnLintSaysWhenTestingIsDotImported(t *testing.T) {
+	t.Parallel()
+	got, err := earlyReturnTests(filepath.Join("testdata", "earlyreturn_dotimport"))
+	if err == nil {
+		t.Fatalf("flagged %v with no error, but the file dot-imports testing, so *T cannot be told from any other type and the lint must say so, not read the file", got)
+	}
+	if !strings.Contains(err.Error(), "dot") {
+		t.Errorf("the error does not say the file dot-imports testing: %v", err)
+	}
+}
+
 // The no-skips.sh header says what the script counts, so a reader does not
 // take "every test ran" for more than skip events in go test -json, and it
 // names the check that covers the early return.
