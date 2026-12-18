@@ -638,8 +638,9 @@ doctor prints one line per check, and a fix line under each failure. A stage
 with nothing configured reads SKIP, not FAIL. Name a manifest to check its
 harness commands, their logins and the director shim, and to be warned of a codex
 role whose CODEX_HOME marvel replaces. With or without a manifest, doctor gives
-a codex-home warning for each live codex seat whose env sets CODEX_HOME and that was
-given a private home (it has a harness home), whenever it can read the seats.
+a codex-home warning for each live codex seat whose env sets CODEX_HOME and that
+was given a private home (it has a harness home), whenever it can read the
+seats.
 
 The install lines report what the role-library install and the director installs
 record as their version, and the last line the installed-copies job logged for
