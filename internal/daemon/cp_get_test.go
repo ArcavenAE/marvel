@@ -411,3 +411,38 @@ func TestCPGetHandler(t *testing.T) {
 		t.Errorf("bad params answered %q", resp.Error)
 	}
 }
+
+// I4: a budget that is exactly spent refuses a get at admission, even of an
+// empty file, since the file's size is not known until it is open.
+func TestCPGetSpentBudgetRefusesEvenAnEmptyFile(t *testing.T) {
+	f := newGetFixture(t)
+	f.budgetPolicy("4")
+	f.mustPut(putReq("four", "four"))
+	f.plant("empty", "")
+	_, err := f.get("empty")
+	wantCPRefusal(t, err, "I4")
+}
+
+// C6: a file that grows between the size check and the read is refused, not
+// served short.
+func TestCPGetRefusesAFileThatGrewAfterTheSizeCheck(t *testing.T) {
+	f := newGetFixture(t)
+	f.plant("a", "12345")
+	f.svc.hook = func(stage string) error {
+		if stage == "read" {
+			fh, err := os.OpenFile(filepath.Join(f.jail, "a"), os.O_WRONLY|os.O_APPEND, 0)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = fh.Close() }()
+			_, err = fh.WriteString("6789")
+			return err
+		}
+		return nil
+	}
+	res, err := f.get("a")
+	wantCPRefusal(t, err, "C6")
+	if len(res.Content) != 0 {
+		t.Errorf("a file that grew returned %q", res.Content)
+	}
+}
