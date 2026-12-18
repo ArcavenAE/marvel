@@ -77,7 +77,7 @@ Which tier a host runs, and whether any is on by default, belong to the companie
   - **The final name, on a read or a replace.** It `Lstat`s the name through the root and requires a regular file, opens it, `fstat`s the open file, and refuses unless `os.SameFile` holds between the two. A link or a different file swapped in between the `Lstat` and the open is caught by that comparison, so the bytes served are always those of the file the `Lstat` saw.
   - **The final name, on a create.** The temporary file is created with `O_CREATE|O_EXCL`, which never follows a link.
   - A link swapped into a parent after the walk can still only point inside the jail (C4), so containment holds; the walk and the identity check exist so a link that stays inside is refused too, and the audit records the refusal.
-- C7. Parents must exist. `file.put` creates no directories. A missing parent is refused with its name.
+- C7. Parents must exist. `file.put` creates no directories. A missing parent is refused; the refusal says a parent is missing and does not repeat the caller's path, as every refusal detail leaves it out.
 
 **What may be written or read:**
 - C8. Regular files only. `file.put` writes a new regular file with mode `0600`, never with set-id, sticky or execute bits, whatever the source's mode. `file.get` follows C6's sequence (`Lstat` regular, open with `O_NONBLOCK`, `fstat`, `os.SameFile`), so a FIFO, socket or device is never read and a link is never followed.

@@ -163,20 +163,21 @@ func cpJailError(err error, missing error) error {
 }
 
 // CheckParents lstats each parent of rel through the root (C6, C7): a link is
-// refused, a missing or non-directory parent is refused with its name.
+// refused, a missing or non-directory parent is refused. The detail is fixed text
+// and does not repeat the parent's name (the cpRefusal contract).
 func (j *cpJail) CheckParents(rel string) error {
 	parts := strings.Split(rel, "/")
 	for i := 1; i < len(parts); i++ {
 		name := strings.Join(parts[:i], "/")
 		fi, err := j.root.Lstat(name)
 		if err != nil {
-			return cpJailError(err, cpRefuse("C7", "the parent "+name+" does not exist"))
+			return cpJailError(err, cpRefuse("C7", "a parent does not exist"))
 		}
 		switch {
 		case fi.Mode()&os.ModeSymlink != 0:
-			return cpRefuse("C6", "the parent "+name+" is a link")
+			return cpRefuse("C6", "a parent is a link")
 		case !fi.IsDir():
-			return cpRefuse("C7", "the parent "+name+" is not a directory")
+			return cpRefuse("C7", "a parent is not a directory")
 		}
 	}
 	return nil

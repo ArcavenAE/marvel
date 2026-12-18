@@ -298,8 +298,8 @@ func TestCPJailParentsMustExistAndBeDirectories(t *testing.T) {
 		}
 		err := j.CheckParents(path)
 		r := wantRule(t, err, rule)
-		if rule == "C7" && !strings.Contains(r.Detail, "missing") && !strings.Contains(r.Detail, "file") {
-			t.Errorf("%s: detail %q does not name the component", path, r.Detail)
+		if rule == "C7" && !strings.Contains(r.Detail, "a parent") {
+			t.Errorf("%s: detail %q does not say a parent is the problem", path, r.Detail)
 		}
 	}
 	if err := j.CheckParents("real/a"); err != nil {
