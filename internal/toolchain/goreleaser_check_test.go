@@ -123,6 +123,23 @@ func TestGoreleaserCheckFailsAnExit2ThatNamesNoDeprecation(t *testing.T) {
 	}
 }
 
+// On a CI runner goreleaser colors its output, and wraps the property name in
+// escape codes. These are the bytes the marvel#1788 run printed for the brews
+// notice (ESC written as \x1b), and the script must read the name through them.
+const depBrewsColored = "\x1b[1;93m  \u2022 \x1b[m \x1b[1;93mDEPRECATED: \x1b[40m \x1b[m\x1b[94;40mbrews\x1b[m\x1b[40m \x1b[m should not be used anymore, check https://goreleaser.com/deprecations#brews for more info\x1b[m\n"
+
+func TestGoreleaserCheckReadsAPropertyNameThroughColorCodes(t *testing.T) {
+	code, out := runGoreleaserCheck(t, checkHead+depBrewsColored+depTail, 2)
+	if code != 0 {
+		t.Fatalf("the colored brews notice is on the allow-list, want exit 0, got %d:\n%s", code, out)
+	}
+	colored := strings.Replace(depBrewsColored, "brews", "nfpms.builds", 1)
+	code, out = runGoreleaserCheck(t, checkHead+colored+depTail, 2)
+	if code == 0 || !strings.Contains(out, "not on the allow-list: nfpms.builds") {
+		t.Fatalf("a colored new deprecation must fail and be named; got exit %d:\n%s", code, out)
+	}
+}
+
 // stepBlock returns the text of the named step of the goreleaser-check job in
 // ci.yml, from its "- name:" line to the next step.
 func stepBlock(t *testing.T, name string) string {
