@@ -1,3 +1,52 @@
 #!/usr/bin/env bash
-# Today's gate: goreleaser check, its exit status passed through.
-exec "${GORELEASER:-goreleaser}" check
+# Run goreleaser check and fail on anything it reports except the deprecated
+# properties named in scripts/goreleaser-deprecations.allow.
+#
+# goreleaser check exits 2 when the config is valid but uses a deprecated
+# property, and prints one "DEPRECATED:  <property>  should not be used anymore"
+# line for each. Treating every exit 2 as a pass would let a new deprecation in
+# unseen; treating it as a failure would block on brews, which waits on a
+# decision (marvel#1786). So this reads the property names and compares them to
+# the allow-list.
+#
+#   scripts/goreleaser-check.sh
+#
+# GORELEASER names the binary (default goreleaser). Exit 0 for a clean check or
+# one whose only deprecations are allow-listed; 1 for anything else, with the
+# reason on stderr.
+set -uo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+allow="$here/goreleaser-deprecations.allow"
+[[ -f "$allow" ]] || { echo "goreleaser-check: no allow-list at $allow" >&2; exit 1; }
+
+out="$("${GORELEASER:-goreleaser}" check 2>&1)"
+status=$?
+printf '%s\n' "$out"
+
+if (( status == 0 )); then
+  exit 0
+fi
+if (( status != 2 )); then
+  echo "goreleaser check exited $status" >&2
+  exit 1
+fi
+
+# Property names: the first word after "DEPRECATED:" on each such line.
+props="$(printf '%s\n' "$out" | sed -n 's/.*DEPRECATED:[[:space:]]*\([^[:space:]]*\).*/\1/p')"
+if [[ -z "$props" ]]; then
+  echo "goreleaser check exited 2 but named no deprecated property" >&2
+  exit 1
+fi
+
+# Allowed names: the first word of each non-comment line.
+allowed="$(sed -e 's/#.*//' "$allow" | awk 'NF { print $1 }')"
+
+bad=0
+while IFS= read -r p; do
+  if ! printf '%s\n' "$allowed" | grep -Fxq -- "$p"; then
+    echo "goreleaser check: deprecated property not on the allow-list: $p" >&2
+    bad=1
+  fi
+done <<< "$props"
+exit "$bad"

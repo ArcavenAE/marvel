@@ -387,13 +387,16 @@ func TestGoreleaserCheckJobIsPinnedAndUnprivileged(t *testing.T) {
 		t.Fatal(err)
 	}
 	pinnedAction := regexp.MustCompile(`^step-security/goreleaser-action@[0-9a-f]{40}$`)
-	checks, snapshots := 0, 0
+	installs, snapshots, checks := 0, 0, 0
 	for _, s := range jobs["goreleaser-check"].Steps {
-		// The snapshot and the formula listing are the gate, and so is every
-		// other step: only the check step may continue on error.
-		isCheck := strings.Contains(s.Uses, "goreleaser-action@") && s.With["args"] == "check"
-		if s.ContinueOnError != nil && !isCheck {
-			t.Errorf("step %q sets continue-on-error = %v; only the check step may", s.Name, s.ContinueOnError)
+		// Every step gates: the check runs through scripts/goreleaser-check.sh,
+		// which fails on any deprecation not on its allow-list, so no step may
+		// continue on error.
+		if s.ContinueOnError != nil {
+			t.Errorf("step %q sets continue-on-error = %v; none may", s.Name, s.ContinueOnError)
+		}
+		if strings.Contains(s.Run, "scripts/goreleaser-check.sh") {
+			checks++
 		}
 		if !strings.Contains(s.Uses, "goreleaser-action@") {
 			continue
@@ -408,20 +411,16 @@ func TestGoreleaserCheckJobIsPinnedAndUnprivileged(t *testing.T) {
 			t.Errorf("goreleaser step sets env %v; it passes nothing", s.Env)
 		}
 		switch args, _ := s.With["args"].(string); {
-		case args == "check":
-			checks++
-			// check exits 2 for a deprecated property, so it reports only.
-			if s.ContinueOnError != true {
-				t.Errorf("the check step has continue-on-error = %v, want true: it reports deprecations and does not gate", s.ContinueOnError)
-			}
+		case s.With["install-only"] == true && args == "":
+			installs++
 		case strings.HasPrefix(args, "release --snapshot"):
 			snapshots++
 		default:
-			t.Errorf("goreleaser step args = %q, want check or release --snapshot", args)
+			t.Errorf("goreleaser step args = %q, want install-only or release --snapshot", args)
 		}
 	}
-	if checks != 1 || snapshots != 1 {
-		t.Errorf("goreleaser-check runs %d check steps and %d snapshot steps, want 1 and 1", checks, snapshots)
+	if installs != 1 || snapshots != 1 || checks != 1 {
+		t.Errorf("goreleaser-check runs %d install, %d snapshot and %d check-script steps, want 1 of each", installs, snapshots, checks)
 	}
 	// A formula pipe that fails does not fail goreleaser, so the job reads the
 	// files itself, and refuses the file the alpha job owns.
