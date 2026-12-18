@@ -97,7 +97,8 @@ func checkCPComponents(rel string) error {
 }
 
 // C3: each component is valid UTF-8 with no character from a fixed refused set:
-// the control characters (Cc), the bidi and isolate controls (U+200E, U+200F,
+// the control characters (Cc), the zero width space U+200B, the line and
+// paragraph separators U+2028 and U+2029, the bidi and isolate controls (U+200E, U+200F,
 // U+202A to U+202E, U+2066 to U+2069), U+FEFF, surrogates and noncharacters.
 // Everything else passes, including U+200C and U+200D, which scripts and emoji
 // need, and code points the Unicode tables of the Go release that built marvel
@@ -120,6 +121,8 @@ func checkCPPrintable(rel string) error {
 func cpRefusedRune(r rune) bool {
 	switch {
 	case unicode.Is(unicode.Cc, r):
+		return true
+	case r == 0x200b, r == 0x2028, r == 0x2029:
 		return true
 	case r == 0x200e || r == 0x200f, r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
 		return true
