@@ -40,7 +40,10 @@ import (
 // qualifier resolves to, under any alias; a dot import of testing is an
 // error); a receiver that does not resolve is an error, not
 // a pass. It does not see an early return behind any other condition, so a
-// clean result is not a claim that every test runs to its end.
+// clean result is not a claim that every test runs to its end. A package-level variable set from the
+// environment has no block that set it in the test, so a reassignment of it
+// inside a test never ends its mark and a later return on it is flagged: the
+// lint over-reports there, it does not miss.
 func earlyReturnTests(dir string) ([]string, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
 	if err != nil {
