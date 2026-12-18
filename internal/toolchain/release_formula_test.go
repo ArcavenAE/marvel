@@ -394,6 +394,29 @@ func TestVerifyFormulaFailsOnAUrlWithNoSha256(t *testing.T) {
 	}
 }
 
+// The first url has no sha256 line and the next url does: the first asset
+// must not be dropped when the second url starts.
+func TestVerifyFormulaFailsOnAUrlWithNoSha256BeforeAnotherUrl(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	f := fmt.Sprintf(`class Marvel < Formula
+  version "%s"
+  if OS.mac? && Hardware::CPU.arm?
+    url "https://github.com/ArcavenAE/marvel/releases/download/%s/marvel-darwin-arm64"
+  elsif OS.mac?
+    url "https://github.com/ArcavenAE/marvel/releases/download/%s/marvel-darwin-amd64"
+    sha256 "%s"
+  end
+end
+`, alphaVer, alphaTag, alphaTag, shaAmd)
+	r := runFormulaCheck(t, releaseJSON([2]string{alphaTag, "3h"}), f, checksumsText())
+	if r.err == nil {
+		t.Errorf("the first url has no sha256 line and the step passed\n%s", r.out)
+	} else if !hasErrorLine(r.out, "marvel-darwin-arm64", "sha256") {
+		t.Errorf("the step failed without an ::error:: line naming marvel-darwin-arm64:\n%s", r.out)
+	}
+}
+
 func TestVerifyFormulaFailsOnASha256NoCheck(t *testing.T) {
 	t.Parallel()
 	requireMatchPasses(t)
