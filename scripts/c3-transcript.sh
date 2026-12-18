@@ -77,7 +77,7 @@ mb() {
 # bounded runs a command for at least the given number of seconds and returns
 # 124 if it had to end it. It sends TERM within about 1.2s after the limit: the
 # whole second SECONDS hides plus the 0.2s poll. SECONDS counts whole seconds,
-# so the test is ">" and not ">=", which gives up to a second early
+# so the test is ">". The old ">=" test gave up as much as a second early
 # (marvel#1689). Give it mb: a command with a subshell around its exec would
 # leave marvel running when the TERM reached the subshell.
 bounded() {
