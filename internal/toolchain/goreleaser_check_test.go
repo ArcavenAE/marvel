@@ -39,7 +39,9 @@ func fakeGoreleaser(t *testing.T, output string, status int) string {
 func runGoreleaserCheck(t *testing.T, output string, status int) (int, string) {
 	t.Helper()
 	cmd := exec.Command(filepath.Join("..", "..", "scripts", "goreleaser-check.sh"))
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir(), "GORELEASER=" + fakeGoreleaser(t, output, status)}
+	// LANG is a UTF-8 locale, as on a developer host: BSD sed rejects the CSI byte
+	// ranges there unless the script sets LC_ALL=C.
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir(), "LANG=en_US.UTF-8", "GORELEASER=" + fakeGoreleaser(t, output, status)}
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return 0, string(out)

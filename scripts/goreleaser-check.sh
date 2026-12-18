@@ -33,12 +33,16 @@ if (( status != 2 )); then
 fi
 
 # On a CI runner goreleaser colors its output and wraps the property name in
-# escape codes, so strip them before reading names. Every CSI sequence goes
-# (color, erase-line, cursor moves, mode switches). OSC sequences, such as an
-# OSC 8 hyperlink, are not stripped: they leave the name garbled, which fails
+# escape codes, so strip them before reading names. Every CSI sequence goes:
+# ESC [, parameter bytes 0x30-0x3f, intermediate bytes 0x20-0x2f, one final
+# byte 0x40-0x7e (color, erase-line, cursor moves, mode switches). An ESC [
+# straight before a letter takes that letter as the final byte. OSC sequences,
+# such as an OSC 8 hyperlink, are not stripped: they leave the name garbled, which fails
 # closed by naming it as a property not on the allow-list.
+# LC_ALL=C: in a UTF-8 locale BSD sed rejects these byte ranges (invalid
+# character range) and the script would fail on every run.
 esc="$(printf '\033')"
-plain="$(printf '%s\n' "$out" | sed "s/${esc}\[[0-9;?]*[A-Za-z]//g")"
+plain="$(printf '%s\n' "$out" | LC_ALL=C sed "s#${esc}\[[0-?]*[ -/]*[@-~]##g")"
 
 # Property names: the first word after "DEPRECATED:" on each such line.
 props="$(printf '%s\n' "$plain" | sed -n 's/.*DEPRECATED:[[:space:]]*\([^[:space:]]*\).*/\1/p')"
