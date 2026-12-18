@@ -118,7 +118,7 @@ func TestCPJailRootMustBeARealDirectory(t *testing.T) {
 	link := filepath.Join(f.base, "link")
 	f.must(os.Symlink(f.jail, link))
 	f.must(os.Mkdir(filepath.Join(f.outside, "inner"), 0o755))
-	viaLink := filepath.Join(link, "..", "jail") // not clean: the real path differs
+	viaLink := link + "/../jail" // not clean: Join would clean it away
 	for name, path := range map[string]string{
 		"a file":                    file,
 		"a link to a directory":     link,
@@ -234,16 +234,16 @@ func TestCPJailMarvelRootsAreBuiltFromTheLayout(t *testing.T) {
 	f.must(os.MkdirAll(copyDir, 0o755))
 	f.must(os.MkdirAll(filepath.Join(home, "keys"), 0o755))
 	f.must(os.MkdirAll(work, 0o755))
-	got := map[string]string{}
+	got := map[string]bool{}
 	for _, r := range cpMarvelRoots(home, runDir, store, []string{work, filepath.Join(f.base, "gone")}) {
-		got[r.Class] = r.Path
+		got[r.Class+"|"+r.Path] = true
 	}
 	for class, path := range map[string]string{
 		"marvel home": home, "sessions directory": filepath.Join(runDir, "sessions"),
 		"session working copy": copyDir, "seat workdir": work, "company store": store,
 	} {
-		if got[class] != path {
-			t.Errorf("class %q is %q, want %q (all: %v)", class, got[class], path, got)
+		if !got[class+"|"+path] {
+			t.Errorf("no root of class %q at %q (all: %v)", class, path, got)
 		}
 	}
 	// One in marvel's own keys directory sits inside the home.

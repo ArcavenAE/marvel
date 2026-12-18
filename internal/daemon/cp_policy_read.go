@@ -45,9 +45,22 @@ func (g *cpGuard) readPolicy() (cpPolicy, *cpRefusal) {
 	case g.env.OwnerOf(fi) == g.env.UID():
 		return cpPolicy{}, cpRefuseCheck("A1", "owner", "the policy file is owned by the daemon's user")
 	}
+	if g.env.Hook != nil {
+		g.env.Hook("policy-opened")
+	}
 	resolved, err := filepath.EvalSymlinks(g.policyPath)
 	if err != nil {
 		return cpPolicy{}, cpRefuseCheck("A1", "unreadable", "the policy path cannot be resolved")
+	}
+	// The configured path must be its own real path, so a link in a parent
+	// component is refused and not walked past, and the file it names must be
+	// the one the descriptor holds, so a swap between the open and the resolve
+	// is caught.
+	if resolved != g.policyPath {
+		return cpPolicy{}, cpRefuseCheck("A1", "real-path", "the policy path is not its own real path")
+	}
+	if rfi, err := os.Stat(resolved); err != nil || !os.SameFile(rfi, fi) {
+		return cpPolicy{}, cpRefuseCheck("A1", "changed", "the policy file changed while it was read")
 	}
 	if g.env.Writable(resolved) {
 		return cpPolicy{}, cpRefuseCheck("A1", "writable", "the policy file is writable by the daemon's user")

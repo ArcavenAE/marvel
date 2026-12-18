@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"os"
 	"sync"
 	"syscall"
@@ -254,7 +255,20 @@ func (g *cpGuard) noteResult(r *cpRefusal) {
 }
 
 // OpenJail opens the jail an admitted call names (C4, C5, C12, C13). A refusal
-// writes its audit line and event like any other.
+// writes its audit line and event like any other. The guard refuses when no
+// list of marvel's own roots is wired, since a jail checked against nothing
+// would pass C12 by silence.
 func (g *cpGuard) OpenJail(call cpCall, adm *cpAdmission) (*cpJail, error) {
-	return nil, nil
+	if g.env.Roots == nil {
+		return nil, g.refuse(call, adm.Direction, cpRefuseCheck("C12", "roots", "no list of marvel's own directories is wired"))
+	}
+	j, err := openCPJail(adm.Jail, adm.RefuseRoots, cpJailEnv{Roots: g.env.Roots, UID: g.env.UID, OwnerOf: g.env.OwnerOf, Hook: g.env.Hook})
+	if err != nil {
+		var r *cpRefusal
+		if errors.As(err, &r) {
+			return nil, g.refuse(call, adm.Direction, r)
+		}
+		return nil, err
+	}
+	return j, nil
 }

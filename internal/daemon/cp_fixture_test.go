@@ -90,6 +90,7 @@ func newCPFixture(t *testing.T) *cpFixture {
 		E1:       func() bool { return f.e1 },
 		Bound:    func() int64 { return f.bound },
 		Now:      func() time.Time { return time.Date(2026, 12, 18, 3, 0, 0, 0, time.UTC) },
+		Roots:    func() []cpRoot { return nil },
 	}
 	f.writePolicy(f.policyDoc())
 	f.openAudit()
