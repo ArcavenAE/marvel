@@ -92,13 +92,18 @@ func (s *cpService) Begin(call cpCall) (*cpAdmission, func(), error) {
 // charge adds the call's bytes to the workspace's count for the UTC day, or
 // refuses when they do not fit (I4). The count is in memory and per daemon, and
 // the first budgeted call after a start writes one daemon-log line saying the
-// counters start at zero. A call is charged for the larger of its declared size
-// and the bytes it carries, and a refused call is not charged.
+// counters start at zero. A put is charged for the bytes it carries, which are
+// in memory when it is admitted, so a declared size the body does not match
+// spends nothing it did not send. Any other call is charged for the larger of
+// its declared size and the bytes it carries. A call refused here is not charged.
 func (s *cpService) charge(adm *cpAdmission, call cpCall) *cpRefusal {
 	if adm.DailyBytes <= 0 {
 		return nil
 	}
 	n := max(call.Declared, call.Bytes, 0)
+	if call.Method == daemonrpc.MethodFilePut {
+		n = max(call.Bytes, 0)
+	}
 	today := s.guard.env.Now().UTC().Format("2006-01-02")
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -216,7 +221,12 @@ func (p *cpPut) run() (api.FilePutResult, error) {
 	if err := lock(rd, p.s.lockWait); err != nil {
 		return p.fail(cpRefuse("O4", "the placement lock cannot be taken"))
 	}
-	defer cpFunlock(rd)
+	// The temporary name goes before the lock is released, on every return, so a
+	// put that waited never meets a target with two names (C10).
+	defer func() {
+		removeTmp()
+		cpFunlock(rd)
+	}()
 
 	_, exists, err := jail.StatTarget(p.req.Path)
 	if err != nil {
@@ -360,14 +370,39 @@ func (p *cpPut) sweep(rd *os.File) {
 	}
 }
 
-// cpFlock takes an exclusive flock on the open directory and waits for it. The
-// kernel releases it when the descriptor closes or the process exits.
-func cpFlock(d *os.File, _ time.Duration) error {
+// cpLockWait is how long a put waits for the placement lock before it is
+// refused as O4. A holder that is stuck then costs the waiter its call slot for
+// this long, not for ever, and the wait stays far under the hour after which a
+// temporary file is swept.
+const cpLockWait = 30 * time.Second
+
+// cpLockPoll is the pause between tries for the lock.
+const cpLockPoll = 10 * time.Millisecond
+
+var errCPLockWait = errors.New("the placement lock was not free before the deadline")
+
+// cpFlock takes an exclusive flock on the open directory, trying without
+// blocking until the wait ends (cpLockWait when the wait is not set). The kernel
+// releases the lock when the descriptor closes or the process exits.
+func cpFlock(d *os.File, wait time.Duration) error {
+	if wait <= 0 {
+		wait = cpLockWait
+	}
+	deadline := time.Now().Add(wait)
 	for {
-		err := unix.Flock(int(d.Fd()), unix.LOCK_EX)
-		if !errors.Is(err, unix.EINTR) {
+		err := unix.Flock(int(d.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+		switch {
+		case err == nil:
+			return nil
+		case errors.Is(err, unix.EINTR):
+			continue
+		case !errors.Is(err, unix.EWOULDBLOCK):
 			return err
 		}
+		if !time.Now().Before(deadline) {
+			return errCPLockWait
+		}
+		time.Sleep(cpLockPoll)
 	}
 }
 

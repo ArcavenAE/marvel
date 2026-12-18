@@ -773,8 +773,9 @@ func TestCPPutBudgetIsNotSpentByADeclaredSizeTheBodyDoesNotCarry(t *testing.T) {
 	liar.Size = 10
 	_, err := f.put(liar)
 	wantCPRefusal(t, err, "I3")
+	// The refused put carried 3 bytes and spent 3 of the 10; the declared 10 was not charged.
 	f.mustPut(putReq("a.txt", "sixsix"))
-	f.mustPut(putReq("b.txt", "four"))
-	_, err = f.put(putReq("c.txt", "x"))
+	f.mustPut(putReq("b.txt", "x"))
+	_, err = f.put(putReq("c.txt", "y"))
 	wantCPRefusal(t, err, "I4")
 }
