@@ -166,7 +166,9 @@ func TestAskDoesNotHangOnAGrandchildHoldingThePipe(t *testing.T) {
 	start := time.Now()
 	rd, err := Ask(context.Background(), prog, "", bound)
 	d := time.Since(start)
-	if d > 5*time.Second {
+	// The ceiling is there to catch a real hang (31s with no WaitDelay), so it
+	// stays well above the bound plus waitDelay, or a slow host trips it.
+	if d > 10*time.Second {
 		t.Fatalf("returned after %v, a grandchild held the pipe", d)
 	}
 	if d < bound {
