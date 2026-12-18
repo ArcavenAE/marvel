@@ -44,16 +44,30 @@ fi
 esc="$(printf '\033')"
 plain="$(printf '%s\n' "$out" | LC_ALL=C sed "s#${esc}\[[0-?]*[ -/]*[@-~]##g")"
 
-# Property names: the first word after "DEPRECATED:" on each such line.
-props="$(printf '%s\n' "$plain" | sed -n 's/.*DEPRECATED:[[:space:]]*\([^[:space:]]*\).*/\1/p')"
+# Property names: the first word after each "DEPRECATED:" marker, one name per
+# marker. A line can hold more than one marker, so walk every marker on it
+# instead of matching greedily to the last. An empty name is not printed.
+props="$(printf '%s\n' "$plain" | awk '{
+  s = $0
+  while ((i = index(s, "DEPRECATED:")) > 0) {
+    s = substr(s, i + 11)
+    t = s
+    sub(/^[[:space:]]+/, "", t)
+    sub(/[[:space:]].*/, "", t)
+    if (t != "") print t
+  }
+}')"
 if [[ -z "$props" ]]; then
   echo "goreleaser check exited 2 but named no deprecated property" >&2
   exit 1
 fi
-# A DEPRECATED line with no readable name gives an empty field, which the for
-# loop below skips under a newline IFS. Count the lines and the names read, and
-# fail on a difference, so an empty name cannot pass beside a named one.
-want="$(printf '%s\n' "$plain" | awk '/DEPRECATED:/ { n++ } END { print n + 0 }')"
+# A marker with no readable name gives an empty field, which the for loop below
+# skips under a newline IFS. Count the markers, not the lines, and the names
+# read, and fail on a difference, so an empty name cannot pass beside a named one.
+want="$(printf '%s\n' "$plain" | awk '{
+  s = $0
+  while ((i = index(s, "DEPRECATED:")) > 0) { n++; s = substr(s, i + 11) }
+} END { print n + 0 }')"
 
 # Allowed names: the first word of each non-comment line.
 allowed="$(sed -e 's/#.*//' "$allow" | awk 'NF { print $1 }')"
@@ -82,7 +96,7 @@ for p in $props; do
   fi
 done
 if (( got != want )); then
-  echo "goreleaser check: $want DEPRECATED lines but $got names read; a line has no readable name" >&2
+  echo "goreleaser check: $want DEPRECATED markers but $got names read; a marker has no readable name" >&2
   bad=1
 fi
 exit "$bad"
