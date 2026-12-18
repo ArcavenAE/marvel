@@ -26,11 +26,18 @@ const (
 type cpRefusal struct {
 	Rule   string
 	Detail string
+	// Check is a short word for which check failed, such as "owner" or "off". It
+	// holds no policy text and no path, so the daemon log can carry it.
+	Check string
 }
 
 func (r *cpRefusal) Error() string { return "refused: " + r.Rule + " (" + r.Detail + ")" }
 
 func cpRefuse(rule, detail string) error { return &cpRefusal{Rule: rule, Detail: detail} }
+
+func cpRefuseCheck(rule, check, detail string) *cpRefusal {
+	return &cpRefusal{Rule: rule, Check: check, Detail: detail}
+}
 
 // checkCPName runs the string rules on a path relative to a cp jail: C1, C2,
 // C3, C11, then K1, and returns a *cpRefusal for the first that applies.

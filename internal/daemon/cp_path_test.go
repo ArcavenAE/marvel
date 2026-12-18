@@ -156,3 +156,37 @@ func TestCPNameRulesApplyInOrder(t *testing.T) {
 	wantRefused(t, "C3", "auth.json\x01")
 	wantRefused(t, "C11", ".marvel-cp-tmp/auth.json")
 }
+
+// Noncharacters are refused in every plane, not only the three the first tests
+// pinned: U+FDD0 to U+FDEF, and U+xFFFE and U+xFFFF for x = 0 to 16. The code
+// point just before each pair is a character and passes.
+func TestCPNameC3NoncharactersInEveryPlane(t *testing.T) {
+	for plane := rune(0); plane <= 16; plane++ {
+		base := plane << 16
+		for _, nc := range []rune{base | 0xfffe, base | 0xffff} {
+			wantRefused(t, "C3", "a"+string(nc)+"b")
+		}
+		wantAllowed(t, "a"+string(base|0xfffd)+"b")
+	}
+	for r := rune(0xfdd0); r <= 0xfdef; r++ {
+		wantRefused(t, "C3", "a"+string(r)+"b")
+	}
+}
+
+// The neighbours of the refused set pass: each sits next to a refused range,
+// so a range written one code point too wide would refuse it.
+func TestCPNameC3AllowsTheNeighboursOfTheRefusedSet(t *testing.T) {
+	wantAllowed(t,
+		"a\u202fb", // narrow no-break space, after U+202A to U+202E
+		"a\u2065b", // unassigned, before U+2066 to U+2069
+		"a\u206ab", // inhibit symmetric swapping, after U+2066 to U+2069
+		"a\ufffdb", // replacement character, before U+FFFE
+		"a\u200ab", // hair space, before U+200B
+		"a\u200cb", // zero width non-joiner, after U+200B
+		"a\u2027b", // hyphenation point, before U+2028
+		"a\u2030b", // per mille sign, after U+202E and U+202F
+		"a\ufefeb", // before U+FEFF
+		"a\uff00b", // after U+FEFF
+		"a\u00a0b", // no-break space, just past the control characters
+	)
+}
