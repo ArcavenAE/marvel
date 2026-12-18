@@ -103,20 +103,44 @@ func checkCPComponents(rel string) error {
 	return nil
 }
 
-// C3: each component is printable UTF-8 with no control characters. A leading
-// "-" is allowed, since the name is never passed to a shell. Format characters
-// such as a right-to-left override are not graphic, so they are refused with
-// the controls.
+// C3: each component is valid UTF-8 with no character from a fixed refused set:
+// the control characters (Cc), the zero width space U+200B, the line and
+// paragraph separators U+2028 and U+2029, the bidi and isolate controls (U+200E, U+200F,
+// U+202A to U+202E, U+2066 to U+2069), U+FEFF, surrogates and noncharacters.
+// Everything else passes, including U+200C and U+200D, which scripts and emoji
+// need, and code points the Unicode tables of the Go release that built marvel
+// do not assign. The set is written out here, and not taken from
+// unicode.IsGraphic, so a Go upgrade never moves the refusal. A leading "-" is
+// allowed, since the name is never passed to a shell. A surrogate is not valid
+// UTF-8, so the first check refuses it; the set names it as well.
 func checkCPPrintable(rel string) error {
 	if !utf8.ValidString(rel) {
 		return cpRefuse("C3", "the path is not valid UTF-8")
 	}
 	for _, r := range rel {
-		if unicode.IsControl(r) || !unicode.IsGraphic(r) {
+		if cpRefusedRune(r) {
 			return cpRefuse("C3", "the path has a control or non-printing character")
 		}
 	}
 	return nil
+}
+
+func cpRefusedRune(r rune) bool {
+	switch {
+	case unicode.Is(unicode.Cc, r):
+		return true
+	case r == 0x200b, r == 0x2028, r == 0x2029:
+		return true
+	case r == 0x200e || r == 0x200f, r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+		return true
+	case r == 0xfeff:
+		return true
+	case r >= 0xd800 && r <= 0xdfff:
+		return true
+	case r >= 0xfdd0 && r <= 0xfdef, r&0xfffe == 0xfffe && r <= 0x10ffff:
+		return true
+	}
+	return false
 }
 
 // cpCredentialName is K1's fixed list of credential file names, matched on one

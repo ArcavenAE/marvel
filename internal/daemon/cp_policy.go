@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -58,15 +59,64 @@ func decodeCPPolicy(data []byte) (cpPolicy, error) {
 	var p cpPolicy
 	md, err := toml.Decode(string(data), &p)
 	if err != nil {
-		return cpPolicy{}, errors.New("the cp policy is not valid TOML")
+		var pe toml.ParseError
+		if errors.As(err, &pe) {
+			return cpPolicy{}, errors.New("the cp policy is not valid TOML")
+		}
+		// Valid TOML whose value does not fit its field, a string for
+		// "enabled" for one. The library's text quotes the key and the types,
+		// and none of it is repeated here.
+		return cpPolicy{}, errors.New("the cp policy has a value of the wrong type")
 	}
 	if u := md.Undecoded(); len(u) > 0 {
 		return cpPolicy{}, fmt.Errorf("the cp policy has an unknown key %q", u[0].String())
+	}
+	// The library matches a key to a field without regard to case and counts it
+	// decoded, so Undecoded() cannot see "ENABLED" or "Jail". Two spellings of
+	// one key also land on one field in map order. Only the exact names in the
+	// schema are keys, at every depth.
+	for _, k := range md.Keys() {
+		if !cpKnownKeyPath(reflect.TypeOf(p), k) {
+			return cpPolicy{}, fmt.Errorf("the cp policy has an unknown key %q", k.String())
+		}
 	}
 	if err := p.validate(); err != nil {
 		return cpPolicy{}, err
 	}
 	return p, nil
+}
+
+// cpKnownKeyPath reports whether a key path names fields of t by their exact
+// toml tags. A map of tables takes any name at its level, and an array of
+// tables continues into its element's fields.
+func cpKnownKeyPath(t reflect.Type, path []string) bool {
+	for len(path) > 0 {
+		switch t.Kind() {
+		case reflect.Struct:
+			f, ok := cpFieldByTag(t, path[0])
+			if !ok {
+				return false
+			}
+			t, path = f.Type, path[1:]
+		case reflect.Map:
+			t, path = t.Elem(), path[1:]
+		case reflect.Slice:
+			t = t.Elem()
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func cpFieldByTag(t reflect.Type, name string) (reflect.StructField, bool) {
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if tag, _, _ := strings.Cut(f.Tag.Get("toml"), ","); tag == name {
+			return f, true
+		}
+	}
+	return reflect.StructField{}, false
 }
 
 // cpBadValue is a policy value the daemon cannot use. It names the field and
