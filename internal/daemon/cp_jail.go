@@ -69,6 +69,7 @@ func openCPJail(path string, listed []string, env cpJailEnv) (*cpJail, error) {
 	if err := checkCPRoots(path, fi, roots); err != nil {
 		return nil, err
 	}
+	env.hook("jail-checked")
 	root, err := os.OpenRoot(path)
 	if err != nil {
 		return nil, cpRefuse("C5", "the jail cannot be opened")
