@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -245,11 +247,11 @@ func TestCPDefaultAccessCheckAsksTheKernel(t *testing.T) {
 		t.Fatalf("defaultCPEnv left a seam nil: %+v", env)
 	}
 	dir := t.TempDir()
-	if !env.Writable(dir) {
-		t.Errorf("the daemon's own temporary directory reads as not writable")
+	if w, err := env.Writable(dir); err != nil || !w {
+		t.Errorf("the daemon's own temporary directory reads as writable=%v, err=%v", w, err)
 	}
-	if os.Geteuid() != 0 && env.Writable("/") {
-		t.Error("the root directory reads as writable to a non-root daemon")
+	if w, err := env.Writable("/"); os.Geteuid() != 0 && (err != nil || w) {
+		t.Errorf("the root directory reads as writable=%v, err=%v to a non-root daemon, want a plain no", w, err)
 	}
 	fi, err := os.Stat(dir)
 	if err != nil {
@@ -264,4 +266,71 @@ func TestCPDefaultAccessCheckAsksTheKernel(t *testing.T) {
 	if env.E1() {
 		t.Error("the default says an E1 profile covers cp jails; none exists yet")
 	}
+}
+
+// The kernel's answer to "can the daemon write this" is yes, a plain no
+// (EACCES, or EROFS on a read-only volume), or an error that says nothing about
+// writability (EIO, ENOENT after a swap). Only the plain no passes A1's check.
+func TestCPWriteAccessReadsOnlyEACCESAndEROFSAsNo(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		in       error
+		writable bool
+		fails    bool
+	}{
+		{"no error", nil, true, false},
+		{"EACCES", syscall.EACCES, false, false},
+		{"EROFS", syscall.EROFS, false, false},
+		{"EACCES wrapped", fmt.Errorf("faccessat: %w", syscall.EACCES), false, false},
+		{"EIO", syscall.EIO, false, true},
+		{"ENOENT", syscall.ENOENT, false, true},
+		{"ELOOP", syscall.ELOOP, false, true},
+		{"a plain error", errors.New("boom"), false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, err := cpWriteAccess(tc.in)
+			if w != tc.writable || (err != nil) != tc.fails {
+				t.Errorf("cpWriteAccess(%v) = %v, %v; want writable=%v, error=%v", tc.in, w, err, tc.writable, tc.fails)
+			}
+		})
+	}
+}
+
+// An access check that fails for a reason other than a plain no refuses A1 and
+// names the check. It does so for the file and for every directory above it.
+func TestCPPolicyRefusesWhenTheAccessCheckFails(t *testing.T) {
+	f := newCPFixture(t)
+	resolvedRoot, err := filepath.EvalSymlinks(f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, base := range []string{"policy.toml", "policy", filepath.Base(resolvedRoot)} {
+		t.Run(base, func(t *testing.T) {
+			f.accessErr[base] = syscall.EIO
+			defer delete(f.accessErr, base)
+			_, err := f.guard.Admit(f.call("file.put", "a.txt"))
+			r := wantCPRefusal(t, err, "A1")
+			if r.Check != "access" {
+				t.Errorf("refused by check %q, want access", r.Check)
+			}
+			noPathText(t, "refusal", err.Error(), f.root, f.policyPath, f.jail, os.TempDir())
+		})
+	}
+}
+
+// A check outside the string rules that returns a plain error refuses; it never
+// panics the request path.
+func TestCPAsRefusalTurnsAnyErrorIntoARefusal(t *testing.T) {
+	want := cpRefuse("C2", "the path has an empty component").(*cpRefusal)
+	if got := cpAsRefusal(want); got != want {
+		t.Errorf("cpAsRefusal(refusal) = %v, want the same refusal", got)
+	}
+	if got := cpAsRefusal(fmt.Errorf("wrapped: %w", want)); got != want {
+		t.Errorf("cpAsRefusal(wrapped refusal) = %v, want the wrapped refusal", got)
+	}
+	got := cpAsRefusal(errors.New("a later rule returned this"))
+	if got == nil || got.Rule == "" || got.Detail == "" {
+		t.Fatalf("cpAsRefusal(plain error) = %+v, want a refusal with a rule and a detail", got)
+	}
+	noPathText(t, "refusal", got.Error(), "a later rule returned this")
 }

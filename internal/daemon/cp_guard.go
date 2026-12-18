@@ -49,7 +49,7 @@ type cpEnv struct {
 	// Writable asks the kernel whether the daemon can write path. It is
 	// faccessat with W_OK and AT_EACCESS, which counts every group the daemon
 	// is in and any ACL; mode bits alone do not.
-	Writable func(path string) bool
+	Writable func(path string) (bool, error)
 	// E1 reports whether sessions run under an E1 profile that denies reads of
 	// every cp jail (A8). E1 is not built, so the default is false.
 	E1 func() bool
@@ -67,8 +67,8 @@ func defaultCPEnv() cpEnv {
 			}
 			return -1
 		},
-		Writable: func(path string) bool {
-			return unix.Faccessat(unix.AT_FDCWD, path, unix.W_OK, unix.AT_EACCESS) == nil
+		Writable: func(path string) (bool, error) {
+			return cpWriteAccess(unix.Faccessat(unix.AT_FDCWD, path, unix.W_OK, unix.AT_EACCESS))
 		},
 		E1:    func() bool { return false },
 		Bound: func() int64 { return maxRequestBytes },
@@ -246,3 +246,9 @@ func (g *cpGuard) noteResult(r *cpRefusal) {
 		g.logf("cp policy: %s", res)
 	}
 }
+
+// cpWriteAccess reads the result of faccessat. STUB for the red commit.
+func cpWriteAccess(err error) (bool, error) { return err == nil, nil }
+
+// cpAsRefusal turns an error from the string rules into a refusal. STUB.
+func cpAsRefusal(err error) *cpRefusal { return nil }

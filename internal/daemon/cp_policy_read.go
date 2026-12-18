@@ -49,7 +49,7 @@ func (g *cpGuard) readPolicy() (cpPolicy, *cpRefusal) {
 	if err != nil {
 		return cpPolicy{}, cpRefuseCheck("A1", "unreadable", "the policy path cannot be resolved")
 	}
-	if g.env.Writable(resolved) {
+	if w, _ := g.env.Writable(resolved); w {
 		return cpPolicy{}, cpRefuseCheck("A1", "writable", "the policy file is writable by the daemon's user")
 	}
 	for dir := filepath.Dir(resolved); ; {
@@ -59,7 +59,7 @@ func (g *cpGuard) readPolicy() (cpPolicy, *cpRefusal) {
 			return cpPolicy{}, cpRefuseCheck("A1", "parent", "a parent directory of the policy cannot be checked")
 		case g.env.OwnerOf(di) == g.env.UID():
 			return cpPolicy{}, cpRefuseCheck("A1", "parent-owner", "a parent directory of the policy is owned by the daemon's user")
-		case g.env.Writable(dir):
+		case func() bool { w, _ := g.env.Writable(dir); return w }():
 			return cpPolicy{}, cpRefuseCheck("A1", "parent-writable", "a parent directory of the policy is writable by the daemon's user")
 		}
 		up := filepath.Dir(dir)
