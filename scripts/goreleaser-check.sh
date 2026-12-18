@@ -48,16 +48,22 @@ fi
 allowed="$(sed -e 's/#.*//' "$allow" | awk 'NF { print $1 }')"
 
 # Whole-name match, with no pipe into a quiet grep: under pipefail that grep can
-# lose to SIGPIPE and read a match as none (script_pipefail_test.go).
+# lose to SIGPIPE and read a match as none (script_pipefail_test.go). The lists
+# are walked with a for loop over newline-split words, not a loop fed by a
+# here-string: a here-string needs a temp file in bash 3.2 and zsh, and where
+# the shell cannot make one the loop reads nothing, bad stays 0 and a
+# deprecation passes. set -f keeps a name from being read as a glob.
+set -f
+IFS=$'\n'
 bad=0
-while IFS= read -r p; do
+for p in $props; do
   found=0
-  while IFS= read -r a; do
+  for a in $allowed; do
     if [[ "$a" == "$p" ]]; then found=1; fi
-  done <<< "$allowed"
+  done
   if (( ! found )); then
     echo "goreleaser check: deprecated property not on the allow-list: $p" >&2
     bad=1
   fi
-done <<< "$props"
+done
 exit "$bad"
