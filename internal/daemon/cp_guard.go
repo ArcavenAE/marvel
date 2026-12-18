@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"sync"
@@ -28,6 +30,10 @@ type cpCall struct {
 	Path      string
 	Declared  int64
 	Caller    caller
+
+	// wsNamed is set by Admit once the policy is read: the policy names the
+	// workspace. An event carries the workspace only then.
+	wsNamed bool
 }
 
 // cpAdmission is what an admitted call may go on to use.
@@ -50,7 +56,7 @@ type cpEnv struct {
 	// Writable asks the kernel whether the daemon can write path. It is
 	// faccessat with W_OK and AT_EACCESS, which counts every group the daemon
 	// is in and any ACL; mode bits alone do not.
-	Writable func(path string) bool
+	Writable func(path string) (bool, error)
 	// E1 reports whether sessions run under an E1 profile that denies reads of
 	// every cp jail (A8). E1 is not built, so the default is false.
 	E1 func() bool
@@ -74,8 +80,8 @@ func defaultCPEnv() cpEnv {
 			}
 			return -1
 		},
-		Writable: func(path string) bool {
-			return unix.Faccessat(unix.AT_FDCWD, path, unix.W_OK, unix.AT_EACCESS) == nil
+		Writable: func(path string) (bool, error) {
+			return cpWriteAccess(unix.Faccessat(unix.AT_FDCWD, path, unix.W_OK, unix.AT_EACCESS))
 		},
 		E1:    func() bool { return false },
 		Bound: func() int64 { return maxRequestBytes },
@@ -150,6 +156,7 @@ func (g *cpGuard) Admit(call cpCall) (*cpAdmission, error) {
 	if perr != nil {
 		return nil, g.refuse(call, dir, perr)
 	}
+	_, call.wsNamed = pol.Workspaces[call.Workspace]
 	if !g.env.E1() {
 		return nil, g.refuse(call, dir, cpRefuseCheck("A8", "e1", "no E1 profile denies reads of the cp jails"))
 	}
@@ -176,7 +183,7 @@ func (g *cpGuard) Admit(call cpCall) (*cpAdmission, error) {
 		return nil, g.refuse(call, dir, cpRefuseCheck("A3", "caller", "the policy does not allow the caller in this direction"))
 	}
 	if err := checkCPName(call.Path); err != nil {
-		return nil, g.refuse(call, dir, err.(*cpRefusal))
+		return nil, g.refuse(call, dir, cpAsRefusal(err))
 	}
 	prefixes := row.PutPrefixes
 	if dir == "get" {
@@ -218,13 +225,19 @@ func cpCallerRow(ws cpWorkspacePolicy, c caller, dir string) (cpCallerPolicy, bo
 func (g *cpGuard) refuse(call cpCall, dir string, r *cpRefusal) error {
 	line := cpAuditLine{
 		Caller: cpCallerID(call.Caller), Scope: string(call.Caller.scope), Direction: dir,
-		Workspace: call.Workspace, Path: call.Path, Declared: call.Declared,
-		Outcome: "refused", Rule: r.Rule, Detail: r.Detail,
+		Declared: call.Declared, Outcome: "refused", Rule: r.Rule, Detail: r.Detail,
 	}
+	line.Path, line.PathSHA256, line.PathLen = cpBounded(call.Path, cpMaxPath)
+	line.Workspace, line.WorkspaceSHA256, line.WorkspaceLen = cpBounded(call.Workspace, cpMaxComponent)
 	if !g.audit.Ready() || g.audit.Append(line) != nil {
 		return g.auditLost(r.Rule)
 	}
 	if ev := cpEventFor(line); ev.Kind != "" {
+		// An event leaves the host. It names the workspace only when the owner's
+		// policy does, never a name a caller chose.
+		if !call.wsNamed {
+			ev.Workspace = ""
+		}
 		events.Emit(g.emit, ev)
 	}
 	return r
@@ -264,11 +277,43 @@ func (g *cpGuard) OpenJail(call cpCall, adm *cpAdmission) (*cpJail, error) {
 	}
 	j, err := openCPJail(adm.Jail, adm.RefuseRoots, cpJailEnv{Roots: g.env.Roots, UID: g.env.UID, OwnerOf: g.env.OwnerOf, Hook: g.env.Hook})
 	if err != nil {
-		var r *cpRefusal
-		if errors.As(err, &r) {
-			return nil, g.refuse(call, adm.Direction, r)
-		}
-		return nil, err
+		return nil, g.refuse(call, adm.Direction, cpAsRefusal(err))
 	}
 	return j, nil
+}
+
+// cpBounded returns text unchanged when it is at most max bytes. Past that it
+// returns no text, the sha256 of the text and its length.
+func cpBounded(text string, max int) (kept, sum string, n int) {
+	if len(text) <= max {
+		return text, "", 0
+	}
+	h := sha256.Sum256([]byte(text))
+	return "", hex.EncodeToString(h[:]), len(text)
+}
+
+// cpWriteAccess reads the result of faccessat with W_OK. Only a plain no, EACCES
+// or EROFS, says the daemon cannot write the path. Any other error (EIO, ENOENT
+// after a swap, ELOOP) says nothing about writability, so it comes back as an
+// error and the caller refuses: an A1 check that cannot be answered does not
+// pass.
+func cpWriteAccess(err error) (bool, error) {
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EROFS):
+		return false, nil
+	}
+	return false, err
+}
+
+// cpAsRefusal returns the refusal inside err. An error from the string rules
+// that is not a refusal still refuses the call: it comes back as a C1 refusal
+// with fixed text, never a panic in the request path and never err's text.
+func cpAsRefusal(err error) *cpRefusal {
+	var r *cpRefusal
+	if errors.As(err, &r) {
+		return r
+	}
+	return cpRefuseCheck("C1", "name", "the path could not be checked")
 }
