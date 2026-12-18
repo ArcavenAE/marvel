@@ -673,8 +673,8 @@ func TestVerifyFormulaFailsOnATagWithNeitherPrefix(t *testing.T) {
 	r := runFormulaCheck(t, rel, formulaText("9.9.9", odd, shaArm, shaAmd), checksumsText())
 	if r.err == nil {
 		t.Errorf("Formula/marvel.rb names %s, which is neither alpha-* nor v*, and the step passed\n%s", odd, r.out)
-	} else if !hasErrorLine(r.out, "marvel.rb", odd) {
-		t.Errorf("the step failed without an ::error:: line naming marvel.rb and %s:\n%s", odd, r.out)
+	} else if !hasErrorLine(r.out, "marvel.rb", odd, "does not start with") {
+		t.Errorf("the step failed without an ::error:: line naming marvel.rb and %s and saying it does not start with its channel's prefix; this case pins that prefix check, since no other branch of the step is reached by such a tag:\n%s", odd, r.out)
 	}
 }
 

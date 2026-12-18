@@ -141,13 +141,10 @@ jobs:
               return 1
             fi
 
+            # FTAG starts with this channel's prefix, which is alpha- or v.
             case "$FTAG" in
               alpha-*) WANT="0.1.0-${FTAG//-/.}" ;;
               v*) WANT="${FTAG#v}" ;;
-              *)
-                echo "::error::Formula/$FORMULA.rb names $FTAG, which is neither alpha-* nor v*"
-                return 1
-                ;;
             esac
             if ! SUMS=$(gh release download "$FTAG" --repo ArcavenAE/marvel --pattern checksums.txt --output -); then
               echo "::error::could not download checksums.txt of $FTAG"
