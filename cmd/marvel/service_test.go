@@ -489,3 +489,54 @@ func TestGetHelpNamesLoginDir(t *testing.T) {
 		}
 	}
 }
+
+// login-dir is what the role or account says, so the help calls it that, says
+// what marvel does not look at, says what the codex home cell is, and cites the
+// harness doc it leans on with the day it was read.
+func TestGetHelpSaysLoginDirIsDeclared(t *testing.T) {
+	long := strings.Join(strings.Fields(getCmd().Long), " ")
+	for _, want := range []string{
+		"login-dir is a declaration",
+		"marvel does not open that directory, and marvel get does not ask the harness who is signed in",
+		"For a codex seat AUTHHOME is the home its auth.json is linked from",
+		"code.claude.com/docs/en/authentication, read 2026-12-17",
+	} {
+		if !strings.Contains(long, want) {
+			t.Errorf("the get help lacks %q", want)
+		}
+	}
+}
+
+// And it names what can outrank the stored login without marvel seeing it, as a
+// reading that was not tested, and the sign-in a directory does not separate.
+func TestGetHelpNamesWhatOutranksLoginDir(t *testing.T) {
+	long := strings.Join(strings.Fields(getCmd().Long), " ")
+	for _, want := range []string{
+		"not tested",
+		"apiKeyHelper",
+		"a settings file can set CLAUDE_CODE_OAUTH_TOKEN",
+		"marvel's reading, not on the cited page",
+		"cloud provider",
+		"launch wrapper",
+		"gateway sign-in",
+		"Console sign-ins made without an API key",
+	} {
+		if !strings.Contains(long, want) {
+			t.Errorf("the get help lacks %q", want)
+		}
+	}
+}
+
+// The forms a cell can print that the word lists do not explain.
+func TestGetHelpExplainsTheOtherServiceForms(t *testing.T) {
+	long := strings.Join(strings.Fields(getCmd().Long), " ")
+	for _, want := range []string{
+		"CRED reads ? for a codex seat on an ambient source",
+		"AUTHHOME reads <name> (tmux)",
+		"AUTHHOME reads ? where marvel cannot tell",
+	} {
+		if !strings.Contains(long, want) {
+			t.Errorf("the get help lacks %q", want)
+		}
+	}
+}

@@ -73,7 +73,9 @@ The fields:
   - A session never classified prints `-`.
 - **source:** `BackendCredentialSource`, or `-` when empty.
 - **home:** the config home, from the same rule as ACCT:
-  - the recorded account home, else the claude seat's `CLAUDE_CONFIG_DIR`, else `default-home`;
+  - a claude seat goes by its spawn record: the home a declared account or the role env set, else the one the tmux environment held, printed with ` (tmux)`, else `default-home`;
+  - `?` where marvel cannot tell for a claude seat: tmux could not say, or the seat predates the record and its role env names no home;
+  - a codex or goose seat goes by the recorded account home, else `default-home`;
   - printed as its last path element, so the cell stays short. The full path stays in `get budgets` and `describe`.
   - A last element shared by two homes on one cluster prints the full path in both rows.
 - **label:** the declared login label (section 3), when one is declared; otherwise nothing.
@@ -112,6 +114,28 @@ Running `claude auth status --json` once per seat at spawn would observe `authMe
 - it is claude only; codex and goose would need their own.
 
 If the operator wants it later, the shape is: opt-in per cluster, at spawn only (never on a `get` path), under the seat's own `CLAUDE_CONFIG_DIR`, with a 2 s bound, keeping only those three fields, and shown as `observed` beside a declared label when the two differ.
+
+### 3.4 `login-dir` is a declaration
+
+Added 2026-12-17 (marvel#1761 and its follow-up). Where a role or a declared account names a login home and no helper, the credential cell reads `login-dir`. It records what the manifest says. marvel does not open the directory and does not compare it with any login, and `marvel get` does not run the harness to ask who is signed in (`marvel doctor` does run a harness's own status command).
+
+**What the harness documentation ranks above the stored `/login`.** From Claude Code's [authentication page](https://code.claude.com/docs/en/authentication), read 2026-12-17 and not tested on a live seat:
+
+- `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, an `apiKeyHelper` setting, and a cloud provider selected with `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY`.
+- The page says a settings file can set `CLAUDE_CODE_OAUTH_TOKEN`.
+- A Claude apps gateway sign-in is used in place of all of them.
+
+**What marvel does not see.** This is marvel's reading, not on the cited page: marvel does not see what a settings file, a launch wrapper or a shell startup file sets.
+
+**Console sign-ins.** The same page says separate directories do not keep two Claude Console sign-ins without an API key apart, because that kind of sign-in is stored outside the configuration directory. Two seats with different homes can spend one such sign-in.
+
+**Other printed forms.**
+
+- `CRED` reads `?` for a codex seat on an ambient source: marvel cannot tell how codex obtains its credential.
+- `AUTHHOME` reads `<name> (tmux)` where a claude seat's role and account named no home and the tmux environment held `CLAUDE_CONFIG_DIR` at spawn.
+- `AUTHHOME` reads `?` where marvel cannot tell: tmux could not say, or the seat was spawned before the home was recorded and its role env names none.
+
+**Codex.** The home cell is the seed source of the seat's private home: the home its `auth.json` is linked from, which is the daemon's `CODEX_HOME` or `~/.codex`. It is not the private home, which differs for every seat.
 
 ## 4. Every cell is diagnostic
 
