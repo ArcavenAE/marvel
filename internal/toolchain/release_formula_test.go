@@ -44,6 +44,11 @@ const (
 )
 
 func formulaText(version, tag, shaA, shaB string) string {
+	return formulaTextTags(version, tag, tag, shaA, shaB)
+}
+
+// formulaTextTags lets the two urls name different tags.
+func formulaTextTags(version, tagA, tagB, shaA, shaB string) string {
 	return fmt.Sprintf(`class Marvel < Formula
   version "%s"
   if OS.mac? && Hardware::CPU.arm?
@@ -54,7 +59,7 @@ func formulaText(version, tag, shaA, shaB string) string {
     sha256 "%s"
   end
 end
-`, version, tag, shaA, tag, shaB)
+`, version, tagA, shaA, tagB, shaB)
 }
 
 func checksumsText() string {
@@ -147,14 +152,33 @@ func requireMatchPasses(t *testing.T) {
 	}
 }
 
+// hasErrorLine reports whether out has an ::error:: line that holds every word.
+func hasErrorLine(out string, words ...string) bool {
+	for _, l := range strings.Split(out, "\n") {
+		if !strings.Contains(l, "::error::") {
+			continue
+		}
+		ok := true
+		for _, w := range words {
+			if !strings.Contains(l, w) {
+				ok = false
+			}
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
+}
+
 func TestVerifyFormulaFailsOnAWrongVersion(t *testing.T) {
 	t.Parallel()
 	requireMatchPasses(t)
 	r := runFormulaCheck(t, releaseJSON([2]string{alphaTag, "3h"}), formulaText("0.1.0-alpha.20260101.000000.0000000", alphaTag, shaArm, shaAmd), checksumsText())
 	if r.err == nil {
 		t.Errorf("the formula's version names another release and the step passed\n%s", r.out)
-	} else if !strings.Contains(r.out, "version") {
-		t.Errorf("the step failed without naming the version mismatch:\n%s", r.out)
+	} else if !hasErrorLine(r.out, "version", "0.1.0-alpha.20260101.000000.0000000") {
+		t.Errorf("the step failed without an ::error:: line naming the version it found:\n%s", r.out)
 	}
 }
 
@@ -164,19 +188,21 @@ func TestVerifyFormulaFailsOnAWrongSha(t *testing.T) {
 	r := runFormulaCheck(t, releaseJSON([2]string{alphaTag, "3h"}), formulaText(alphaVer, alphaTag, shaArm, shaWrong), checksumsText())
 	if r.err == nil {
 		t.Errorf("a formula sha256 differs from checksums.txt and the step passed\n%s", r.out)
-	} else if !strings.Contains(r.out, "marvel-darwin-amd64") {
-		t.Errorf("the step failed without naming the asset whose sha256 differs:\n%s", r.out)
+	} else if !hasErrorLine(r.out, "sha256", "marvel-darwin-amd64") {
+		t.Errorf("the step failed without an ::error:: line naming sha256 and the asset whose sha256 differs:\n%s", r.out)
 	}
 }
 
 func TestVerifyFormulaFailsOnAUrlForAnotherTag(t *testing.T) {
 	t.Parallel()
 	requireMatchPasses(t)
-	r := runFormulaCheck(t, releaseJSON([2]string{alphaTag, "3h"}), formulaText(alphaVer, otherAlpha, shaArm, shaAmd), checksumsText())
+	// Only the second url names the other tag, so a step that reads the first
+	// url alone passes this fixture and fails the test.
+	r := runFormulaCheck(t, releaseJSON([2]string{alphaTag, "3h"}), formulaTextTags(alphaVer, alphaTag, otherAlpha, shaArm, shaAmd), checksumsText())
 	if r.err == nil {
-		t.Errorf("the formula's urls name another release's tag and the step passed\n%s", r.out)
-	} else if !strings.Contains(r.out, otherAlpha) {
-		t.Errorf("the step failed without naming the url tag %s:\n%s", otherAlpha, r.out)
+		t.Errorf("the formula's second url names another release's tag and the step passed\n%s", r.out)
+	} else if !hasErrorLine(r.out, "url", otherAlpha) {
+		t.Errorf("the step failed without an ::error:: line naming the url and its tag %s:\n%s", otherAlpha, r.out)
 	}
 }
 
@@ -190,6 +216,11 @@ func TestVerifyFormulaPassesWhenNoReleaseIsOldEnough(t *testing.T) {
 	}
 	if !strings.Contains(r.out, "no release to check") {
 		t.Errorf("the step did not say \"no release to check\":\n%s", r.out)
+	}
+	for _, a := range r.args {
+		if strings.HasPrefix(a, "release download") || strings.HasPrefix(a, "api ") {
+			t.Errorf("the step read %q although no release was old enough to check", a)
+		}
 	}
 }
 
