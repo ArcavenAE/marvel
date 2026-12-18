@@ -33,6 +33,7 @@ func TestEarlyReturnLintFlagsAnEnvironmentConditionedReturn(t *testing.T) {
 		"fixture_test.go:TestEarlyShort",
 	}
 	slices.Sort(got)
+	slices.Sort(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("flagged %v, want exactly %v; a test that returns on a missing tool, a host or a variable reads as passed, and no-skips.sh cannot see it. A test that calls t.Skip, one that reports with t.Errorf, one that returns on a non-environment condition and a helper that is not a Test func must not be flagged", got, want)
 	}
