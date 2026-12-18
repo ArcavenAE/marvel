@@ -514,6 +514,15 @@ func TestEarlyReturnLintSaysWhenTestingIsDotImported(t *testing.T) {
 	}
 }
 
+func TestEarlyReturnLintFollowsAnEnvironmentValueInAVarDeclaration(t *testing.T) {
+	t.Parallel()
+	assertEarlyReturnFlagged(t, "earlyreturn_vardecl", []string{
+		"fixture_test.go:TestEarlyLocalVar",
+		"fixture_test.go:TestEarlyLocalVarInAGroup",
+		"fixture_test.go:TestEarlyPackageVar",
+	}, "a variable declared with var carries the environment result like one set by := or =, at package level (in any file of the package) or in a function, so a bare return on it must be flagged; one declared from a constant must not")
+}
+
 // The no-skips.sh header says what the script counts, so a reader does not
 // take "every test ran" for more than skip events in go test -json, and it
 // names the check that covers the early return.
