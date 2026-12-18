@@ -19,9 +19,9 @@ import (
 // policy (A1, A2, A6), the E1 gate (A8), the request bound (I5), the workspace,
 // the key's scope and the caller the policy names (A3, A4), then the string
 // rules (C1 to C3, C11, K1). Every refusal writes its audit line and emits an
-// event. Nothing here is wired to a method yet: P4 and P5 add file.put and
-// file.get, and until P6 only an admin key or the local socket can reach them,
-// and only where a policy enables them.
+// event. file.put calls it through cpService (P4); P5 adds file.get. Until P6
+// only an admin key or the local socket can reach them, and only where a policy
+// enables them.
 
 // cpCall is what the guard needs to know about one file.put or file.get call.
 type cpCall struct {
@@ -29,7 +29,10 @@ type cpCall struct {
 	Workspace string
 	Path      string
 	Declared  int64
-	Caller    caller
+	// Bytes is what the call carries when that is known before the call, as a
+	// put's body is. The daily budget charges the larger of Declared and Bytes.
+	Bytes  int64
+	Caller caller
 
 	// wsNamed is set by Admit once the policy is read: the policy names the
 	// workspace. An event carries the workspace only then.

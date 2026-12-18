@@ -1,0 +1,8 @@
+{
+  "workspace": "workspace",
+  "path": "path",
+  "size": 7,
+  "sha256": "sha256",
+  "replace": true,
+  "content": "Y29udGVudA=="
+}

@@ -51,6 +51,7 @@ type cpFixture struct {
 	e1         bool
 	// daemonOwned and writable name base names the fake host treats as owned by
 	// the daemon's user and as writable by it.
+	clock       time.Time
 	daemonOwned map[string]bool
 	writable    map[string]bool
 	// accessErr names base names whose write-access check fails with an error
@@ -69,7 +70,7 @@ func newCPFixture(t *testing.T) *cpFixture {
 		t.Fatal(err)
 	}
 	f := &cpFixture{
-		t: t, root: root, bound: 24 << 20, e1: true,
+		t: t, root: root, bound: 24 << 20, e1: true, clock: time.Date(2026, 12, 18, 3, 0, 0, 0, time.UTC),
 		daemonOwned: map[string]bool{}, writable: map[string]bool{}, accessErr: map[string]error{}, events: &cpEventLog{},
 	}
 	f.policyPath = filepath.Join(root, "policy", "policy.toml")
@@ -97,7 +98,7 @@ func newCPFixture(t *testing.T) *cpFixture {
 		},
 		E1:    func() bool { return f.e1 },
 		Bound: func() int64 { return f.bound },
-		Now:   func() time.Time { return time.Date(2026, 12, 18, 3, 0, 0, 0, time.UTC) },
+		Now:   func() time.Time { return f.clock },
 		Roots: func() []cpRoot { return nil },
 	}
 	f.writePolicy(f.policyDoc())

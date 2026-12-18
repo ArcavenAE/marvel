@@ -194,6 +194,12 @@ func init() {
 			},
 			LocalOnly: true,
 		},
+		// file.put writes one file into the owner's jail for a caller. It answers
+		// only where the owner's policy allows it, and no key scope may call it
+		// yet beyond admin: the file scope lands with the cp scope work (P6).
+		daemonrpc.MethodFilePut: {
+			Handle: func(d *Daemon, p json.RawMessage, c caller) daemonrpc.Response { return d.handleFilePut(p, c) },
+		},
 		daemonrpc.MethodHeartbeat: {
 			Handle:   func(d *Daemon, p json.RawMessage, _ caller) daemonrpc.Response { return d.handleHeartbeat(p) },
 			Deferred: true,
