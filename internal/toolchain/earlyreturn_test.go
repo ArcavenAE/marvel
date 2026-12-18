@@ -34,7 +34,9 @@ import (
 // does not end the mark. A return inside a closure
 // that takes no testing parameter leaves only the closure and is not read. The
 // files are type-checked without their imports, so the variables resolve and
-// the imported names do not (a testing parameter is told by the import path its
+// the imported names do not (a var declaration, local or at package level in
+// any file, marks its variable like an assignment, and a function literal
+// value does not; a testing parameter is told by the import path its
 // qualifier resolves to, under any alias; a dot import of testing is an
 // error); a receiver that does not resolve is an error, not
 // a pass. It does not see an early return behind any other condition, so a
@@ -63,13 +65,14 @@ func earlyReturnTests(dir string) ([]string, error) {
 	var flagged []string
 	for pkg, files := range byPkg {
 		info := checkTolerantly(fset, pkg, files)
+		pkgEnv := packageEnvVars(files, info)
 		for _, file := range files {
 			for _, d := range file.Decls {
 				fn, ok := d.(*ast.FuncDecl)
 				if !ok || fn.Recv != nil || fn.Body == nil || !isTestName(fn.Name.Name) {
 					continue
 				}
-				hit, err := hasEnvReturn(fn, info, fset)
+				hit, err := hasEnvReturn(fn, info, fset, pkgEnv)
 				if err != nil {
 					return nil, err
 				}
@@ -229,21 +232,22 @@ func usesAny(x ast.Node, info *types.Info, set map[types.Object]bool) bool {
 	return used
 }
 
-// blockOwners maps each assignment in body to the block, case clause or comm
+// blockOwners maps each assignment and var spec in body to the block, case clause or comm
 // clause that holds it, so an assignment can be told from one nested deeper.
-func blockOwners(body *ast.BlockStmt) map[*ast.AssignStmt]ast.Node {
-	owners := map[*ast.AssignStmt]ast.Node{}
+func blockOwners(body *ast.BlockStmt) map[ast.Node]ast.Node {
+	owners := map[ast.Node]ast.Node{}
 	var stack []ast.Node
 	ast.Inspect(body, func(n ast.Node) bool {
 		if n == nil {
 			stack = stack[:len(stack)-1]
 			return true
 		}
-		if as, ok := n.(*ast.AssignStmt); ok {
+		switch n.(type) {
+		case *ast.AssignStmt, *ast.ValueSpec:
 			for i := len(stack) - 1; i >= 0; i-- {
 				switch stack[i].(type) {
 				case *ast.BlockStmt, *ast.CaseClause, *ast.CommClause:
-					owners[as] = stack[i]
+					owners[n] = stack[i]
 				default:
 					continue
 				}
@@ -256,13 +260,69 @@ func blockOwners(body *ast.BlockStmt) map[*ast.AssignStmt]ast.Node {
 	return owners
 }
 
+// envValue reports whether a value expression carries an environment result:
+// it calls one of the five functions or names a variable already marked. A
+// function literal does not, since its body runs when it is called.
+func envValue(x ast.Expr, info *types.Info, set map[types.Object]bool) bool {
+	if _, ok := x.(*ast.FuncLit); ok {
+		return false
+	}
+	return hasEnvCall(x) || usesAny(x, info, set)
+}
+
+// specEnv reports, for the i-th name of a var spec, whether its value carries
+// an environment result. A spec with one call for several names marks them all.
+func specEnv(vs *ast.ValueSpec, i int, info *types.Info, set map[types.Object]bool) bool {
+	vals := vs.Values
+	if len(vs.Names) == len(vs.Values) {
+		vals = vs.Values[i : i+1]
+	}
+	for _, v := range vals {
+		if envValue(v, info, set) {
+			return true
+		}
+	}
+	return false
+}
+
+// packageEnvVars returns the package-level variables, in any file of the
+// package, whose declaration takes an environment result, directly or from
+// another such variable.
+func packageEnvVars(files []*ast.File, info *types.Info) map[types.Object]bool {
+	set := map[types.Object]bool{}
+	for changed := true; changed; {
+		changed = false
+		for _, f := range files {
+			for _, d := range f.Decls {
+				gd, ok := d.(*ast.GenDecl)
+				if !ok || gd.Tok != token.VAR {
+					continue
+				}
+				for _, sp := range gd.Specs {
+					vs := sp.(*ast.ValueSpec)
+					for i, n := range vs.Names {
+						if o := info.Defs[n]; o != nil && !set[o] && specEnv(vs, i, info, set) {
+							set[o] = true
+							changed = true
+						}
+					}
+				}
+			}
+		}
+	}
+	return set
+}
+
 // hasEnvReturn reports whether fn has an environment-conditioned if whose
 // block returns with no report. It returns an error when a receiver of a
 // reporting call is an identifier the checker could not resolve, since the
 // lint cannot then tell whether the call reports the test.
-func hasEnvReturn(fn *ast.FuncDecl, info *types.Info, fset *token.FileSet) (bool, error) {
+func hasEnvReturn(fn *ast.FuncDecl, info *types.Info, fset *token.FileSet, pkgEnv map[types.Object]bool) (bool, error) {
 	tobjs := testingParamObjs(fn, info)
 	envVars := map[types.Object]bool{}
+	for o := range pkgEnv {
+		envVars[o] = true
+	}
 	envBlock := map[types.Object]ast.Node{}
 	owners := blockOwners(fn.Body)
 	found := false
@@ -275,6 +335,15 @@ func hasEnvReturn(fn *ast.FuncDecl, info *types.Info, fset *token.FileSet) (bool
 		// closure.
 		if lit, ok := n.(*ast.FuncLit); ok && !hasTestingParamType(lit.Type, info) {
 			return false
+		}
+		if vs, ok := n.(*ast.ValueSpec); ok {
+			for i, name := range vs.Names {
+				if o := info.Defs[name]; o != nil && specEnv(vs, i, info, envVars) {
+					envVars[o] = true
+					envBlock[o] = owners[vs]
+				}
+			}
+			return true
 		}
 		if as, ok := n.(*ast.AssignStmt); ok {
 			for i, l := range as.Lhs {
