@@ -353,6 +353,7 @@ func TestGoreleaserCheckReadsAPropertyNameThroughTheWholeCSIGrammar(t *testing.T
 		{"tilde final", "\x1b[3~"},
 		{"at-sign final", "\x1b[1@"},
 		{"angle parameter", "\x1b[>4;1m"},
+		{"slash intermediate", "\x1b[1/p"},
 	} {
 		line := strings.Replace(depBrews, "DEPRECATED:  brews", "DEPRECATED:  "+tc.seq+"brews", 1)
 		code, out := runGoreleaserCheck(t, checkHead+line+depTail, 2)
@@ -369,5 +370,32 @@ func TestGoreleaserCheckFailsClosedOnABareCSIBeforeTheName(t *testing.T) {
 	code, out := runGoreleaserCheck(t, checkHead+line+depTail, 2)
 	if code != 1 {
 		t.Errorf("a bare ESC[ before the name exited %d, want 1:\n%s", code, out)
+	}
+}
+
+// Two DEPRECATED markers on one line must each be read. A greedy match took the
+// name after the last marker and the count held one per line, so nfpms.builds
+// hid behind brews and the script exited 0 (director 01MA5M3GVE, codex 6418944355, M1).
+func TestGoreleaserCheckReadsEveryMarkerOnALine(t *testing.T) {
+	for name, line := range map[string]string{
+		"new first": "  \u2022 DEPRECATED:  nfpms.builds  should not be used anymore DEPRECATED:  brews  should not be used anymore\n",
+		"new last":  "  \u2022 DEPRECATED:  brews  should not be used anymore DEPRECATED:  nfpms.builds  should not be used anymore\n",
+	} {
+		code, out := runGoreleaserCheck(t, checkHead+line+depTail, 2)
+		if code != 1 {
+			t.Errorf("%s: two markers on one line exited %d, want 1:\n%s", name, code, out)
+		}
+		if !strings.Contains(out, "not on the allow-list: nfpms.builds") {
+			t.Errorf("%s: nfpms.builds is not named as failing:\n%s", name, out)
+		}
+	}
+}
+
+// A second marker with no name must fail, not be dropped beside a named one.
+func TestGoreleaserCheckFailsAnEmptySecondMarkerOnALine(t *testing.T) {
+	line := "  \u2022 DEPRECATED:  brews  should not be used anymore DEPRECATED:  \n"
+	code, out := runGoreleaserCheck(t, checkHead+line+depTail, 2)
+	if code != 1 {
+		t.Errorf("an empty second marker exited %d, want 1:\n%s", code, out)
 	}
 }
