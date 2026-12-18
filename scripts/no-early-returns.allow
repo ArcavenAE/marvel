@@ -1,0 +1,11 @@
+# Tests that return early on an environment condition by design, read by
+# TestEarlyReturnLintGatedPackagesAreClean in internal/toolchain.
+#
+# One "<package dir> <TestName>" per line, for example
+# "internal/session TestSomething": the exact top-level test, no wildcard. A
+# test in a package scripts/no-skips.sh gates that returns on runtime.GOOS,
+# exec.LookPath, os.Getenv, testing.Short or os.Geteuid without t.Skip, t.Error
+# or t.Fatal is a failure unless it is listed here. A listed test that is not
+# flagged is a failure too, so the list cannot go stale. The list is empty
+# today. Prefer t.Skip: no-skips.sh then names it, and its own allow list
+# (scripts/no-skips.allow) decides whether it may.
