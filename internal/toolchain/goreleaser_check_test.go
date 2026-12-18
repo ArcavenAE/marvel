@@ -210,3 +210,52 @@ func TestGoreleaserArchivesUseFormatsNotFormat(t *testing.T) {
 		}
 	}
 }
+
+// scriptCode returns the script's lines with comments and blank lines removed.
+func scriptCode(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "scripts", "goreleaser-check.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var code []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if t := strings.TrimSpace(l); t != "" && !strings.HasPrefix(t, "#") {
+			code = append(code, l)
+		}
+	}
+	return code
+}
+
+// A here-string needs a temp file in bash 3.2 and in zsh. Where the shell
+// cannot make one (a write-deny profile), the loop that reads the property
+// names reads nothing, the failure count stays 0, and the script exits 0 for a
+// deprecation that is not on the allow-list: the check passes open (review
+// 6417748032 on #1788, N1). The script reads its lists without one. A run that
+// could force the failure is not possible from a test here: sandbox-exec
+// refuses to nest inside a seat, and an fd limit or TMPDIR change did not make
+// bash 3.2 fail its here-string, so the test reads the script.
+func TestGoreleaserCheckReadsItsListsWithoutAHereString(t *testing.T) {
+	for _, l := range scriptCode(t) {
+		if strings.Contains(l, "<<") {
+			t.Errorf("the script feeds a loop from a here-string or here-document, which needs a temp file and reads nothing where the shell cannot make one, so a deprecation passes: %q", strings.TrimSpace(l))
+		}
+	}
+}
+
+// Control, passing before and after: the three outcomes the loops decide, read
+// through the real script under /bin/bash 3.2 (the env bash on PATH here).
+func TestGoreleaserCheckLoopsStillDecideAllowedAndNotAllowed(t *testing.T) {
+	if code, out := runGoreleaserCheck(t, checkHead+depBrews+depTail, 2); code != 0 {
+		t.Errorf("brews alone: exit %d, want 0:\n%s", code, out)
+	}
+	code, out := runGoreleaserCheck(t, checkHead+depNfpms+depFormat+depBrews+depTail, 2)
+	if code != 1 {
+		t.Errorf("two new properties beside brews: exit %d, want 1:\n%s", code, out)
+	}
+	for _, name := range []string{"nfpms.builds", "archives.format"} {
+		if !strings.Contains(out, "not on the allow-list: "+name) {
+			t.Errorf("%s is not named as failing:\n%s", name, out)
+		}
+	}
+}
