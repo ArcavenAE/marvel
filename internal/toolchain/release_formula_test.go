@@ -25,7 +25,7 @@ const fakeFormulaGh = `#!/bin/bash
 printf '%s\n' "$*" >> "$FAKE_GH_ARGS"
 case "$1 $2" in
 "release list") cat "$FAKE_RELEASES" ;;
-"release download") cat "$FAKE_CHECKSUMS" ;;
+"release download") cat "$FAKE_SUMS_DIR/$3" ;;
 "api repos/arcavenae/homebrew-tap/contents/Formula/marvel.rb" | "api repos/arcavenae/homebrew-tap/contents/Formula/marvel-rc.rb") cat "$FAKE_FORMULA" ;;
 *)
   echo "unexpected gh call: $*" >&2
@@ -88,6 +88,13 @@ func releaseJSON(rel ...[2]string) string {
 
 func runFormulaCheck(t *testing.T, releases, formula, checksums string) formulaRun {
 	t.Helper()
+	return runFormulaCheckSums(t, releases, formula, map[string]string{alphaTag: checksums})
+}
+
+// runFormulaCheckSums runs the step with checksums.txt text per release tag; a
+// tag with no entry has no release to download from.
+func runFormulaCheckSums(t *testing.T, releases, formula string, sums map[string]string) formulaRun {
+	t.Helper()
 	jobs, err := ciJobs(filepath.Join("..", "..", ".github", "workflows", "release-verify.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -113,14 +120,22 @@ func runFormulaCheck(t *testing.T, releases, formula, checksums string) formulaR
 		t.Fatal(err)
 	}
 	files := map[string]string{
-		filepath.Join(bin, "gh"):         fakeFormulaGh,
-		filepath.Join(root, "step.sh"):   script,
-		filepath.Join(root, "releases"):  releases,
-		filepath.Join(root, "formula"):   formula,
-		filepath.Join(root, "checksums"): checksums,
+		filepath.Join(bin, "gh"):        fakeFormulaGh,
+		filepath.Join(root, "step.sh"):  script,
+		filepath.Join(root, "releases"): releases,
+		filepath.Join(root, "formula"):  formula,
 	}
 	for p, c := range files {
 		if err := os.WriteFile(p, []byte(c), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sumsDir := filepath.Join(root, "sums")
+	if err := os.MkdirAll(sumsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for tag, text := range sums {
+		if err := os.WriteFile(filepath.Join(sumsDir, tag), []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -134,7 +149,7 @@ func runFormulaCheck(t *testing.T, releases, formula, checksums string) formulaR
 		"FAKE_GH_ARGS=" + argsPath,
 		"FAKE_RELEASES=" + filepath.Join(root, "releases"),
 		"FAKE_FORMULA=" + filepath.Join(root, "formula"),
-		"FAKE_CHECKSUMS=" + filepath.Join(root, "checksums"),
+		"FAKE_SUMS_DIR=" + sumsDir,
 	}
 	// The step's own literal env values reach the script, as they do in CI;
 	// an expression such as ${{ github.token }} has no value here.
@@ -279,5 +294,49 @@ func TestVerifyTapRunsOnAScheduleAndNotPerPush(t *testing.T) {
 	cron := fmt.Sprint(sched[0])
 	if !strings.Contains(cron, "*/2") {
 		t.Errorf("the schedule %s does not run every 2 hours", cron)
+	}
+}
+
+const (
+	newerAlpha    = "alpha-20261218-170654-0f6649b"
+	newerAlphaVer = "0.1.0-alpha.20261218.170654.0f6649b"
+	shaNewArm     = "1111111111111111111111111111111111111111111111111111111111111111"
+	shaNewAmd     = "2222222222222222222222222222222222222222222222222222222222222222"
+	olderAlpha    = "alpha-20261218-040544-8654e55"
+	olderAlphaVer = "0.1.0-alpha.20261218.040544.8654e55"
+)
+
+func newerSums() string {
+	return shaNewArm + "  marvel-darwin-arm64\n" + shaNewAmd + "  marvel-darwin-amd64\n"
+}
+
+// The tap's sync takes the newest alpha, so on a repo that releases per push
+// its formula usually names a release newer than the one 35 minutes old. That
+// is not a failure: the checked release is a floor.
+func TestVerifyFormulaPassesWhenTheTapIsAheadOfTheCheckedRelease(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	r := runFormulaCheckSums(t,
+		releaseJSON([2]string{newerAlpha, "10m"}, [2]string{alphaTag, "3h"}),
+		formulaText(newerAlphaVer, newerAlpha, shaNewArm, shaNewAmd),
+		map[string]string{alphaTag: checksumsText(), newerAlpha: newerSums()})
+	if r.err != nil {
+		t.Errorf("the formula names a newer release and matches it, and the step failed: %v\n%s", r.err, r.out)
+	}
+}
+
+func TestVerifyFormulaFailsWhenTheTapIsBehind(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	// The formula is consistent with an older release, so it matches its own
+	// release but the tap has not caught up to the checked one.
+	r := runFormulaCheckSums(t,
+		releaseJSON([2]string{alphaTag, "3h"}, [2]string{olderAlpha, "9h"}),
+		formulaText(olderAlphaVer, olderAlpha, shaArm, shaAmd),
+		map[string]string{alphaTag: checksumsText(), olderAlpha: checksumsText()})
+	if r.err == nil {
+		t.Errorf("the formula names a release older than the checked one and the step passed\n%s", r.out)
+	} else if !hasErrorLine(r.out, "the tap is behind", olderAlpha) {
+		t.Errorf("the step failed without an ::error:: line saying \"the tap is behind\" and naming %s:\n%s", olderAlpha, r.out)
 	}
 }
