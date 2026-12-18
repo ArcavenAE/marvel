@@ -1,5 +1,25 @@
 package daemon
 
+import (
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+// The cp string rules (docs/design/marvel-cp.md, sections 3 and 8). They run on
+// a path relative to a jail before any file system call, and they are the same
+// for file.put and file.get. They make no file system call themselves, so they
+// say nothing about links, parents or the jail: that is the jail's work (C4 to
+// C10).
+
+const (
+	// cpReservedDir is the jail's reserved directory for temporary files (C11).
+	cpReservedDir = ".marvel-cp-tmp"
+	// cpMaxComponent and cpMaxPath are the C2 limits, in bytes.
+	cpMaxComponent = 255
+	cpMaxPath      = 1024
+)
+
 // cpRefusal is a refused cp call. Rule is the design's rule id (C1, K1 and so
 // on), and Detail names the check without repeating the path, so a refusal can
 // be audited and sent on the wire without carrying the name a caller chose.
@@ -10,8 +30,102 @@ type cpRefusal struct {
 
 func (r *cpRefusal) Error() string { return "refused: " + r.Rule + " (" + r.Detail + ")" }
 
-// checkCPName runs the string rules on a path relative to a cp jail, before
-// any file system call: C1, C2, C3, C11, then K1.
+func cpRefuse(rule, detail string) error { return &cpRefusal{Rule: rule, Detail: detail} }
+
+// checkCPName runs the string rules on a path relative to a cp jail: C1, C2,
+// C3, C11, then K1, and returns a *cpRefusal for the first that applies.
 func checkCPName(rel string) error {
+	if err := checkCPRelative(rel); err != nil {
+		return err
+	}
+	if err := checkCPComponents(rel); err != nil {
+		return err
+	}
+	if err := checkCPPrintable(rel); err != nil {
+		return err
+	}
+	parts := strings.Split(rel, "/")
+	// C11 reserves the name at the jail's root only. The jail's default volume
+	// ignores case, so ".MARVEL-CP-TMP" is the same directory and is refused too.
+	if strings.EqualFold(parts[0], cpReservedDir) {
+		return cpRefuse("C11", "the first component is the reserved directory")
+	}
+	for _, c := range parts {
+		if cpCredentialName(c) {
+			return cpRefuse("K1", "credential file name; use marvel credential for key material")
+		}
+	}
 	return nil
+}
+
+// C1: relative only. A leading slash or backslash, a drive form such as "C:",
+// and an empty path are refused.
+func checkCPRelative(rel string) error {
+	switch {
+	case rel == "":
+		return cpRefuse("C1", "the path is empty")
+	case rel[0] == '/' || rel[0] == '\\':
+		return cpRefuse("C1", "the path is not relative to the jail")
+	case len(rel) >= 2 && rel[1] == ':' && cpASCIILetter(rel[0]):
+		return cpRefuse("C1", "the path has a drive or volume form")
+	}
+	return nil
+}
+
+func cpASCIILetter(b byte) bool { return b|0x20 >= 'a' && b|0x20 <= 'z' }
+
+// C2: no empty, "." or ".." component, no NUL, no component over 255 bytes, no
+// path over 1024 bytes.
+func checkCPComponents(rel string) error {
+	if len(rel) > cpMaxPath {
+		return cpRefuse("C2", "the path is over 1024 bytes")
+	}
+	if strings.IndexByte(rel, 0) >= 0 {
+		return cpRefuse("C2", "the path has a NUL")
+	}
+	for _, c := range strings.Split(rel, "/") {
+		switch {
+		case c == "":
+			return cpRefuse("C2", "the path has an empty component")
+		case c == "." || c == "..":
+			return cpRefuse("C2", "the path has a dot component")
+		case len(c) > cpMaxComponent:
+			return cpRefuse("C2", "a component is over 255 bytes")
+		}
+	}
+	return nil
+}
+
+// C3: each component is printable UTF-8 with no control characters. A leading
+// "-" is allowed, since the name is never passed to a shell. Format characters
+// such as a right-to-left override are not graphic, so they are refused with
+// the controls.
+func checkCPPrintable(rel string) error {
+	if !utf8.ValidString(rel) {
+		return cpRefuse("C3", "the path is not valid UTF-8")
+	}
+	for _, r := range rel {
+		if unicode.IsControl(r) || !unicode.IsGraphic(r) {
+			return cpRefuse("C3", "the path has a control or non-printing character")
+		}
+	}
+	return nil
+}
+
+// cpCredentialName is K1's fixed list of credential file names, matched on one
+// component without regard to case: auth.json, *.pem, id_* without .pub, .env,
+// *credentials*, *.kdbx. The owner cannot change it (V7).
+func cpCredentialName(component string) bool {
+	n := strings.ToLower(component)
+	switch {
+	case n == "auth.json", n == ".env":
+		return true
+	case strings.HasSuffix(n, ".pem"), strings.HasSuffix(n, ".kdbx"):
+		return true
+	case strings.HasPrefix(n, "id_") && !strings.HasSuffix(n, ".pub"):
+		return true
+	case strings.Contains(n, "credentials"):
+		return true
+	}
+	return false
 }
