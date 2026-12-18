@@ -141,7 +141,12 @@ func cpEventFor(l cpAuditLine) events.Event {
 	default:
 		return events.Event{}
 	}
-	sum := sha256.Sum256([]byte(l.Path))
+	// A path past its limit was not kept on the line: its digest and length were.
+	digest, plen := l.PathSHA256, l.PathLen
+	if digest == "" {
+		sum := sha256.Sum256([]byte(l.Path))
+		digest, plen = hex.EncodeToString(sum[:]), len(l.Path)
+	}
 	msg := fmt.Sprintf("%s %s", kind, l.Outcome)
 	ev := events.Event{Kind: kind, Severity: events.SeverityInfo, Workspace: l.Workspace}
 	if l.Outcome == "refused" {
@@ -149,7 +154,7 @@ func cpEventFor(l cpAuditLine) events.Event {
 		ev.Reason = l.Rule
 		msg += " " + l.Rule
 	}
-	ev.Message = fmt.Sprintf("%s path_sha256=%s path_len=%d", msg, hex.EncodeToString(sum[:]), len(l.Path))
+	ev.Message = fmt.Sprintf("%s path_sha256=%s path_len=%d", msg, digest, plen)
 	return ev
 }
 
