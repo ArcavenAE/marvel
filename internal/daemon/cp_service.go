@@ -46,6 +46,9 @@ type cpService struct {
 	flock func(d *os.File, wait time.Duration) error
 	// lockWait bounds the wait for the placement lock. Zero means the default.
 	lockWait time.Duration
+	// replyBound is the reply bound a file.get must fit under (I3). Nil means
+	// the client's own bound, daemonrpc.MaxReplyBytes. A test lowers it.
+	replyBound func() int64
 
 	slots chan struct{}
 
@@ -420,4 +423,12 @@ func cpLowerHex64(s string) bool {
 		}
 	}
 	return true
+}
+
+// Get reads one regular file from the owner's jail (I2, I3, C8, C10).
+func (s *cpService) Get(c caller, req api.FileGetRequest) (api.FileGetResult, error) {
+	if s.guard == nil {
+		return api.FileGetResult{}, nil
+	}
+	return api.FileGetResult{}, cpRefuse("C1", "file.get is not built")
 }

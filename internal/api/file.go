@@ -33,3 +33,23 @@ type FilePutResult struct {
 	OldSize   int64  `json:"old_size,omitempty"`
 	OldSHA256 string `json:"old_sha256,omitempty"`
 }
+
+// FileGetRequest is the file.get RPC's wire shape (docs/design/marvel-cp.md,
+// sections 2 and 5): one regular file, named relative to the jail.
+type FileGetRequest struct {
+	// Workspace names the jail (section 3).
+	Workspace string `json:"workspace"`
+	// Path is relative to the jail.
+	Path string `json:"path"`
+}
+
+// FileGetResult is the daemon's answer to a file.get. SHA256 is the digest of
+// the bytes the daemon read from the opened file (I2), in lower-case hex, so
+// the client can check it before it places the file. Content is base64 on the
+// wire, and the whole reply stays under the client's reply bound (I3).
+type FileGetResult struct {
+	Path    string `json:"path"`
+	Bytes   int64  `json:"bytes"`
+	SHA256  string `json:"sha256"`
+	Content []byte `json:"content"`
+}
