@@ -146,7 +146,11 @@ type Daemon struct {
 	seatStripLate  bool
 	seatSecretVars map[string]string
 	teamCtrl       *team.Controller
-	driver         *tmux.Driver
+	// cp serves file.put (docs/design/marvel-cp.md). Nil until the daemon is
+	// given a policy path, an audit file and the list of its own roots, and a
+	// nil cp refuses the method.
+	cp     *cpService
+	driver *tmux.Driver
 
 	// vitals is the host vitals sampler. It is built off unless the cluster
 	// config turns it on, and metricsPass drives it every VitalsEvery passes.

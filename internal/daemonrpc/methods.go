@@ -30,6 +30,7 @@ const (
 	MethodExposureAdd       = "exposure.add"
 	MethodExposureEnd       = "exposure.end"
 	MethodExposureVoid      = "exposure.void"
+	MethodFilePut           = "file.put"
 	MethodGet               = "get"
 	MethodHandoffPut        = "handoff.put"
 	MethodHeartbeat         = "heartbeat"
