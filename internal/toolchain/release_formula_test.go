@@ -689,3 +689,58 @@ func TestVerifyTapHeaderNamesBothChannels(t *testing.T) {
 		t.Errorf("the header does not say the formula check covers each channel (alpha and v*):\n%s", head)
 	}
 }
+
+// A list cut at gh's --limit can hide a whole channel. With more alphas newer
+// than the newest v* release than the limit holds, the v* channel has nothing
+// in the list, and "no release to check" would read as a pass. The step must
+// say it could not tell.
+
+// alphaChannelFor lists n alphas then the v* release, as alphasThenRC does, and
+// returns the alpha channel's formula and the checksums that match the newest
+// alpha.
+func alphaChannelFor(n int) (rel, alphaFormula string, sums map[string]string) {
+	rel, newest := alphasThenRC(n)
+	alphaFormula = formulaText(alphaVersionOf(newest), newest, shaArm, shaAmd)
+	sums = map[string]string{newest: checksumsText(), rcTag: newerSums()}
+	return rel, alphaFormula, sums
+}
+
+func TestVerifyFormulaFailsWhenMoreAlphasThanTheListHoldsHideTheVChannel(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	rel, alphaFormula, sums := alphaChannelFor(101)
+	r := runFormulaCheckRC(t, rel, alphaFormula, formulaText(rcVer, rcTag, shaNewArm, shaNewAmd), sums)
+	if r.err == nil {
+		t.Fatalf("101 alphas are newer than the v* release, the list holds 100, and the step passed as if there were no v* release to check\n%s", r.out)
+	}
+	if !hasErrorLine(r.out, "cut at the limit", "v") {
+		t.Errorf("the step failed without an ::error:: line saying the release list was cut at the limit and a v* release may be behind it:\n%s", r.out)
+	}
+}
+
+// Control: the v* release is the 100th entry, the last one the list holds, so
+// it is found and checked. This passes before and after the change.
+func TestVerifyFormulaChecksAVReleaseThatIsTheLastEntryTheListHolds(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	rel, alphaFormula, sums := alphaChannelFor(99)
+	ok := runFormulaCheckRC(t, rel, alphaFormula, formulaText(rcVer, rcTag, shaNewArm, shaNewAmd), sums)
+	if ok.err != nil {
+		t.Fatalf("both channels match, the v* release is the 100th entry, and the step failed: %v\n%s", ok.err, ok.out)
+	}
+	bad := runFormulaCheckRC(t, rel, alphaFormula, formulaText(rcVer, rcTag, shaNewArm, shaWrong), sums)
+	if bad.err == nil {
+		t.Errorf("the v* release is the 100th entry, its formula's sha256 is wrong and the step passed, so the channel was not read\n%s", bad.out)
+	}
+}
+
+// Control: a list the limit did not cut and that holds no v* release has
+// nothing to check for it, which is not an error. This passes before and after.
+func TestVerifyFormulaSkipsAVChannelWhenAShortListHasNoVRelease(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	r := runFormulaCheck(t, releaseJSON([2]string{alphaTag, "3h"}), formulaText(alphaVer, alphaTag, shaArm, shaAmd), checksumsText())
+	if r.err != nil {
+		t.Fatalf("a short list with one alpha and no v* release failed the step: %v\n%s", r.err, r.out)
+	}
+}
