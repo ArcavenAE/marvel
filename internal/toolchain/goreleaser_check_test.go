@@ -292,3 +292,49 @@ func TestGoreleaserCheckLoopsStillDecideAllowedAndNotAllowed(t *testing.T) {
 		}
 	}
 }
+
+// A DEPRECATED line with no readable name beside a named one must fail. The for
+// loops skip an empty field under a newline IFS, so without a count check the
+// empty name is dropped and the script exits 0 where the earlier while-read loop
+// failed it (review 6418385918 on #1789, N1).
+func TestGoreleaserCheckFailsADeprecatedLineWithNoNameBesideBrews(t *testing.T) {
+	empty := "  \u2022 DEPRECATED:  \n"
+	for name, out := range map[string]string{
+		"before brews": checkHead + empty + depBrews + depTail,
+		"after brews":  checkHead + depBrews + empty + depTail,
+	} {
+		code, got := runGoreleaserCheck(t, out, 2)
+		if code != 1 {
+			t.Errorf("%s: a DEPRECATED line with no name exited %d, want 1:\n%s", name, code, got)
+		}
+		if !strings.Contains(got, "no readable name") {
+			t.Errorf("%s: the failure does not say a name was unreadable:\n%s", name, got)
+		}
+	}
+}
+
+// set -f keeps a name that holds a glob character from being expanded against
+// the working directory: with a file named brews present, the name * must stay
+// a literal, fail the allow-list and be named (review 6418385918, N2).
+func TestGoreleaserCheckDoesNotExpandAGlobInAName(t *testing.T) {
+	work := t.TempDir()
+	if err := os.WriteFile(filepath.Join(work, "brews"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "goreleaser-check.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	star := "  \u2022 DEPRECATED:  *  should not be used anymore\n"
+	cmd := exec.Command(script)
+	cmd.Dir = work
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir(), "GORELEASER=" + fakeGoreleaser(t, checkHead+star+depTail, 2)}
+	out, err := cmd.CombinedOutput()
+	ee, ok := err.(*exec.ExitError)
+	if !ok || ee.ExitCode() != 1 {
+		t.Fatalf("a glob name beside a file named brews: err %v, want exit 1:\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "not on the allow-list: *") {
+		t.Errorf("the glob name is not named as failing:\n%s", out)
+	}
+}
