@@ -23,10 +23,25 @@ func decodeCPPolicy(data []byte) (cpPolicy, error) {
 	var p cpPolicy
 	md, err := toml.Decode(string(data), &p)
 	if err != nil {
-		return cpPolicy{}, errors.New("the cp policy is not valid TOML")
+		var pe toml.ParseError
+		if errors.As(err, &pe) {
+			return cpPolicy{}, errors.New("the cp policy is not valid TOML")
+		}
+		// Valid TOML whose value does not fit its field, a string for
+		// "enabled" for one. The library's text quotes the key and the types,
+		// and none of it is repeated here.
+		return cpPolicy{}, errors.New("the cp policy has a value of the wrong type")
 	}
 	if u := md.Undecoded(); len(u) > 0 {
 		return cpPolicy{}, fmt.Errorf("the cp policy has an unknown key %q", u[0].String())
+	}
+	// The library matches a key to a field without regard to case and counts it
+	// decoded, so Undecoded() cannot see "ENABLED". Two spellings of one key
+	// also land on one field in map order. Only the exact name is the key.
+	for _, k := range md.Keys() {
+		if k.String() != "enabled" {
+			return cpPolicy{}, fmt.Errorf("the cp policy has an unknown key %q", k.String())
+		}
 	}
 	return p, nil
 }
