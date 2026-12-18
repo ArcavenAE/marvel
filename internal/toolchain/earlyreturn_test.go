@@ -34,7 +34,9 @@ import (
 // does not end the mark. A return inside a closure
 // that takes no testing parameter leaves only the closure and is not read. The
 // files are type-checked without their imports, so the variables resolve and
-// the imported names do not; a receiver that does not resolve is an error, not
+// the imported names do not (a testing parameter is told by the import path its
+// qualifier resolves to, under any alias; a dot import of testing is an
+// error); a receiver that does not resolve is an error, not
 // a pass. It does not see an early return behind any other condition, so a
 // clean result is not a claim that every test runs to its end.
 func earlyReturnTests(dir string) ([]string, error) {
@@ -49,6 +51,11 @@ func earlyReturnTests(dir string) ([]string, error) {
 		file, err := parser.ParseFile(fset, f, nil, 0)
 		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", f, err)
+		}
+		for _, imp := range file.Imports {
+			if imp.Name != nil && imp.Name.Name == "." && imp.Path.Value == `"testing"` {
+				return nil, fmt.Errorf("%s dot-imports testing, so *T cannot be told from any other type; import it by name", f)
+			}
 		}
 		byPkg[file.Name.Name] = append(byPkg[file.Name.Name], file)
 		names[file] = filepath.Base(f)
@@ -132,8 +139,11 @@ func isTestName(name string) bool {
 	return !unicode.IsLower(r)
 }
 
-// isTestingParam reports whether a parameter type is *testing.T or testing.TB.
-func isTestingParam(e ast.Expr) bool {
+// isTestingParam reports whether a parameter type is *testing.T or testing.TB,
+// by the package the qualifier names: a selector whose X resolves to an import
+// of "testing" under any alias. The empty importer gives that import no T, but
+// the checker still records the qualifier as a *types.PkgName.
+func isTestingParam(e ast.Expr, info *types.Info) bool {
 	if star, ok := e.(*ast.StarExpr); ok {
 		e = star.X
 	}
@@ -142,17 +152,21 @@ func isTestingParam(e ast.Expr) bool {
 		return false
 	}
 	id, ok := sel.X.(*ast.Ident)
-	return ok && id.Name == "testing" && (sel.Sel.Name == "T" || sel.Sel.Name == "TB")
+	if !ok || (sel.Sel.Name != "T" && sel.Sel.Name != "TB") {
+		return false
+	}
+	pn, ok := info.Uses[id].(*types.PkgName)
+	return ok && pn.Imported().Path() == "testing"
 }
 
 // hasTestingParamType reports whether ft takes a *testing.T or testing.TB,
 // named or not: a function of that shape is a test body.
-func hasTestingParamType(ft *ast.FuncType) bool {
+func hasTestingParamType(ft *ast.FuncType, info *types.Info) bool {
 	if ft.Params == nil {
 		return false
 	}
 	for _, f := range ft.Params.List {
-		if isTestingParam(f.Type) {
+		if isTestingParam(f.Type, info) {
 			return true
 		}
 	}
@@ -169,7 +183,7 @@ func testingParamObjs(fn *ast.FuncDecl, info *types.Info) map[types.Object]bool 
 			return
 		}
 		for _, f := range ft.Params.List {
-			if !isTestingParam(f.Type) {
+			if !isTestingParam(f.Type, info) {
 				continue
 			}
 			for _, n := range f.Names {
@@ -259,7 +273,7 @@ func hasEnvReturn(fn *ast.FuncDecl, info *types.Info, fset *token.FileSet) (bool
 		}
 		// A return inside a closure that is not a test body leaves only the
 		// closure.
-		if lit, ok := n.(*ast.FuncLit); ok && !hasTestingParamType(lit.Type) {
+		if lit, ok := n.(*ast.FuncLit); ok && !hasTestingParamType(lit.Type, info) {
 			return false
 		}
 		if as, ok := n.(*ast.AssignStmt); ok {
