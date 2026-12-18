@@ -43,6 +43,23 @@ case "$1 $2" in
   jq -c --arg f "$fields" "$filter | map(with_entries(select(.key as \$k | (\$f | split(\",\") | index(\$k)))))" "$FAKE_RELEASES"
   ;;
 "release download") cat "$FAKE_SUMS_DIR/$3" ;;
+"release view")
+  # One release by tag, from the whole fixture: a tag is looked up directly, so
+  # the list's --limit does not apply. A tag with no release fails, as gh does.
+  fields=""
+  prev=""
+  for a in "$@"; do
+    [ "$prev" = "--json" ] && fields="$a"
+    prev="$a"
+  done
+  out=$(jq -c --arg t "$3" --arg f "$fields" '[.[] | select(.tagName == $t)] | first // empty | with_entries(select(.key as $k | ($f | split(",") | index($k))))' "$FAKE_RELEASES")
+  [ -n "$out" ] || { echo "release not found" >&2; exit 1; }
+  echo "$out"
+  ;;
+"api repos/ArcavenAE/marvel/git/matching-refs/tags/v")
+  # Every v* tag of the fixture, as the refs API lists them, with no limit.
+  jq -c '[.[] | select(.tagName | startswith("v")) | {ref: ("refs/tags/" + .tagName)}]' "$FAKE_RELEASES"
+  ;;
 "api repos/arcavenae/homebrew-tap/contents/Formula/marvel.rb")
   grep -q '^FAKE_GH_FAIL' "$FAKE_FORMULA" && exit 1
   cat "$FAKE_FORMULA"
@@ -705,16 +722,77 @@ func alphaChannelFor(n int) (rel, alphaFormula string, sums map[string]string) {
 	return rel, alphaFormula, sums
 }
 
-func TestVerifyFormulaFailsWhenMoreAlphasThanTheListHoldsHideTheVChannel(t *testing.T) {
+// The v channel finds its release by tag, never from the newest 100: a list
+// cut at the limit cannot hide it. ArcavenAE/marvel has 1176 releases, so the
+// 100 newest are alphas, and the v* release sits far behind the cut.
+func TestVerifyFormulaChecksAVTagBehindTheCut(t *testing.T) {
 	t.Parallel()
 	requireMatchPasses(t)
-	rel, alphaFormula, sums := alphaChannelFor(101)
-	r := runFormulaCheckRC(t, rel, alphaFormula, formulaText(rcVer, rcTag, shaNewArm, shaNewAmd), sums)
-	if r.err == nil {
-		t.Fatalf("101 alphas are newer than the v* release, the list holds 100, and the step passed as if there were no v* release to check\n%s", r.out)
+	rel, alphaFormula, sums := alphaChannelFor(1176)
+	ok := runFormulaCheckRC(t, rel, alphaFormula, formulaText(rcVer, rcTag, shaNewArm, shaNewAmd), sums)
+	if ok.err != nil {
+		t.Fatalf("both channels match, 1176 alphas are newer than the v* release and the list holds 100, and the step failed: %v\n%s", ok.err, ok.out)
 	}
-	if !hasErrorLine(r.out, "cut at the limit", "v") {
-		t.Errorf("the step failed without an ::error:: line saying the release list was cut at the limit and a v* release may be behind it:\n%s", r.out)
+	bad := runFormulaCheckRC(t, rel, alphaFormula, formulaText(rcVer, rcTag, shaNewArm, shaWrong), sums)
+	if bad.err == nil {
+		t.Fatalf("the v* release is behind the cut, its formula's sha256 is wrong and the step passed, so the channel was not read\n%s", bad.out)
+	}
+	if !hasErrorLine(bad.out, "marvel-rc.rb", "sha256", "marvel-darwin-amd64") {
+		t.Errorf("the step failed without an ::error:: line naming marvel-rc.rb and the asset whose sha256 differs:\n%s", bad.out)
+	}
+}
+
+// With 1176 releases and no v* tag among them, the v channel has nothing to
+// check. It skips and says so, and the step passes: the scheduled run must not
+// go red every two hours for a channel that has never had a release.
+func TestVerifyFormulaSkipsTheVChannelWhenNoVTagExistsAmongManyReleases(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	rel, newest := alphasThenRC(1176)
+	rel = strings.ReplaceAll(rel, `"tagName":"`+rcTag+`"`, `"tagName":"nightly-1"`)
+	alphaFormula := formulaText(alphaVersionOf(newest), newest, shaArm, shaAmd)
+	r := runFormulaCheckRC(t, rel, alphaFormula, formulaText("9.9.9", "none", shaWrong, shaWrong), map[string]string{newest: checksumsText()})
+	if r.err != nil {
+		t.Fatalf("1176 releases hold no v* tag and the step failed: %v\n%s", r.err, r.out)
+	}
+	if !strings.Contains(r.out, "no release to check for v") {
+		t.Errorf("the step passed without a line saying the v channel has no release to check:\n%s", r.out)
+	}
+}
+
+// The newest v* tag is the highest version, not the latest published: v0.1.10
+// was published before v0.1.9 here, and the tap's formula names v0.1.10.
+func TestVerifyFormulaPicksTheNewestVTagByVersion(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	rel := releaseJSON([2]string{alphaTag, "1h"}, [2]string{"v0.1.9", "70h"}, [2]string{"v0.1.10", "80h"})
+	sums := map[string]string{alphaTag: checksumsText(), "v0.1.10": newerSums(), "v0.1.9": checksumsText()}
+	ok := runFormulaCheckRC(t, rel, formulaText(alphaVer, alphaTag, shaArm, shaAmd), formulaText("0.1.10", "v0.1.10", shaNewArm, shaNewAmd), sums)
+	if ok.err != nil {
+		t.Fatalf("the formula names v0.1.10, the highest v* version, and the step failed: %v\n%s", ok.err, ok.out)
+	}
+	bad := runFormulaCheckRC(t, rel, formulaText(alphaVer, alphaTag, shaArm, shaAmd), formulaText("0.1.10", "v0.1.10", shaNewArm, shaWrong), sums)
+	if bad.err == nil {
+		t.Errorf("v0.1.10 is the highest version, its formula's sha256 is wrong and the step passed\n%s", bad.out)
+	}
+}
+
+// Control: 100 alphas, all younger than 35 minutes, fill the list and leave
+// the alpha channel nothing old enough to check, so one may be behind the cut.
+// That failure stays for the alpha channel. This passes before and after.
+func TestVerifyFormulaStillFailsWhenTheListIsFullOfAlphasTooYoungToCheck(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	var rel [][2]string
+	for i := 0; i < 100; i++ {
+		rel = append(rel, [2]string{fmt.Sprintf("alpha-20261218-%06d-aaaaaaa", 200000-i), "5m"})
+	}
+	r := runFormulaCheck(t, releaseJSON(rel...), formulaText(alphaVer, alphaTag, shaArm, shaAmd), checksumsText())
+	if r.err == nil {
+		t.Fatalf("100 alphas younger than 35 minutes fill the list and the step passed\n%s", r.out)
+	}
+	if !hasErrorLine(r.out, "cut at the limit", "alpha-") {
+		t.Errorf("the step failed without an ::error:: line saying the list was cut at the limit for alpha-*:\n%s", r.out)
 	}
 }
 
