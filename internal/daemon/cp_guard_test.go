@@ -352,3 +352,38 @@ func dirNames(t *testing.T, dir string) []string {
 	}
 	return out
 }
+
+// A workspace the policy names but gives no jail has no jail: both methods
+// refuse it (A3).
+func TestCPGuardWorkspaceWithoutAJailIsRefused(t *testing.T) {
+	f := newCPFixture(t)
+	f.writePolicy(strings.Replace(f.policyDoc(), "jail = "+`"`+f.jail+`"`+"\n", "", 1))
+	for _, m := range []string{"file.put", "file.get"} {
+		_, err := f.guard.Admit(f.call(m, "a.txt"))
+		r := wantCPRefusal(t, err, "A3")
+		if !strings.Contains(r.Detail, "jail") {
+			t.Errorf("detail %q does not name the missing jail", r.Detail)
+		}
+	}
+}
+
+// A refusal's detail can name a policy key, since A1 names the key to the
+// caller. The event leaves the host, so it carries the rule and not the detail.
+func TestCPGuardEventLeavesOutAPolicyKeyName(t *testing.T) {
+	f := newCPFixture(t)
+	f.writePolicy(f.policyDoc() + "\nzz-marker-key = 1\n")
+	_, err := f.guard.Admit(f.call("file.put", "a.txt"))
+	r := wantCPRefusal(t, err, "A1")
+	if !strings.Contains(r.Detail, "zz-marker-key") {
+		t.Fatalf("detail %q does not name the unknown key", r.Detail)
+	}
+	evs := f.events.all()
+	if len(evs) != 1 {
+		t.Fatalf("%d events, want 1", len(evs))
+	}
+	b, _ := json.Marshal(evs[0])
+	noPathText(t, "event", string(b), "zz-marker")
+	if !strings.Contains(string(b), "A1") {
+		t.Errorf("event %s lacks the rule", b)
+	}
+}
