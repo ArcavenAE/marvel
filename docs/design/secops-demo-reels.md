@@ -1,17 +1,15 @@
 # Security operations demo reels
 
+A viewer should be able to watch marvel run a security operations cluster
+where teams in different disciplines hand work to each other. Three short
+reels on one fictional cluster show that with no model login. Every command
+on screen is checked by a test, so the reels stay true as marvel changes.
+
 Design for review. No code lands until this doc and its plan
 ([secops-demo-reels-plan.md](secops-demo-reels-plan.md)) are reviewed.
 
 - Author: the product team's architect.
 - Checked against marvel `origin/main` 1e3b15c2.
-
-## Why
-
-A viewer should be able to watch marvel run a security operations cluster
-where teams in different disciplines hand work to each other. Three short
-reels on one fictional cluster show that with no model login. Every frame is
-checked by a test, so the reels stay true as marvel changes.
 
 ## How the design was reached
 
@@ -41,6 +39,7 @@ ruled on the items the vote left open.
 | HEALTH reads for a loop seat | the same run | "unknown": a loop has no heartbeat, so the watch pane leaves HEALTH out |
 | `marvel stop --teardown` ends every seat | the same run, teardown from an EXIT trap | false there: both loop panes outlived it in the scratch tmux server, so the reel's teardown also ends that server |
 | Seats can inject each other | not run | unverified; a driver script outside the seats types every handoff |
+| The name a one-replica seat comes back under after `marvel kill` | a scratch daemon (marvel 0.1.0-alpha.20261211, 5a5d3ef), one team with one `replicas = 1` role, `marvel kill <ws>/<team>-<role>-g1-0`, then `marvel get sessions` after 5 s | `-g1-0` again, as docs/media/c3.txt shows; the `-g1-1` in e2.txt comes from a two-replica role |
 
 ## The fictional org
 
@@ -91,7 +90,11 @@ every seat."
 `scripts/secops-reel.sh <reel>` types each handoff with
 `marvel inject secops/<seat> '<line>' --key Enter`, in a fixed order. Before
 the next hop it waits for each line to appear in `$SECOPS_LOG`, so timing
-never rests on sleeps alone.
+never rests on sleeps alone. Each wait has a deadline of 10 seconds. When a
+wait runs out, the driver prints the seat and the line it waited for, runs
+the teardown, and exits 1, so a dead seat fails the reel instead of hanging
+it. The reel 3 wait across the kill gets the same deadline, which leaves
+room for the reconcile tick that starts the replacement.
 
 ## Layout
 
@@ -138,7 +141,9 @@ The last frame is the lesson landing at threat-intel.
 Reel 3, "Seat down" (`docs/media/secops-3-seat-down.tape`):
 1. Halfway through the reel 1 chain, the tape runs
    `marvel kill secops/incident-response-commander-g1-0`.
-2. The watch table loses the row, and marvel starts `-g1-1`.
+2. The watch table loses the row, and marvel starts the replacement. The
+   role has one replica, so it comes back as `-g1-0` (see the premises
+   table); the reel shows the row go and return, with a new age.
 3. The replacement prints `resuming: INC-0042 opened` from its journal.
 4. The driver delivers the next hop, and the chain finishes.
 5. `marvel events` closes the reel on the kill and spawn records.
@@ -182,7 +187,8 @@ the forced vote.
 - The security engineer, who argued for two reels and a merged-fix last
   frame: "with no commit on screen, FIX-MERGED rests on a printed line rather
   than a real merge, so the caption must say the handoffs and the merge are
-  scripted." The caption carries this.
+  scripted." The caption names the handoffs as scripted. It names only the
+  handoffs because no merge appears on screen.
 - The monitoring lead, who argued for ending on the quiet alert source: "I
   still think a fix is only done when monitoring tunes the rule, and a chain
   without that step is incomplete." Reel 1 carries this as its tuning beat.
