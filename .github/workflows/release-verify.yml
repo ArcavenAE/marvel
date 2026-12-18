@@ -1,12 +1,15 @@
 # Release Verification
-# Triggers: after release workflow completes on main
-# Verifies that the homebrew-tap CI passed after formula push
+# Triggers: every 2 hours, and by hand.
+# Checks the homebrew-tap CI on main, and that the tap's formula for the newest
+# release older than 35 minutes names that release: its version, its urls and
+# the sha256 of each asset. It does not run per push, so no runner waits on the
+# tap's 15-minute formula sync.
 name: Release Verify
 
 on:
-  workflow_run:
-    workflows: ["Release", "CI"]
-    types: [completed]
+  schedule:
+    - cron: '23 */2 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,7 +17,6 @@ permissions:
 jobs:
   verify-tap:
     name: Verify Homebrew Tap
-    if: github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-26.04
     steps:
       - name: Harden the runner (Audit all outbound calls)
@@ -58,3 +60,76 @@ jobs:
           else
             echo "Homebrew tap CI status: $STATUS"
           fi
+
+      - name: Check the tap formula against the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIN_AGE_SECONDS: "2100"
+        run: |
+          set -euo pipefail
+
+          # One read, no poll. A release newer than 35 minutes may not have
+          # reached the tap yet (its sync runs every 15 minutes), so the
+          # newest older one is the one checked.
+          RELEASES=$(gh release list --repo ArcavenAE/marvel --limit 30 --json tagName,publishedAt,isDraft)
+          TAG=$(echo "$RELEASES" | jq -r --argjson age "$MIN_AGE_SECONDS" '
+            (now - $age) as $cut
+            | [.[] | select((.isDraft | not) and ((.publishedAt | fromdateiso8601) < $cut))]
+            | sort_by(.publishedAt) | last | .tagName // empty')
+          if [[ -z "$TAG" ]]; then
+            echo "no release to check"
+            exit 0
+          fi
+          echo "Checking the tap formula against $TAG"
+
+          case "$TAG" in
+            alpha-*)
+              FORMULA=marvel
+              WANT="0.1.0-${TAG//-/.}"
+              ;;
+            v*)
+              FORMULA=marvel-rc
+              WANT="${TAG#v}"
+              ;;
+            *)
+              echo "::error::release tag $TAG is neither alpha-* nor v*, so no tap formula is known for it"
+              exit 1
+              ;;
+          esac
+
+          TEXT=$(gh api "repos/arcavenae/homebrew-tap/contents/Formula/$FORMULA.rb" -H "Accept: application/vnd.github.raw+json")
+          SUMS=$(gh release download "$TAG" --repo ArcavenAE/marvel --pattern checksums.txt --output -)
+
+          BAD=0
+          GOT=$(printf '%s\n' "$TEXT" | sed -nE 's/^[[:space:]]*version "([^"]*)".*/\1/p' | head -1)
+          if [[ "$GOT" != "$WANT" ]]; then
+            echo "::error::Formula/$FORMULA.rb version is \"$GOT\", want \"$WANT\" for $TAG"
+            BAD=1
+          fi
+
+          PAIRS=0
+          while IFS=$'\t' read -r URL SHA; do
+            [[ -n "$URL" ]] || continue
+            PAIRS=$((PAIRS + 1))
+            ASSET="${URL##*/}"
+            if [[ "$URL" != */releases/download/"$TAG"/* ]]; then
+              echo "::error::Formula/$FORMULA.rb url $URL does not name $TAG"
+              BAD=1
+            fi
+            WANT_SHA=$(printf '%s\n' "$SUMS" | awk -v a="$ASSET" '$2 == a { print $1 }')
+            if [[ "$SHA" != "$WANT_SHA" ]]; then
+              echo "::error::Formula/$FORMULA.rb sha256 for $ASSET is $SHA, checksums.txt of $TAG has \"$WANT_SHA\""
+              BAD=1
+            fi
+          done < <(printf '%s\n' "$TEXT" | awk '
+            /^[[:space:]]*url "/ { match($0, /"[^"]*"/); u = substr($0, RSTART + 1, RLENGTH - 2); next }
+            /^[[:space:]]*sha256 "/ { match($0, /"[^"]*"/); print u "\t" substr($0, RSTART + 1, RLENGTH - 2) }')
+          if [[ "$PAIRS" -eq 0 ]]; then
+            echo "::error::Formula/$FORMULA.rb has no url and sha256 pair to compare with $TAG"
+            BAD=1
+          fi
+
+          if [[ "$BAD" -ne 0 ]]; then
+            exit 1
+          fi
+          echo "Formula/$FORMULA.rb matches $TAG ($PAIRS assets)."

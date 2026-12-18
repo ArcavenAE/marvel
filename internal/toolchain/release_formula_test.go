@@ -97,9 +97,11 @@ func runFormulaCheck(t *testing.T, releases, formula, checksums string) formulaR
 		t.Fatal("release-verify.yml has no verify-tap job")
 	}
 	var script string
+	stepEnv := map[string]string{}
 	for _, s := range job.Steps {
 		if s.Name == formulaStep {
 			script = s.Run
+			stepEnv = s.Env
 		}
 	}
 	if script == "" {
@@ -133,6 +135,13 @@ func runFormulaCheck(t *testing.T, releases, formula, checksums string) formulaR
 		"FAKE_RELEASES=" + filepath.Join(root, "releases"),
 		"FAKE_FORMULA=" + filepath.Join(root, "formula"),
 		"FAKE_CHECKSUMS=" + filepath.Join(root, "checksums"),
+	}
+	// The step's own literal env values reach the script, as they do in CI;
+	// an expression such as ${{ github.token }} has no value here.
+	for k, v := range stepEnv {
+		if !strings.Contains(v, "${{") {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
 	}
 	b, runErr := cmd.CombinedOutput()
 	var args []string
