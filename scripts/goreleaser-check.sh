@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Run goreleaser check and fail on anything it reports except the deprecated
+# properties named in scripts/goreleaser-deprecations.allow.
+#
+# goreleaser check exits 2 when the config is valid but uses a deprecated
+# property, and prints one "DEPRECATED:  <property>  should not be used anymore"
+# line for each. Treating every exit 2 as a pass would let a new deprecation in
+# unseen; treating it as a failure would block on brews, which waits on a
+# decision (marvel#1786). So this reads the property names and compares them to
+# the allow-list.
+#
+#   scripts/goreleaser-check.sh
+#
+# GORELEASER names the binary (default goreleaser). Exit 0 for a clean check or
+# one whose only deprecations are allow-listed; 1 for anything else, with the
+# reason on stderr.
+set -uo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+allow="$here/goreleaser-deprecations.allow"
+[[ -f "$allow" ]] || { echo "goreleaser-check: no allow-list at $allow" >&2; exit 1; }
+
+out="$("${GORELEASER:-goreleaser}" check 2>&1)"
+status=$?
+printf '%s\n' "$out"
+
+if (( status == 0 )); then
+  exit 0
+fi
+if (( status != 2 )); then
+  echo "goreleaser check exited $status" >&2
+  exit 1
+fi
+
+# On a CI runner goreleaser colors its output and wraps the property name in
+# escape codes, so strip them before reading names.
+esc="$(printf '\033')"
+plain="$(printf '%s\n' "$out" | sed "s/${esc}\[[0-9;]*m//g")"
+
+# Property names: the first word after "DEPRECATED:" on each such line.
+props="$(printf '%s\n' "$plain" | sed -n 's/.*DEPRECATED:[[:space:]]*\([^[:space:]]*\).*/\1/p')"
+if [[ -z "$props" ]]; then
+  echo "goreleaser check exited 2 but named no deprecated property" >&2
+  exit 1
+fi
+
+# Allowed names: the first word of each non-comment line.
+allowed="$(sed -e 's/#.*//' "$allow" | awk 'NF { print $1 }')"
+
+# Whole-name match, with no pipe into a quiet grep: under pipefail that grep can
+# lose to SIGPIPE and read a match as none (script_pipefail_test.go).
+bad=0
+while IFS= read -r p; do
+  found=0
+  while IFS= read -r a; do
+    if [[ "$a" == "$p" ]]; then found=1; fi
+  done <<< "$allowed"
+  if (( ! found )); then
+    echo "goreleaser check: deprecated property not on the allow-list: $p" >&2
+    bad=1
+  fi
+done <<< "$props"
+exit "$bad"

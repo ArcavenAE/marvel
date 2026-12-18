@@ -307,15 +307,19 @@ jobs:
           go-version-file: 'go.mod'
           cache-dependency-path: go.sum
 
-      - name: Check the goreleaser config
-        # check exits 2 for a deprecated property (brews has no single-binary
-        # replacement, and archives.format predates this job), so it reports
-        # and does not gate. The snapshot and the formula listing below gate.
-        continue-on-error: true
+      - name: Install goreleaser
+        # The same pinned release the snapshot step below runs, installed and not run, so
+        # the check step can read its output.
         uses: step-security/goreleaser-action@e91207bb836a83eca7cb8b2e61024bcb6dc3c458 # v7.3.0
         with:
           version: v2.18.3
-          args: check
+          install-only: true
+
+      - name: Check the goreleaser config
+        # goreleaser check exits 2 for a deprecated property. The script fails the step on any
+        # deprecation that is not in scripts/goreleaser-deprecations.allow, so a new one fails here.
+        # brews is the one allowed entry, waiting on marvel#1786.
+        run: scripts/goreleaser-check.sh
 
       - name: Build a snapshot, publishing nothing
         uses: step-security/goreleaser-action@e91207bb836a83eca7cb8b2e61024bcb6dc3c458 # v7.3.0
