@@ -163,6 +163,16 @@ func TestGoreleaserCheckReadsAPropertyNameThroughNonColorEscapes(t *testing.T) {
 	}
 }
 
+// The stated limit: an OSC 8 hyperlink around the name is not stripped, so the
+// name is read garbled and fails closed, never passes.
+func TestGoreleaserCheckFailsClosedOnAnOSCLinkAroundTheName(t *testing.T) {
+	line := strings.Replace(depBrews, "DEPRECATED:  brews", "DEPRECATED:  \x1b]8;;https://goreleaser.com\x1b\\brews\x1b]8;;\x1b\\", 1)
+	code, out := runGoreleaserCheck(t, checkHead+line+depTail, 2)
+	if code != 1 || !strings.Contains(out, "not on the allow-list") {
+		t.Errorf("an OSC 8 link around the name must fail closed and name a property not on the allow-list; got exit %d:\n%s", code, out)
+	}
+}
+
 // stepBlock returns the text of the named step of the goreleaser-check job in
 // ci.yml, from its "- name:" line to the next step.
 func stepBlock(t *testing.T, name string) string {
