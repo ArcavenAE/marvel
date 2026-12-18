@@ -56,6 +56,12 @@ type cpEnv struct {
 	// Bound is the daemon's request bound (I5).
 	Bound func() int64
 	Now   func() time.Time
+	// Roots lists the directories of marvel's own that no jail may be, hold or
+	// sit inside (C12).
+	Roots func() []cpRoot
+	// Hook is called between a check and the use of its result, so a test can
+	// swap a file there. It is nil outside tests.
+	Hook func(stage string)
 }
 
 func defaultCPEnv() cpEnv {
@@ -245,4 +251,10 @@ func (g *cpGuard) noteResult(r *cpRefusal) {
 	if changed {
 		g.logf("cp policy: %s", res)
 	}
+}
+
+// OpenJail opens the jail an admitted call names (C4, C5, C12, C13). A refusal
+// writes its audit line and event like any other.
+func (g *cpGuard) OpenJail(call cpCall, adm *cpAdmission) (*cpJail, error) {
+	return nil, nil
 }

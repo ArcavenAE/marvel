@@ -265,3 +265,45 @@ func TestCPDefaultAccessCheckAsksTheKernel(t *testing.T) {
 		t.Error("the default says an E1 profile covers cp jails; none exists yet")
 	}
 }
+
+// A1, ruled into P3: the configured policy path must be its own real path, so a
+// link in any parent component is refused, and the descriptor that was opened
+// must be the file the resolved path names.
+func TestCPPolicyPathMustBeItsOwnRealPath(t *testing.T) {
+	f := newCPFixture(t)
+	link := filepath.Join(f.root, "policylink")
+	if err := os.Symlink(filepath.Dir(f.policyPath), link); err != nil {
+		t.Fatal(err)
+	}
+	f.policyPath = filepath.Join(link, "policy.toml")
+	f.rebuild()
+	for _, m := range []string{"file.put", "file.get"} {
+		_, err := f.guard.Admit(f.call(m, "a.txt"))
+		r := wantCPRefusal(t, err, "A1")
+		if !strings.Contains(r.Detail, "real path") {
+			t.Errorf("%s: detail %q does not say the path is not its own real path", m, r.Detail)
+		}
+		noPathText(t, "refusal", r.Error(), f.root)
+	}
+}
+
+func TestCPPolicyRefusedWhenSwappedBetweenTheOpenAndTheResolve(t *testing.T) {
+	f := newCPFixture(t)
+	other := filepath.Join(filepath.Dir(f.policyPath), "other.toml")
+	if err := os.WriteFile(other, []byte(f.policyDoc()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f.env.Hook = func(stage string) {
+		if stage == "policy-opened" {
+			if err := os.Rename(other, f.policyPath); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	f.rebuild()
+	_, err := f.guard.Admit(f.call("file.put", "a.txt"))
+	r := wantCPRefusal(t, err, "A1")
+	if !strings.Contains(r.Detail, "changed") {
+		t.Errorf("detail %q does not say the file changed under the read", r.Detail)
+	}
+}
