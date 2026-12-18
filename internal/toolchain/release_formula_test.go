@@ -58,7 +58,8 @@ case "$1 $2" in
   ;;
 "api repos/ArcavenAE/marvel/git/matching-refs/tags/v")
   # Every v* tag of the fixture, as the refs API lists them, with no limit.
-  jq -c '[.[] | select(.tagName | startswith("v")) | {ref: ("refs/tags/" + .tagName)}]' "$FAKE_RELEASES"
+  # FAKE_EXTRA_TAGS holds v* tags that have no release, one per line.
+  jq -c --rawfile x "$FAKE_EXTRA_TAGS" '([.[] | select(.tagName | startswith("v")) | .tagName] + ($x | split("\n") | map(select(. != "")))) | map({ref: ("refs/tags/" + .)})' "$FAKE_RELEASES"
   ;;
 "api repos/arcavenae/homebrew-tap/contents/Formula/marvel.rb")
   grep -q '^FAKE_GH_FAIL' "$FAKE_FORMULA" && exit 1
@@ -143,6 +144,13 @@ func runFormulaCheckSums(t *testing.T, releases, formula string, sums map[string
 // Formula/marvel-rc.rb; the other runners serve the same text for both.
 func runFormulaCheckRC(t *testing.T, releases, formula, formulaRC string, sums map[string]string) formulaRun {
 	t.Helper()
+	return runFormulaCheckTags(t, releases, formula, formulaRC, sums, "")
+}
+
+// runFormulaCheckTags also lists extraTags, one v* tag per line, in the refs
+// API with no release behind them.
+func runFormulaCheckTags(t *testing.T, releases, formula, formulaRC string, sums map[string]string, extraTags string) formulaRun {
+	t.Helper()
 	jobs, err := ciJobs(filepath.Join("..", "..", ".github", "workflows", "release-verify.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -173,6 +181,7 @@ func runFormulaCheckRC(t *testing.T, releases, formula, formulaRC string, sums m
 		filepath.Join(root, "releases"):  releases,
 		filepath.Join(root, "formula"):   formula,
 		filepath.Join(root, "formularc"): formulaRC,
+		filepath.Join(root, "extratags"): extraTags,
 	}
 	for p, c := range files {
 		if err := os.WriteFile(p, []byte(c), 0o755); err != nil {
@@ -199,6 +208,7 @@ func runFormulaCheckRC(t *testing.T, releases, formula, formulaRC string, sums m
 		"FAKE_RELEASES=" + filepath.Join(root, "releases"),
 		"FAKE_FORMULA=" + filepath.Join(root, "formula"),
 		"FAKE_FORMULA_RC=" + filepath.Join(root, "formularc"),
+		"FAKE_EXTRA_TAGS=" + filepath.Join(root, "extratags"),
 		"FAKE_SUMS_DIR=" + sumsDir,
 	}
 	// The step's own literal env values reach the script, as they do in CI;
@@ -293,9 +303,10 @@ func TestVerifyFormulaPassesWhenNoReleaseIsOldEnough(t *testing.T) {
 		t.Errorf("the step did not say \"no release to check\":\n%s", r.out)
 	}
 	for _, a := range r.args {
-		// The v channel lists its tags first, so the refs call is allowed; the
-		// tap and the release files must stay unread.
-		if strings.HasPrefix(a, "release download") || strings.HasPrefix(a, "api repos/arcavenae/homebrew-tap") {
+		// The v channel lists its tags first, so the refs call is the one api
+		// call allowed; the tap, a release and its files must stay unread.
+		if strings.HasPrefix(a, "release download") || strings.HasPrefix(a, "release view") ||
+			(strings.HasPrefix(a, "api ") && !strings.HasPrefix(a, "api repos/ArcavenAE/marvel/git/matching-refs/")) {
 			t.Errorf("the step read %q although no release was old enough to check", a)
 		}
 	}
@@ -776,6 +787,30 @@ func TestVerifyFormulaPicksTheNewestVTagByVersion(t *testing.T) {
 	bad := runFormulaCheckRC(t, rel, formulaText(alphaVer, alphaTag, shaArm, shaAmd), formulaText("0.1.10", "v0.1.10", shaNewArm, shaWrong), sums)
 	if bad.err == nil {
 		t.Errorf("v0.1.10 is the highest version, its formula's sha256 is wrong and the step passed\n%s", bad.out)
+	}
+}
+
+// A v* tag in the refs list whose release cannot be read fails the step: an
+// unreadable release is never read as none. v9.9.9 is the newest tag by
+// version and has no release row; v0.2.0 below it is fine, so a step that
+// skipped the unreadable tag and went on would pass.
+func TestVerifyFormulaFailsWhenAVTagHasNoReadableRelease(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	rel := releaseJSON([2]string{alphaTag, "1h"}, [2]string{rcTag, "80h"})
+	sums := map[string]string{alphaTag: checksumsText(), rcTag: newerSums()}
+	alphaFormula := formulaText(alphaVer, alphaTag, shaArm, shaAmd)
+	rcFormula := formulaText(rcVer, rcTag, shaNewArm, shaNewAmd)
+	ok := runFormulaCheckTags(t, rel, alphaFormula, rcFormula, sums, "")
+	if ok.err != nil {
+		t.Fatalf("control: the v* release and its formula match and the step failed: %v\n%s", ok.err, ok.out)
+	}
+	bad := runFormulaCheckTags(t, rel, alphaFormula, rcFormula, sums, "v9.9.9\n")
+	if bad.err == nil {
+		t.Fatalf("the refs list holds v9.9.9, which has no release, and the step passed as if it were not there\n%s", bad.out)
+	}
+	if !hasErrorLine(bad.out, "could not read the release of tag", "v9.9.9") {
+		t.Errorf("the step failed without an ::error:: line saying the release of tag v9.9.9 could not be read:\n%s", bad.out)
 	}
 }
 
