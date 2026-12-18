@@ -62,7 +62,12 @@ const cpTestDaemonUID = 4242
 
 func newCPFixture(t *testing.T) *cpFixture {
 	t.Helper()
-	root := t.TempDir()
+	// A real path: the policy path must be its own real path (A1), and
+	// t.TempDir on macOS goes through a link.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	f := &cpFixture{
 		t: t, root: root, bound: 24 << 20, e1: true,
 		daemonOwned: map[string]bool{}, writable: map[string]bool{}, accessErr: map[string]error{}, events: &cpEventLog{},
@@ -93,6 +98,7 @@ func newCPFixture(t *testing.T) *cpFixture {
 		E1:    func() bool { return f.e1 },
 		Bound: func() int64 { return f.bound },
 		Now:   func() time.Time { return time.Date(2026, 12, 18, 3, 0, 0, 0, time.UTC) },
+		Roots: func() []cpRoot { return nil },
 	}
 	f.writePolicy(f.policyDoc())
 	f.openAudit()
