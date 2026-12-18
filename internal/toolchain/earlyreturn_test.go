@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -25,33 +26,78 @@ import (
 // The check reads one idiom, an if whose condition calls one of those five
 // functions, or tests a variable set from one of them earlier in the function,
 // and whose block returns with no reporting call. A reporting call counts only
-// when it is made on a *testing.T or testing.TB parameter the function or one
-// of its closures holds. It does not see an early return behind any other
-// condition, so a clean result is not a claim that every test runs to its end.
+// when it is made on the *testing.T or testing.TB parameter variable the
+// function or one of its test-body closures declares; a variable of the same
+// name that shadows it does not count. A variable carries the environment
+// result only until it is assigned something else. A return inside a closure
+// that takes no testing parameter leaves only the closure and is not read. The
+// files are type-checked without their imports, so the variables resolve and
+// the imported names do not; a receiver that does not resolve is an error, not
+// a pass. It does not see an early return behind any other condition, so a
+// clean result is not a claim that every test runs to its end.
 func earlyReturnTests(dir string) ([]string, error) {
-	files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+	paths, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
 	if err != nil {
 		return nil, err
 	}
-	var flagged []string
 	fset := token.NewFileSet()
-	for _, f := range files {
+	byPkg := map[string][]*ast.File{}
+	names := map[*ast.File]string{}
+	for _, f := range paths {
 		file, err := parser.ParseFile(fset, f, nil, 0)
 		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", f, err)
 		}
-		for _, d := range file.Decls {
-			fn, ok := d.(*ast.FuncDecl)
-			if !ok || fn.Recv != nil || fn.Body == nil || !isTestName(fn.Name.Name) {
-				continue
-			}
-			if hasEnvReturn(fn) {
-				flagged = append(flagged, filepath.Base(f)+":"+fn.Name.Name)
+		byPkg[file.Name.Name] = append(byPkg[file.Name.Name], file)
+		names[file] = filepath.Base(f)
+	}
+	var flagged []string
+	for pkg, files := range byPkg {
+		info := checkTolerantly(fset, pkg, files)
+		for _, file := range files {
+			for _, d := range file.Decls {
+				fn, ok := d.(*ast.FuncDecl)
+				if !ok || fn.Recv != nil || fn.Body == nil || !isTestName(fn.Name.Name) {
+					continue
+				}
+				hit, err := hasEnvReturn(fn, info, fset)
+				if err != nil {
+					return nil, err
+				}
+				if hit {
+					flagged = append(flagged, names[file]+":"+fn.Name.Name)
+				}
 			}
 		}
 	}
 	slices.Sort(flagged)
 	return flagged, nil
+}
+
+// emptyImporter gives every import an empty package, so a file type-checks
+// without the module's dependencies. Selectors into an import stay unresolved
+// (their errors are dropped); the variables, parameters and closures the lint
+// reads are the file's own and resolve.
+type emptyImporter struct{}
+
+func (emptyImporter) Import(path string) (*types.Package, error) {
+	pkg := types.NewPackage(path, path[strings.LastIndex(path, "/")+1:])
+	pkg.MarkComplete()
+	return pkg, nil
+}
+
+// checkTolerantly type-checks the files of one package and returns what it
+// resolved. Errors are expected and dropped; an identifier the checker could
+// not resolve is absent from Uses, and the lint reports that instead of
+// passing the test.
+func checkTolerantly(fset *token.FileSet, pkg string, files []*ast.File) *types.Info {
+	info := &types.Info{
+		Defs: map[*ast.Ident]types.Object{},
+		Uses: map[*ast.Ident]types.Object{},
+	}
+	conf := types.Config{Importer: emptyImporter{}, Error: func(error) {}}
+	_, _ = conf.Check(pkg, fset, files, info)
+	return info
 }
 
 // envCalls are the calls that make an if-condition environmental.
@@ -97,10 +143,25 @@ func isTestingParam(e ast.Expr) bool {
 	return ok && id.Name == "testing" && (sel.Sel.Name == "T" || sel.Sel.Name == "TB")
 }
 
-// testingParams collects the names of the *testing.T and testing.TB parameters
-// of fn and of every function literal inside it.
-func testingParams(fn *ast.FuncDecl) map[string]bool {
-	names := map[string]bool{}
+// hasTestingParamType reports whether ft takes a *testing.T or testing.TB,
+// named or not: a function of that shape is a test body.
+func hasTestingParamType(ft *ast.FuncType) bool {
+	if ft.Params == nil {
+		return false
+	}
+	for _, f := range ft.Params.List {
+		if isTestingParam(f.Type) {
+			return true
+		}
+	}
+	return false
+}
+
+// testingParamObjs collects the variables that are the *testing.T or
+// testing.TB parameters of fn and of every function literal inside it, by the
+// object the checker bound each name to.
+func testingParamObjs(fn *ast.FuncDecl, info *types.Info) map[types.Object]bool {
+	objs := map[types.Object]bool{}
 	add := func(ft *ast.FuncType) {
 		if ft.Params == nil {
 			return
@@ -110,7 +171,9 @@ func testingParams(fn *ast.FuncDecl) map[string]bool {
 				continue
 			}
 			for _, n := range f.Names {
-				names[n.Name] = true
+				if o := info.Defs[n]; o != nil {
+					objs[o] = true
+				}
 			}
 		}
 	}
@@ -121,7 +184,7 @@ func testingParams(fn *ast.FuncDecl) map[string]bool {
 		}
 		return true
 	})
-	return names
+	return objs
 }
 
 // hasEnvCall reports whether x holds one of the environment calls.
@@ -138,11 +201,11 @@ func hasEnvCall(x ast.Node) bool {
 	return env
 }
 
-// usesAny reports whether x names one of the identifiers in set.
-func usesAny(x ast.Node, set map[string]bool) bool {
+// usesAny reports whether x names a variable in set, by object.
+func usesAny(x ast.Node, info *types.Info, set map[types.Object]bool) bool {
 	used := false
 	ast.Inspect(x, func(m ast.Node) bool {
-		if id, ok := m.(*ast.Ident); ok && set[id.Name] {
+		if id, ok := m.(*ast.Ident); ok && set[info.Uses[id]] {
 			used = true
 		}
 		return true
@@ -150,22 +213,51 @@ func usesAny(x ast.Node, set map[string]bool) bool {
 	return used
 }
 
-func hasEnvReturn(fn *ast.FuncDecl) bool {
-	tnames := testingParams(fn)
-	envVars := map[string]bool{}
+// hasEnvReturn reports whether fn has an environment-conditioned if whose
+// block returns with no report. It returns an error when a receiver of a
+// reporting call is an identifier the checker could not resolve, since the
+// lint cannot then tell whether the call reports the test.
+func hasEnvReturn(fn *ast.FuncDecl, info *types.Info, fset *token.FileSet) (bool, error) {
+	tobjs := testingParamObjs(fn, info)
+	envVars := map[types.Object]bool{}
 	found := false
+	var rerr error
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		if found {
+		if found || rerr != nil {
+			return false
+		}
+		// A return inside a closure that is not a test body leaves only the
+		// closure.
+		if lit, ok := n.(*ast.FuncLit); ok && !hasTestingParamType(lit.Type) {
 			return false
 		}
 		if as, ok := n.(*ast.AssignStmt); ok {
-			for _, r := range as.Rhs {
-				if hasEnvCall(r) {
-					for _, l := range as.Lhs {
-						if id, ok := l.(*ast.Ident); ok && id.Name != "_" {
-							envVars[id.Name] = true
-						}
+			for i, l := range as.Lhs {
+				id, ok := l.(*ast.Ident)
+				if !ok || id.Name == "_" {
+					continue
+				}
+				o := info.Defs[id]
+				if o == nil {
+					o = info.Uses[id]
+				}
+				if o == nil {
+					continue
+				}
+				rhs := as.Rhs
+				if len(as.Lhs) == len(as.Rhs) {
+					rhs = as.Rhs[i : i+1]
+				}
+				env := false
+				for _, r := range rhs {
+					if hasEnvCall(r) || usesAny(r, info, envVars) {
+						env = true
 					}
+				}
+				if env {
+					envVars[o] = true
+				} else {
+					delete(envVars, o)
 				}
 			}
 			return true
@@ -174,7 +266,7 @@ func hasEnvReturn(fn *ast.FuncDecl) bool {
 		if !ok {
 			return true
 		}
-		env := hasEnvCall(ifs.Cond) || usesAny(ifs.Cond, envVars)
+		env := hasEnvCall(ifs.Cond) || usesAny(ifs.Cond, info, envVars)
 		if ifs.Init != nil && hasEnvCall(ifs.Init) {
 			env = true
 		}
@@ -189,20 +281,31 @@ func hasEnvReturn(fn *ast.FuncDecl) bool {
 			case *ast.ReturnStmt:
 				returns = true
 			case *ast.CallExpr:
-				if sel, ok := v.Fun.(*ast.SelectorExpr); ok && reportCalls[sel.Sel.Name] {
-					if id, ok := sel.X.(*ast.Ident); ok && tnames[id.Name] {
-						reports = true
-					}
+				sel, ok := v.Fun.(*ast.SelectorExpr)
+				if !ok || !reportCalls[sel.Sel.Name] {
+					break
+				}
+				id, ok := sel.X.(*ast.Ident)
+				if !ok {
+					break
+				}
+				o := info.Uses[id]
+				if o == nil {
+					rerr = fmt.Errorf("%s: cannot resolve %s, so the lint cannot tell whether %s.%s reports the test", fset.Position(id.Pos()), id.Name, id.Name, sel.Sel.Name)
+					return false
+				}
+				if tobjs[o] {
+					reports = true
 				}
 			}
 			return true
 		})
-		if returns && !reports {
+		if returns && !reports && rerr == nil {
 			found = true
 		}
 		return true
 	})
-	return found
+	return found, rerr
 }
 
 // earlyReturnAllowed reads scripts/no-early-returns.allow: one
