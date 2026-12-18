@@ -28,8 +28,7 @@ type putFixture struct {
 func newPutFixture(t *testing.T) *putFixture {
 	t.Helper()
 	f := newCPFixture(t)
-	f.env.Roots = func() []cpRoot { return nil }
-	f.rebuild()
+	f.daemonOwned[cpReservedDir] = true
 	return &putFixture{cpFixture: f, svc: newCPService(f.guard, f.audit)}
 }
 
