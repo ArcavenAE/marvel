@@ -73,9 +73,11 @@ jobs:
           # have reached the tap yet (its sync runs every 15 minutes), so each
           # channel checks its newest release older than that. Pre-releases
           # are checked: every alpha is one. CI keeps the 30 newest alphas, so
-          # a list of 30 can hold alphas only; the list is long enough to reach
-          # the newest v* release behind them.
-          RELEASES=$(gh release list --repo ArcavenAE/marvel --limit 100 --json tagName,publishedAt,isDraft)
+          # a list of 30 can hold alphas only. The list holds 100, enough to
+          # reach the newest v* release behind them; if it still fills the
+          # limit and a channel has no release in it, the step fails.
+          LIMIT=100
+          RELEASES=$(gh release list --repo ArcavenAE/marvel --limit "$LIMIT" --json tagName,publishedAt,isDraft)
 
           # A list with no alpha-* and no v* release (empty, or other tags
           # only) would leave both channels with nothing to check and pass.
@@ -95,6 +97,14 @@ jobs:
               return 1
             }
             if [[ -z "$TAG" ]]; then
+              # A list that fills the limit may have cut this channel off: more
+              # newer releases than the limit holds hide every release of it.
+              # gh release list has no tag filter, so say so and fail rather
+              # than read an empty channel as nothing to check.
+              if [[ "$(echo "$RELEASES" | jq 'length')" -ge "$LIMIT" ]]; then
+                echo "::error::the release list was cut at the limit of $LIMIT and holds no release old enough for $PREFIX*, so one may be behind it and was not checked"
+                return 1
+              fi
               echo "no release to check for $PREFIX* ($FORMULA)"
               return 0
             fi
@@ -127,7 +137,7 @@ jobs:
             CHECKED_AT=$(echo "$RELEASES" | jq -r --arg t "$TAG" '[.[] | select(.tagName == $t)] | first | .publishedAt') || return 1
             FORMULA_AT=$(echo "$RELEASES" | jq -r --arg t "$FTAG" '[.[] | select(.tagName == $t)] | first | .publishedAt // empty') || return 1
             if [[ -z "$FORMULA_AT" || "$FORMULA_AT" < "$CHECKED_AT" ]]; then
-              echo "::error::the tap is behind: Formula/$FORMULA.rb names $FTAG, which is older than $TAG or not among the newest 30 releases"
+              echo "::error::the tap is behind: Formula/$FORMULA.rb names $FTAG, which is older than $TAG or not among the newest $LIMIT releases"
               return 1
             fi
 
