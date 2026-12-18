@@ -3,6 +3,8 @@ package daemon
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -168,4 +170,27 @@ func TestCPGuardEventHasNoWorkspaceWhenThePolicyIsOff(t *testing.T) {
 	if got := f.auditLines()[0]["workspace"]; got != "ws" {
 		t.Errorf("the audit line's workspace is %v, want ws", got)
 	}
+}
+
+// An event for an over-length path carries the digest and length of the real
+// path, as the audit line does, and none of its text. An event is the one record
+// that leaves the host, so a digest of nothing there would be a wrong record.
+func TestCPGuardEventForAnOverLengthPathCarriesTheRealDigestAndLength(t *testing.T) {
+	long := strings.Repeat("zz-pad/", 4000) + "a.txt"
+	f := newCPFixture(t)
+	_, err := f.guard.Admit(f.call("file.put", long))
+	wantCPRefusal(t, err, "C2")
+	evs := f.events.all()
+	if len(evs) != 1 {
+		t.Fatalf("%d events, want 1", len(evs))
+	}
+	msg := evs[0].Message
+	if want := "path_sha256=" + sha256Hex(long); !strings.Contains(msg, want) {
+		t.Errorf("event %q lacks %q", msg, want)
+	}
+	if want := fmt.Sprintf("path_len=%d", len(long)); !strings.Contains(msg, want) {
+		t.Errorf("event %q lacks %q", msg, want)
+	}
+	b, _ := json.Marshal(evs[0])
+	noPathText(t, "event", string(b), "zz-pad")
 }
