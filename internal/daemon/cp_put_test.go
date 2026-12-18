@@ -383,8 +383,22 @@ func TestCPPutThirdCallIsRefusedAsBusy(t *testing.T) {
 			t.Fatal("the first two calls never reached the hook")
 		}
 	}
-	_, err := f.put(putReq("three.txt", "body three"))
-	wantCPRefusal(t, err, "I6")
+	third := make(chan error, 1)
+	go func() {
+		_, err := f.put(putReq("three.txt", "body three"))
+		third <- err
+	}()
+	select {
+	case err := <-third:
+		wantCPRefusal(t, err, "I6")
+	case <-time.After(2 * time.Second):
+		// Free the two held calls and the third, so the test ends with the
+		// message below and not at the test timeout.
+		close(release)
+		wg.Wait()
+		<-third
+		t.Fatal("the third call was not refused as busy: it was still running 2s later")
+	}
 	if f.exists("three.txt") {
 		t.Error("a busy call wrote a file")
 	}
