@@ -84,7 +84,7 @@ func Decode(r io.Reader) (Reading, error) {
 // waitDelay is how long Ask waits for the output pipe after the child has
 // gone: the harness forks the keychain reader, and a grandchild that holds
 // the pipe open must not hang the daemon. A test lengthens it to hold the pipe
-// past its bound.
+// past its bound, so no test that calls Ask may run in parallel with that one.
 var waitDelay = 500 * time.Millisecond
 
 // capWriter keeps at most MaxOutput+1 bytes, so Decode can tell an answer over

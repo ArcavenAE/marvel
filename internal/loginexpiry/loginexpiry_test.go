@@ -152,6 +152,7 @@ func TestAskBoundsAHungChildAndKillsItsGroup(t *testing.T) {
 // is the case where an answered child must not read as timed out. The bound
 // leaves the stub time to answer on a loaded host (marvel#1765); a 500ms bound
 // did not.
+// It must not run in parallel with any test that calls Ask: it changes waitDelay.
 func TestAskDoesNotHangOnAGrandchildHoldingThePipe(t *testing.T) {
 	old := waitDelay
 	waitDelay = 2500 * time.Millisecond
