@@ -48,7 +48,7 @@ bad=0
 while IFS= read -r p; do
   found=0
   while IFS= read -r a; do
-    [[ "$a" == "$p" ]] && found=1
+    if [[ "$a" == "$p" ]]; then found=1; fi
   done <<< "$allowed"
   if (( ! found )); then
     echo "goreleaser check: deprecated property not on the allow-list: $p" >&2
