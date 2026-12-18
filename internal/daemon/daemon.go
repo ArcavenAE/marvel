@@ -1794,6 +1794,17 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 	headroomAdvisories := m.ShiftHeadroomAdvisories()
 	firstPromptAdvisories := m.FirstPromptAdvisories()
 	maxAgeAdvisories := m.MaxAgeAdvisories()
+	// Read before the apply, from the seats that run now: the first ticks after
+	// it ask every seat already past the age (Desk mldvam-2, marvel#452).
+	backlogAdvisories := m.MaxAgeBacklogAdvisories(func(team, role string) []time.Duration {
+		var ages []time.Duration
+		for _, s := range d.store.ListSessionsByTeamRole(m.Workspace.Name, team, role) {
+			if s.State == api.SessionRunning {
+				ages = append(ages, s.AgeAt(now))
+			}
+		}
+		return ages
+	})
 	gooseAdvisories := m.GooseAdvisories()
 	openCodeAdvisories := m.OpenCodeAdvisories()
 
@@ -1820,6 +1831,9 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 		log.Printf("apply: %s", a)
 	}
 	for _, a := range maxAgeAdvisories {
+		log.Printf("apply: %s", a)
+	}
+	for _, a := range backlogAdvisories {
 		log.Printf("apply: %s", a)
 	}
 	for _, a := range gooseAdvisories {
@@ -1895,7 +1909,7 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 	out := map[string]any{
 		"status":     "applied",
 		"workspace":  m.Workspace.Name,
-		"advisories": append(append(workDirAdvisories, advisories...), scheduleAdvisories...),
+		"advisories": append(append(append(workDirAdvisories, advisories...), scheduleAdvisories...), backlogAdvisories...),
 		// Sessions of the applied teams still on an older runtime than their
 		// role's. Information, not a warning: under operator ruling D4 this
 		// is the normal state right after an apply.
@@ -2158,25 +2172,14 @@ func (d *Daemon) handleScale(params json.RawMessage) daemonrpc.Response {
 	// instead of "role not found". The scan reads the snapshot GetTeam
 	// already returned.
 	old := -1
-	var maxAge bool
 	for _, r := range t.Roles {
 		if r.Name == p.Role {
 			old = r.Replicas
-			for _, c := range r.Shift.Conditions() {
-				maxAge = maxAge || c.On == api.ShiftTriggerMaxAge
-			}
 			break
 		}
 	}
 	if old < 0 {
 		return daemonrpc.Response{Error: fmt.Sprintf("role %s not found in team %s", p.Role, p.TeamKey)}
-	}
-
-	// Apply refuses max-age on a role with several replicas; scale is the
-	// second door to the same drain, so it refuses the same thing (marvel#452).
-	// Scaling to zero or one stays allowed.
-	if maxAge && p.Replicas > 1 {
-		return daemonrpc.Response{Error: api.MaxAgeReplicasError(fmt.Sprintf("team %s role %s shift", p.TeamKey, p.Role)).Error()}
 	}
 
 	// Structural validity first, before admission and before anything

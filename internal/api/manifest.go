@@ -899,24 +899,88 @@ func (m *Manifest) FirstPromptAdvisories() []string {
 	return out
 }
 
-// MaxAgeAdvisories lists the interactive single-replica roles that declare no
-// max-age shift trigger, so a seat of the role has no age bound
+// MaxAgeAdvisories lists the interactive roles that declare no max-age shift
+// trigger, so a seat of the role has no age bound
 // (docs/design/host-health-guard.md section 4.4 item 1). It is advisory and
 // never a refusal: a role with no shift policy has always been valid. A role
-// with more than one replica is left out because max-age is refused on it
-// until marvel#452 lands, and so is a parked role and a headless one.
+// with several replicas is listed like any other, since a max-age marker
+// replaces only the seat it asked (marvel#452); a parked role and a headless
+// one are left out.
 func (m *Manifest) MaxAgeAdvisories() []string {
 	var out []string
 	for _, t := range m.Teams {
 		for _, r := range t.Roles {
-			if r.Runtime.Mode != RuntimeModeInteractive || r.Replicas != 1 || r.Shift.declaresMaxAge() {
+			if r.Runtime.Mode != RuntimeModeInteractive || r.Replicas < 1 || r.Shift.declaresMaxAge() {
 				continue
 			}
-			out = append(out, fmt.Sprintf("team %s role %s: interactive single-replica role declares no max-age shift trigger, so a seat of it runs until something else ends it; advisory only (marvel#452 covers roles with more than one replica)",
+			out = append(out, fmt.Sprintf("team %s role %s: interactive role declares no max-age shift trigger, so a seat of it runs until something else ends it; advisory only",
 				t.Name, r.Name))
 		}
 	}
 	return out
+}
+
+// MaxAgeBacklogAdvisories warns, for each interactive role that declares a
+// max-age trigger, how many of its seats are already past the age, because the
+// first ticks after the apply ask each of them for a handoff (Desk mldvam-2,
+// marvel#452). seatAges returns the ages of the running seats of one role; the
+// manifest does not know them. It is a warning and never a refusal: the asks
+// go out one per tick and each seat is replaced on its own marker, one
+// max-age replacement at a time.
+func (m *Manifest) MaxAgeBacklogAdvisories(seatAges func(team, role string) []time.Duration) []string {
+	var out []string
+	for _, t := range m.Teams {
+		for _, r := range t.Roles {
+			bound, ok := r.Shift.maxAgeBound()
+			if !ok || r.Runtime.Mode != RuntimeModeInteractive {
+				continue
+			}
+			past := 0
+			for _, age := range seatAges(t.Name, r.Name) {
+				if age >= bound {
+					past++
+				}
+			}
+			if past == 0 {
+				continue
+			}
+			noun := "seats are"
+			if past == 1 {
+				noun = "seat is"
+			}
+			out = append(out, fmt.Sprintf("team %s role %s: %d %s already past the %s max-age, so the first ticks after this apply ask each for a handoff, one ask per tick, and replace it on its marker, one max-age replacement at a time; advisory only",
+				t.Name, r.Name, past, noun, bound))
+		}
+	}
+	return out
+}
+
+// maxAgeBound is the smallest max-age the shift block declares, in the single
+// form or in the list form. A value that does not parse is skipped: parse
+// refuses it before any caller sees the manifest.
+func (s *ManifestShift) maxAgeBound() (time.Duration, bool) {
+	if s == nil {
+		return 0, false
+	}
+	var best time.Duration
+	found := false
+	consider := func(on, v string) {
+		if on != ShiftTriggerMaxAge {
+			return
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return
+		}
+		if !found || d < best {
+			best, found = d, true
+		}
+	}
+	consider(s.On, s.MaxAge)
+	for _, c := range s.Any {
+		consider(c.On, c.MaxAge)
+	}
+	return best, found
 }
 
 // declaresMaxAge reports whether the shift block names a max-age trigger, in
