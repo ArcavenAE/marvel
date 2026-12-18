@@ -99,6 +99,11 @@ func openCPJail(path string, listed []string, env cpJailEnv) (*cpJail, error) {
 // string, since the default macOS volume ignores case.
 func checkCPRoots(jail string, jfi os.FileInfo, roots []cpRoot) error {
 	for _, r := range roots {
+		// A relative root stays relative through EvalSymlinks, so the walk over
+		// its ancestors would end at "." and match nothing. Refuse it first.
+		if !filepath.IsAbs(r.Path) {
+			return cpRefuse("C12", "the "+r.Class+" is not absolute, so the jail cannot be compared with it")
+		}
 		// A root is compared where it really is. Its spelled ancestors are not
 		// its real ancestors when a component is a link, so a marvel home that
 		// links into the jail would pass a walk up the spelled path.
@@ -206,7 +211,7 @@ func (j *cpJail) CheckParents(rel string) error {
 
 func cpLinkCount(fi os.FileInfo) uint64 {
 	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-		return uint64(st.Nlink)
+		return cpNlink(st)
 	}
 	return 0
 }
