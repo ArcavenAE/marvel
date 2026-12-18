@@ -1,12 +1,16 @@
 # Release Verification
-# Triggers: after release workflow completes on main
-# Verifies that the homebrew-tap CI passed after formula push
+# Triggers: every 2 hours, and by hand.
+# Checks the homebrew-tap CI on main, and that the tap's formula for each channel
+# (alpha-* in marvel.rb, v* in marvel-rc.rb) names that channel's newest release
+# older than 35 minutes, or a later one of the same channel: its version, its urls
+# and the sha256 of each asset. It does not run per push, so no runner waits on
+# the tap's 15-minute formula sync.
 name: Release Verify
 
 on:
-  workflow_run:
-    workflows: ["Release", "CI"]
-    types: [completed]
+  schedule:
+    - cron: '23 */2 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,7 +18,6 @@ permissions:
 jobs:
   verify-tap:
     name: Verify Homebrew Tap
-    if: github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-26.04
     steps:
       - name: Harden the runner (Audit all outbound calls)
@@ -26,29 +29,179 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
+          set -euo pipefail
           echo "Checking homebrew-tap CI status..."
 
-          # Get the latest workflow run from the tap repo
+          # The tap's Update formulas workflow runs every 15 minutes, so the
+          # newest run of any workflow is never the CI run. Read the CI
+          # workflow on main only. A gh error stops the step under set -e.
           RUNS=$(gh run list \
             --repo arcavenae/homebrew-tap \
+            --workflow ci.yml \
+            --branch main \
             --limit 1 \
-            --json status,conclusion,headBranch,createdAt \
-            2>/dev/null || echo "[]")
+            --json status,conclusion,headBranch,createdAt)
 
-          if [[ "$RUNS" == "[]" ]]; then
-            echo "No CI runs found in homebrew-tap (may not have CI configured)"
-            exit 0
+          if [[ "$(echo "$RUNS" | jq 'length')" == "0" ]]; then
+            echo "::error::No homebrew-tap CI runs found on main, so the tap is unverified. Check https://github.com/arcavenae/homebrew-tap/actions"
+            exit 1
           fi
 
           echo "Latest tap CI run:"
           echo "$RUNS" | jq '.'
 
+          STATUS=$(echo "$RUNS" | jq -r '.[0].status')
           CONCLUSION=$(echo "$RUNS" | jq -r '.[0].conclusion // "pending"')
 
-          if [[ "$CONCLUSION" == "failure" ]]; then
-            echo "::warning::Homebrew tap CI failed. Check https://github.com/arcavenae/homebrew-tap/actions"
+          if [[ "$STATUS" == "completed" && "$CONCLUSION" != "success" ]]; then
+            echo "::error::Homebrew tap CI concluded $CONCLUSION. Check https://github.com/arcavenae/homebrew-tap/actions"
+            exit 1
           elif [[ "$CONCLUSION" == "success" ]]; then
             echo "Homebrew tap CI passed."
           else
-            echo "Homebrew tap CI status: $CONCLUSION"
+            echo "Homebrew tap CI status: $STATUS"
           fi
+
+      - name: Check the tap formula against the newest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MIN_AGE_SECONDS: "2100"
+        run: |
+          set -euo pipefail
+
+          # One release list, no poll. A release newer than 35 minutes may not
+          # have reached the tap yet (its sync runs every 15 minutes), so each
+          # channel checks its newest release older than that. Pre-releases
+          # are checked: every alpha is one. CI keeps the 30 newest alphas, so
+          # a list of 30 can hold alphas only. The list holds 100, enough to
+          # reach the newest v* release behind them; if it still fills the
+          # limit and a channel has no release in it, the step fails.
+          LIMIT=100
+          RELEASES=$(gh release list --repo ArcavenAE/marvel --limit "$LIMIT" --json tagName,publishedAt,isDraft)
+
+          # A list with no alpha-* and no v* release (empty, or other tags
+          # only) would leave both channels with nothing to check and pass.
+          COUNT=$(echo "$RELEASES" | jq '[.[] | select((.isDraft | not) and ((.tagName | startswith("alpha-")) or (.tagName | startswith("v"))))] | length')
+          if [[ "$COUNT" -eq 0 ]]; then
+            echo "::error::the release list has no alpha-* or v* release, so nothing was checked"
+            exit 1
+          fi
+
+          check_channel() {
+            local PREFIX="$1" FORMULA="$2" TAG TEXT FTAG CHECKED_AT FORMULA_AT WANT SUMS GOT BAD PAIRS URL SHA ASSET WANT_SHA
+            TAG=$(echo "$RELEASES" | jq -r --arg p "$PREFIX" --argjson age "$MIN_AGE_SECONDS" '
+              (now - $age) as $cut
+              | [.[] | select((.isDraft | not) and (.tagName | startswith($p)) and ((.publishedAt | fromdateiso8601) < $cut))]
+              | sort_by(.publishedAt) | last | .tagName // empty') || {
+              echo "::error::could not read the release list for $PREFIX*"
+              return 1
+            }
+            if [[ -z "$TAG" ]]; then
+              # A list that fills the limit may have cut this channel off: more
+              # newer releases than the limit holds hide every release of it.
+              # gh release list has no tag filter, so say so and fail rather
+              # than read an empty channel as nothing to check.
+              if [[ "$(echo "$RELEASES" | jq 'length')" -ge "$LIMIT" ]]; then
+                echo "::error::the release list was cut at the limit of $LIMIT and holds no release old enough for $PREFIX*, so one may be behind it and was not checked"
+                return 1
+              fi
+              echo "no release to check for $PREFIX* ($FORMULA)"
+              return 0
+            fi
+            echo "Checking Formula/$FORMULA.rb against $TAG or newer"
+
+            TEXT=$(gh api "repos/arcavenae/homebrew-tap/contents/Formula/$FORMULA.rb" -H "Accept: application/vnd.github.raw+json") || {
+              echo "::error::could not read Formula/$FORMULA.rb from the tap"
+              return 1
+            }
+
+            # A function called with || runs without set -e, so each read below
+            # ends the check itself when it fails.
+            #
+            # The tap's sync takes the newest release, so the formula usually
+            # names one newer than the one checked. The checked release is a
+            # floor: the formula's own tag, read from its first url, must be
+            # that release or a later one, and the formula is then compared
+            # with that tag's release.
+            FTAG=$(printf '%s\n' "$TEXT" | sed -nE 's|^[[:space:]]*url "[^"]*/releases/download/([^/"]*)/[^"]*".*|\1|p' | head -1)
+            if [[ -z "$FTAG" ]]; then
+              echo "::error::Formula/$FORMULA.rb has no release url, so it names no release"
+              return 1
+            fi
+            # A channel's formula names a release of that channel: a sync that
+            # wrote the other channel's tag into it must not read as a match.
+            if [[ "$FTAG" != "$PREFIX"* ]]; then
+              echo "::error::Formula/$FORMULA.rb names $FTAG, which does not start with $PREFIX, the prefix of its channel"
+              return 1
+            fi
+            CHECKED_AT=$(echo "$RELEASES" | jq -r --arg t "$TAG" '[.[] | select(.tagName == $t)] | first | .publishedAt') || return 1
+            FORMULA_AT=$(echo "$RELEASES" | jq -r --arg t "$FTAG" '[.[] | select(.tagName == $t)] | first | .publishedAt // empty') || return 1
+            if [[ -z "$FORMULA_AT" || "$FORMULA_AT" < "$CHECKED_AT" ]]; then
+              echo "::error::the tap is behind: Formula/$FORMULA.rb names $FTAG, which is older than $TAG or not among the newest $LIMIT releases"
+              return 1
+            fi
+
+            # FTAG starts with this channel's prefix, which is alpha- or v.
+            case "$FTAG" in
+              alpha-*) WANT="0.1.0-${FTAG//-/.}" ;;
+              v*) WANT="${FTAG#v}" ;;
+            esac
+            if ! SUMS=$(gh release download "$FTAG" --repo ArcavenAE/marvel --pattern checksums.txt --output -); then
+              echo "::error::could not download checksums.txt of $FTAG"
+              return 1
+            fi
+
+            BAD=0
+            GOT=$(printf '%s\n' "$TEXT" | sed -nE 's/^[[:space:]]*version "([^"]*)".*/\1/p' | head -1)
+            if [[ "$GOT" != "$WANT" ]]; then
+              echo "::error::Formula/$FORMULA.rb version is \"$GOT\", want \"$WANT\" for $FTAG"
+              BAD=1
+            fi
+
+            PAIRS=0
+            while IFS=$'\t' read -r URL SHA; do
+              [[ -n "$URL" ]] || continue
+              PAIRS=$((PAIRS + 1))
+              ASSET="${URL##*/}"
+              if [[ "$URL" != */releases/download/"$FTAG"/* ]]; then
+                echo "::error::Formula/$FORMULA.rb url $URL does not name $FTAG"
+                BAD=1
+              fi
+              if [[ ! "$SHA" =~ ^[0-9a-f]{64}$ ]]; then
+                echo "::error::Formula/$FORMULA.rb has no sha256 digest for $ASSET (found \"$SHA\"), so it is never compared"
+                BAD=1
+                continue
+              fi
+              WANT_SHA=$(printf '%s\n' "$SUMS" | awk -v a="$ASSET" '$2 == a { print $1 }')
+              if [[ -z "$WANT_SHA" ]]; then
+                echo "::error::checksums.txt of $FTAG has no entry for $ASSET"
+                BAD=1
+              elif [[ "$SHA" != "$WANT_SHA" ]]; then
+                echo "::error::Formula/$FORMULA.rb sha256 for $ASSET is $SHA, checksums.txt of $FTAG has \"$WANT_SHA\""
+                BAD=1
+              fi
+            done < <(printf '%s\n' "$TEXT" | awk '
+              /^[[:space:]]*url "/ {
+                if (u != "") print u "\t"
+                match($0, /"[^"]*"/); u = substr($0, RSTART + 1, RLENGTH - 2); next
+              }
+              /^[[:space:]]*sha256[[:space:]]/ {
+                if (match($0, /"[^"]*"/)) v = substr($0, RSTART + 1, RLENGTH - 2); else { v = $2 }
+                print u "\t" v; u = ""
+              }
+              END { if (u != "") print u "\t" }')
+            if [[ "$PAIRS" -eq 0 ]]; then
+              echo "::error::Formula/$FORMULA.rb has no url and sha256 pair to compare with $FTAG"
+              BAD=1
+            fi
+
+            if [[ "$BAD" -ne 0 ]]; then
+              return 1
+            fi
+            echo "Formula/$FORMULA.rb matches $FTAG ($PAIRS assets)."
+          }
+
+          FAILED=0
+          check_channel alpha- marvel || FAILED=1
+          check_channel v marvel-rc || FAILED=1
+          exit "$FAILED"
