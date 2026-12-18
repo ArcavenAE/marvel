@@ -293,7 +293,9 @@ func TestVerifyFormulaPassesWhenNoReleaseIsOldEnough(t *testing.T) {
 		t.Errorf("the step did not say \"no release to check\":\n%s", r.out)
 	}
 	for _, a := range r.args {
-		if strings.HasPrefix(a, "release download") || strings.HasPrefix(a, "api ") {
+		// The v channel lists its tags first, so the refs call is allowed; the
+		// tap and the release files must stay unread.
+		if strings.HasPrefix(a, "release download") || strings.HasPrefix(a, "api repos/arcavenae/homebrew-tap") {
 			t.Errorf("the step read %q although no release was old enough to check", a)
 		}
 	}

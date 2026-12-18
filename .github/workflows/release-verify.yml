@@ -73,9 +73,11 @@ jobs:
           # have reached the tap yet (its sync runs every 15 minutes), so each
           # channel checks its newest release older than that. Pre-releases
           # are checked: every alpha is one. CI keeps the 30 newest alphas, so
-          # a list of 30 can hold alphas only. The list holds 100, enough to
-          # reach the newest v* release behind them; if it still fills the
-          # limit and a channel has no release in it, the step fails.
+          # a list of 30 can hold alphas only. The alpha channel reads the list
+          # of the newest 100; if that fills the limit and the channel has no
+          # release old enough in it, the step fails. The v channel is found by
+          # tag, never from that list, because the repository holds over a
+          # thousand releases and a v* release can sit far behind the newest 100.
           LIMIT=100
           RELEASES=$(gh release list --repo ArcavenAE/marvel --limit "$LIMIT" --json tagName,publishedAt,isDraft)
 
@@ -87,21 +89,62 @@ jobs:
             exit 1
           fi
 
-          check_channel() {
-            local PREFIX="$1" FORMULA="$2" TAG TEXT FTAG CHECKED_AT FORMULA_AT WANT SUMS GOT BAD PAIRS URL SHA ASSET WANT_SHA
-            TAG=$(echo "$RELEASES" | jq -r --arg p "$PREFIX" --argjson age "$MIN_AGE_SECONDS" '
-              (now - $age) as $cut
-              | [.[] | select((.isDraft | not) and (.tagName | startswith($p)) and ((.publishedAt | fromdateiso8601) < $cut))]
-              | sort_by(.publishedAt) | last | .tagName // empty') || {
-              echo "::error::could not read the release list for $PREFIX*"
+          # The newest v* release published before the age cut, by version, found
+          # from the tag list. It prints "<tag> <publishedAt>", or nothing when no
+          # v* tag has a release old enough. A tag whose release cannot be read
+          # fails the step, so an unreadable release is never read as none.
+          newest_v_release() {
+            local REFS TAGS T VIEW OLD
+            REFS=$(gh api repos/ArcavenAE/marvel/git/matching-refs/tags/v --paginate) || {
+              echo "::error::could not list the v* tags" >&2
               return 1
             }
+            TAGS=$(echo "$REFS" | jq -rs '
+              [.[][] | .ref | ltrimstr("refs/tags/") | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$"))]
+              | sort_by(. as $t | ($t | capture("^v(?<a>[0-9]+)\\.(?<b>[0-9]+)\\.(?<c>[0-9]+)")) | [(.a | tonumber), (.b | tonumber), (.c | tonumber), $t])
+              | reverse | .[]') || {
+              echo "::error::could not read the v* tag list" >&2
+              return 1
+            }
+            for T in $TAGS; do
+              VIEW=$(gh release view "$T" --repo ArcavenAE/marvel --json tagName,publishedAt,isDraft) || {
+                echo "::error::could not read the release of tag $T" >&2
+                return 1
+              }
+              OLD=$(echo "$VIEW" | jq -r --argjson age "$MIN_AGE_SECONDS" '
+                select((.isDraft | not) and ((.publishedAt | fromdateiso8601) < (now - $age))) | "\(.tagName) \(.publishedAt)"') || {
+                echo "::error::could not read the release of tag $T" >&2
+                return 1
+              }
+              if [[ -n "$OLD" ]]; then
+                echo "$OLD"
+                return 0
+              fi
+            done
+          }
+
+          check_channel() {
+            local PREFIX="$1" FORMULA="$2" TAG TEXT FTAG CHECKED_AT FORMULA_AT WANT SUMS GOT BAD PAIRS URL SHA ASSET WANT_SHA VREL WHERE
+            if [[ "$PREFIX" == v ]]; then
+              VREL=$(newest_v_release) || return 1
+              TAG="${VREL%% *}"
+              CHECKED_AT="${VREL#* }"
+            else
+              TAG=$(echo "$RELEASES" | jq -r --arg p "$PREFIX" --argjson age "$MIN_AGE_SECONDS" '
+                (now - $age) as $cut
+                | [.[] | select((.isDraft | not) and (.tagName | startswith($p)) and ((.publishedAt | fromdateiso8601) < $cut))]
+                | sort_by(.publishedAt) | last | .tagName // empty') || {
+                echo "::error::could not read the release list for $PREFIX*"
+                return 1
+              }
+            fi
             if [[ -z "$TAG" ]]; then
-              # A list that fills the limit may have cut this channel off: more
-              # newer releases than the limit holds hide every release of it.
-              # gh release list has no tag filter, so say so and fail rather
-              # than read an empty channel as nothing to check.
-              if [[ "$(echo "$RELEASES" | jq 'length')" -ge "$LIMIT" ]]; then
+              # A list that fills the limit may have cut the alpha channel off:
+              # more newer releases than the limit holds hide every release of
+              # it. gh release list has no tag filter, so say so and fail rather
+              # than read an empty channel as nothing to check. The v channel
+              # reads tags, not the list, so the limit does not apply to it.
+              if [[ "$PREFIX" != v && "$(echo "$RELEASES" | jq 'length')" -ge "$LIMIT" ]]; then
                 echo "::error::the release list was cut at the limit of $LIMIT and holds no release old enough for $PREFIX*, so one may be behind it and was not checked"
                 return 1
               fi
@@ -134,10 +177,16 @@ jobs:
               echo "::error::Formula/$FORMULA.rb names $FTAG, which does not start with $PREFIX, the prefix of its channel"
               return 1
             fi
-            CHECKED_AT=$(echo "$RELEASES" | jq -r --arg t "$TAG" '[.[] | select(.tagName == $t)] | first | .publishedAt') || return 1
-            FORMULA_AT=$(echo "$RELEASES" | jq -r --arg t "$FTAG" '[.[] | select(.tagName == $t)] | first | .publishedAt // empty') || return 1
+            if [[ "$PREFIX" == v ]]; then
+              FORMULA_AT=$(gh release view "$FTAG" --repo ArcavenAE/marvel --json publishedAt | jq -r '.publishedAt // empty') || FORMULA_AT=""
+              WHERE="has no release"
+            else
+              CHECKED_AT=$(echo "$RELEASES" | jq -r --arg t "$TAG" '[.[] | select(.tagName == $t)] | first | .publishedAt') || return 1
+              FORMULA_AT=$(echo "$RELEASES" | jq -r --arg t "$FTAG" '[.[] | select(.tagName == $t)] | first | .publishedAt // empty') || return 1
+              WHERE="is not among the newest $LIMIT releases"
+            fi
             if [[ -z "$FORMULA_AT" || "$FORMULA_AT" < "$CHECKED_AT" ]]; then
-              echo "::error::the tap is behind: Formula/$FORMULA.rb names $FTAG, which is older than $TAG or not among the newest $LIMIT releases"
+              echo "::error::the tap is behind: Formula/$FORMULA.rb names $FTAG, which is older than $TAG or $WHERE"
               return 1
             fi
 
