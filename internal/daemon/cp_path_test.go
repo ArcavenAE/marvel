@@ -112,7 +112,7 @@ func TestCPNameRefusalCarriesNoPathText(t *testing.T) {
 	for _, p := range []string{
 		"/zz-marker-one", "a/../zz-marker-two", "zz-marker-three\x01", "zz-marker-four\xff",
 		".marvel-cp-tmp/zz-marker-five", "zz-marker-six/auth.json", "zz-marker-seven/id_rsa",
-		"zz-marker-eight//x", "C:zz-marker-nine",
+		"zz-marker-eight//x", "C:zz-marker-nine", "zz-marker-ten-credentials/x", "a/zz-marker-eleven.pem",
 	} {
 		r := refusalOf(t, p)
 		if r == nil {

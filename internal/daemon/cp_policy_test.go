@@ -45,11 +45,12 @@ func TestCPPolicyDecodeReadsEnabled(t *testing.T) {
 }
 
 func TestCPPolicyDecodeRefusesTOMLItCannotRead(t *testing.T) {
-	p, err := decodeCPPolicy([]byte("enabled = = true\nSECRET-TEXT"))
+	// The TOML parser quotes the token it stopped at, so the secret sits there.
+	p, err := decodeCPPolicy([]byte("enabled = SECRET-TEXT\n"))
 	if err == nil {
 		t.Fatalf("decoded broken TOML to %+v", p)
 	}
-	if strings.Contains(err.Error(), "SECRET-TEXT") {
+	if strings.Contains(err.Error(), "SECRET") {
 		t.Errorf("error %q repeats the policy's contents", err)
 	}
 }
