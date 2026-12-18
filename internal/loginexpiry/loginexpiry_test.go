@@ -150,7 +150,9 @@ func TestAskBoundsAHungChildAndKillsItsGroup(t *testing.T) {
 // harness forks the keychain reader) must not hang the wait.
 func TestAskDoesNotHangOnAGrandchildHoldingThePipe(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "gpid")
-	prog := stub(t, `echo '`+statusJSON(true, "2026-11-30T05:48:14Z")+`'; sleep 30 & echo $! > `+pidFile+`; exit 0`)
+	// The first sleep stands in for a loaded host, where the shell takes a
+	// while to answer (marvel#1765).
+	prog := stub(t, `sleep 0.8; echo '`+statusJSON(true, "2026-11-30T05:48:14Z")+`'; sleep 30 & echo $! > `+pidFile+`; exit 0`)
 	start := time.Now()
 	rd, err := Ask(context.Background(), prog, "", 500*time.Millisecond)
 	if d := time.Since(start); d > 5*time.Second {
