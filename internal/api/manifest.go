@@ -926,7 +926,7 @@ func (m *Manifest) MaxAgeAdvisories() []string {
 // marvel#452). seatAges returns the ages of the running seats of one role; the
 // manifest does not know them. It is a warning and never a refusal: the asks
 // go out one per tick and each seat is replaced on its own marker, one
-// replacement at a time.
+// max-age replacement at a time.
 func (m *Manifest) MaxAgeBacklogAdvisories(seatAges func(team, role string) []time.Duration) []string {
 	var out []string
 	for _, t := range m.Teams {
@@ -948,7 +948,7 @@ func (m *Manifest) MaxAgeBacklogAdvisories(seatAges func(team, role string) []ti
 			if past == 1 {
 				noun = "seat is"
 			}
-			out = append(out, fmt.Sprintf("team %s role %s: %d %s already past the %s max-age, so the first ticks after this apply ask each for a handoff, one ask per tick, and replace it on its marker, one replacement at a time; advisory only",
+			out = append(out, fmt.Sprintf("team %s role %s: %d %s already past the %s max-age, so the first ticks after this apply ask each for a handoff, one ask per tick, and replace it on its marker, one max-age replacement at a time; advisory only",
 				t.Name, r.Name, past, noun, bound))
 		}
 	}
