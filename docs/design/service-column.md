@@ -75,7 +75,7 @@ The fields:
 - **home:** the config home, from the same rule as ACCT:
   - a claude seat goes by its spawn record: the home a declared account or the role env set, else the one the tmux environment held, printed with ` (tmux)`, else `default-home`;
   - `?` where marvel cannot tell for a claude seat: tmux could not say, or the seat predates the record and its role env names no home;
-  - a codex or goose seat goes by the recorded account home, else `default-home`;
+  - a seat of any runtime but claude goes by the recorded account home, else `default-home`;
   - printed as its last path element, so the cell stays short. The full path stays in `get budgets` and `describe`.
   - A last element shared by two homes on one cluster prints the full path in both rows.
 - **label:** the declared login label (section 3), when one is declared; otherwise nothing.
