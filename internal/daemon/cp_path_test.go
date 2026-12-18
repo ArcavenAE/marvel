@@ -64,7 +64,8 @@ func TestCPNameC2ComponentsAndLengths(t *testing.T) {
 }
 
 // C3 is a fixed set, so the refusal does not move with the Unicode tables of
-// the Go release that built marvel: Cc, the bidi and isolate controls, U+FEFF,
+// the Go release that built marvel: Cc, the bidi and isolate controls, U+200B,
+// U+2028, U+2029, U+FEFF,
 // surrogates and noncharacters. Anything else passes, including the joiners
 // that scripts and emoji need and code points the tables do not assign.
 func TestCPNameC3PrintableUTF8(t *testing.T) {
@@ -72,6 +73,7 @@ func TestCPNameC3PrintableUTF8(t *testing.T) {
 		"a\xffb", "a\x01b", "a\nb", "a\tb", "a\rb", "a\x7fb", "a\u0085b", "a\x1fb",
 		"a\u200eb", "a\u200fb", "a\u202ab", "a\u202bb", "a\u202cb", "a\u202db", "a\u202eb",
 		"a\u2066b", "a\u2067b", "a\u2068b", "a\u2069b",
+		"a\u200bb", "a\u2028b", "a\u2029b",
 		"\ufeffa", "a\ufeffb",
 		"a\xed\xa0\x80b", "a\xed\xbf\xbfb",
 		"a\ufdd0b", "a\ufdefb", "a\ufffeb", "a\uffffb", "a\U0001fffeb", "a\U0001ffffb", "a\U0010fffeb", "a\U0010ffffb",
