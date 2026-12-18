@@ -1,0 +1,19 @@
+# Tests that return early on an environment condition by design, read by
+# TestEarlyReturnLintGatedPackagesAreClean in internal/toolchain.
+#
+# One "<package dir> <TestName>" per line, for example
+# "internal/session TestSomething": the exact top-level test, no wildcard. A
+# test in a package scripts/no-skips.sh gates that returns on runtime.GOOS,
+# exec.LookPath, os.Getenv, testing.Short or os.Geteuid without t.Skip, t.Error
+# or t.Fatal is a failure unless it is listed here. A listed test that is not
+# flagged is a failure too, so the list cannot go stale. Give the reason for
+# each entry in a comment above it, as scripts/no-skips.allow does; the parser
+# keeps the whole line as the key, so a trailing comment would never match.
+# Prefer t.Skip: no-skips.sh then names it, and its own allow list
+# (scripts/no-skips.allow) decides whether it may.
+
+# A helper process, not a test: the kernel environment test starts it with
+# WORKLOAD_TEST_HELPER=sleep, and it returns at once in a normal run. It reads
+# the variable into helperMode before the test guard clears it. Kept here, not
+# turned into a t.Skip, so no-skips.sh gets no new skip event and no new entry.
+internal/workload TestHelperProcess
