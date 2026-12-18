@@ -29,16 +29,14 @@ import (
 // when it is made on the *testing.T or testing.TB parameter variable the
 // function or one of its test-body closures declares; a variable of the same
 // name that shadows it does not count. A variable carries the environment
-// result only until it is assigned something else. A return inside a closure
+// result until an unconditional reassignment, in the block that set the mark,
+// replaces it; a reassignment inside an if, a loop or a case may not run, so it
+// does not end the mark. A return inside a closure
 // that takes no testing parameter leaves only the closure and is not read. The
 // files are type-checked without their imports, so the variables resolve and
 // the imported names do not; a receiver that does not resolve is an error, not
 // a pass. It does not see an early return behind any other condition, so a
-// clean result is not a claim that every test runs to its end. Two more limits:
-// a variable's mark is cleared in source order, not by control flow, so a
-// conditional reassignment loses it; and a file that imports "testing" under an
-// alias is not read, because a parameter of that type is not recognised as a
-// test body.
+// clean result is not a claim that every test runs to its end.
 func earlyReturnTests(dir string) ([]string, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
 	if err != nil {
@@ -217,6 +215,33 @@ func usesAny(x ast.Node, info *types.Info, set map[types.Object]bool) bool {
 	return used
 }
 
+// blockOwners maps each assignment in body to the block, case clause or comm
+// clause that holds it, so an assignment can be told from one nested deeper.
+func blockOwners(body *ast.BlockStmt) map[*ast.AssignStmt]ast.Node {
+	owners := map[*ast.AssignStmt]ast.Node{}
+	var stack []ast.Node
+	ast.Inspect(body, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		if as, ok := n.(*ast.AssignStmt); ok {
+			for i := len(stack) - 1; i >= 0; i-- {
+				switch stack[i].(type) {
+				case *ast.BlockStmt, *ast.CaseClause, *ast.CommClause:
+					owners[as] = stack[i]
+				default:
+					continue
+				}
+				break
+			}
+		}
+		stack = append(stack, n)
+		return true
+	})
+	return owners
+}
+
 // hasEnvReturn reports whether fn has an environment-conditioned if whose
 // block returns with no report. It returns an error when a receiver of a
 // reporting call is an identifier the checker could not resolve, since the
@@ -224,6 +249,8 @@ func usesAny(x ast.Node, info *types.Info, set map[types.Object]bool) bool {
 func hasEnvReturn(fn *ast.FuncDecl, info *types.Info, fset *token.FileSet) (bool, error) {
 	tobjs := testingParamObjs(fn, info)
 	envVars := map[types.Object]bool{}
+	envBlock := map[types.Object]ast.Node{}
+	owners := blockOwners(fn.Body)
 	found := false
 	var rerr error
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
@@ -259,9 +286,14 @@ func hasEnvReturn(fn *ast.FuncDecl, info *types.Info, fset *token.FileSet) (bool
 					}
 				}
 				if env {
+					if !envVars[o] {
+						envBlock[o] = owners[as]
+					}
 					envVars[o] = true
-				} else {
+				} else if envVars[o] && envBlock[o] == owners[as] {
+					// Unconditional: the same block that set the mark.
 					delete(envVars, o)
+					delete(envBlock, o)
 				}
 			}
 			return true
