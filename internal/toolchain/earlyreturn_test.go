@@ -373,6 +373,13 @@ func TestEarlyReturnLintTracksAnEnvironmentVariableByObject(t *testing.T) {
 	}, "a variable carries the environment only while it holds an os.Getenv or exec.LookPath result; one overwritten with a constant, or an inner variable of the same name, tests something else, so its bare return must not be flagged")
 }
 
+func TestEarlyReturnLintReadsAReturnInATestBodyOnly(t *testing.T) {
+	t.Parallel()
+	assertEarlyReturnFlagged(t, "earlyreturn_closures", []string{
+		"fixture_test.go:TestEarlyInASubtestBody",
+	}, "a return inside a func() error closure leaves only the closure, so it is not an early return of the test; a subtest body that returns bare on a missing tool is")
+}
+
 // The no-skips.sh header says what the script counts, so a reader does not
 // take "every test ran" for more than skip events in go test -json, and it
 // names the check that covers the early return.
