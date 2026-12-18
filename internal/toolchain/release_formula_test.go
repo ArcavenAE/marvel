@@ -222,7 +222,8 @@ func TestVerifyFormulaFailsOnAUrlForAnotherTag(t *testing.T) {
 	requireMatchPasses(t)
 	// Only the second url names the other tag, so a step that reads the first
 	// url alone passes this fixture and fails the test.
-	r := runFormulaCheck(t, releaseJSON([2]string{alphaTag, "3h"}), formulaTextTags(alphaVer, alphaTag, otherAlpha, shaArm, shaAmd), checksumsText())
+	r := runFormulaCheckSums(t, releaseJSON([2]string{alphaTag, "3h"}), formulaTextTags(alphaVer, alphaTag, otherAlpha, shaArm, shaAmd),
+		map[string]string{alphaTag: checksumsText(), otherAlpha: checksumsText()})
 	if r.err == nil {
 		t.Errorf("the formula's second url names another release's tag and the step passed\n%s", r.out)
 	} else if !hasErrorLine(r.out, "url", otherAlpha) {
