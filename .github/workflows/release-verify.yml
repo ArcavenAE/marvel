@@ -26,29 +26,35 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
+          set -euo pipefail
           echo "Checking homebrew-tap CI status..."
 
-          # Get the latest workflow run from the tap repo
+          # The tap's Update formulas workflow runs every 15 minutes, so the
+          # newest run of any workflow is never the CI run. Read the CI
+          # workflow on main only. A gh error stops the step under set -e.
           RUNS=$(gh run list \
             --repo arcavenae/homebrew-tap \
+            --workflow ci.yml \
+            --branch main \
             --limit 1 \
-            --json status,conclusion,headBranch,createdAt \
-            2>/dev/null || echo "[]")
+            --json status,conclusion,headBranch,createdAt)
 
-          if [[ "$RUNS" == "[]" ]]; then
-            echo "No CI runs found in homebrew-tap (may not have CI configured)"
-            exit 0
+          if [[ "$(echo "$RUNS" | jq 'length')" == "0" ]]; then
+            echo "::error::No homebrew-tap CI runs found on main, so the tap is unverified. Check https://github.com/arcavenae/homebrew-tap/actions"
+            exit 1
           fi
 
           echo "Latest tap CI run:"
           echo "$RUNS" | jq '.'
 
+          STATUS=$(echo "$RUNS" | jq -r '.[0].status')
           CONCLUSION=$(echo "$RUNS" | jq -r '.[0].conclusion // "pending"')
 
-          if [[ "$CONCLUSION" == "failure" ]]; then
-            echo "::warning::Homebrew tap CI failed. Check https://github.com/arcavenae/homebrew-tap/actions"
+          if [[ "$STATUS" == "completed" && "$CONCLUSION" != "success" ]]; then
+            echo "::error::Homebrew tap CI concluded $CONCLUSION. Check https://github.com/arcavenae/homebrew-tap/actions"
+            exit 1
           elif [[ "$CONCLUSION" == "success" ]]; then
             echo "Homebrew tap CI passed."
           else
-            echo "Homebrew tap CI status: $CONCLUSION"
+            echo "Homebrew tap CI status: $STATUS"
           fi
