@@ -487,6 +487,15 @@ func TestEarlyReturnLintReadsAReturnInATestBodyOnly(t *testing.T) {
 	}, "a return inside a func() error closure leaves only the closure, so it is not an early return of the test; a subtest body that returns bare on a missing tool is")
 }
 
+func TestEarlyReturnLintKeepsAMarkThroughAConditionalReassignment(t *testing.T) {
+	t.Parallel()
+	assertEarlyReturnFlagged(t, "earlyreturn_conditional", []string{
+		"fixture_test.go:TestEarlyConditionalOverwrite",
+		"fixture_test.go:TestEarlyOverwriteInALoop",
+		"fixture_test.go:TestEarlyOverwriteInASwitchCase",
+	}, "a reassignment inside an if, a loop or a case may not run, so the variable can still hold the environment result at the check and its bare return must be flagged; an unconditional reassignment in the block that set the mark ends it, so that test must not be flagged")
+}
+
 // The no-skips.sh header says what the script counts, so a reader does not
 // take "every test ran" for more than skip events in go test -json, and it
 // names the check that covers the early return.
