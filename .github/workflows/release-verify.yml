@@ -1,9 +1,10 @@
 # Release Verification
 # Triggers: every 2 hours, and by hand.
-# Checks the homebrew-tap CI on main, and that the tap's formula for the newest
-# release older than 35 minutes names that release: its version, its urls and
-# the sha256 of each asset. It does not run per push, so no runner waits on the
-# tap's 15-minute formula sync.
+# Checks the homebrew-tap CI on main, and that the tap's formula for each channel
+# (alpha-* in marvel.rb, v* in marvel-rc.rb) names that channel's newest release
+# older than 35 minutes, or a later one of the same channel: its version, its urls
+# and the sha256 of each asset. It does not run per push, so no runner waits on
+# the tap's 15-minute formula sync.
 name: Release Verify
 
 on:
@@ -71,8 +72,18 @@ jobs:
           # One release list, no poll. A release newer than 35 minutes may not
           # have reached the tap yet (its sync runs every 15 minutes), so each
           # channel checks its newest release older than that. Pre-releases
-          # are checked: every alpha is one.
-          RELEASES=$(gh release list --repo ArcavenAE/marvel --limit 30 --json tagName,publishedAt,isDraft)
+          # are checked: every alpha is one. CI keeps the 30 newest alphas, so
+          # a list of 30 can hold alphas only; the list is long enough to reach
+          # the newest v* release behind them.
+          RELEASES=$(gh release list --repo ArcavenAE/marvel --limit 100 --json tagName,publishedAt,isDraft)
+
+          # A list with no alpha-* and no v* release (empty, or other tags
+          # only) would leave both channels with nothing to check and pass.
+          COUNT=$(echo "$RELEASES" | jq '[.[] | select((.isDraft | not) and ((.tagName | startswith("alpha-")) or (.tagName | startswith("v"))))] | length')
+          if [[ "$COUNT" -eq 0 ]]; then
+            echo "::error::the release list has no alpha-* or v* release, so nothing was checked"
+            exit 1
+          fi
 
           check_channel() {
             local PREFIX="$1" FORMULA="$2" TAG TEXT FTAG CHECKED_AT FORMULA_AT WANT SUMS GOT BAD PAIRS URL SHA ASSET WANT_SHA
@@ -105,6 +116,12 @@ jobs:
             FTAG=$(printf '%s\n' "$TEXT" | sed -nE 's|^[[:space:]]*url "[^"]*/releases/download/([^/"]*)/[^"]*".*|\1|p' | head -1)
             if [[ -z "$FTAG" ]]; then
               echo "::error::Formula/$FORMULA.rb has no release url, so it names no release"
+              return 1
+            fi
+            # A channel's formula names a release of that channel: a sync that
+            # wrote the other channel's tag into it must not read as a match.
+            if [[ "$FTAG" != "$PREFIX"* ]]; then
+              echo "::error::Formula/$FORMULA.rb names $FTAG, which does not start with $PREFIX, the prefix of its channel"
               return 1
             fi
             CHECKED_AT=$(echo "$RELEASES" | jq -r --arg t "$TAG" '[.[] | select(.tagName == $t)] | first | .publishedAt') || return 1
