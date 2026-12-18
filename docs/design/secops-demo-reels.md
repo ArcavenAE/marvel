@@ -39,7 +39,7 @@ ruled on the items the vote left open.
 | HEALTH reads for a loop seat | the same run | "unknown": a loop has no heartbeat, so the watch pane leaves HEALTH out |
 | `marvel stop --teardown` ends every seat | the same run, teardown from an EXIT trap | false there: both loop panes outlived it in the scratch tmux server, so the reel's teardown also ends that server |
 | Seats can inject each other | not run | unverified; a driver script outside the seats types every handoff |
-| The name a one-replica seat comes back under after `marvel kill` | a scratch daemon (marvel 0.1.0-alpha.20261211, 5a5d3ef), one team with one `replicas = 1` role, `marvel kill <ws>/<team>-<role>-g1-0`, then `marvel get sessions` after 5 s | `-g1-0` again, as docs/media/c3.txt shows; the `-g1-1` in e2.txt comes from a two-replica role |
+| The name a one-replica seat comes back under after `marvel kill` | a scratch daemon, measured at marvel 5a5d3ef (0.1.0-alpha.20261211, an ancestor of main, not at the base 1e3b15c2), one team with one `replicas = 1` role, `marvel kill <ws>/<team>-<role>-g1-0`, then `marvel get sessions` after 5 s | `-g1-0` again, which agrees with docs/media/c3.txt on main; the `-g1-1` in e2.txt comes from a two-replica role |
 
 ## The fictional org
 
