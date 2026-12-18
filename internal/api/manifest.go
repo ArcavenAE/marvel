@@ -919,6 +919,69 @@ func (m *Manifest) MaxAgeAdvisories() []string {
 	return out
 }
 
+// MaxAgeBacklogAdvisories warns, for each interactive role that declares a
+// max-age trigger, how many of its seats are already past the age, because the
+// first ticks after the apply ask each of them for a handoff (Desk mldvam-2,
+// marvel#452). seatAges returns the ages of the running seats of one role; the
+// manifest does not know them. It is a warning and never a refusal: the asks
+// go out one per tick and each seat is replaced on its own marker, one
+// replacement at a time.
+func (m *Manifest) MaxAgeBacklogAdvisories(seatAges func(team, role string) []time.Duration) []string {
+	var out []string
+	for _, t := range m.Teams {
+		for _, r := range t.Roles {
+			bound, ok := r.Shift.maxAgeBound()
+			if !ok || r.Runtime.Mode != RuntimeModeInteractive {
+				continue
+			}
+			past := 0
+			for _, age := range seatAges(t.Name, r.Name) {
+				if age >= bound {
+					past++
+				}
+			}
+			if past == 0 {
+				continue
+			}
+			noun := "seats are"
+			if past == 1 {
+				noun = "seat is"
+			}
+			out = append(out, fmt.Sprintf("team %s role %s: %d %s already past the %s max-age, so the first ticks after this apply ask each for a handoff, one ask per tick, and replace it on its marker, one replacement at a time; advisory only",
+				t.Name, r.Name, past, noun, bound))
+		}
+	}
+	return out
+}
+
+// maxAgeBound is the smallest max-age the shift block declares, in the single
+// form or in the list form. A value that does not parse is skipped: parse
+// refuses it before any caller sees the manifest.
+func (s *ManifestShift) maxAgeBound() (time.Duration, bool) {
+	if s == nil {
+		return 0, false
+	}
+	var best time.Duration
+	found := false
+	consider := func(on, v string) {
+		if on != ShiftTriggerMaxAge {
+			return
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return
+		}
+		if !found || d < best {
+			best, found = d, true
+		}
+	}
+	consider(s.On, s.MaxAge)
+	for _, c := range s.Any {
+		consider(c.On, c.MaxAge)
+	}
+	return best, found
+}
+
 // declaresMaxAge reports whether the shift block names a max-age trigger, in
 // the single form or in the list form. A nil block declares none.
 func (s *ManifestShift) declaresMaxAge() bool {
