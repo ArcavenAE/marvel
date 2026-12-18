@@ -82,6 +82,25 @@ func TestMaxAgeAdvisories(t *testing.T) {
 
 // Desk mldvam-2: apply warns, naming the role and how many seats are already
 // past the max-age, because the first ticks after it ask each of them.
+// The warning describes the max-age replacement only: a context-pressure
+// replacement may stand beside one other (per-seat-replace.md, D7), so "one
+// replacement at a time" is not true of the role.
+func TestMaxAgeBacklogAdvisoryScopesTheOneAtATimeClaimToMaxAge(t *testing.T) {
+	t.Parallel()
+	role := maxAgeRole(2, RuntimeModeInteractive, &ManifestShift{On: ShiftTriggerMaxAge, MaxAge: "8h"})
+	m := &Manifest{Teams: []ManifestTeam{{Name: "crew", Roles: []ManifestRole{role}}}}
+	got := m.MaxAgeBacklogAdvisories(func(string, string) []time.Duration { return []time.Duration{9 * time.Hour} })
+	if len(got) != 1 {
+		t.Fatalf("advisories %v, want one", got)
+	}
+	if !strings.Contains(got[0], "one max-age replacement at a time") {
+		t.Errorf("advisory %q does not scope the one-at-a-time claim to max-age", got[0])
+	}
+	if strings.Contains(strings.ReplaceAll(got[0], "one max-age replacement at a time", ""), "one replacement at a time") {
+		t.Errorf("advisory %q still says one replacement at a time for the whole role", got[0])
+	}
+}
+
 func TestMaxAgeBacklogAdvisories(t *testing.T) {
 	t.Parallel()
 	maxAge := func(v string) *ManifestShift { return &ManifestShift{On: ShiftTriggerMaxAge, MaxAge: v} }
