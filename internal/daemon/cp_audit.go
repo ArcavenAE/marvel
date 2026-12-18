@@ -25,9 +25,16 @@ type cpAuditLine struct {
 	Direction string `json:"direction"`
 	Workspace string `json:"workspace"`
 	Path      string `json:"path"`
-	Declared  int64  `json:"declared"`
-	Actual    int64  `json:"actual"`
-	SHA256    string `json:"sha256,omitempty"`
+	// A path or a workspace name past its limit (C2's 1024 bytes and 255 bytes)
+	// is not written: the line carries its digest and its length, so a caller's
+	// padding cannot rotate the owner's record out of the file.
+	PathSHA256      string `json:"path_sha256,omitempty"`
+	PathLen         int    `json:"path_len,omitempty"`
+	WorkspaceSHA256 string `json:"workspace_sha256,omitempty"`
+	WorkspaceLen    int    `json:"workspace_len,omitempty"`
+	Declared        int64  `json:"declared"`
+	Actual          int64  `json:"actual"`
+	SHA256          string `json:"sha256,omitempty"`
 	// Outcome is intent, written, replaced, read, or refused.
 	Outcome string `json:"outcome"`
 	Rule    string `json:"rule,omitempty"`
