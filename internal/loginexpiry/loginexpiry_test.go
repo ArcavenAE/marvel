@@ -146,15 +146,31 @@ func TestAskBoundsAHungChildAndKillsItsGroup(t *testing.T) {
 	assertGone(t, pidFile)
 }
 
-// A grandchild that holds the stdout pipe open after the harness exits (the
-// harness forks the keychain reader) must not hang the wait.
+// The child answers, leaves a grandchild holding the pipe, and exits 0. Ask
+// returns the answer after waitDelay, not after the grandchild. waitDelay is
+// lengthened here so that the bound passes while the pipe is still held, which
+// is the case where an answered child must not read as timed out. The bound
+// leaves the stub time to answer on a loaded host (marvel#1765); a 500ms bound
+// did not.
+// It must not run in parallel with any test that calls Ask: it changes waitDelay.
 func TestAskDoesNotHangOnAGrandchildHoldingThePipe(t *testing.T) {
+	old := waitDelay
+	waitDelay = 2500 * time.Millisecond
+	t.Cleanup(func() { waitDelay = old })
+	const bound = 2500 * time.Millisecond
+
 	pidFile := filepath.Join(t.TempDir(), "gpid")
-	prog := stub(t, `echo '`+statusJSON(true, "2026-11-30T05:48:14Z")+`'; sleep 30 & echo $! > `+pidFile+`; exit 0`)
+	// The first sleep stands in for a loaded host, where the shell takes a
+	// while to answer.
+	prog := stub(t, `sleep 0.8; echo '`+statusJSON(true, "2026-11-30T05:48:14Z")+`'; sleep 30 & echo $! > `+pidFile+`; exit 0`)
 	start := time.Now()
-	rd, err := Ask(context.Background(), prog, "", 500*time.Millisecond)
-	if d := time.Since(start); d > 5*time.Second {
+	rd, err := Ask(context.Background(), prog, "", bound)
+	d := time.Since(start)
+	if d > 5*time.Second {
 		t.Fatalf("returned after %v, a grandchild held the pipe", d)
+	}
+	if d < bound {
+		t.Errorf("returned after %v, before the bound of %v: the pipe was not held past it", d, bound)
 	}
 	if err != nil || !rd.LoggedIn {
 		t.Errorf("reading %+v, err %v, want the complete answer the child printed", rd, err)
