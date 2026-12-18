@@ -33,11 +33,24 @@ case "$1 $2" in
   done
   filter='.'
   case "$*" in *--exclude-pre-releases*) filter='map(select(.isPrerelease | not))' ;; esac
+  limit=""
+  prev=""
+  for a in "$@"; do
+    [ "$prev" = "--limit" ] && limit="$a"
+    prev="$a"
+  done
+  [ -n "$limit" ] && filter="$filter | .[0:$limit]"
   jq -c --arg f "$fields" "$filter | map(with_entries(select(.key as \$k | (\$f | split(\",\") | index(\$k)))))" "$FAKE_RELEASES"
   ;;
 "release download") cat "$FAKE_SUMS_DIR/$3" ;;
-"api repos/arcavenae/homebrew-tap/contents/Formula/marvel.rb") cat "$FAKE_FORMULA" ;;
-"api repos/arcavenae/homebrew-tap/contents/Formula/marvel-rc.rb") cat "$FAKE_FORMULA_RC" ;;
+"api repos/arcavenae/homebrew-tap/contents/Formula/marvel.rb")
+  grep -q '^FAKE_GH_FAIL' "$FAKE_FORMULA" && exit 1
+  cat "$FAKE_FORMULA"
+  ;;
+"api repos/arcavenae/homebrew-tap/contents/Formula/marvel-rc.rb")
+  grep -q '^FAKE_GH_FAIL' "$FAKE_FORMULA_RC" && exit 1
+  cat "$FAKE_FORMULA_RC"
+  ;;
 *)
   echo "unexpected gh call: $*" >&2
   exit 1
@@ -546,5 +559,133 @@ func TestVerifyTapHasNoPullRequestTrigger(t *testing.T) {
 		if k != "schedule" && k != "workflow_dispatch" {
 			t.Errorf("release-verify.yml has a %q trigger; only schedule and workflow_dispatch are allowed", k)
 		}
+	}
+}
+
+// alphaVersionOf is the version the tap writes for an alpha tag.
+func alphaVersionOf(tag string) string { return "0.1.0-" + strings.ReplaceAll(tag, "-", ".") }
+
+// alphasThenRC lists n alphas, each an hour or more old and newer than the v*
+// release, which is 80 hours old. The CI prune keeps 30 alphas, so past 30 a
+// 30-entry window holds alphas only.
+func alphasThenRC(n int) (string, string) {
+	var rel [][2]string
+	newest := ""
+	for i := 0; i < n; i++ {
+		tag := fmt.Sprintf("alpha-20261218-%06d-aaaaaaa", 100000-i)
+		if i == 0 {
+			newest = tag
+		}
+		rel = append(rel, [2]string{tag, fmt.Sprintf("%dm", 60+i)})
+	}
+	rel = append(rel, [2]string{rcTag, "80h"})
+	return releaseJSON(rel...), newest
+}
+
+func TestVerifyFormulaChecksTheRcFormulaWhenMoreThan30AlphasFollowTheVTag(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	rel, newest := alphasThenRC(35)
+	alphaFormula := formulaText(alphaVersionOf(newest), newest, shaArm, shaAmd)
+	sums := map[string]string{newest: checksumsText(), rcTag: newerSums()}
+	ok := runFormulaCheckRC(t, rel, alphaFormula, formulaText(rcVer, rcTag, shaNewArm, shaNewAmd), sums)
+	if ok.err != nil {
+		t.Fatalf("both channels match their releases, 35 alphas follow the v* release, and the step failed: %v\n%s", ok.err, ok.out)
+	}
+	bad := runFormulaCheckRC(t, rel, alphaFormula, formulaText(rcVer, rcTag, shaNewArm, shaWrong), sums)
+	if bad.err == nil {
+		t.Errorf("35 alphas follow the v* release, the rc formula's sha256 is wrong and the step passed, so the rc channel was not read\n%s", bad.out)
+	} else if !hasErrorLine(bad.out, "marvel-rc.rb", "sha256", "marvel-darwin-amd64") {
+		t.Errorf("the step failed without an ::error:: line naming marvel-rc.rb and the asset:\n%s", bad.out)
+	}
+}
+
+func TestVerifyFormulaFailsWhenTheReleaseListHasNoAlphaOrVRelease(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	for name, rel := range map[string]string{
+		"empty list":      "[]",
+		"other tags only": releaseJSON([2]string{"nightly-20261218", "3h"}),
+	} {
+		r := runFormulaCheck(t, rel, formulaText(alphaVer, alphaTag, shaArm, shaAmd), checksumsText())
+		if r.err == nil {
+			t.Errorf("%s: the release list has no alpha-* or v* release, so nothing was checked, and the step passed\n%s", name, r.out)
+		} else if !hasErrorLine(r.out, "no alpha-* or v* release") {
+			t.Errorf("%s: the step failed without an ::error:: line saying the list has no alpha-* or v* release:\n%s", name, r.out)
+		}
+	}
+}
+
+func TestVerifyFormulaFailsWhenAFormulaNamesTheOtherChannelsTag(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	// The rc formula names an alpha published after the newest v* release,
+	// with that alpha's own version, urls and sums.
+	rel := releaseJSON([2]string{alphaTag, "1h"}, [2]string{rcTag, "5h"})
+	sums := map[string]string{alphaTag: checksumsText(), rcTag: newerSums()}
+	rc := runFormulaCheckRC(t, rel, formulaText(alphaVer, alphaTag, shaArm, shaAmd), formulaText(alphaVer, alphaTag, shaArm, shaAmd), sums)
+	if rc.err == nil {
+		t.Errorf("Formula/marvel-rc.rb names the alpha %s and the step passed\n%s", alphaTag, rc.out)
+	} else if !hasErrorLine(rc.out, "marvel-rc.rb", alphaTag, "does not start with") {
+		t.Errorf("the step failed without an ::error:: line saying marvel-rc.rb names %s, which does not start with the channel's prefix:\n%s", alphaTag, rc.out)
+	}
+	// The alpha formula names the v* release, which is newer than the alpha
+	// checked.
+	rel = releaseJSON([2]string{rcTag, "1h"}, [2]string{alphaTag, "5h"})
+	al := runFormulaCheckRC(t, rel, formulaText(rcVer, rcTag, shaNewArm, shaNewAmd), formulaText(rcVer, rcTag, shaNewArm, shaNewAmd), sums)
+	if al.err == nil {
+		t.Errorf("Formula/marvel.rb names the v* release %s and the step passed\n%s", rcTag, al.out)
+	} else if !hasErrorLine(al.out, "marvel.rb", rcTag, "does not start with") {
+		t.Errorf("the step failed without an ::error:: line saying marvel.rb names %s, which does not start with the channel's prefix:\n%s", rcTag, al.out)
+	}
+}
+
+// The next three pin guards that the step's other cases only reach through a
+// later check. Each passes at the step's present head by design.
+func TestVerifyFormulaFailsWhenTheReleaseListCannotBeParsedForAChannel(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	rel := `[{"tagName":"` + alphaTag + `","publishedAt":"not a date","isDraft":false,"isPrerelease":true}]`
+	r := runFormulaCheck(t, rel, formulaText(alphaVer, alphaTag, shaArm, shaAmd), checksumsText())
+	if r.err == nil {
+		t.Errorf("a release has no readable publish time and the step passed\n%s", r.out)
+	} else if !hasErrorLine(r.out, "could not read the release list") {
+		t.Errorf("the step failed without an ::error:: line saying the release list could not be read:\n%s", r.out)
+	}
+}
+
+func TestVerifyFormulaFailsWhenTheTapFormulaCannotBeRead(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	r := runFormulaCheck(t, releaseJSON([2]string{alphaTag, "3h"}), "FAKE_GH_FAIL\n", checksumsText())
+	if r.err == nil {
+		t.Errorf("the tap read failed and the step passed\n%s", r.out)
+	} else if !hasErrorLine(r.out, "could not read Formula/marvel.rb") {
+		t.Errorf("the step failed without an ::error:: line saying Formula/marvel.rb could not be read:\n%s", r.out)
+	}
+}
+
+func TestVerifyFormulaFailsOnATagWithNeitherPrefix(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	odd := "nightly-20261218"
+	rel := releaseJSON([2]string{odd, "1h"}, [2]string{alphaTag, "5h"})
+	r := runFormulaCheck(t, rel, formulaText("9.9.9", odd, shaArm, shaAmd), checksumsText())
+	if r.err == nil {
+		t.Errorf("Formula/marvel.rb names %s, which is neither alpha-* nor v*, and the step passed\n%s", odd, r.out)
+	} else if !hasErrorLine(r.out, "marvel.rb", odd) {
+		t.Errorf("the step failed without an ::error:: line naming marvel.rb and %s:\n%s", odd, r.out)
+	}
+}
+
+func TestVerifyTapHeaderNamesBothChannels(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "release-verify.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := strings.Join(strings.SplitN(string(b), "\n", 9)[:8], "\n")
+	if !strings.Contains(head, "each channel") {
+		t.Errorf("the header does not say the formula check covers each channel (alpha and v*):\n%s", head)
 	}
 }
