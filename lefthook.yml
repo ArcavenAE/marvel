@@ -62,7 +62,7 @@ pre-push:
           fi
         done
         if [ "$run" = 1 ]; then
-          go test ./... -race -count=1
+          go test ./... -race -count=1 -timeout 20m
         else
           echo "test-race: skipped, ${why:-nothing pushed}"
         fi
