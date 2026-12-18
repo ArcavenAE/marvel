@@ -34,7 +34,11 @@ import (
 // files are type-checked without their imports, so the variables resolve and
 // the imported names do not; a receiver that does not resolve is an error, not
 // a pass. It does not see an early return behind any other condition, so a
-// clean result is not a claim that every test runs to its end.
+// clean result is not a claim that every test runs to its end. Two more limits:
+// a variable's mark is cleared in source order, not by control flow, so a
+// conditional reassignment loses it; and a file that imports "testing" under an
+// alias is not read, because a parameter of that type is not recognised as a
+// test body.
 func earlyReturnTests(dir string) ([]string, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
 	if err != nil {
