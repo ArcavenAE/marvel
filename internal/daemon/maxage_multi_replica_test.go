@@ -109,6 +109,33 @@ func tickUntil(t *testing.T, d *Daemon, ws string, limit time.Duration, what str
 	}
 }
 
+// reread returns the seat's current row.
+func reread(t *testing.T, d *Daemon, s api.Session) api.Session {
+	t.Helper()
+	got, err := d.store.GetSession(s.Key())
+	if err != nil {
+		t.Fatalf("read %s: %v", s.Key(), err)
+	}
+	return got
+}
+
+// gone reports whether the seat's row has been deleted.
+func gone(d *Daemon, s api.Session) bool {
+	_, err := d.store.GetSession(s.Key())
+	return err != nil
+}
+
+// successorsOf lists the seats of the role born as the replacement of key.
+func successorsOf(d *Daemon, ws, key string) []api.Session {
+	var out []api.Session
+	for _, s := range multiSeats(d, ws) {
+		if s.Predecessor == key {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func writeMarker(t *testing.T, dir string, s api.Session) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, s.Name+".md"), []byte("notes\nEND HANDOFF\n"), 0o600); err != nil {
@@ -143,24 +170,23 @@ func TestMaxAgeOnTwoReplicasReplacesOnlyTheSeatPastTheAge(t *testing.T) {
 	assertUnchanged(t, d, b)
 
 	writeMarker(t, dir, a)
-	team = tickUntil(t, d, ws, 20*time.Second, "seat A's marker started no replacement", func(tm api.Team) bool {
-		return len(tm.Replacements) > 0
+	// The replacement starts, completes and clears within a few passes, so it
+	// is seen by its effect on the seats: A is deleted and a successor of A runs.
+	team = tickUntil(t, d, ws, 30*time.Second, "seat A was never replaced after its marker", func(api.Team) bool {
+		return gone(d, a)
 	})
-	if len(team.Replacements) != 1 {
-		t.Fatalf("replacements = %+v, want exactly one", team.Replacements)
+	assertUnchanged(t, d, b)
+	if got := successorsOf(d, ws, a.Key()); len(got) != 1 || got[0].Role != "seat" {
+		t.Fatalf("successors of %s = %+v, want exactly one seat born as its replacement", a.Key(), got)
 	}
-	e, ok := team.Replacements[a.Key()]
-	if !ok || e.Cause != api.ShiftTriggerMaxAge || e.Role != "seat" {
-		t.Fatalf("replacements = %+v, want a max-age replacement of %s", team.Replacements, a.Key())
+	if got := successorsOf(d, ws, b.Key()); len(got) != 0 {
+		t.Fatalf("successors of %s = %+v, want none: it was never asked", b.Key(), got)
 	}
 	if team.Shift.Phase != api.ShiftNone {
 		t.Fatalf("shift phase = %q, want none: a replacement is not a shift", team.Shift.Phase)
 	}
-	assertUnchanged(t, d, b)
-
-	tickUntil(t, d, ws, 30*time.Second, "the replacement of A never completed", func(tm api.Team) bool {
-		_, gone := d.store.GetSession(a.Key())
-		return len(tm.Replacements) == 0 && gone != nil
+	tickUntil(t, d, ws, 30*time.Second, "the replacement of A never cleared", func(tm api.Team) bool {
+		return len(tm.Replacements) == 0
 	})
 	assertUnchanged(t, d, b)
 	if got := len(multiSeats(d, ws)); got != 2 {
@@ -177,6 +203,8 @@ func TestMaxAgeOnTwoReplicasReplacesBothSeatsOneAfterTheOther(t *testing.T) {
 	a, b := seats[0], seats[1]
 	ageSeat(t, d, a)
 	ageSeat(t, d, b)
+	// The rows as aged are the ones to compare against.
+	a, b = reread(t, d, a), reread(t, d, b)
 
 	tickUntil(t, d, ws, 20*time.Second, "both seats were not asked", func(tm api.Team) bool {
 		_, okA := tm.ShiftRequests[a.Key()]
@@ -186,29 +214,35 @@ func TestMaxAgeOnTwoReplicasReplacesBothSeatsOneAfterTheOther(t *testing.T) {
 	writeMarker(t, dir, a)
 	writeMarker(t, dir, b)
 
-	started := map[string]bool{}
 	byKey := map[string]api.Session{a.Key(): a, b.Key(): b}
+	replaced := map[string]bool{}
 	deadline := time.Now().Add(90 * time.Second)
-	for len(started) < 2 || len(multiTeam(t, d, ws).Replacements) > 0 {
+	for len(replaced) < 2 {
 		if time.Now().After(deadline) {
-			t.Fatalf("after 90s: started %v, replacements %+v", started, multiTeam(t, d, ws).Replacements)
+			t.Fatalf("after 90s: replaced %v, requests %+v", replaced, multiTeam(t, d, ws).ShiftRequests)
 		}
+		before := len(replaced)
 		d.teamCtrl.ReconcileOnce()
 		team := multiTeam(t, d, ws)
 		if len(team.Replacements) > 1 {
 			t.Fatalf("replacements = %+v, want at most one standing", team.Replacements)
 		}
-		for pred := range team.Replacements {
-			started[pred] = true
+		for key, s := range byKey {
+			if gone(d, s) {
+				replaced[key] = true
+			}
+		}
+		if len(replaced)-before > 1 {
+			t.Fatalf("both seats were replaced in one pass: %v", replaced)
 		}
 		for key, s := range byKey {
-			if started[key] {
+			if replaced[key] {
 				continue
 			}
 			// Not yet replaced: the row is its own, and its request and marker wait.
 			assertUnchanged(t, d, s)
 			if _, ok := team.ShiftRequests[key]; !ok {
-				t.Fatalf("request of %s dropped while another replacement stood: %+v", key, team.ShiftRequests)
+				t.Fatalf("request of %s dropped while the other seat was replaced: %+v", key, team.ShiftRequests)
 			}
 			if _, err := os.Stat(filepath.Join(dir, s.Name+".md")); err != nil {
 				t.Fatalf("marker of %s gone: %v", key, err)
@@ -217,13 +251,13 @@ func TestMaxAgeOnTwoReplicasReplacesBothSeatsOneAfterTheOther(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	for key := range byKey {
-		if !started[key] {
-			t.Fatalf("seat %s was never replaced; started %v", key, started)
-		}
-		if _, err := d.store.GetSession(key); err == nil {
-			t.Fatalf("seat %s still runs after its replacement", key)
+		if got := successorsOf(d, ws, key); len(got) != 1 {
+			t.Fatalf("successors of %s = %+v, want exactly one", key, got)
 		}
 	}
+	tickUntil(t, d, ws, 30*time.Second, "a replacement is still standing", func(tm api.Team) bool {
+		return len(tm.Replacements) == 0
+	})
 	if got := len(multiSeats(d, ws)); got != 2 {
 		t.Fatalf("seats at the end = %d, want 2", got)
 	}
