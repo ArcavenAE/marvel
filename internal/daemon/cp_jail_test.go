@@ -615,3 +615,63 @@ func TestCPGuardOpenJailHonoursTheOwnersRefusedRoots(t *testing.T) {
 	r := wantCPRefusal(t, err, "C12")
 	noPathText(t, "refusal", r.Error(), f.root)
 }
+
+// A refusal's detail names the check and never the caller's path, or any part
+// of it (the cpRefusal contract), so it can be audited and sent on the wire
+// without the name a caller chose. Every jail refusal below is built from a
+// path whose components carry a marker.
+func TestCPJailRefusalsNeverCarryTheCallersPath(t *testing.T) {
+	const m = "zq9marker"
+	f := newJailFixture(t)
+	f.write(filepath.Join(f.jail, m+"file"), "x")
+	f.must(os.Symlink(f.outside, filepath.Join(f.jail, m+"link")))
+	f.must(os.Mkdir(filepath.Join(f.jail, m+"dir"), 0o755))
+	f.must(syscall.Mkfifo(filepath.Join(f.jail, m+"fifo"), 0o644))
+	f.must(os.Link(filepath.Join(f.jail, m+"file"), filepath.Join(f.jail, m+"second")))
+	j := f.mustOpen()
+	var errs []error
+	for _, p := range []string{
+		m + "missing/a", m + "file/a", m + "link/a", m + "dir/" + m + "missing/a",
+		m + "dir/" + m + "link/a",
+	} {
+		errs = append(errs, j.CheckParents(p))
+		_, _, err := j.StatTarget(p)
+		errs = append(errs, err)
+		fh, _, err := j.OpenRead(p)
+		if fh != nil {
+			_ = fh.Close()
+		}
+		errs = append(errs, err)
+	}
+	for _, p := range []string{m + "link", m + "dir", m + "fifo", m + "file", m + "absent"} {
+		fh, _, err := j.OpenRead(p)
+		if fh != nil {
+			_ = fh.Close()
+		}
+		errs = append(errs, err)
+		_, _, err = j.StatTarget(p)
+		errs = append(errs, err)
+	}
+	f.must(os.Symlink(f.outside, filepath.Join(f.jail, m+"dir", m+"link")))
+	seen := 0
+	for _, err := range errs {
+		if err == nil {
+			continue
+		}
+		seen++
+		if r := wantRule(t, err, cpRuleOf(err)); strings.Contains(r.Detail, m) || strings.Contains(r.Error(), m) {
+			t.Errorf("refusal %v carries the caller's path", r)
+		}
+	}
+	if seen < 10 {
+		t.Errorf("only %d refusals were produced; the test did not reach the checks", seen)
+	}
+}
+
+func cpRuleOf(err error) string {
+	var r *cpRefusal
+	if errors.As(err, &r) {
+		return r.Rule
+	}
+	return ""
+}
