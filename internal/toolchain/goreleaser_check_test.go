@@ -338,3 +338,34 @@ func TestGoreleaserCheckDoesNotExpandAGlobInAName(t *testing.T) {
 		t.Errorf("the glob name is not named as failing:\n%s", out)
 	}
 }
+
+// A CSI sequence is ESC [, parameter bytes 0x30-0x3f, intermediate bytes
+// 0x20-0x2f and a final byte 0x40-0x7e. The strip must take all of it, so a
+// colon parameter, a space or dollar intermediate, or a punctuation final beside
+// the name does not garble an allow-listed property (review 6418419531, S1).
+func TestGoreleaserCheckReadsAPropertyNameThroughTheWholeCSIGrammar(t *testing.T) {
+	for _, tc := range []struct{ name, seq string }{
+		{"colon parameter", "\x1b[38:5:93m"},
+		{"space intermediate", "\x1b[1 q"},
+		{"dollar intermediate", "\x1b[1$p"},
+		{"tilde final", "\x1b[3~"},
+		{"at-sign final", "\x1b[1@"},
+		{"angle parameter", "\x1b[>4;1m"},
+	} {
+		line := strings.Replace(depBrews, "DEPRECATED:  brews", "DEPRECATED:  "+tc.seq+"brews", 1)
+		code, out := runGoreleaserCheck(t, checkHead+line+depTail, 2)
+		if code != 0 {
+			t.Errorf("%s: brews is on the allow-list, want exit 0, got %d:\n%s", tc.name, code, out)
+		}
+	}
+}
+
+// An ESC [ straight before a letter takes that letter as the final byte, so a
+// bare ESC[ in front of a name eats its first letter and the name fails closed.
+func TestGoreleaserCheckFailsClosedOnABareCSIBeforeTheName(t *testing.T) {
+	line := strings.Replace(depBrews, "DEPRECATED:  brews", "DEPRECATED:  \x1b[brews", 1)
+	code, out := runGoreleaserCheck(t, checkHead+line+depTail, 2)
+	if code != 1 {
+		t.Errorf("a bare ESC[ before the name exited %d, want 1:\n%s", code, out)
+	}
+}
