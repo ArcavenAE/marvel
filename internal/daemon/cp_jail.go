@@ -75,9 +75,22 @@ func openCPJail(path string, listed []string, env cpJailEnv) (*cpJail, error) {
 		return nil, cpRefuse("C5", "the jail cannot be opened")
 	}
 	// The jail the root holds is the one that was checked.
-	if rfi, err := root.Stat("."); err != nil || !os.SameFile(rfi, fi) {
+	rfi, err := root.Stat(".")
+	if err != nil || !os.SameFile(rfi, fi) {
 		_ = root.Close()
 		return nil, cpRefuse("C5", "the jail changed while it was opened")
+	}
+	// The configured path must still be the jail's own real path now that the
+	// directory is open. A rename and a link put in its place before the open
+	// reach the same directory, so identity alone does not see it; the name is
+	// read again against the open descriptor.
+	if lfi, err := os.Lstat(path); err != nil || !lfi.IsDir() || !os.SameFile(lfi, rfi) {
+		_ = root.Close()
+		return nil, cpRefuse("C5", "the jail path is not its own real path at the open")
+	}
+	if real, err := filepath.EvalSymlinks(path); err != nil || real != path {
+		_ = root.Close()
+		return nil, cpRefuse("C5", "the jail path is not its own real path at the open")
 	}
 	return &cpJail{root: root, env: env}, nil
 }
@@ -86,7 +99,14 @@ func openCPJail(path string, listed []string, env cpJailEnv) (*cpJail, error) {
 // string, since the default macOS volume ignores case.
 func checkCPRoots(jail string, jfi os.FileInfo, roots []cpRoot) error {
 	for _, r := range roots {
-		rfi, err := os.Stat(r.Path)
+		// A root is compared where it really is. Its spelled ancestors are not
+		// its real ancestors when a component is a link, so a marvel home that
+		// links into the jail would pass a walk up the spelled path.
+		real, err := filepath.EvalSymlinks(r.Path)
+		var rfi os.FileInfo
+		if err == nil {
+			rfi, err = os.Stat(real)
+		}
 		if err != nil {
 			if r.MustExist {
 				return cpRefuse("C12", "the "+r.Class+" does not exist, so the jail cannot be compared with it")
@@ -99,7 +119,7 @@ func checkCPRoots(jail string, jfi os.FileInfo, roots []cpRoot) error {
 		if cpAncestorIs(jail, rfi) {
 			return cpRefuse("C12", "the jail sits inside the "+r.Class)
 		}
-		if cpAncestorIs(r.Path, jfi) {
+		if cpAncestorIs(real, jfi) {
 			return cpRefuse("C12", "the jail holds the "+r.Class)
 		}
 	}
@@ -271,23 +291,34 @@ func (j *cpJail) Reserved() (*os.File, error) {
 	if err != nil {
 		return nil, cpRefuse("C13", "the reserved directory cannot be read")
 	}
-	switch {
-	case !fi.IsDir():
+	if !fi.IsDir() {
 		return nil, cpRefuse("C13", "the reserved name is not a directory")
-	case fi.Mode().Perm() != 0o700:
-		return nil, cpRefuse("C13", "the reserved directory does not have mode 0700")
-	case j.env.OwnerOf != nil && j.env.UID != nil && j.env.OwnerOf(fi) != j.env.UID():
-		return nil, cpRefuse("C13", "the reserved directory is not owned by the daemon's user")
 	}
 	j.env.hook("reserved-lstat")
 	d, err := j.root.Open(cpReservedDir)
 	if err != nil {
 		return nil, cpRefuse("C13", "the reserved directory cannot be opened")
 	}
+	// Kind, mode and owner are read from the open descriptor, so the directory
+	// the caller gets is the one that was checked: a chmod or chown after the
+	// lstat keeps the inode, and only the descriptor shows it.
 	dfi, err := d.Stat()
-	if err != nil || !os.SameFile(fi, dfi) {
+	switch {
+	case err != nil || !os.SameFile(fi, dfi):
 		_ = d.Close()
 		return nil, cpRefuse("C13", "the reserved directory changed after it was checked")
+	case !dfi.IsDir():
+		_ = d.Close()
+		return nil, cpRefuse("C13", "the reserved name is not a directory")
+	case dfi.Mode().Perm() != 0o700:
+		_ = d.Close()
+		return nil, cpRefuse("C13", "the reserved directory does not have mode 0700")
+	case j.env.OwnerOf == nil || j.env.UID == nil:
+		_ = d.Close()
+		return nil, cpRefuse("C13", "the reserved directory's owner cannot be checked")
+	case j.env.OwnerOf(dfi) != j.env.UID():
+		_ = d.Close()
+		return nil, cpRefuse("C13", "the reserved directory is not owned by the daemon's user")
 	}
 	return d, nil
 }
