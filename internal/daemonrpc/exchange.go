@@ -40,6 +40,11 @@ const defaultMaxReplyBytes int64 = 32 << 20
 // maxReplyBytes is the bound in force; tests lower it.
 var maxReplyBytes = defaultMaxReplyBytes
 
+// MaxReplyBytes is the reply bound the client enforces. A daemon method whose
+// reply can be large (file.get) checks its own reply against it before it reads
+// the bytes, so a reply that the client would refuse is never built.
+func MaxReplyBytes() int64 { return maxReplyBytes }
+
 // exchange is the per-call timer: armed before the dial, it bounds the
 // connect, the handshake, auth, the request and the reply as one span.
 // When it fires it closes whatever connection the call holds at that

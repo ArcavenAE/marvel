@@ -258,7 +258,7 @@ func TestCPGetRefusesAFileTooLargeForTheReplyBeforeReadingAByte(t *testing.T) {
 // refused.
 func TestCPGetSizeLimitIsTheEncodedReplyAgainstTheBound(t *testing.T) {
 	f := newGetFixture(t)
-	f.svc.replyBound = func() int64 { return 8192 }
+	f.svc.replyBound = func() int64 { return 12000 }
 	f.plant("fits", strings.Repeat("a", 3000))
 	f.plant("over", strings.Repeat("a", 6200))
 	if res := f.mustGet("fits"); res.Bytes != 3000 {

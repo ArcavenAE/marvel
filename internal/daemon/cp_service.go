@@ -107,6 +107,17 @@ func (s *cpService) charge(adm *cpAdmission, call cpCall) *cpRefusal {
 	if call.Method == daemonrpc.MethodFilePut {
 		n = max(call.Bytes, 0)
 	}
+	return s.spend(adm, n, call.Method == daemonrpc.MethodFileGet)
+}
+
+// spend adds n bytes to the workspace's count for the UTC day, or refuses when
+// they do not fit (I4). A get is admitted with n of zero, since the size of the
+// file is not known until it is open, so with spent set the count must also be
+// below the budget: a spent budget refuses a get before the file is opened.
+func (s *cpService) spend(adm *cpAdmission, n int64, spent bool) *cpRefusal {
+	if adm.DailyBytes <= 0 {
+		return nil
+	}
 	today := s.guard.env.Now().UTC().Format("2006-01-02")
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -118,7 +129,7 @@ func (s *cpService) charge(adm *cpAdmission, call cpCall) *cpRefusal {
 		s.day = today
 		clear(s.used)
 	}
-	if n > adm.DailyBytes-s.used[adm.Workspace] {
+	if n > adm.DailyBytes-s.used[adm.Workspace] || (spent && s.used[adm.Workspace] >= adm.DailyBytes) {
 		return cpRefuseCheck("I4", "budget", "the workspace's daily byte budget is spent")
 	}
 	s.used[adm.Workspace] += n
@@ -423,12 +434,4 @@ func cpLowerHex64(s string) bool {
 		}
 	}
 	return true
-}
-
-// Get reads one regular file from the owner's jail (I2, I3, C8, C10).
-func (s *cpService) Get(c caller, req api.FileGetRequest) (api.FileGetResult, error) {
-	if s.guard == nil {
-		return api.FileGetResult{}, nil
-	}
-	return api.FileGetResult{}, cpRefuse("C1", "file.get is not built")
 }
