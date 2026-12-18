@@ -899,20 +899,21 @@ func (m *Manifest) FirstPromptAdvisories() []string {
 	return out
 }
 
-// MaxAgeAdvisories lists the interactive single-replica roles that declare no
-// max-age shift trigger, so a seat of the role has no age bound
+// MaxAgeAdvisories lists the interactive roles that declare no max-age shift
+// trigger, so a seat of the role has no age bound
 // (docs/design/host-health-guard.md section 4.4 item 1). It is advisory and
 // never a refusal: a role with no shift policy has always been valid. A role
-// with more than one replica is left out because max-age is refused on it
-// until marvel#452 lands, and so is a parked role and a headless one.
+// with several replicas is listed like any other, since a max-age marker
+// replaces only the seat it asked (marvel#452); a parked role and a headless
+// one are left out.
 func (m *Manifest) MaxAgeAdvisories() []string {
 	var out []string
 	for _, t := range m.Teams {
 		for _, r := range t.Roles {
-			if r.Runtime.Mode != RuntimeModeInteractive || r.Replicas != 1 || r.Shift.declaresMaxAge() {
+			if r.Runtime.Mode != RuntimeModeInteractive || r.Replicas < 1 || r.Shift.declaresMaxAge() {
 				continue
 			}
-			out = append(out, fmt.Sprintf("team %s role %s: interactive single-replica role declares no max-age shift trigger, so a seat of it runs until something else ends it; advisory only (marvel#452 covers roles with more than one replica)",
+			out = append(out, fmt.Sprintf("team %s role %s: interactive role declares no max-age shift trigger, so a seat of it runs until something else ends it; advisory only",
 				t.Name, r.Name))
 		}
 	}
