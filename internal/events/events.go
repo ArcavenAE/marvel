@@ -68,6 +68,12 @@ const (
 	// ring-to-NATS tap, which carries warning and above, reaches agent teams.
 	KindSessionLimited   Kind = "session.limited"
 	KindSessionUnlimited Kind = "session.unlimited"
+	// KindFilePut and KindFileGet record one marvel cp call, allowed or refused
+	// (docs/design/marvel-cp.md, U1). They carry the sha256 and length of the
+	// path and never the path, since events reach every watcher and can leave
+	// the host.
+	KindFilePut Kind = "file.put"
+	KindFileGet Kind = "file.get"
 	// KindLimitMenuResumedBeforeReset records that a seat the limit menu held
 	// left it before the reset time the menu named, so a resume that may have
 	// cost money or moved the seat to another account is visible. It changes
@@ -620,6 +626,8 @@ var allKinds = []Kind{
 	KindSessionCrashed,
 	KindSessionLimited,
 	KindSessionUnlimited,
+	KindFilePut,
+	KindFileGet,
 	KindLimitMenuResumedBeforeReset,
 	KindLimitMenuResetUnknown,
 	KindLimitMenuUnsampled,
