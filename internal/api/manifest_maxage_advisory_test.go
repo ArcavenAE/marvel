@@ -80,8 +80,6 @@ func TestMaxAgeAdvisories(t *testing.T) {
 	}
 }
 
-// Desk mldvam-2: apply warns, naming the role and how many seats are already
-// past the max-age, because the first ticks after it ask each of them.
 // The warning describes the max-age replacement only: a context-pressure
 // replacement may stand beside one other (per-seat-replace.md, D7), so "one
 // replacement at a time" is not true of the role.
@@ -101,6 +99,8 @@ func TestMaxAgeBacklogAdvisoryScopesTheOneAtATimeClaimToMaxAge(t *testing.T) {
 	}
 }
 
+// Desk mldvam-2: apply warns, naming the role and how many seats are already
+// past the max-age, because the first ticks after it ask each of them.
 func TestMaxAgeBacklogAdvisories(t *testing.T) {
 	t.Parallel()
 	maxAge := func(v string) *ManifestShift { return &ManifestShift{On: ShiftTriggerMaxAge, MaxAge: v} }
