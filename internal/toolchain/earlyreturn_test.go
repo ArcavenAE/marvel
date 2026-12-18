@@ -345,6 +345,26 @@ func TestEarlyReturnLintFollowsAResultCheckedOnTheNextLine(t *testing.T) {
 	}, "a result taken from exec.LookPath or os.Getenv on one line and tested by an if on the next is the same idiom, so its bare return must be flagged; one that reports first, or tests a variable no environment call set, must not be")
 }
 
+func TestEarlyReturnLintBindsAReportToItsTestingParameter(t *testing.T) {
+	t.Parallel()
+	assertEarlyReturnFlagged(t, "earlyreturn_scopes", []string{
+		"fixture_test.go:TestEarlyShadowedT",
+		"fixture_test.go:TestEarlyClosureParamNameReusedOutside",
+		"fixture_test.go:TestEarlyShadowedTInASubtestBody",
+	}, "a report counts only on the *testing.T or testing.TB parameter it names; an inner t that is a logger, or a closure's parameter name reused for a logger outside that closure, does not report the test, so its bare return must be flagged; a parameter that shadows the name and is itself a *testing.T must not be")
+}
+
+func TestEarlyReturnLintSaysWhenItCannotResolveAReceiver(t *testing.T) {
+	t.Parallel()
+	got, err := earlyReturnTests(filepath.Join("testdata", "earlyreturn_unresolved"))
+	if err == nil {
+		t.Fatalf("flagged %v with no error, but the receiver u is declared nowhere, so the lint could not tell whether it is a testing parameter and must say so, not pass or flag the test silently", got)
+	}
+	if !strings.Contains(err.Error(), "cannot resolve") || !strings.Contains(err.Error(), "u") {
+		t.Errorf("the error does not say the lint cannot resolve the receiver u: %v", err)
+	}
+}
+
 // The no-skips.sh header says what the script counts, so a reader does not
 // take "every test ran" for more than skip events in go test -json, and it
 // names the check that covers the early return.
