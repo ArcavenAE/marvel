@@ -46,6 +46,10 @@ if [[ -z "$props" ]]; then
   echo "goreleaser check exited 2 but named no deprecated property" >&2
   exit 1
 fi
+# A DEPRECATED line with no readable name gives an empty field, which the for
+# loop below skips under a newline IFS. Count the lines and the names read, and
+# fail on a difference, so an empty name cannot pass beside a named one.
+want="$(printf '%s\n' "$plain" | awk '/DEPRECATED:/ { n++ } END { print n + 0 }')"
 
 # Allowed names: the first word of each non-comment line.
 allowed="$(sed -e 's/#.*//' "$allow" | awk 'NF { print $1 }')"
@@ -61,7 +65,9 @@ allowed="$(sed -e 's/#.*//' "$allow" | awk 'NF { print $1 }')"
 set -f
 IFS=$'\n'
 bad=0
+got=0
 for p in $props; do
+  got=$((got + 1))
   found=0
   for a in $allowed; do
     if [[ "$a" == "$p" ]]; then found=1; fi
@@ -71,4 +77,8 @@ for p in $props; do
     bad=1
   fi
 done
+if (( got != want )); then
+  echo "goreleaser check: $want DEPRECATED lines but $got names read; a line has no readable name" >&2
+  bad=1
+fi
 exit "$bad"
