@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/arcavenae/marvel/internal/api"
 )
 
@@ -396,7 +398,9 @@ func TestCPPutThirdCallIsRefusedAsBusy(t *testing.T) {
 		// message below and not at the test timeout.
 		close(release)
 		wg.Wait()
-		<-third
+		if err := <-third; err != nil {
+			t.Logf("the third call ended with %v", err)
+		}
 		t.Fatal("the third call was not refused as busy: it was still running 2s later")
 	}
 	if f.exists("three.txt") {
@@ -610,4 +614,167 @@ func TestCPPutHandler(t *testing.T) {
 	if !strings.HasPrefix(resp.Error, "bad params") {
 		t.Errorf("bad params answered %q", resp.Error)
 	}
+}
+
+// lockProbe reports whether the placement lock on the jail's reserved directory
+// is held by another open file description right now.
+func (f *putFixture) lockHeld() bool {
+	f.t.Helper()
+	d, err := os.Open(filepath.Join(f.jail, ".marvel-cp-tmp"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = d.Close() }()
+	err = unix.Flock(int(d.Fd()), unix.LOCK_EX|unix.LOCK_NB)
+	if err == nil {
+		_ = unix.Flock(int(d.Fd()), unix.LOCK_UN)
+		return false
+	}
+	if !errors.Is(err, unix.EWOULDBLOCK) {
+		f.t.Fatalf("probing the placement lock: %v", err)
+	}
+	return true
+}
+
+// holdLock takes the placement lock from outside the service and returns the
+// release function.
+func (f *putFixture) holdLock() func() {
+	f.t.Helper()
+	if err := os.MkdirAll(filepath.Join(f.jail, ".marvel-cp-tmp"), 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	d, err := os.Open(filepath.Join(f.jail, ".marvel-cp-tmp"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := unix.Flock(int(d.Fd()), unix.LOCK_EX); err != nil {
+		f.t.Fatal(err)
+	}
+	var once sync.Once
+	return func() { once.Do(func() { _ = d.Close() }) }
+}
+
+// O4: the temporary name goes while the placement lock is still held, on every
+// return after the lock is taken, so a put that waited never meets a target with
+// two names (C10). The hook runs at each removal and asks whether the lock is held.
+func TestCPPutRemovesTheTemporaryNameUnderTheLockOnEveryPath(t *testing.T) {
+	for _, stage := range []string{"predecessor-read", "linked"} {
+		t.Run(stage, func(t *testing.T) {
+			f := newPutFixture(t)
+			f.mustPut(putReq("seen.txt", "v0"))
+			var removals, underLock int
+			f.svc.hook = func(s string) error {
+				switch s {
+				case stage:
+					return errors.New("stopped by the test")
+				case "temp-removed":
+					removals++
+					if f.lockHeld() {
+						underLock++
+					}
+				}
+				return nil
+			}
+			req := putReq("new.txt", "body")
+			if stage == "predecessor-read" {
+				req = replaceReq("seen.txt", "v1")
+			}
+			if _, err := f.put(req); err == nil {
+				t.Fatal("the stopped put returned no error")
+			}
+			if removals != 1 || underLock != 1 {
+				t.Errorf("the temporary name was removed %d time(s), %d of them under the lock; want 1 and 1", removals, underLock)
+			}
+			if left := f.tempLeft(); len(left) != 0 {
+				t.Errorf("temporary files left: %v", left)
+			}
+		})
+	}
+}
+
+// O4: a placement lock that cannot be taken is refused as O4, audited, and
+// places nothing.
+func TestCPPutRefusesAsO4WhenThePlacementLockCannotBeTaken(t *testing.T) {
+	f := newPutFixture(t)
+	f.svc.flock = func(*os.File, time.Duration) error { return errors.New("lock failed") }
+	_, err := f.put(putReq("a.txt", "body"))
+	wantCPRefusal(t, err, "O4")
+	if f.exists("a.txt") {
+		t.Error("a put whose lock failed wrote a file")
+	}
+	if left := f.tempLeft(); len(left) != 0 {
+		t.Errorf("temporary files left: %v", left)
+	}
+	var refused int
+	for _, l := range f.putLines() {
+		if l["rule"] == "O4" {
+			refused++
+		}
+	}
+	if refused != 1 {
+		t.Errorf("%d O4 lines in the audit, want 1", refused)
+	}
+}
+
+// O4: the wait for the placement lock has a deadline. A holder that never lets
+// go refuses the waiter as O4 once the deadline passes, and a holder that lets
+// go inside it lets the waiter place its file.
+func TestCPPutLockWaitIsBoundedAndRefusesAsO4(t *testing.T) {
+	f := newPutFixture(t)
+	f.mustPut(putReq("seed.txt", "seed"))
+	f.svc.lockWait = 300 * time.Millisecond
+	release := f.holdLock()
+	defer release()
+	done := make(chan error, 1)
+	go func() {
+		_, err := f.put(putReq("a.txt", "body"))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		wantCPRefusal(t, err, "O4")
+	case <-time.After(5 * time.Second):
+		release()
+		if err := <-done; err != nil {
+			t.Logf("the waiting put ended with %v", err)
+		}
+		t.Fatal("a put waiting on a held placement lock was still waiting 5s later")
+	}
+	if f.exists("a.txt") {
+		t.Error("a put refused at the lock deadline wrote a file")
+	}
+	if left := f.tempLeft(); len(left) != 0 {
+		t.Errorf("temporary files left: %v", left)
+	}
+}
+
+func TestCPPutLockWaitSucceedsWhenTheHolderLetsGoInsideTheDeadline(t *testing.T) {
+	f := newPutFixture(t)
+	f.mustPut(putReq("seed.txt", "seed"))
+	f.svc.lockWait = 5 * time.Second
+	release := f.holdLock()
+	defer release()
+	time.AfterFunc(300*time.Millisecond, release)
+	if _, err := f.put(putReq("a.txt", "body")); err != nil {
+		t.Fatalf("a put that waited for a lock released inside the deadline: %v", err)
+	}
+	if f.read("a.txt") != "body" {
+		t.Error("the waiting put did not place its file")
+	}
+}
+
+// I4: the budget is charged for the bytes a put carries. A put that declares
+// the rest of the budget and carries a few bytes is refused as I3 and does not
+// spend the workspace's day.
+func TestCPPutBudgetIsNotSpentByADeclaredSizeTheBodyDoesNotCarry(t *testing.T) {
+	f := newPutFixture(t)
+	f.budgetPolicy("10")
+	liar := putReq("liar.txt", "abc")
+	liar.Size = 10
+	_, err := f.put(liar)
+	wantCPRefusal(t, err, "I3")
+	f.mustPut(putReq("a.txt", "sixsix"))
+	f.mustPut(putReq("b.txt", "four"))
+	_, err = f.put(putReq("c.txt", "x"))
+	wantCPRefusal(t, err, "I4")
 }

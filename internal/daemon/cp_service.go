@@ -41,6 +41,12 @@ type cpService struct {
 	// would. Nil outside tests.
 	hook func(stage string) error
 
+	// flock takes the placement lock, waiting at most the given time. Nil means
+	// cpFlock. A test sets it to make the lock fail (O4).
+	flock func(d *os.File, wait time.Duration) error
+	// lockWait bounds the wait for the placement lock. Zero means the default.
+	lockWait time.Duration
+
 	slots chan struct{}
 
 	mu        sync.Mutex
@@ -176,10 +182,20 @@ func (p *cpPut) run() (api.FilePutResult, error) {
 	p.sweep(rd)
 
 	tmp, sum, err := p.writeTemp(jail)
+	removeTmp := func() {}
 	if tmp != "" {
 		// A refusal removes it too. After a placement it is already gone, and a
-		// rename consumed it.
-		defer func() { _ = jail.root.Remove(tmp) }()
+		// rename consumed it. It is removed once.
+		removed := false
+		removeTmp = func() {
+			if removed {
+				return
+			}
+			removed = true
+			_ = jail.root.Remove(tmp)
+			_ = p.s.at("temp-removed")
+		}
+		defer removeTmp()
 	}
 	if err != nil {
 		return p.fail(err)
@@ -193,7 +209,11 @@ func (p *cpPut) run() (api.FilePutResult, error) {
 
 	// One placement at a time per jail, on a lock of the reserved directory's
 	// verified descriptor (O4): it holds across two daemons that share a jail.
-	if err := cpFlock(rd); err != nil {
+	lock := p.s.flock
+	if lock == nil {
+		lock = cpFlock
+	}
+	if err := lock(rd, p.s.lockWait); err != nil {
 		return p.fail(cpRefuse("O4", "the placement lock cannot be taken"))
 	}
 	defer cpFunlock(rd)
@@ -249,7 +269,7 @@ func (p *cpPut) run() (api.FilePutResult, error) {
 	events.Emit(p.s.guard.emit, cpEventFor(done))
 	// The temporary name goes while the lock is still held, so a put that waited
 	// on the lock meets a target with one name and is refused as O1, not C10.
-	_ = jail.root.Remove(tmp)
+	removeTmp()
 	return res, nil
 }
 
@@ -342,7 +362,7 @@ func (p *cpPut) sweep(rd *os.File) {
 
 // cpFlock takes an exclusive flock on the open directory and waits for it. The
 // kernel releases it when the descriptor closes or the process exits.
-func cpFlock(d *os.File) error {
+func cpFlock(d *os.File, _ time.Duration) error {
 	for {
 		err := unix.Flock(int(d.Fd()), unix.LOCK_EX)
 		if !errors.Is(err, unix.EINTR) {
