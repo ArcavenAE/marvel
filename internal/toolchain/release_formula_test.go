@@ -56,6 +56,8 @@ case "$1 $2" in
   done
   out=$(jq -c --arg t "$3" --arg f "$fields" '[.[] | select(.tagName == $t)] | first // empty | with_entries(select(.key as $k | ($f | split(",") | index($k))))' "$FAKE_RELEASES")
   [ -n "$out" ] || { echo "release not found" >&2; exit 1; }
+  # A notice on stderr beside valid JSON on stdout, as gh prints for an update.
+  [ -s "$FAKE_VIEW_WARN" ] && echo "A new release of gh is available: 2.99.0" >&2
   echo "$out"
   ;;
 "api repos/ArcavenAE/marvel/git/matching-refs/tags/v")
@@ -160,6 +162,8 @@ type fakeOpts struct {
 	extraTags string
 	viewErr   string
 	rawRefs   *string
+	// viewWarn makes every successful release view print a notice on stderr.
+	viewWarn bool
 }
 
 // runFormulaCheckTags also lists extraTags, one v* tag per line, in the refs
@@ -204,6 +208,7 @@ func runFormulaCheckOpts(t *testing.T, releases, formula, formulaRC string, sums
 		filepath.Join(root, "formularc"): formulaRC,
 		filepath.Join(root, "extratags"): extraTags,
 		filepath.Join(root, "viewerr"):   o.viewErr,
+		filepath.Join(root, "viewwarn"):  map[bool]string{true: "warn\n", false: ""}[o.viewWarn],
 	}
 	rawEnv := ""
 	if o.rawRefs != nil {
@@ -237,6 +242,8 @@ func runFormulaCheckOpts(t *testing.T, releases, formula, formulaRC string, sums
 		"FAKE_FORMULA_RC=" + filepath.Join(root, "formularc"),
 		"FAKE_EXTRA_TAGS=" + filepath.Join(root, "extratags"),
 		"FAKE_VIEW_ERR=" + filepath.Join(root, "viewerr"),
+		"FAKE_VIEW_WARN=" + filepath.Join(root, "viewwarn"),
+		"TMPDIR=" + root,
 		"FAKE_REFS_RAW=" + rawEnv,
 		"FAKE_SUMS_DIR=" + sumsDir,
 	}
@@ -862,6 +869,25 @@ func TestVerifyFormulaSkipsAVTagThatHasNoRelease(t *testing.T) {
 	}
 	if !strings.Contains(r.out, "Checking Formula/marvel-rc.rb against "+rcTag) {
 		t.Errorf("the step did not go on to check "+rcTag+":\n%s", r.out)
+	}
+}
+
+// A notice on stderr beside a valid release on stdout must not fail the step:
+// only stdout is JSON, and a gh update notice is not a read failure. Reading
+// stderr into the release text made it reach jq and turned the schedule red.
+func TestVerifyFormulaReadsAReleaseDespiteANoticeOnStderr(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	rel := releaseJSON([2]string{alphaTag, "1h"}, [2]string{rcTag, "80h"})
+	sums := map[string]string{alphaTag: checksumsText(), rcTag: newerSums()}
+	alphaFormula := formulaText(alphaVer, alphaTag, shaArm, shaAmd)
+	rcFormula := formulaText(rcVer, rcTag, shaNewArm, shaNewAmd)
+	r := runFormulaCheckOpts(t, rel, alphaFormula, rcFormula, sums, fakeOpts{viewWarn: true})
+	if r.err != nil {
+		t.Fatalf("release view prints a notice on stderr and valid JSON on stdout, and the step failed: %v\n%s", r.err, r.out)
+	}
+	if !strings.Contains(r.out, "Checking Formula/marvel-rc.rb against "+rcTag) {
+		t.Errorf("the step did not check "+rcTag+":\n%s", r.out)
 	}
 }
 
