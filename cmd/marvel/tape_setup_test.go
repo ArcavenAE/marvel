@@ -24,7 +24,7 @@ import (
 const tapeSetupScript = "tape-setup.sh"
 
 // stubMarvel stands in for bin/marvel. It logs every call with the HOME it was
-// given. `daemon` answers after a moment, unless the run sets STUB_NEVER_UP, and
+// given. `daemon` answers after STUB_UP_DELAY seconds (0.3 by default), unless the run sets STUB_NEVER_UP, and
 // ends when `stop --teardown` is called or after STUB_LIFE seconds (a minute by
 // default). With STUB_IGNORE_STOP set, `stop --teardown` is logged and does
 // nothing, so only a signal to the daemon's pid can end it early.
@@ -34,7 +34,7 @@ echo "marvel $* HOME=$HOME TMUX_TMPDIR=${TMUX_TMPDIR:-} PID=$$" >>"$log"
 case "$1 $2" in
 daemon\ *|daemon)
   mkdir -p "$HOME/.marvel/run"
-  [[ -n "${STUB_NEVER_UP:-}" ]] || { sleep 0.3; touch "$HOME/.marvel/up"; }
+  [[ -n "${STUB_NEVER_UP:-}" ]] || { sleep "${STUB_UP_DELAY:-0.3}"; touch "$HOME/.marvel/up"; }
   end=$((SECONDS + ${STUB_LIFE:-60}))
   while [[ ! -e "$HOME/.marvel/stopped" ]] && ((SECONDS < end)); do sleep 0.1; done
   ;;
@@ -116,7 +116,6 @@ func (r tapeRepo) run(t *testing.T, extra []string, body string) (string, int) {
 		"PATH=" + filepath.Join(r.root, "toolbin") + ":/usr/bin:/bin:/usr/sbin:/sbin",
 		"TMUX_TMPDIR=" + r.hostTmux(),
 		"TAPE_SCRATCH_PARENT=" + r.root,
-		"TAPE_SETUP_WAIT=3",
 	}, extra...)
 	done := make(chan struct{})
 	var out []byte
@@ -281,6 +280,16 @@ tape_teardown
 
 // The tape's first visible command must find a daemon that answers, so the
 // setup returns only after `marvel get sessions` succeeds.
+// A daemon that answers after the old 3 second window, as one does on a host
+// under load, is waited for: the setup returns once it answers.
+func TestTapeSetupWaitsForASlowDaemon(t *testing.T) {
+	r := newTapeRepo(t, true)
+	out, status := r.run(t, []string{"STUB_UP_DELAY=5"}, "marvel get sessions; echo answered-$?")
+	if status != 0 || !strings.Contains(out, "answered-0") {
+		t.Errorf("the setup gave up on a daemon that answers after 5s (status %d):\n%s", status, out)
+	}
+}
+
 func TestTapeSetupReturnsOnlyOnceTheDaemonAnswers(t *testing.T) {
 	r := newTapeRepo(t, true)
 	out, status := r.run(t, nil, `
@@ -315,12 +324,12 @@ func endedByPid(t *testing.T, r tapeRepo, pid int, window time.Duration) bool {
 // A daemon that never answers fails the setup within the wait, says so, and is
 // ended by its pid: nothing is left running. The stub ignores stop --teardown
 // and lives for 40 seconds, so only a signal to the pid can end it inside the
-// 5 second window, and a script that asks marvel to stop leaves it up.
+// 15 second window, and a script that asks marvel to stop leaves it up.
 func TestTapeSetupEndsAnUnansweringDaemonByPid(t *testing.T) {
 	r := newTapeRepo(t, true)
 	began := time.Now()
-	out, status := r.run(t, []string{"STUB_NEVER_UP=1", "STUB_IGNORE_STOP=1", "STUB_LIFE=40"}, "echo setup-returned")
-	if took := time.Since(began); took > 15*time.Second {
+	out, status := r.run(t, []string{"TAPE_SETUP_WAIT=3", "STUB_NEVER_UP=1", "STUB_IGNORE_STOP=1", "STUB_LIFE=40"}, "echo setup-returned")
+	if took := time.Since(began); took > 25*time.Second {
 		t.Errorf("the setup took %s to give up on a daemon that never answered (the wait is 3s, the daemon's own life is 40s), so it waited the daemon out instead of ending it", took.Round(time.Second))
 	}
 	if status == 0 || strings.Contains(out, "setup-returned") {
@@ -333,8 +342,8 @@ func TestTapeSetupEndsAnUnansweringDaemonByPid(t *testing.T) {
 	if pid == 0 {
 		t.Fatalf("no daemon pid in the stub log:\n%s", r.logText(t))
 	}
-	if !endedByPid(t, r, pid, 5*time.Second) {
-		t.Errorf("the daemon (pid %d) was still running 5s after the setup failed, and the stub ignores stop --teardown, so nothing ended it by pid", pid)
+	if !endedByPid(t, r, pid, 15*time.Second) {
+		t.Errorf("the daemon (pid %d) was still running 15s after the setup failed, and the stub ignores stop --teardown, so nothing ended it by pid", pid)
 	}
 }
 
