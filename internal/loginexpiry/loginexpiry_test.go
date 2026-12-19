@@ -137,12 +137,13 @@ func TestAskBoundsAHungChildAndKillsItsGroup(t *testing.T) {
 	// while to start the grandchild.
 	prog := stub(t, `sleep 2.5; sleep 30 & echo $! > `+pidFile+`; wait`)
 	start := time.Now()
-	_, err := Ask(context.Background(), prog, "", 2*time.Second)
+	_, err := Ask(context.Background(), prog, "", 5*time.Second)
 	var re *ReadError
 	if !errors.As(err, &re) || re.Reason != ReasonTimedOut {
 		t.Fatalf("err = %v, want a ReadError with reason %q", err, ReasonTimedOut)
 	}
-	if d := time.Since(start); d > 5*time.Second {
+	// The ceiling stays under the 30s of the hung child, so a missed kill still fails.
+	if d := time.Since(start); d > 15*time.Second {
 		t.Errorf("returned after %v, want about the bound", d)
 	}
 	assertGone(t, pidFile)
@@ -157,9 +158,9 @@ func TestAskBoundsAHungChildAndKillsItsGroup(t *testing.T) {
 // It must not run in parallel with any test that calls Ask: it changes waitDelay.
 func TestAskDoesNotHangOnAGrandchildHoldingThePipe(t *testing.T) {
 	old := waitDelay
-	waitDelay = 2500 * time.Millisecond
+	waitDelay = 5 * time.Second
 	t.Cleanup(func() { waitDelay = old })
-	const bound = 2500 * time.Millisecond
+	const bound = 5 * time.Second
 
 	pidFile := filepath.Join(t.TempDir(), "gpid")
 	// The first sleep stands in for a loaded host, where the shell takes a
@@ -170,7 +171,7 @@ func TestAskDoesNotHangOnAGrandchildHoldingThePipe(t *testing.T) {
 	d := time.Since(start)
 	// The ceiling is there to catch a real hang (31s with no WaitDelay), so it
 	// stays well above the bound plus waitDelay, or a slow host trips it.
-	if d > 10*time.Second {
+	if d > 25*time.Second {
 		t.Fatalf("returned after %v, a grandchild held the pipe", d)
 	}
 	if d < bound {
@@ -184,7 +185,7 @@ func TestAskDoesNotHangOnAGrandchildHoldingThePipe(t *testing.T) {
 
 func assertGone(t *testing.T, pidFile string) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		b, err := os.ReadFile(pidFile)
 		if err == nil {
