@@ -97,9 +97,13 @@ jobs:
           # page: an exit 0 with no output is a missing response, not an empty
           # list, and fails the step. A tag with no release ("release not found")
           # is skipped with a line naming it; any other failure to read a release
-          # fails the step, so an unreadable release is never read as none.
+          # fails the step, so an unreadable release is never read as none. Only
+          # stdout is read as the release: stderr goes to a temp file and is
+          # matched for "release not found" alone, so a gh notice beside valid
+          # JSON is not a failure.
           newest_v_release() {
-            local REFS TAGS T VIEW OLD
+            local REFS TAGS T VIEW OLD ERRF ERR
+            ERRF=$(mktemp)
             REFS=$(gh api repos/ArcavenAE/marvel/git/matching-refs/tags/v --paginate) || {
               echo "::error::could not list the v* tags" >&2
               return 1
@@ -116,12 +120,13 @@ jobs:
               return 1
             }
             for T in $TAGS; do
-              if ! VIEW=$(gh release view "$T" --repo ArcavenAE/marvel --json tagName,publishedAt,isDraft 2>&1); then
-                if [[ "$VIEW" == *"release not found"* ]]; then
+              if ! VIEW=$(gh release view "$T" --repo ArcavenAE/marvel --json tagName,publishedAt,isDraft 2>"$ERRF"); then
+                ERR=$(cat "$ERRF")
+                if [[ "$ERR" == *"release not found"* ]]; then
                   echo "tag $T has no release, skipped" >&2
                   continue
                 fi
-                echo "::error::could not read the release of tag $T: $VIEW" >&2
+                echo "::error::could not read the release of tag $T: $ERR" >&2
                 return 1
               fi
               OLD=$(echo "$VIEW" | jq -r --argjson age "$MIN_AGE_SECONDS" '
