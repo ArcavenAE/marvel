@@ -24,7 +24,7 @@ import (
 const tapeSetupScript = "tape-setup.sh"
 
 // stubMarvel stands in for bin/marvel. It logs every call with the HOME it was
-// given. `daemon` answers after a moment, unless the run sets STUB_NEVER_UP, and
+// given. `daemon` answers after STUB_UP_DELAY seconds (0.3 by default), unless the run sets STUB_NEVER_UP, and
 // ends when `stop --teardown` is called or after STUB_LIFE seconds (a minute by
 // default). With STUB_IGNORE_STOP set, `stop --teardown` is logged and does
 // nothing, so only a signal to the daemon's pid can end it early.
@@ -34,7 +34,7 @@ echo "marvel $* HOME=$HOME TMUX_TMPDIR=${TMUX_TMPDIR:-} PID=$$" >>"$log"
 case "$1 $2" in
 daemon\ *|daemon)
   mkdir -p "$HOME/.marvel/run"
-  [[ -n "${STUB_NEVER_UP:-}" ]] || { sleep 0.3; touch "$HOME/.marvel/up"; }
+  [[ -n "${STUB_NEVER_UP:-}" ]] || { sleep "${STUB_UP_DELAY:-0.3}"; touch "$HOME/.marvel/up"; }
   end=$((SECONDS + ${STUB_LIFE:-60}))
   while [[ ! -e "$HOME/.marvel/stopped" ]] && ((SECONDS < end)); do sleep 0.1; done
   ;;
@@ -281,6 +281,16 @@ tape_teardown
 
 // The tape's first visible command must find a daemon that answers, so the
 // setup returns only after `marvel get sessions` succeeds.
+// A daemon that answers after the old 3 second window, as one does on a host
+// under load, is waited for: the setup returns once it answers.
+func TestTapeSetupWaitsForASlowDaemon(t *testing.T) {
+	r := newTapeRepo(t, true)
+	out, status := r.run(t, []string{"STUB_UP_DELAY=5"}, "marvel get sessions; echo answered-$?")
+	if status != 0 || !strings.Contains(out, "answered-0") {
+		t.Errorf("the setup gave up on a daemon that answers after 5s (status %d):\n%s", status, out)
+	}
+}
+
 func TestTapeSetupReturnsOnlyOnceTheDaemonAnswers(t *testing.T) {
 	r := newTapeRepo(t, true)
 	out, status := r.run(t, nil, `
