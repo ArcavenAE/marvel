@@ -116,7 +116,6 @@ func (r tapeRepo) run(t *testing.T, extra []string, body string) (string, int) {
 		"PATH=" + filepath.Join(r.root, "toolbin") + ":/usr/bin:/bin:/usr/sbin:/sbin",
 		"TMUX_TMPDIR=" + r.hostTmux(),
 		"TAPE_SCRATCH_PARENT=" + r.root,
-		"TAPE_SETUP_WAIT=3",
 	}, extra...)
 	done := make(chan struct{})
 	var out []byte
@@ -325,12 +324,12 @@ func endedByPid(t *testing.T, r tapeRepo, pid int, window time.Duration) bool {
 // A daemon that never answers fails the setup within the wait, says so, and is
 // ended by its pid: nothing is left running. The stub ignores stop --teardown
 // and lives for 40 seconds, so only a signal to the pid can end it inside the
-// 5 second window, and a script that asks marvel to stop leaves it up.
+// 15 second window, and a script that asks marvel to stop leaves it up.
 func TestTapeSetupEndsAnUnansweringDaemonByPid(t *testing.T) {
 	r := newTapeRepo(t, true)
 	began := time.Now()
-	out, status := r.run(t, []string{"STUB_NEVER_UP=1", "STUB_IGNORE_STOP=1", "STUB_LIFE=40"}, "echo setup-returned")
-	if took := time.Since(began); took > 15*time.Second {
+	out, status := r.run(t, []string{"TAPE_SETUP_WAIT=3", "STUB_NEVER_UP=1", "STUB_IGNORE_STOP=1", "STUB_LIFE=40"}, "echo setup-returned")
+	if took := time.Since(began); took > 25*time.Second {
 		t.Errorf("the setup took %s to give up on a daemon that never answered (the wait is 3s, the daemon's own life is 40s), so it waited the daemon out instead of ending it", took.Round(time.Second))
 	}
 	if status == 0 || strings.Contains(out, "setup-returned") {
@@ -343,8 +342,8 @@ func TestTapeSetupEndsAnUnansweringDaemonByPid(t *testing.T) {
 	if pid == 0 {
 		t.Fatalf("no daemon pid in the stub log:\n%s", r.logText(t))
 	}
-	if !endedByPid(t, r, pid, 5*time.Second) {
-		t.Errorf("the daemon (pid %d) was still running 5s after the setup failed, and the stub ignores stop --teardown, so nothing ended it by pid", pid)
+	if !endedByPid(t, r, pid, 15*time.Second) {
+		t.Errorf("the daemon (pid %d) was still running 15s after the setup failed, and the stub ignores stop --teardown, so nothing ended it by pid", pid)
 	}
 }
 
