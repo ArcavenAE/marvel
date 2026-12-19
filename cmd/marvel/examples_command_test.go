@@ -84,18 +84,56 @@ func TestExampleManifestRelativePathsReachTheirTargets(t *testing.T) {
 // or "" when it does. root is the anchor where the manifest is placed in the
 // scratch repository, and realRoot is its anchor in this repository. The
 // command passes when it resolves to wantBin, the built simulator, which is
-// not in the tree, or when it names a file that exists in this repository.
-// A command that resolves to neither, such as "bin/simulator" from examples/
-// (marvel#1062), fails.
+// not in the tree, or when it names an executable regular file inside this
+// repository. A command that resolves to neither, such as "bin/simulator" from
+// examples/ (marvel#1062), fails, and so do a directory, a file that is not
+// executable and a path that leaves the repository.
 func relativeCommandProblem(root, realRoot, wantBin, prog string) string {
 	got := filepath.Join(root, prog)
 	if got == wantBin {
 		return ""
 	}
-	if _, err := os.Stat(filepath.Join(realRoot, prog)); err == nil {
+	missing := "resolves to " + got + ", which is neither " + wantBin + " nor a file in the repository"
+	repo := repositoryRootAbove(realRoot)
+	if repo == "" {
+		return "cannot be checked: no go.mod above " + realRoot
+	}
+	target, err := filepath.EvalSymlinks(filepath.Join(realRoot, prog))
+	if err != nil {
+		return missing
+	}
+	if rel, err := filepath.Rel(repo, target); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "resolves to " + target + ", which is outside the repository " + repo
+	}
+	info, err := os.Stat(target)
+	switch {
+	case err != nil:
+		return missing
+	case !info.Mode().IsRegular():
+		return "resolves to " + target + ", which is not a regular file"
+	case info.Mode().Perm()&0o111 == 0:
+		return "resolves to " + target + ", which is not executable"
+	}
+	return ""
+}
+
+// repositoryRootAbove returns the nearest directory at or above dir that holds
+// a go.mod, with symlinks resolved, or "" when there is none.
+func repositoryRootAbove(dir string) string {
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
 		return ""
 	}
-	return "resolves to " + got + ", which is neither " + wantBin + " nor a file in the repository"
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
 }
 
 // The widened check must still refuse a wrong path, not only accept new ones.
