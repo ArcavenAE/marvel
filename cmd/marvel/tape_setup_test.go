@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -102,10 +103,13 @@ func newTapeRepo(t *testing.T, withMarvel bool) tapeRepo {
 }
 
 // runWithin runs cmd and returns its combined output and error. When cmd has
-// not finished after limit it is killed and timedOut is true.
+// not finished after limit its whole process group is killed and timedOut is true.
 func runWithin(cmd *exec.Cmd, limit time.Duration) (out []byte, err error, timedOut bool) {
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf
+	// Its own process group, so a timeout ends the stub daemon and anything
+	// else the shell started, not only the shell.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		return nil, err, false
 	}
@@ -114,7 +118,7 @@ func runWithin(cmd *exec.Cmd, limit time.Duration) (out []byte, err error, timed
 	select {
 	case err = <-done:
 	case <-time.After(limit):
-		_ = cmd.Process.Kill()
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		err = <-done
 		timedOut = true
 	}
