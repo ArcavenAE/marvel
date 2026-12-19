@@ -284,9 +284,18 @@ tape_teardown
 // under load, is waited for: the setup returns once it answers.
 func TestTapeSetupWaitsForASlowDaemon(t *testing.T) {
 	r := newTapeRepo(t, true)
-	out, status := r.run(t, []string{"STUB_UP_DELAY=5"}, "marvel get sessions; echo answered-$?")
+	out, status := r.run(t, []string{"STUB_UP_DELAY=5"}, `
+marvel get sessions; echo answered-$?
+pid=$TAPE_DAEMON_PID
+tape_teardown
+if kill -0 "$pid" 2>/dev/null; then echo "daemon-still-up"; fi
+`)
 	if status != 0 || !strings.Contains(out, "answered-0") {
 		t.Errorf("the setup gave up on a daemon that answers after 5s (status %d):\n%s", status, out)
+	}
+	// The stub daemon lives up to a minute, so the test ends it and checks that.
+	if strings.Contains(out, "daemon-still-up") {
+		t.Errorf("the stub daemon was still running after the test's own teardown:\n%s", out)
 	}
 }
 
