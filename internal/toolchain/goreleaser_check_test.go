@@ -374,8 +374,8 @@ func TestGoreleaserCheckFailsClosedOnABareCSIBeforeTheName(t *testing.T) {
 }
 
 // Two DEPRECATED markers on one line must each be read. A greedy match took the
-// name after the last marker and the count held one per line, so nfpms.builds
-// hid behind brews and the script exited 0 (director 01MA5M3GVE, codex 6418944355, M1).
+// name after the last marker and the count held one per line, so an unlisted
+// name placed first (nfpms.builds) hid behind brews and the script exited 0.
 func TestGoreleaserCheckReadsEveryMarkerOnALine(t *testing.T) {
 	for name, line := range map[string]string{
 		"new first": "  \u2022 DEPRECATED:  nfpms.builds  should not be used anymore DEPRECATED:  brews  should not be used anymore\n",
