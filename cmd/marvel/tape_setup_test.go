@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -24,7 +26,7 @@ import (
 const tapeSetupScript = "tape-setup.sh"
 
 // stubMarvel stands in for bin/marvel. It logs every call with the HOME it was
-// given. `daemon` answers after a moment, unless the run sets STUB_NEVER_UP, and
+// given. `daemon` answers after STUB_UP_DELAY seconds (0.3 by default), unless the run sets STUB_NEVER_UP, and
 // ends when `stop --teardown` is called or after STUB_LIFE seconds (a minute by
 // default). With STUB_IGNORE_STOP set, `stop --teardown` is logged and does
 // nothing, so only a signal to the daemon's pid can end it early.
@@ -34,7 +36,7 @@ echo "marvel $* HOME=$HOME TMUX_TMPDIR=${TMUX_TMPDIR:-} PID=$$" >>"$log"
 case "$1 $2" in
 daemon\ *|daemon)
   mkdir -p "$HOME/.marvel/run"
-  [[ -n "${STUB_NEVER_UP:-}" ]] || { sleep 0.3; touch "$HOME/.marvel/up"; }
+  [[ -n "${STUB_NEVER_UP:-}" ]] || { sleep "${STUB_UP_DELAY:-0.3}"; touch "$HOME/.marvel/up"; }
   end=$((SECONDS + ${STUB_LIFE:-60}))
   while [[ ! -e "$HOME/.marvel/stopped" ]] && ((SECONDS < end)); do sleep 0.1; done
   ;;
@@ -100,6 +102,68 @@ func newTapeRepo(t *testing.T, withMarvel bool) tapeRepo {
 	return tapeRepo{root: root, log: filepath.Join(root, "stub.log")}
 }
 
+// runWithin runs cmd and returns its combined output and error. When cmd has
+// not finished after limit its whole process group is killed and timedOut is true.
+func runWithin(cmd *exec.Cmd, limit time.Duration) (out []byte, err error, timedOut bool) {
+	var buf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &buf, &buf
+	// Its own process group, so a timeout ends the stub daemon and anything
+	// else the shell started, not only the shell.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return nil, err, false
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err = <-done:
+	case <-time.After(limit):
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		err = <-done
+		timedOut = true
+	}
+	return buf.Bytes(), err, timedOut
+}
+
+// A shell that runs past the limit is killed with what it started: a
+// background process the shell left running does not outlive the test.
+func TestRunWithinEndsWhatTheShellStartedOnATimeout(t *testing.T) {
+	pidFile := filepath.Join(shorttmp.Dir(t), "bg.pid")
+	// The sleep outlives the 5s poll below and the 6s ceiling on the return, but
+	// is short enough that a run which waits it out still ends in about 20s.
+	cmd := exec.Command("bash", "-c", "sleep 20 >/dev/null 2>&1 & echo $! >"+pidFile+"; wait")
+	began := time.Now()
+	_, _, timedOut := runWithin(cmd, 2*time.Second)
+	took := time.Since(began)
+	if !timedOut {
+		t.Fatal("the shell finished inside the limit, so the timeout path did not run")
+	}
+	// Killed by its group the shell ends at once. Without its own group the kill
+	// reaches nothing and the shell waits out its sleep.
+	if took > 6*time.Second {
+		t.Errorf("runWithin returned after %s, want within a few seconds of its 2s limit: the kill did not reach the shell", took.Round(time.Second))
+	}
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	if pid <= 1 {
+		t.Fatalf("no background pid in %s: %q", pidFile, b)
+	}
+	t.Cleanup(func() {
+		if args, _ := procargs.Read(pid); strings.Contains(strings.Join(args, " "), "sleep") {
+			_ = exec.Command("kill", "-TERM", strconv.Itoa(pid)).Run()
+		}
+	})
+	for end := time.Now().Add(5 * time.Second); pidAlive(pid) && time.Now().Before(end); {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if pidAlive(pid) {
+		t.Errorf("the background process (pid %d) was still running after the timeout killed the shell", pid)
+	}
+}
+
 // run sources the script in a fresh bash with a clean environment plus extra,
 // then runs body in the same shell. It returns the output and the exit status.
 func (r tapeRepo) run(t *testing.T, extra []string, body string) (string, int) {
@@ -116,20 +180,9 @@ func (r tapeRepo) run(t *testing.T, extra []string, body string) (string, int) {
 		"PATH=" + filepath.Join(r.root, "toolbin") + ":/usr/bin:/bin:/usr/sbin:/sbin",
 		"TMUX_TMPDIR=" + r.hostTmux(),
 		"TAPE_SCRATCH_PARENT=" + r.root,
-		"TAPE_SETUP_WAIT=3",
 	}, extra...)
-	done := make(chan struct{})
-	var out []byte
-	var err error
-	go func() {
-		out, err = cmd.CombinedOutput()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(60 * time.Second):
-		_ = cmd.Process.Kill()
-		<-done
+	out, err, timedOut := runWithin(cmd, 60*time.Second)
+	if timedOut {
 		t.Fatalf("the shell did not finish within 60s:\n%s", out)
 	}
 	status := 0
@@ -281,6 +334,25 @@ tape_teardown
 
 // The tape's first visible command must find a daemon that answers, so the
 // setup returns only after `marvel get sessions` succeeds.
+// A daemon that answers after the old 3 second window, as one does on a host
+// under load, is waited for: the setup returns once it answers.
+func TestTapeSetupWaitsForASlowDaemon(t *testing.T) {
+	r := newTapeRepo(t, true)
+	out, status := r.run(t, []string{"STUB_UP_DELAY=5"}, `
+marvel get sessions; echo answered-$?
+pid=$TAPE_DAEMON_PID
+tape_teardown
+if kill -0 "$pid" 2>/dev/null; then echo "daemon-still-up"; fi
+`)
+	if status != 0 || !strings.Contains(out, "answered-0") {
+		t.Errorf("the setup gave up on a daemon that answers after 5s (status %d):\n%s", status, out)
+	}
+	// The stub daemon lives up to a minute, so the test ends it and checks that.
+	if strings.Contains(out, "daemon-still-up") {
+		t.Errorf("the stub daemon was still running after the test's own teardown:\n%s", out)
+	}
+}
+
 func TestTapeSetupReturnsOnlyOnceTheDaemonAnswers(t *testing.T) {
 	r := newTapeRepo(t, true)
 	out, status := r.run(t, nil, `
@@ -314,14 +386,15 @@ func endedByPid(t *testing.T, r tapeRepo, pid int, window time.Duration) bool {
 
 // A daemon that never answers fails the setup within the wait, says so, and is
 // ended by its pid: nothing is left running. The stub ignores stop --teardown
-// and lives for 40 seconds, so only a signal to the pid can end it inside the
-// 5 second window, and a script that asks marvel to stop leaves it up.
+// and lives for 60 seconds, so only a signal to the pid can end it inside the
+// 15 second window, and the setup ceiling (25s) plus that window is 40s,
+// under its life, and a script that asks marvel to stop leaves it up.
 func TestTapeSetupEndsAnUnansweringDaemonByPid(t *testing.T) {
 	r := newTapeRepo(t, true)
 	began := time.Now()
-	out, status := r.run(t, []string{"STUB_NEVER_UP=1", "STUB_IGNORE_STOP=1", "STUB_LIFE=40"}, "echo setup-returned")
-	if took := time.Since(began); took > 15*time.Second {
-		t.Errorf("the setup took %s to give up on a daemon that never answered (the wait is 3s, the daemon's own life is 40s), so it waited the daemon out instead of ending it", took.Round(time.Second))
+	out, status := r.run(t, []string{"TAPE_SETUP_WAIT=3", "STUB_NEVER_UP=1", "STUB_IGNORE_STOP=1", "STUB_LIFE=60"}, "echo setup-returned")
+	if took := time.Since(began); took > 25*time.Second {
+		t.Errorf("the setup took %s to give up on a daemon that never answered (the wait is 3s, the daemon's own life is 60s), so it waited the daemon out instead of ending it", took.Round(time.Second))
 	}
 	if status == 0 || strings.Contains(out, "setup-returned") {
 		t.Errorf("the setup returned 0 for a daemon that never answered:\n%s", out)
@@ -333,8 +406,8 @@ func TestTapeSetupEndsAnUnansweringDaemonByPid(t *testing.T) {
 	if pid == 0 {
 		t.Fatalf("no daemon pid in the stub log:\n%s", r.logText(t))
 	}
-	if !endedByPid(t, r, pid, 5*time.Second) {
-		t.Errorf("the daemon (pid %d) was still running 5s after the setup failed, and the stub ignores stop --teardown, so nothing ended it by pid", pid)
+	if !endedByPid(t, r, pid, 15*time.Second) {
+		t.Errorf("the daemon (pid %d) was still running 15s after the setup failed, and the stub ignores stop --teardown, so nothing ended it by pid", pid)
 	}
 }
 
@@ -369,10 +442,13 @@ if kill -0 "$pid" 2>/dev/null; then echo "daemon-still-up"; fi
 }
 
 // When the daemon ignores stop --teardown, tape_teardown ends it by pid and
-// returns well before the daemon's own 40 second life runs out.
+// returns well before the daemon's own 90 second life runs out. The life
+// outlasts the longest setup (the script's 30s readiness wait) plus the 25s
+// window with 35s to spare, so a daemon that is gone by then was ended by the
+// teardown and did not run out its clock.
 func TestTapeTeardownEndsADaemonThatIgnoresStopByPid(t *testing.T) {
 	r := newTapeRepo(t, true)
-	out, status := r.run(t, []string{"STUB_IGNORE_STOP=1", "STUB_LIFE=40"}, `
+	out, status := r.run(t, []string{"STUB_IGNORE_STOP=1", "STUB_LIFE=90"}, `
 pid=$TAPE_DAEMON_PID
 start=$SECONDS
 tape_teardown
@@ -392,7 +468,7 @@ if kill -0 "$pid" 2>/dev/null; then echo "daemon-still-up"; fi
 		}
 	}
 	if elapsed < 0 || elapsed > 25 {
-		t.Errorf("tape_teardown took %ds (want it under 25s, well before the daemon's own 40s life):\n%s", elapsed, out)
+		t.Errorf("tape_teardown took %ds (want it under 25s, well before the daemon's own 90s life):\n%s", elapsed, out)
 	}
 	if !strings.Contains(r.logText(t), "marvel stop --teardown") {
 		t.Errorf("tape_teardown did not try `marvel stop --teardown` first:\n%s", r.logText(t))
