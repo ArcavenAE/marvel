@@ -100,3 +100,55 @@ func TestSecopsSeatStartsFreshWithoutJournal(t *testing.T) {
 		t.Errorf("a fresh seat does not print its ready line; seat output (err %v): %q", err, out)
 	}
 }
+
+// The journal is what a replacement seat resumes from, so the seat itself must
+// write it: TestSecopsSeatResumes writes the journal by hand and cannot see
+// that. Here one seat reads a line, and a second seat on the same SECOPS_DIR
+// must resume from it, which also holds the slashed journal path.
+func TestSecopsSeatJournalsWhatItReads(t *testing.T) {
+	dir := t.TempDir()
+	out, err := runSecopsSeat(t, dir, "write rule-17\nVULN-114 opened\n")
+	if !strings.Contains(out, "] VULN-114 opened\n") {
+		t.Fatalf("the first seat did not print its line, so the journal check has no premise; seat output (err %v): %q", err, out)
+	}
+	out, err = runSecopsSeat(t, dir, "")
+	want := "[" + secopsTag + "] resuming: VULN-114 opened\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("a second seat on the same SECOPS_DIR does not print %q, so the first seat did not journal its last line; seat output (err %v): %q", want, err, out)
+	}
+}
+
+// The reels type a line into a seat's pane, and the pane's tty would echo it
+// before the seat prints it, so every line would show twice. The script must
+// run stty -echo before its read loop. A real tty needs script(1), whose
+// arguments differ between darwin and linux, so this reads the script text:
+// portable, and it adds no module. The plain-pipe tests above cannot see a
+// missing stty, because a pipe never echoes.
+func TestSecopsSeatTurnsEchoOffBeforeReading(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "scripts", "secops-seat.sh"))
+	if err != nil {
+		t.Fatalf("scripts/secops-seat.sh cannot be read, so the seat cannot turn echo off: %v", err)
+	}
+	stty, read := -1, -1
+	for i, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		if stty < 0 && strings.Contains(line, "stty -echo") {
+			stty = i
+		}
+		if read < 0 && (strings.HasPrefix(line, "read ") || strings.Contains(line, "while read") || strings.Contains(line, "while IFS= read")) {
+			read = i
+		}
+	}
+	if stty < 0 {
+		t.Fatal("scripts/secops-seat.sh never runs stty -echo, so every typed line would show twice in a pane")
+	}
+	if read < 0 {
+		t.Fatal("scripts/secops-seat.sh has no read of its input to order stty -echo before")
+	}
+	if stty > read {
+		t.Errorf("scripts/secops-seat.sh runs stty -echo on line %d, after its read on line %d; echo must be off before the first read", stty+1, read+1)
+	}
+}
