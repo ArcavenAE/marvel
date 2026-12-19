@@ -101,9 +101,10 @@ jobs:
           # stdout is read as the release: stderr goes to a temp file and is
           # matched for "release not found" alone, so a gh notice beside valid
           # JSON is not a failure. The temp file is removed on every way out. A
-          # view that exits 0 must print exactly one release object with its
-          # tag, date and draft fields: an empty or odd response fails the step
-          # and is never read as a release too young to check.
+          # view that exits 0 must print exactly one release object whose tagName and
+          # publishedAt are strings and whose isDraft is a boolean: an empty, odd or
+          # wrongly typed response fails the step and is never read as a release
+          # too young to check.
           newest_v_release() {
             local REFS TAGS T VIEW OLD ERRF ERR
             ERRF=$(mktemp)
@@ -133,7 +134,7 @@ jobs:
                 echo "::error::could not read the release of tag $T: $ERR" >&2
                 return 1
               fi
-              if ! echo "$VIEW" | jq -es 'length == 1 and (.[0] | type == "object" and has("tagName") and has("publishedAt") and has("isDraft"))' >/dev/null 2>&1; then
+              if ! echo "$VIEW" | jq -es 'length == 1 and (.[0] | type == "object" and (.tagName | type) == "string" and (.publishedAt | type) == "string" and (.isDraft | type) == "boolean")' >/dev/null 2>&1; then
                 echo "::error::the release of tag $T came back empty or is not one release object" >&2
                 return 1
               fi
