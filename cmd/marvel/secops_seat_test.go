@@ -124,7 +124,7 @@ func TestSecopsSeatJournalsWhatItReads(t *testing.T) {
 // loop, so a typed line shows once, and must restore echo in an EXIT trap, so a
 // seat that ends or is killed does not leave its pane with echo off.
 func secopsEchoProblem(script string) string {
-	stty, read := -1, -1
+	stty, read, restore := -1, -1, false
 	for i, line := range strings.Split(script, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "#") {
@@ -132,6 +132,9 @@ func secopsEchoProblem(script string) string {
 		}
 		if stty < 0 && strings.Contains(line, "stty -echo") {
 			stty = i
+		}
+		if strings.HasPrefix(line, "trap ") && strings.Contains(line, "stty echo") && strings.HasSuffix(line, " EXIT") {
+			restore = true
 		}
 		if read < 0 && (strings.HasPrefix(line, "read ") || strings.Contains(line, "while read") || strings.Contains(line, "while IFS= read")) {
 			read = i
@@ -144,6 +147,8 @@ func secopsEchoProblem(script string) string {
 		return "it has no read of its input to order stty -echo before"
 	case stty > read:
 		return fmt.Sprintf("it runs stty -echo on line %d, after its read on line %d; echo must be off before the first read", stty+1, read+1)
+	case !restore:
+		return "it has no EXIT trap that runs stty echo, so a seat that ends leaves its pane with echo off"
 	}
 	return ""
 }

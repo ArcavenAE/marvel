@@ -17,10 +17,18 @@ dir=${SECOPS_DIR:?SECOPS_DIR is not set}
 log=${SECOPS_LOG:-$dir/handoff.log}
 journal=$dir/journal/$tag
 
+# A seat that cannot keep its journal or log must say so and stop: a replacement
+# resumes from the journal, so a record that was silently not kept would hand it
+# the wrong line.
+die() {
+	printf '[%s] %s\n' "$tag" "$*" >&2
+	exit 1
+}
+
 stty -echo 2>/dev/null || true
 trap 'stty echo 2>/dev/null || true' EXIT
 
-mkdir -p "$(dirname "$journal")" "$dir/out" "$(dirname "$log")"
+mkdir -p "$(dirname "$journal")" "$dir/out" "$(dirname "$log")" || die "cannot create its journal, out or log directory under $dir"
 
 printf '[%s] ready\n' "$tag"
 if [ -s "$journal" ]; then
@@ -28,15 +36,15 @@ if [ -s "$journal" ]; then
 fi
 
 while IFS= read -r line || [ -n "$line" ]; do
+	printf '%s\n' "$line" >>"$journal" || die "cannot append to its journal $journal"
+	printf '[%s] %s\n' "$tag" "$line" >>"$log" || die "cannot append to the log $log"
 	printf '[%s] %s\n' "$tag" "$line"
-	printf '[%s] %s\n' "$tag" "$line" >>"$log"
-	printf '%s\n' "$line" >>"$journal"
 	case $line in
 	"write "*)
 		name=${line#write }
 		case $name in
 		"" | */* | .*) ;;
-		*) printf 'written by %s\n' "$tag" >"$dir/out/$name" ;;
+		*) printf 'written by %s\n' "$tag" >"$dir/out/$name" || die "cannot write $dir/out/$name" ;;
 		esac
 		;;
 	esac
