@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -100,6 +101,56 @@ func newTapeRepo(t *testing.T, withMarvel bool) tapeRepo {
 	return tapeRepo{root: root, log: filepath.Join(root, "stub.log")}
 }
 
+// runWithin runs cmd and returns its combined output and error. When cmd has
+// not finished after limit it is killed and timedOut is true.
+func runWithin(cmd *exec.Cmd, limit time.Duration) (out []byte, err error, timedOut bool) {
+	var buf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &buf, &buf
+	if err := cmd.Start(); err != nil {
+		return nil, err, false
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err = <-done:
+	case <-time.After(limit):
+		_ = cmd.Process.Kill()
+		err = <-done
+		timedOut = true
+	}
+	return buf.Bytes(), err, timedOut
+}
+
+// A shell that runs past the limit is killed with what it started: a
+// background process the shell left running does not outlive the test.
+func TestRunWithinEndsWhatTheShellStartedOnATimeout(t *testing.T) {
+	pidFile := filepath.Join(shorttmp.Dir(t), "bg.pid")
+	cmd := exec.Command("bash", "-c", "sleep 300 >/dev/null 2>&1 & echo $! >"+pidFile+"; wait")
+	_, _, timedOut := runWithin(cmd, 2*time.Second)
+	if !timedOut {
+		t.Fatal("the shell finished inside the limit, so the timeout path did not run")
+	}
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	if pid <= 1 {
+		t.Fatalf("no background pid in %s: %q", pidFile, b)
+	}
+	t.Cleanup(func() {
+		if args, _ := procargs.Read(pid); strings.Contains(strings.Join(args, " "), "sleep") {
+			_ = exec.Command("kill", "-TERM", strconv.Itoa(pid)).Run()
+		}
+	})
+	for end := time.Now().Add(5 * time.Second); pidAlive(pid) && time.Now().Before(end); {
+		time.Sleep(100 * time.Millisecond)
+	}
+	if pidAlive(pid) {
+		t.Errorf("the background process (pid %d) was still running after the timeout killed the shell", pid)
+	}
+}
+
 // run sources the script in a fresh bash with a clean environment plus extra,
 // then runs body in the same shell. It returns the output and the exit status.
 func (r tapeRepo) run(t *testing.T, extra []string, body string) (string, int) {
@@ -117,18 +168,8 @@ func (r tapeRepo) run(t *testing.T, extra []string, body string) (string, int) {
 		"TMUX_TMPDIR=" + r.hostTmux(),
 		"TAPE_SCRATCH_PARENT=" + r.root,
 	}, extra...)
-	done := make(chan struct{})
-	var out []byte
-	var err error
-	go func() {
-		out, err = cmd.CombinedOutput()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(60 * time.Second):
-		_ = cmd.Process.Kill()
-		<-done
+	out, err, timedOut := runWithin(cmd, 60*time.Second)
+	if timedOut {
 		t.Fatalf("the shell did not finish within 60s:\n%s", out)
 	}
 	status := 0
