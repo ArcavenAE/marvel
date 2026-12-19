@@ -169,7 +169,7 @@ func TestAskDoesNotHangOnAGrandchildHoldingThePipe(t *testing.T) {
 	start := time.Now()
 	rd, err := Ask(context.Background(), prog, "", bound)
 	d := time.Since(start)
-	// The ceiling is there to catch a real hang (about 61s with no WaitDelay), so it
+	// The ceiling is there to catch a real hang (about 63s with no WaitDelay), so it
 	// stays well above the bound plus waitDelay, or a slow host trips it. It and
 	// the pid-file poll together stay under the grandchild's own 60s.
 	if d > 25*time.Second {
