@@ -122,9 +122,12 @@ func TestSecopsSeatJournalsWhatItReads(t *testing.T) {
 }
 
 // secopsEchoProblem says why a seat script does not leave the terminal as it
-// found it, or "" when it does. The script must run stty -echo before its read
-// loop, so a typed line shows once, and must restore echo in an EXIT trap, so a
-// seat that ends or is killed does not leave its pane with echo off.
+// found it, or "" when it does. It reads the script text and checks three
+// things: stty -echo comes before the read loop, so a typed line shows once;
+// an EXIT trap runs stty echo; and a trap on each of HUP, INT and TERM runs
+// stty echo too, because a shell that dies on an untrapped signal need not run
+// its EXIT trap. It does not run the script or look for a dead branch; the
+// TERM case is also run for real in TestSecopsSeatRestoresEchoWhenTerminated.
 func secopsEchoProblem(script string) string {
 	stty, read, restore := -1, -1, false
 	signals := map[string]bool{"HUP": false, "INT": false, "TERM": false}

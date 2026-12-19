@@ -25,8 +25,15 @@ die() {
 	exit 1
 }
 
+# POSIX does not require an EXIT trap to run when the shell dies on a signal
+# (dash does not run it), and marvel ends a seat with TERM. So each of those
+# signals restores echo itself and exits with the status of its signal, 128
+# plus its number.
 stty -echo 2>/dev/null || true
 trap 'stty echo 2>/dev/null || true' EXIT
+trap 'stty echo 2>/dev/null || true; exit 129' HUP
+trap 'stty echo 2>/dev/null || true; exit 130' INT
+trap 'stty echo 2>/dev/null || true; exit 143' TERM
 
 mkdir -p "$(dirname "$journal")" "$dir/out" "$(dirname "$log")" || die "cannot create its journal, out or log directory under $dir"
 
