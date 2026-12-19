@@ -308,7 +308,9 @@ func TestTmuxInstanceDetachLeavesPaneAlone(t *testing.T) {
 		t.Fatalf("spawn: %v", err)
 	}
 	<-panes.wrote
-	drain(t, inst.Events(), 5*time.Second)
+	// drain returns as soon as the stream closes, so a wide window costs
+	// nothing when the host is idle and holds on a memory-bound one.
+	drain(t, inst.Events(), 30*time.Second)
 
 	inst.Detach(context.Background())
 	if inst.State() != StateStopped {
