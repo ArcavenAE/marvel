@@ -133,7 +133,9 @@ func TestAskBoundsAHungChildAndKillsItsGroup(t *testing.T) {
 	// The harness forks the keychain reader, so the stub forks a grandchild: a
 	// kill of the child alone leaves it running, only a kill of the group ends it.
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	prog := stub(t, `sleep 30 & echo $! > `+pidFile+`; wait`)
+	// The first sleep stands in for a loaded host, where the shell takes a
+	// while to start the grandchild.
+	prog := stub(t, `sleep 2.5; sleep 30 & echo $! > `+pidFile+`; wait`)
 	start := time.Now()
 	_, err := Ask(context.Background(), prog, "", 2*time.Second)
 	var re *ReadError
@@ -162,7 +164,7 @@ func TestAskDoesNotHangOnAGrandchildHoldingThePipe(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "gpid")
 	// The first sleep stands in for a loaded host, where the shell takes a
 	// while to answer.
-	prog := stub(t, `sleep 0.8; echo '`+statusJSON(true, "2026-11-30T05:48:14Z")+`'; sleep 30 & echo $! > `+pidFile+`; exit 0`)
+	prog := stub(t, `sleep 2.8; echo '`+statusJSON(true, "2026-11-30T05:48:14Z")+`'; sleep 30 & echo $! > `+pidFile+`; exit 0`)
 	start := time.Now()
 	rd, err := Ask(context.Background(), prog, "", bound)
 	d := time.Since(start)
