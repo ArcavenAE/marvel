@@ -48,6 +48,9 @@ case "$1 $2" in
   # the list's --limit does not apply. A tag with no release fails, as gh does,
   # saying "release not found". A tag in FAKE_VIEW_ERR fails for another reason.
   if grep -qx -- "$3" "$FAKE_VIEW_ERR"; then echo "HTTP 502: Bad Gateway" >&2; exit 1; fi
+  # A tag in FAKE_VIEW_ODD succeeds with exit 0 and prints FAKE_VIEW_BODY as is,
+  # which may be nothing, blank, or not one release object.
+  if grep -qx -- "$3" "$FAKE_VIEW_ODD"; then cat "$FAKE_VIEW_BODY"; exit 0; fi
   fields=""
   prev=""
   for a in "$@"; do
@@ -80,6 +83,14 @@ case "$1 $2" in
   exit 1
   ;;
 esac
+`
+
+// fakeMktemp makes a bare mktemp write into TMPDIR on every host: macOS's
+// ignores TMPDIR when it has no template, so a leftover file would land outside
+// the test's directory and no test could see it.
+const fakeMktemp = `#!/bin/bash
+[ $# -eq 0 ] && set -- "$TMPDIR/tmp.XXXXXXXX"
+exec /usr/bin/mktemp "$@"
 `
 
 const (
@@ -118,6 +129,8 @@ type formulaRun struct {
 	out  string
 	args []string
 	err  error
+	// left are the entries the run added to its TMPDIR and did not remove.
+	left []string
 }
 
 // releaseJSON renders gh release list --json tagName,publishedAt,isDraft
@@ -164,6 +177,9 @@ type fakeOpts struct {
 	rawRefs   *string
 	// viewWarn makes every successful release view print a notice on stderr.
 	viewWarn bool
+	// viewOdd are tags whose release view exits 0 and prints viewBody as is.
+	viewOdd  string
+	viewBody string
 }
 
 // runFormulaCheckTags also lists extraTags, one v* tag per line, in the refs
@@ -202,6 +218,7 @@ func runFormulaCheckOpts(t *testing.T, releases, formula, formulaRC string, sums
 	}
 	files := map[string]string{
 		filepath.Join(bin, "gh"):         fakeFormulaGh,
+		filepath.Join(bin, "mktemp"):     fakeMktemp,
 		filepath.Join(root, "step.sh"):   script,
 		filepath.Join(root, "releases"):  releases,
 		filepath.Join(root, "formula"):   formula,
@@ -209,6 +226,8 @@ func runFormulaCheckOpts(t *testing.T, releases, formula, formulaRC string, sums
 		filepath.Join(root, "extratags"): extraTags,
 		filepath.Join(root, "viewerr"):   o.viewErr,
 		filepath.Join(root, "viewwarn"):  map[bool]string{true: "warn\n", false: ""}[o.viewWarn],
+		filepath.Join(root, "viewodd"):   o.viewOdd,
+		filepath.Join(root, "viewbody"):  o.viewBody,
 	}
 	rawEnv := ""
 	if o.rawRefs != nil {
@@ -243,6 +262,8 @@ func runFormulaCheckOpts(t *testing.T, releases, formula, formulaRC string, sums
 		"FAKE_EXTRA_TAGS=" + filepath.Join(root, "extratags"),
 		"FAKE_VIEW_ERR=" + filepath.Join(root, "viewerr"),
 		"FAKE_VIEW_WARN=" + filepath.Join(root, "viewwarn"),
+		"FAKE_VIEW_ODD=" + filepath.Join(root, "viewodd"),
+		"FAKE_VIEW_BODY=" + filepath.Join(root, "viewbody"),
 		"TMPDIR=" + root,
 		"FAKE_REFS_RAW=" + rawEnv,
 		"FAKE_SUMS_DIR=" + sumsDir,
@@ -254,12 +275,26 @@ func runFormulaCheckOpts(t *testing.T, releases, formula, formulaRC string, sums
 			cmd.Env = append(cmd.Env, k+"="+v)
 		}
 	}
+	before := map[string]bool{"gh-args": true}
+	if ents, err := os.ReadDir(root); err == nil {
+		for _, e := range ents {
+			before[e.Name()] = true
+		}
+	}
 	b, runErr := cmd.CombinedOutput()
+	var left []string
+	if ents, err := os.ReadDir(root); err == nil {
+		for _, e := range ents {
+			if !before[e.Name()] {
+				left = append(left, e.Name())
+			}
+		}
+	}
 	var args []string
 	if raw, err := os.ReadFile(argsPath); err == nil {
 		args = strings.Split(strings.TrimSpace(string(raw)), "\n")
 	}
-	return formulaRun{out: string(b), args: args, err: runErr}
+	return formulaRun{out: string(b), args: args, err: runErr, left: left}
 }
 
 // requireMatchPasses is the control each test runs first: a formula that
@@ -939,6 +974,81 @@ func TestVerifyFormulaIgnoresAPreReleaseSuffixTagInTheStableChannel(t *testing.T
 	}
 	if !strings.Contains(r.out, "Checking Formula/marvel-rc.rb against v1.2.3 or newer") {
 		t.Errorf("the step did not check v1.2.3:\n%s", r.out)
+	}
+}
+
+// A release view that exits 0 with no usable release is not a release too
+// young to check: it fails the step. Empty stdout, a blank line, an object
+// without the expected fields and two objects all read as an unreadable
+// release. v9.9.9 is the newest tag and v0.2.0 below it is fine, so a step that
+// advanced past v9.9.9 as "not old enough" would pass.
+func TestVerifyFormulaFailsWhenAReleaseViewSucceedsWithNoRelease(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	rel := releaseJSON([2]string{alphaTag, "1h"}, [2]string{rcTag, "80h"})
+	sums := map[string]string{alphaTag: checksumsText(), rcTag: newerSums()}
+	alphaFormula := formulaText(alphaVer, alphaTag, shaArm, shaAmd)
+	rcFormula := formulaText(rcVer, rcTag, shaNewArm, shaNewAmd)
+	for name, body := range map[string]string{
+		"empty stdout":     "",
+		"blank line":       "\n",
+		"missing fields":   `{"tagName":"v9.9.9"}` + "\n",
+		"two objects":      `{"tagName":"v9.9.9","publishedAt":"2020-01-01T00:00:00Z","isDraft":false}` + "\n" + `{"tagName":"v9.9.8","publishedAt":"2020-01-01T00:00:00Z","isDraft":false}` + "\n",
+		"not an object":    "[]\n",
+		"null publishedAt": `{"tagName":"v9.9.9","publishedAt":null,"isDraft":false}` + "\n",
+	} {
+		body := body
+		r := runFormulaCheckOpts(t, rel, alphaFormula, rcFormula, sums, fakeOpts{extraTags: "v9.9.9\n", viewOdd: "v9.9.9\n", viewBody: body})
+		if r.err == nil {
+			t.Errorf("%s: release view of v9.9.9 exits 0 without one usable release and the step passed as if it were too young\n%s", name, r.out)
+		}
+		if !hasErrorLine(r.out, "release of tag", "v9.9.9") {
+			t.Errorf("%s: the step failed without an ::error:: line saying the release of tag v9.9.9 is not usable:\n%s", name, r.out)
+		}
+	}
+}
+
+// Only an exact vX.Y.Z is a candidate, pinned apart from the sort. Here no exact
+// tag exists: v1.2.3-rc1 has a release and so does vfoo. The sort key is
+// anchored, so a suffix tag lands last, and dropping the filter alone would
+// still reach it once the exact tags ran out. The step must skip the channel.
+func TestVerifyFormulaSkipsTheChannelWhenOnlyASuffixTagHasARelease(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	rel := releaseJSON([2]string{alphaTag, "1h"}, [2]string{"v1.2.3-rc1", "80h"}, [2]string{"vfoo", "90h"})
+	sums := map[string]string{alphaTag: checksumsText(), "v1.2.3-rc1": newerSums(), "vfoo": newerSums()}
+	alphaFormula := formulaText(alphaVer, alphaTag, shaArm, shaAmd)
+	r := runFormulaCheckRC(t, rel, alphaFormula, formulaText("9.9.9", "none", shaWrong, shaWrong), sums)
+	if r.err != nil {
+		t.Fatalf("only v1.2.3-rc1 and vfoo have a release, neither is an exact version, and the step failed: %v\n%s", r.err, r.out)
+	}
+	if !strings.Contains(r.out, "no release to check for v") {
+		t.Errorf("the step passed without a line saying the v channel has no release to check:\n%s", r.out)
+	}
+	if strings.Contains(r.out, "against v1.2.3-rc1") || strings.Contains(r.out, "against vfoo") {
+		t.Errorf("the step checked a tag that is not an exact version:\n%s", r.out)
+	}
+}
+
+// The stderr file the step makes is removed on every way out of the lookup:
+// a normal pass, a skipped tag, an unreadable release and an unusable view.
+func TestVerifyFormulaLeavesNoTempFileBehind(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	rel := releaseJSON([2]string{alphaTag, "1h"}, [2]string{rcTag, "80h"})
+	sums := map[string]string{alphaTag: checksumsText(), rcTag: newerSums()}
+	alphaFormula := formulaText(alphaVer, alphaTag, shaArm, shaAmd)
+	rcFormula := formulaText(rcVer, rcTag, shaNewArm, shaNewAmd)
+	for name, o := range map[string]fakeOpts{
+		"a pass":             {},
+		"a skipped tag":      {extraTags: "v9.9.9\n"},
+		"an unreadable view": {extraTags: "v9.9.9\n", viewErr: "v9.9.9\n"},
+		"an unusable view":   {extraTags: "v9.9.9\n", viewOdd: "v9.9.9\n"},
+	} {
+		r := runFormulaCheckOpts(t, rel, alphaFormula, rcFormula, sums, o)
+		if len(r.left) != 0 {
+			t.Errorf("%s: the step left %v in TMPDIR", name, r.left)
+		}
 	}
 }
 
