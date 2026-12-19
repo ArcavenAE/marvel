@@ -1,0 +1,154 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The seat script (scripts/secops-seat.sh, docs/design/secops-demo-reels.md,
+// "The seat script") is what every secops seat runs. These tests run it on
+// plain pipes, as a tape's seat would see a line typed into its pane, and
+// check the two promises the reels lean on: a line shows once, with its
+// prefix, and a replacement seat resumes from the journal.
+
+const secopsTag = "monitoring/triager"
+
+// runSecopsSeat starts the seat script on the given stdin, in a scratch
+// SECOPS_DIR, and returns what it printed. The script ends at end of input.
+func runSecopsSeat(t *testing.T, dir, stdin string) (string, error) {
+	t.Helper()
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "secops-seat.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(script, secopsTag)
+	cmd.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + dir,
+		"SECOPS_DIR=" + dir,
+		"SECOPS_LOG=" + filepath.Join(dir, "handoff.log"),
+	}
+	cmd.Stdin = strings.NewReader(stdin)
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		return out.String(), err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		return out.String(), err
+	case <-time.After(10 * time.Second):
+		if err := cmd.Process.Kill(); err != nil {
+			t.Errorf("the seat script outlived its deadline and could not be killed: %v", err)
+		}
+		t.Logf("seat script ended after the kill: %v", <-done)
+		return out.String(), os.ErrDeadlineExceeded
+	}
+}
+
+func TestSecopsSeatPrintsOnce(t *testing.T) {
+	dir := t.TempDir()
+	out, err := runSecopsSeat(t, dir, "alert dock-7 beacon lost\n")
+	want := "[" + secopsTag + "] alert dock-7 beacon lost"
+	if got := strings.Count(out, "alert dock-7 beacon lost"); got != 1 {
+		t.Errorf("an injected line shows %d times, want once; seat output (err %v): %q", got, err, out)
+	}
+	if !strings.Contains(out, want+"\n") {
+		t.Errorf("the line does not show with its prefix %q; seat output (err %v): %q", "["+secopsTag+"] ", err, out)
+	}
+	if !strings.Contains(out, "["+secopsTag+"] ready\n") {
+		t.Errorf("the seat does not print its ready line; seat output (err %v): %q", err, out)
+	}
+	log, _ := os.ReadFile(filepath.Join(dir, "handoff.log"))
+	if got := strings.Count(string(log), "alert dock-7 beacon lost"); got != 1 {
+		t.Errorf("SECOPS_LOG holds the line %d times, want once: %q", got, log)
+	}
+}
+
+func TestSecopsSeatResumes(t *testing.T) {
+	dir := t.TempDir()
+	journal := filepath.Join(dir, "journal", filepath.FromSlash(secopsTag))
+	if err := os.MkdirAll(filepath.Dir(journal), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(journal, []byte("first line\nINC-0042 opened\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runSecopsSeat(t, dir, "")
+	want := "[" + secopsTag + "] resuming: INC-0042 opened\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("a seat started over a journal does not print %q; seat output (err %v): %q", want, err, out)
+	}
+	if strings.Contains(out, "resuming: first line") {
+		t.Errorf("the seat resumed from an earlier journal line, not the last: %q", out)
+	}
+}
+
+func TestSecopsSeatStartsFreshWithoutJournal(t *testing.T) {
+	out, err := runSecopsSeat(t, t.TempDir(), "")
+	if strings.Contains(out, "resuming") {
+		t.Errorf("a seat with no journal printed a resuming line: %q", out)
+	}
+	if !strings.Contains(out, "["+secopsTag+"] ready\n") {
+		t.Errorf("a fresh seat does not print its ready line; seat output (err %v): %q", err, out)
+	}
+}
+
+// The journal is what a replacement seat resumes from, so the seat itself must
+// write it: TestSecopsSeatResumes writes the journal by hand and cannot see
+// that. Here one seat reads a line, and a second seat on the same SECOPS_DIR
+// must resume from it, which also holds the slashed journal path.
+func TestSecopsSeatJournalsWhatItReads(t *testing.T) {
+	dir := t.TempDir()
+	out, err := runSecopsSeat(t, dir, "write rule-17\nVULN-114 opened\n")
+	if !strings.Contains(out, "] VULN-114 opened\n") {
+		t.Fatalf("the first seat did not print its line, so the journal check has no premise; seat output (err %v): %q", err, out)
+	}
+	out, err = runSecopsSeat(t, dir, "")
+	want := "[" + secopsTag + "] resuming: VULN-114 opened\n"
+	if !strings.Contains(out, want) {
+		t.Errorf("a second seat on the same SECOPS_DIR does not print %q, so the first seat did not journal its last line; seat output (err %v): %q", want, err, out)
+	}
+}
+
+// The reels type a line into a seat's pane, and the pane's tty would echo it
+// before the seat prints it, so every line would show twice. The script must
+// run stty -echo before its read loop. A real tty needs script(1), whose
+// arguments differ between darwin and linux, so this reads the script text:
+// portable, and it adds no module. The plain-pipe tests above cannot see a
+// missing stty, because a pipe never echoes.
+func TestSecopsSeatTurnsEchoOffBeforeReading(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "scripts", "secops-seat.sh"))
+	if err != nil {
+		t.Fatalf("scripts/secops-seat.sh cannot be read, so the seat cannot turn echo off: %v", err)
+	}
+	stty, read := -1, -1
+	for i, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "#") {
+			continue
+		}
+		if stty < 0 && strings.Contains(line, "stty -echo") {
+			stty = i
+		}
+		if read < 0 && (strings.HasPrefix(line, "read ") || strings.Contains(line, "while read") || strings.Contains(line, "while IFS= read")) {
+			read = i
+		}
+	}
+	if stty < 0 {
+		t.Fatal("scripts/secops-seat.sh never runs stty -echo, so every typed line would show twice in a pane")
+	}
+	if read < 0 {
+		t.Fatal("scripts/secops-seat.sh has no read of its input to order stty -echo before")
+	}
+	if stty > read {
+		t.Errorf("scripts/secops-seat.sh runs stty -echo on line %d, after its read on line %d; echo must be off before the first read", stty+1, read+1)
+	}
+}

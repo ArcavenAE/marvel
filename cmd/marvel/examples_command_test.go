@@ -68,13 +68,60 @@ func TestExampleManifestRelativePathsReachTheirTargets(t *testing.T) {
 					continue // a declared workdir moves the anchor; these examples declare none
 				}
 				checked++
-				if got := filepath.Join(root, cmd[0]); got != wantBin {
-					t.Errorf("%s team %s role %s: command %q resolves to %s, want %s", filepath.Base(src), tm.Name, r.Name, cmd[0], got, wantBin)
+				realRoot := workspaceRootFor(src, m.Workspace.Root)
+				if msg := relativeCommandProblem(root, realRoot, wantBin, cmd[0]); msg != "" {
+					t.Errorf("%s team %s role %s: command %q %s", filepath.Base(src), tm.Name, r.Name, cmd[0], msg)
 				}
 			}
 		}
 	}
 	if checked == 0 {
 		t.Fatal("no example role names a relative program; the test checked nothing")
+	}
+}
+
+// relativeCommandProblem says why a relative command does not reach a program,
+// or "" when it does. root is the anchor where the manifest is placed in the
+// scratch repository, and realRoot is its anchor in this repository. The
+// command passes when it resolves to wantBin, the built simulator, which is
+// not in the tree, or when it names a file that exists in this repository.
+// A command that resolves to neither, such as "bin/simulator" from examples/
+// (marvel#1062), fails.
+func relativeCommandProblem(root, realRoot, wantBin, prog string) string {
+	got := filepath.Join(root, prog)
+	if got == wantBin {
+		return ""
+	}
+	if _, err := os.Stat(filepath.Join(realRoot, prog)); err == nil {
+		return ""
+	}
+	return "resolves to " + got + ", which is neither " + wantBin + " nor a file in the repository"
+}
+
+// The widened check must still refuse a wrong path, not only accept new ones.
+func TestExampleRelativeCommandCheckRejectsWrongPaths(t *testing.T) {
+	repo := t.TempDir()
+	wantBin := filepath.Join(repo, "bin", "simulator")
+	root := filepath.Join(repo, "examples")
+	realRoot, err := filepath.Abs(filepath.Join("..", "..", "examples"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		prog   string
+		reject bool
+	}{
+		{"../bin/simulator", false},          // the built simulator, as examples/tour.toml names it
+		{"../scripts/chaos.lua", false},      // a file that exists in the repository
+		{"bin/simulator", true},              // marvel#1062: resolves to examples/bin/simulator
+		{"../scripts/no-such-seat.sh", true}, // a script that does not exist
+	} {
+		msg := relativeCommandProblem(root, realRoot, wantBin, tc.prog)
+		if tc.reject && msg == "" {
+			t.Errorf("command %q passed the relative-path check, want it refused", tc.prog)
+		}
+		if !tc.reject && msg != "" {
+			t.Errorf("command %q refused by the relative-path check: %s", tc.prog, msg)
+		}
 	}
 }
