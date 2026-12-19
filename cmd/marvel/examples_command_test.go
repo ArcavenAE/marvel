@@ -99,6 +99,8 @@ func relativeCommandProblem(root, realRoot, wantBin, prog string) string {
 }
 
 // The widened check must still refuse a wrong path, not only accept new ones.
+// A directory, a file that is not executable, and a path that leaves the
+// repository are all refused, even though each exists.
 func TestExampleRelativeCommandCheckRejectsWrongPaths(t *testing.T) {
 	repo := t.TempDir()
 	wantBin := filepath.Join(repo, "bin", "simulator")
@@ -107,21 +109,33 @@ func TestExampleRelativeCommandCheckRejectsWrongPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	outside := filepath.Join(t.TempDir(), "outside.sh")
+	if err := os.WriteFile(outside, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outsideRel, err := filepath.Rel(realRoot, outside)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		prog   string
 		reject bool
+		why    string
 	}{
-		{"../bin/simulator", false},          // the built simulator, as examples/tour.toml names it
-		{"../scripts/chaos.lua", false},      // a file that exists in the repository
-		{"bin/simulator", true},              // marvel#1062: resolves to examples/bin/simulator
-		{"../scripts/no-such-seat.sh", true}, // a script that does not exist
+		{"../bin/simulator", false, "the built simulator, as examples/tour.toml names it"},
+		{"../scripts/secops-seat.sh", false, "an executable file in the repository"},
+		{"bin/simulator", true, "marvel#1062: resolves to examples/bin/simulator"},
+		{"../scripts/no-such-seat.sh", true, "a script that does not exist"},
+		{outsideRel, true, "an executable file outside the repository"},
+		{"../scripts", true, "a directory"},
+		{"../README.md", true, "a file that is not executable"},
 	} {
 		msg := relativeCommandProblem(root, realRoot, wantBin, tc.prog)
 		if tc.reject && msg == "" {
-			t.Errorf("command %q passed the relative-path check, want it refused", tc.prog)
+			t.Errorf("command %q (%s) passed the relative-path check, want it refused", tc.prog, tc.why)
 		}
 		if !tc.reject && msg != "" {
-			t.Errorf("command %q refused by the relative-path check: %s", tc.prog, msg)
+			t.Errorf("command %q (%s) refused by the relative-path check: %s", tc.prog, tc.why, msg)
 		}
 	}
 }

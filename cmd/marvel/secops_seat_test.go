@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -118,19 +119,13 @@ func TestSecopsSeatJournalsWhatItReads(t *testing.T) {
 	}
 }
 
-// The reels type a line into a seat's pane, and the pane's tty would echo it
-// before the seat prints it, so every line would show twice. The script must
-// run stty -echo before its read loop. A real tty needs script(1), whose
-// arguments differ between darwin and linux, so this reads the script text:
-// portable, and it adds no module. The plain-pipe tests above cannot see a
-// missing stty, because a pipe never echoes.
-func TestSecopsSeatTurnsEchoOffBeforeReading(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", "scripts", "secops-seat.sh"))
-	if err != nil {
-		t.Fatalf("scripts/secops-seat.sh cannot be read, so the seat cannot turn echo off: %v", err)
-	}
+// secopsEchoProblem says why a seat script does not leave the terminal as it
+// found it, or "" when it does. The script must run stty -echo before its read
+// loop, so a typed line shows once, and must restore echo in an EXIT trap, so a
+// seat that ends or is killed does not leave its pane with echo off.
+func secopsEchoProblem(script string) string {
 	stty, read := -1, -1
-	for i, line := range strings.Split(string(data), "\n") {
+	for i, line := range strings.Split(script, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "#") {
 			continue
@@ -142,13 +137,81 @@ func TestSecopsSeatTurnsEchoOffBeforeReading(t *testing.T) {
 			read = i
 		}
 	}
-	if stty < 0 {
-		t.Fatal("scripts/secops-seat.sh never runs stty -echo, so every typed line would show twice in a pane")
+	switch {
+	case stty < 0:
+		return "it never runs stty -echo, so every typed line would show twice in a pane"
+	case read < 0:
+		return "it has no read of its input to order stty -echo before"
+	case stty > read:
+		return fmt.Sprintf("it runs stty -echo on line %d, after its read on line %d; echo must be off before the first read", stty+1, read+1)
 	}
-	if read < 0 {
-		t.Fatal("scripts/secops-seat.sh has no read of its input to order stty -echo before")
+	return ""
+}
+
+// The reels type a line into a seat's pane, and the pane's tty would echo it
+// before the seat prints it, so every line would show twice. A real tty needs
+// script(1), whose arguments differ between darwin and linux, so this reads the
+// script text: portable, and it adds no module. The plain-pipe tests above
+// cannot see a missing stty, because a pipe never echoes.
+func TestSecopsSeatTurnsEchoOffBeforeReading(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "scripts", "secops-seat.sh"))
+	if err != nil {
+		t.Fatalf("scripts/secops-seat.sh cannot be read, so the seat cannot turn echo off: %v", err)
 	}
-	if stty > read {
-		t.Errorf("scripts/secops-seat.sh runs stty -echo on line %d, after its read on line %d; echo must be off before the first read", stty+1, read+1)
+	if msg := secopsEchoProblem(string(data)); msg != "" {
+		t.Errorf("scripts/secops-seat.sh: %s", msg)
+	}
+}
+
+// The echo check must catch each way a seat can leave echo wrong, so it is run
+// on the real script with one line changed at a time.
+func TestSecopsSeatEchoCheckCatchesBrokenScripts(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "scripts", "secops-seat.sh"))
+	if err != nil {
+		t.Fatalf("scripts/secops-seat.sh cannot be read: %v", err)
+	}
+	script := string(data)
+	if msg := secopsEchoProblem(script); msg != "" {
+		t.Fatalf("the real script fails the echo check, so the mutations below prove nothing: %s", msg)
+	}
+	dropLine := func(containing string) string {
+		var keep []string
+		for _, line := range strings.Split(script, "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(line), "#") && strings.Contains(line, containing) {
+				continue
+			}
+			keep = append(keep, line)
+		}
+		return strings.Join(keep, "\n")
+	}
+	for name, broken := range map[string]string{
+		"the EXIT trap is removed":    dropLine("stty echo"),
+		"stty -echo is removed":       dropLine("stty -echo"),
+		"stty -echo comes after read": strings.Replace(script, "stty -echo 2>/dev/null || true\n", "", 1) + "\nstty -echo\n",
+	} {
+		if broken == script {
+			t.Errorf("%s: the mutation changed nothing, so the case tests nothing", name)
+			continue
+		}
+		if msg := secopsEchoProblem(broken); msg == "" {
+			t.Errorf("echo check passed a script where %s", name)
+		}
+	}
+}
+
+// A seat that cannot write its journal or log must say so and exit nonzero, so
+// a replacement seat never resumes from a record that was silently not kept.
+func TestSecopsSeatFailsLoudlyWhenItCannotJournal(t *testing.T) {
+	dir := t.TempDir()
+	// A file where the journal directory belongs makes the mkdir fail.
+	if err := os.WriteFile(filepath.Join(dir, "journal"), []byte("not a directory\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runSecopsSeat(t, dir, "alert dock-7\n")
+	if err == nil {
+		t.Errorf("the seat exited 0 although it could not create its journal; seat output: %q", out)
+	}
+	if strings.Contains(out, "] alert dock-7\n") {
+		t.Errorf("the seat went on to print a line it could not journal: %q", out)
 	}
 }
