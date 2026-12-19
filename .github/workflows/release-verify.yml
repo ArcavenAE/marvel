@@ -91,7 +91,12 @@ jobs:
 
           # The newest v* release published before the age cut, by version, found
           # from the tag list. It prints "<tag> <publishedAt>", or nothing when no
-          # v* tag has a release old enough. A tag whose release cannot be read
+          # v* tag has a release old enough. Only an exact vX.Y.Z counts: this is
+          # the stable channel, and a suffix tag such as v1.2.3-rc1 would sort
+          # ahead of v1.2.3. The tag list must be one or more JSON arrays, one per
+          # page: an exit 0 with no output is a missing response, not an empty
+          # list, and fails the step. A tag with no release ("release not found")
+          # is skipped with a line naming it; any other failure to read a release
           # fails the step, so an unreadable release is never read as none.
           newest_v_release() {
             local REFS TAGS T VIEW OLD
@@ -99,18 +104,26 @@ jobs:
               echo "::error::could not list the v* tags" >&2
               return 1
             }
+            if ! echo "$REFS" | jq -es 'length > 0 and all(.[]; type == "array")' >/dev/null 2>&1; then
+              echo "::error::the v* tag list is missing or is not a JSON array per page" >&2
+              return 1
+            fi
             TAGS=$(echo "$REFS" | jq -rs '
-              [.[][] | .ref | ltrimstr("refs/tags/") | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?$"))]
-              | sort_by(. as $t | ($t | capture("^v(?<a>[0-9]+)\\.(?<b>[0-9]+)\\.(?<c>[0-9]+)")) | [(.a | tonumber), (.b | tonumber), (.c | tonumber), $t])
+              [.[][] | .ref | ltrimstr("refs/tags/") | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))]
+              | sort_by(capture("^v(?<a>[0-9]+)\\.(?<b>[0-9]+)\\.(?<c>[0-9]+)$") | [(.a | tonumber), (.b | tonumber), (.c | tonumber)])
               | reverse | .[]') || {
               echo "::error::could not read the v* tag list" >&2
               return 1
             }
             for T in $TAGS; do
-              VIEW=$(gh release view "$T" --repo ArcavenAE/marvel --json tagName,publishedAt,isDraft) || {
-                echo "::error::could not read the release of tag $T" >&2
+              if ! VIEW=$(gh release view "$T" --repo ArcavenAE/marvel --json tagName,publishedAt,isDraft 2>&1); then
+                if [[ "$VIEW" == *"release not found"* ]]; then
+                  echo "tag $T has no release, skipped" >&2
+                  continue
+                fi
+                echo "::error::could not read the release of tag $T: $VIEW" >&2
                 return 1
-              }
+              fi
               OLD=$(echo "$VIEW" | jq -r --argjson age "$MIN_AGE_SECONDS" '
                 select((.isDraft | not) and ((.publishedAt | fromdateiso8601) < (now - $age))) | "\(.tagName) \(.publishedAt)"') || {
                 echo "::error::could not read the release of tag $T" >&2
