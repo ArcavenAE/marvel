@@ -1097,3 +1097,36 @@ func TestVerifyFormulaSkipsAVChannelWhenAShortListHasNoVRelease(t *testing.T) {
 		t.Fatalf("a short list with one alpha and no v* release failed the step: %v\n%s", r.err, r.out)
 	}
 }
+
+// A release view that exits 0 with the three fields present but of the wrong
+// type is not usable either (review 6421114062 on #1791). A string "false" for
+// isDraft is truthy, so the draft test skips the release and the channel passes
+// on "no release to check"; a null isDraft reads as not a draft; a null or
+// numeric tagName is printed into the selected line. Each must fail the step
+// with an error line naming the release of tag v9.9.9.
+func TestVerifyFormulaFailsWhenAReleaseViewHasFieldsOfTheWrongType(t *testing.T) {
+	t.Parallel()
+	requireMatchPasses(t)
+	rel := releaseJSON([2]string{alphaTag, "1h"}, [2]string{rcTag, "80h"})
+	sums := map[string]string{alphaTag: checksumsText(), rcTag: newerSums()}
+	alphaFormula := formulaText(alphaVer, alphaTag, shaArm, shaAmd)
+	rcFormula := formulaText(rcVer, rcTag, shaNewArm, shaNewAmd)
+	for name, body := range map[string]string{
+		"string isDraft false": `{"tagName":"v9.9.9","publishedAt":"2020-01-01T00:00:00Z","isDraft":"false"}` + "\n",
+		"string isDraft true":  `{"tagName":"v9.9.9","publishedAt":"2020-01-01T00:00:00Z","isDraft":"true"}` + "\n",
+		"null isDraft":         `{"tagName":"v9.9.9","publishedAt":"2020-01-01T00:00:00Z","isDraft":null}` + "\n",
+		"numeric isDraft":      `{"tagName":"v9.9.9","publishedAt":"2020-01-01T00:00:00Z","isDraft":0}` + "\n",
+		"numeric tagName":      `{"tagName":9,"publishedAt":"2020-01-01T00:00:00Z","isDraft":false}` + "\n",
+		"null tagName":         `{"tagName":null,"publishedAt":"2020-01-01T00:00:00Z","isDraft":false}` + "\n",
+		"numeric publishedAt":  `{"tagName":"v9.9.9","publishedAt":5,"isDraft":false}` + "\n",
+	} {
+		body := body
+		r := runFormulaCheckOpts(t, rel, alphaFormula, rcFormula, sums, fakeOpts{extraTags: "v9.9.9\n", viewOdd: "v9.9.9\n", viewBody: body})
+		if r.err == nil {
+			t.Errorf("%s: release view of v9.9.9 exits 0 with a wrongly typed field and the step passed\n%s", name, r.out)
+		}
+		if !hasErrorLine(r.out, "release of tag", "v9.9.9") {
+			t.Errorf("%s: the step did not fail with an ::error:: line saying the release of tag v9.9.9 is not usable:\n%s", name, r.out)
+		}
+	}
+}
