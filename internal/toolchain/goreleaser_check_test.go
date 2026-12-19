@@ -39,7 +39,9 @@ func fakeGoreleaser(t *testing.T, output string, status int) string {
 func runGoreleaserCheck(t *testing.T, output string, status int) (int, string) {
 	t.Helper()
 	cmd := exec.Command(filepath.Join("..", "..", "scripts", "goreleaser-check.sh"))
-	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir(), "GORELEASER=" + fakeGoreleaser(t, output, status)}
+	// LANG is a UTF-8 locale, as on a developer host: BSD sed rejects the CSI byte
+	// ranges there unless the script sets LC_ALL=C.
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir(), "LANG=en_US.UTF-8", "GORELEASER=" + fakeGoreleaser(t, output, status)}
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return 0, string(out)
@@ -140,6 +142,39 @@ func TestGoreleaserCheckReadsAPropertyNameThroughColorCodes(t *testing.T) {
 	}
 }
 
+// The strip removes CSI sequences in general, not only the color ones (SGR):
+// an erase-line ESC[K or a cursor move beside the name must not garble it
+// (review 6417748032, N2). OSC sequences, such as an OSC 8 hyperlink, are not
+// stripped: the script fails closed on them, naming the garbled property.
+func TestGoreleaserCheckReadsAPropertyNameThroughNonColorEscapes(t *testing.T) {
+	for _, tc := range []struct{ name, line string }{
+		{"erase-line before the name", strings.Replace(depBrews, "DEPRECATED:  brews", "DEPRECATED:  \x1b[Kbrews", 1)},
+		{"erase-line after the name", strings.Replace(depBrews, "brews  should", "brews\x1b[K  should", 1)},
+		{"cursor move and erase around the name", strings.Replace(depBrews, "DEPRECATED:  brews  should", "DEPRECATED:  \x1b[2K\x1b[1Gbrews\x1b[?25h  should", 1)},
+	} {
+		code, out := runGoreleaserCheck(t, checkHead+tc.line+depTail, 2)
+		if code != 0 {
+			t.Errorf("%s: brews is on the allow-list, want exit 0, got %d:\n%s", tc.name, code, out)
+		}
+	}
+	// A new property through the same codes still fails and is named whole.
+	line := strings.Replace(depNfpms, "nfpms.builds  should", "nfpms.builds\x1b[K  should", 1)
+	code, out := runGoreleaserCheck(t, checkHead+line+depTail, 2)
+	if code == 0 || !strings.Contains(out, "not on the allow-list: nfpms.builds") {
+		t.Errorf("a new property beside an erase-line must fail and be named without the code; got exit %d:\n%s", code, out)
+	}
+}
+
+// The stated limit: an OSC 8 hyperlink around the name is not stripped, so the
+// name is read garbled and fails closed, never passes.
+func TestGoreleaserCheckFailsClosedOnAnOSCLinkAroundTheName(t *testing.T) {
+	line := strings.Replace(depBrews, "DEPRECATED:  brews", "DEPRECATED:  \x1b]8;;https://goreleaser.com\x1b\\brews\x1b]8;;\x1b\\", 1)
+	code, out := runGoreleaserCheck(t, checkHead+line+depTail, 2)
+	if code != 1 || !strings.Contains(out, "not on the allow-list") {
+		t.Errorf("an OSC 8 link around the name must fail closed and name a property not on the allow-list; got exit %d:\n%s", code, out)
+	}
+}
+
 // stepBlock returns the text of the named step of the goreleaser-check job in
 // ci.yml, from its "- name:" line to the next step.
 func stepBlock(t *testing.T, name string) string {
@@ -208,5 +243,159 @@ func TestGoreleaserArchivesUseFormatsNotFormat(t *testing.T) {
 		if strings.HasPrefix(strings.TrimSpace(line), "format:") {
 			t.Errorf(".goreleaser.yml line %d uses the deprecated archives.format: %q", i+1, line)
 		}
+	}
+}
+
+// scriptCode returns the script's lines with comments and blank lines removed.
+func scriptCode(t *testing.T) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "..", "scripts", "goreleaser-check.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var code []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if t := strings.TrimSpace(l); t != "" && !strings.HasPrefix(t, "#") {
+			code = append(code, l)
+		}
+	}
+	return code
+}
+
+// A here-string needs a temp file in bash 3.2 and in zsh. Where the shell
+// cannot make one (a write-deny profile), the loop that reads the property
+// names reads nothing, the failure count stays 0, and the script exits 0 for a
+// deprecation that is not on the allow-list: the check passes open (review
+// 6417748032 on #1788, N1). The script reads its lists without one. A run that
+// could force the failure is not possible from a test here: sandbox-exec
+// refuses to nest inside a seat, and an fd limit or TMPDIR change did not make
+// bash 3.2 fail its here-string, so the test reads the script.
+func TestGoreleaserCheckReadsItsListsWithoutAHereString(t *testing.T) {
+	for _, l := range scriptCode(t) {
+		if strings.Contains(l, "<<") {
+			t.Errorf("the script feeds a loop from a here-string or here-document, which needs a temp file and reads nothing where the shell cannot make one, so a deprecation passes: %q", strings.TrimSpace(l))
+		}
+	}
+}
+
+// Control, passing before and after: the three outcomes the loops decide, read
+// through the real script under /bin/bash 3.2 (the env bash on PATH here).
+func TestGoreleaserCheckLoopsStillDecideAllowedAndNotAllowed(t *testing.T) {
+	if code, out := runGoreleaserCheck(t, checkHead+depBrews+depTail, 2); code != 0 {
+		t.Errorf("brews alone: exit %d, want 0:\n%s", code, out)
+	}
+	code, out := runGoreleaserCheck(t, checkHead+depNfpms+depFormat+depBrews+depTail, 2)
+	if code != 1 {
+		t.Errorf("two new properties beside brews: exit %d, want 1:\n%s", code, out)
+	}
+	for _, name := range []string{"nfpms.builds", "archives.format"} {
+		if !strings.Contains(out, "not on the allow-list: "+name) {
+			t.Errorf("%s is not named as failing:\n%s", name, out)
+		}
+	}
+}
+
+// A DEPRECATED line with no readable name beside a named one must fail. The for
+// loops skip an empty field under a newline IFS, so without a count check the
+// empty name is dropped and the script exits 0 where the earlier while-read loop
+// failed it (review 6418385918 on #1789, N1).
+func TestGoreleaserCheckFailsADeprecatedLineWithNoNameBesideBrews(t *testing.T) {
+	empty := "  \u2022 DEPRECATED:  \n"
+	for name, out := range map[string]string{
+		"before brews": checkHead + empty + depBrews + depTail,
+		"after brews":  checkHead + depBrews + empty + depTail,
+	} {
+		code, got := runGoreleaserCheck(t, out, 2)
+		if code != 1 {
+			t.Errorf("%s: a DEPRECATED line with no name exited %d, want 1:\n%s", name, code, got)
+		}
+		if !strings.Contains(got, "no readable name") {
+			t.Errorf("%s: the failure does not say a name was unreadable:\n%s", name, got)
+		}
+	}
+}
+
+// set -f keeps a name that holds a glob character from being expanded against
+// the working directory: with a file named brews present, the name * must stay
+// a literal, fail the allow-list and be named (review 6418385918, N2).
+func TestGoreleaserCheckDoesNotExpandAGlobInAName(t *testing.T) {
+	work := t.TempDir()
+	if err := os.WriteFile(filepath.Join(work, "brews"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "goreleaser-check.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	star := "  \u2022 DEPRECATED:  *  should not be used anymore\n"
+	cmd := exec.Command(script)
+	cmd.Dir = work
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + t.TempDir(), "GORELEASER=" + fakeGoreleaser(t, checkHead+star+depTail, 2)}
+	out, err := cmd.CombinedOutput()
+	ee, ok := err.(*exec.ExitError)
+	if !ok || ee.ExitCode() != 1 {
+		t.Fatalf("a glob name beside a file named brews: err %v, want exit 1:\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "not on the allow-list: *") {
+		t.Errorf("the glob name is not named as failing:\n%s", out)
+	}
+}
+
+// A CSI sequence is ESC [, parameter bytes 0x30-0x3f, intermediate bytes
+// 0x20-0x2f and a final byte 0x40-0x7e. The strip must take all of it, so a
+// colon parameter, a space or dollar intermediate, or a punctuation final beside
+// the name does not garble an allow-listed property (review 6418419531, S1).
+func TestGoreleaserCheckReadsAPropertyNameThroughTheWholeCSIGrammar(t *testing.T) {
+	for _, tc := range []struct{ name, seq string }{
+		{"colon parameter", "\x1b[38:5:93m"},
+		{"space intermediate", "\x1b[1 q"},
+		{"dollar intermediate", "\x1b[1$p"},
+		{"tilde final", "\x1b[3~"},
+		{"at-sign final", "\x1b[1@"},
+		{"angle parameter", "\x1b[>4;1m"},
+		{"slash intermediate", "\x1b[1/p"},
+	} {
+		line := strings.Replace(depBrews, "DEPRECATED:  brews", "DEPRECATED:  "+tc.seq+"brews", 1)
+		code, out := runGoreleaserCheck(t, checkHead+line+depTail, 2)
+		if code != 0 {
+			t.Errorf("%s: brews is on the allow-list, want exit 0, got %d:\n%s", tc.name, code, out)
+		}
+	}
+}
+
+// An ESC [ straight before a letter takes that letter as the final byte, so a
+// bare ESC[ in front of a name eats its first letter and the name fails closed.
+func TestGoreleaserCheckFailsClosedOnABareCSIBeforeTheName(t *testing.T) {
+	line := strings.Replace(depBrews, "DEPRECATED:  brews", "DEPRECATED:  \x1b[brews", 1)
+	code, out := runGoreleaserCheck(t, checkHead+line+depTail, 2)
+	if code != 1 {
+		t.Errorf("a bare ESC[ before the name exited %d, want 1:\n%s", code, out)
+	}
+}
+
+// Two DEPRECATED markers on one line must each be read. A greedy match took the
+// name after the last marker and the count held one per line, so an unlisted
+// name placed first (nfpms.builds) hid behind brews and the script exited 0.
+func TestGoreleaserCheckReadsEveryMarkerOnALine(t *testing.T) {
+	for name, line := range map[string]string{
+		"new first": "  \u2022 DEPRECATED:  nfpms.builds  should not be used anymore DEPRECATED:  brews  should not be used anymore\n",
+		"new last":  "  \u2022 DEPRECATED:  brews  should not be used anymore DEPRECATED:  nfpms.builds  should not be used anymore\n",
+	} {
+		code, out := runGoreleaserCheck(t, checkHead+line+depTail, 2)
+		if code != 1 {
+			t.Errorf("%s: two markers on one line exited %d, want 1:\n%s", name, code, out)
+		}
+		if !strings.Contains(out, "not on the allow-list: nfpms.builds") {
+			t.Errorf("%s: nfpms.builds is not named as failing:\n%s", name, out)
+		}
+	}
+}
+
+// A second marker with no name must fail, not be dropped beside a named one.
+func TestGoreleaserCheckFailsAnEmptySecondMarkerOnALine(t *testing.T) {
+	line := "  \u2022 DEPRECATED:  brews  should not be used anymore DEPRECATED:  \n"
+	code, out := runGoreleaserCheck(t, checkHead+line+depTail, 2)
+	if code != 1 {
+		t.Errorf("an empty second marker exited %d, want 1:\n%s", code, out)
 	}
 }
