@@ -129,10 +129,19 @@ func runWithin(cmd *exec.Cmd, limit time.Duration) (out []byte, err error, timed
 // background process the shell left running does not outlive the test.
 func TestRunWithinEndsWhatTheShellStartedOnATimeout(t *testing.T) {
 	pidFile := filepath.Join(shorttmp.Dir(t), "bg.pid")
-	cmd := exec.Command("bash", "-c", "sleep 300 >/dev/null 2>&1 & echo $! >"+pidFile+"; wait")
+	// The sleep outlives the 5s poll below and the 6s ceiling on the return, but
+	// is short enough that a run which waits it out still ends in about 20s.
+	cmd := exec.Command("bash", "-c", "sleep 20 >/dev/null 2>&1 & echo $! >"+pidFile+"; wait")
+	began := time.Now()
 	_, _, timedOut := runWithin(cmd, 2*time.Second)
+	took := time.Since(began)
 	if !timedOut {
 		t.Fatal("the shell finished inside the limit, so the timeout path did not run")
+	}
+	// Killed by its group the shell ends at once. Without its own group the kill
+	// reaches nothing and the shell waits out its sleep.
+	if took > 6*time.Second {
+		t.Errorf("runWithin returned after %s, want within a few seconds of its 2s limit: the kill did not reach the shell", took.Round(time.Second))
 	}
 	b, err := os.ReadFile(pidFile)
 	if err != nil {
