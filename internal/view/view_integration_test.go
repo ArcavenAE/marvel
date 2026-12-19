@@ -11,8 +11,10 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // gitSubcommands are the subcommands gitIn runs. None of them makes a
@@ -213,6 +215,8 @@ func TestRealGitReaderSeesNoTornFileDuringSwaps(t *testing.T) {
 		}
 	}
 	var reads, transient int
+	// progress mirrors reads for the writer, which paces the swaps on it.
+	var progress atomic.Int64
 	// check reads one file through cur and classifies the outcome.
 	check := func(rel string, valid func(string) bool) {
 		got, err := os.ReadFile(filepath.Join(b.Dir, "cur", rel))
@@ -225,6 +229,7 @@ func TestRealGitReaderSeesNoTornFileDuringSwaps(t *testing.T) {
 			note("%s: torn or wrong content %q", rel, got)
 		}
 		reads++
+		progress.Store(int64(reads))
 	}
 	isPayload := func(s string) bool {
 		var n int
@@ -252,7 +257,19 @@ func TestRealGitReaderSeesNoTornFileDuringSwaps(t *testing.T) {
 		}
 	}()
 
+	// The 0.1% bar is a ratio, so it needs reads to divide by. A reader starved
+	// of CPU on a memory-bound host makes only a few thousand reads in the time
+	// the swaps take, and then three lookup failures read as 0.1% by themselves.
+	// The writer therefore lets the reader make readsPerSwap reads before each
+	// swap. The bar stays at 0.1%, and the swaps still run against a live reader.
+	const readsPerSwap = 1500
 	for n := 1; n <= swaps; n++ {
+		for pace := time.Now().Add(60 * time.Second); progress.Load() < int64(n*readsPerSwap); {
+			if time.Now().After(pace) {
+				t.Fatalf("the reader made %d reads in 60s, want %d before swap %d", progress.Load(), n*readsPerSwap, n)
+			}
+			time.Sleep(time.Millisecond)
+		}
 		record(n)
 		res, err := b.Refresh(context.Background())
 		if err != nil {
