@@ -135,14 +135,14 @@ func TestAskBoundsAHungChildAndKillsItsGroup(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	// The first sleep stands in for a loaded host, where the shell takes a
 	// while to start the grandchild.
-	prog := stub(t, `sleep 2.5; sleep 30 & echo $! > `+pidFile+`; wait`)
+	prog := stub(t, `sleep 2.5; sleep 60 & echo $! > `+pidFile+`; wait`)
 	start := time.Now()
 	_, err := Ask(context.Background(), prog, "", 5*time.Second)
 	var re *ReadError
 	if !errors.As(err, &re) || re.Reason != ReasonTimedOut {
 		t.Fatalf("err = %v, want a ReadError with reason %q", err, ReasonTimedOut)
 	}
-	// The ceiling stays under the 30s of the hung child, so a missed kill still fails.
+	// The ceiling and the pid-file poll together stay well under the 60s of the hung child, so a missed kill cannot pass by the child ending on its own.
 	if d := time.Since(start); d > 15*time.Second {
 		t.Errorf("returned after %v, want about the bound", d)
 	}
@@ -165,12 +165,13 @@ func TestAskDoesNotHangOnAGrandchildHoldingThePipe(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "gpid")
 	// The first sleep stands in for a loaded host, where the shell takes a
 	// while to answer.
-	prog := stub(t, `sleep 2.8; echo '`+statusJSON(true, "2026-11-30T05:48:14Z")+`'; sleep 30 & echo $! > `+pidFile+`; exit 0`)
+	prog := stub(t, `sleep 2.8; echo '`+statusJSON(true, "2026-11-30T05:48:14Z")+`'; sleep 60 & echo $! > `+pidFile+`; exit 0`)
 	start := time.Now()
 	rd, err := Ask(context.Background(), prog, "", bound)
 	d := time.Since(start)
-	// The ceiling is there to catch a real hang (31s with no WaitDelay), so it
-	// stays well above the bound plus waitDelay, or a slow host trips it.
+	// The ceiling is there to catch a real hang (about 61s with no WaitDelay), so it
+	// stays well above the bound plus waitDelay, or a slow host trips it. It and
+	// the pid-file poll together stay under the grandchild's own 60s.
 	if d > 25*time.Second {
 		t.Fatalf("returned after %v, a grandchild held the pipe", d)
 	}

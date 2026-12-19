@@ -323,14 +323,15 @@ func endedByPid(t *testing.T, r tapeRepo, pid int, window time.Duration) bool {
 
 // A daemon that never answers fails the setup within the wait, says so, and is
 // ended by its pid: nothing is left running. The stub ignores stop --teardown
-// and lives for 40 seconds, so only a signal to the pid can end it inside the
-// 15 second window, and a script that asks marvel to stop leaves it up.
+// and lives for 60 seconds, so only a signal to the pid can end it inside the
+// 15 second window, and the setup ceiling (25s) plus that window is 40s,
+// under its life, and a script that asks marvel to stop leaves it up.
 func TestTapeSetupEndsAnUnansweringDaemonByPid(t *testing.T) {
 	r := newTapeRepo(t, true)
 	began := time.Now()
-	out, status := r.run(t, []string{"TAPE_SETUP_WAIT=3", "STUB_NEVER_UP=1", "STUB_IGNORE_STOP=1", "STUB_LIFE=40"}, "echo setup-returned")
+	out, status := r.run(t, []string{"TAPE_SETUP_WAIT=3", "STUB_NEVER_UP=1", "STUB_IGNORE_STOP=1", "STUB_LIFE=60"}, "echo setup-returned")
 	if took := time.Since(began); took > 25*time.Second {
-		t.Errorf("the setup took %s to give up on a daemon that never answered (the wait is 3s, the daemon's own life is 40s), so it waited the daemon out instead of ending it", took.Round(time.Second))
+		t.Errorf("the setup took %s to give up on a daemon that never answered (the wait is 3s, the daemon's own life is 60s), so it waited the daemon out instead of ending it", took.Round(time.Second))
 	}
 	if status == 0 || strings.Contains(out, "setup-returned") {
 		t.Errorf("the setup returned 0 for a daemon that never answered:\n%s", out)
