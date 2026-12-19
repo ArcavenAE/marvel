@@ -388,10 +388,13 @@ if kill -0 "$pid" 2>/dev/null; then echo "daemon-still-up"; fi
 }
 
 // When the daemon ignores stop --teardown, tape_teardown ends it by pid and
-// returns well before the daemon's own 40 second life runs out.
+// returns well before the daemon's own 90 second life runs out. The life
+// outlasts the longest setup (the script's 30s readiness wait) plus the 25s
+// window with 35s to spare, so a daemon that is gone by then was ended by the
+// teardown and did not run out its clock.
 func TestTapeTeardownEndsADaemonThatIgnoresStopByPid(t *testing.T) {
 	r := newTapeRepo(t, true)
-	out, status := r.run(t, []string{"STUB_IGNORE_STOP=1", "STUB_LIFE=40"}, `
+	out, status := r.run(t, []string{"STUB_IGNORE_STOP=1", "STUB_LIFE=90"}, `
 pid=$TAPE_DAEMON_PID
 start=$SECONDS
 tape_teardown
@@ -411,7 +414,7 @@ if kill -0 "$pid" 2>/dev/null; then echo "daemon-still-up"; fi
 		}
 	}
 	if elapsed < 0 || elapsed > 25 {
-		t.Errorf("tape_teardown took %ds (want it under 25s, well before the daemon's own 40s life):\n%s", elapsed, out)
+		t.Errorf("tape_teardown took %ds (want it under 25s, well before the daemon's own 90s life):\n%s", elapsed, out)
 	}
 	if !strings.Contains(r.logText(t), "marvel stop --teardown") {
 		t.Errorf("tape_teardown did not try `marvel stop --teardown` first:\n%s", r.logText(t))
