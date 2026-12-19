@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -125,6 +127,7 @@ func TestSecopsSeatJournalsWhatItReads(t *testing.T) {
 // seat that ends or is killed does not leave its pane with echo off.
 func secopsEchoProblem(script string) string {
 	stty, read, restore := -1, -1, false
+	signals := map[string]bool{"HUP": false, "INT": false, "TERM": false}
 	for i, line := range strings.Split(script, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "#") {
@@ -135,6 +138,13 @@ func secopsEchoProblem(script string) string {
 		}
 		if strings.HasPrefix(line, "trap ") && strings.Contains(line, "stty echo") && strings.HasSuffix(line, " EXIT") {
 			restore = true
+		}
+		if strings.HasPrefix(line, "trap ") && strings.Contains(line, "stty echo") {
+			for _, sig := range []string{"HUP", "INT", "TERM"} {
+				if strings.HasSuffix(line, " "+sig) {
+					signals[sig] = true
+				}
+			}
 		}
 		if read < 0 && (strings.HasPrefix(line, "read ") || strings.Contains(line, "while read") || strings.Contains(line, "while IFS= read")) {
 			read = i
@@ -149,6 +159,11 @@ func secopsEchoProblem(script string) string {
 		return fmt.Sprintf("it runs stty -echo on line %d, after its read on line %d; echo must be off before the first read", stty+1, read+1)
 	case !restore:
 		return "it has no EXIT trap that runs stty echo, so a seat that ends leaves its pane with echo off"
+	}
+	for _, sig := range []string{"HUP", "INT", "TERM"} {
+		if !signals[sig] {
+			return "it has no trap on " + sig + " that runs stty echo, so a seat ended by " + sig + " can leave its pane with echo off"
+		}
 	}
 	return ""
 }
@@ -191,6 +206,9 @@ func TestSecopsSeatEchoCheckCatchesBrokenScripts(t *testing.T) {
 	}
 	for name, broken := range map[string]string{
 		"the EXIT trap is removed":    dropLine("stty echo"),
+		"the TERM trap is removed":    dropLine(" TERM"),
+		"the HUP trap is removed":     dropLine(" HUP"),
+		"the INT trap is removed":     dropLine(" INT"),
 		"stty -echo is removed":       dropLine("stty -echo"),
 		"stty -echo comes after read": strings.Replace(script, "stty -echo 2>/dev/null || true\n", "", 1) + "\nstty -echo\n",
 	} {
@@ -218,5 +236,95 @@ func TestSecopsSeatFailsLoudlyWhenItCannotJournal(t *testing.T) {
 	}
 	if strings.Contains(out, "] alert dock-7\n") {
 		t.Errorf("the seat went on to print a line it could not journal: %q", out)
+	}
+}
+
+// A fake stty that records its arguments, so a test can see whether a seat
+// turned echo back on without owning a tty.
+func secopsFakeStty(t *testing.T) (binDir, record string) {
+	t.Helper()
+	dir := t.TempDir()
+	binDir, record = filepath.Join(dir, "bin"), filepath.Join(dir, "stty.log")
+	if err := os.Mkdir(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "#!/bin/sh\necho \"$@\" >> \"" + record + "\"\n"
+	if err := os.WriteFile(filepath.Join(binDir, "stty"), []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return binDir, record
+}
+
+// An EXIT trap alone is not enough: POSIX does not require a shell that dies
+// on an untrapped TERM to run it, and dash does not. The seat is killed by
+// marvel with TERM when a pane is replaced, so it must turn echo back on for
+// that signal too. The seat runs under each POSIX shell found on the host,
+// with a fake stty that records its calls; "echo" after "-echo" is the restore.
+func TestSecopsSeatRestoresEchoWhenTerminated(t *testing.T) {
+	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "secops-seat.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shells := []string{"/bin/sh"}
+	for _, name := range []string{"dash"} {
+		if p, err := exec.LookPath(name); err == nil {
+			shells = append(shells, p)
+		}
+	}
+	for _, shell := range shells {
+		t.Run(filepath.Base(shell), func(t *testing.T) {
+			binDir, record := secopsFakeStty(t)
+			dir := t.TempDir()
+			cmd := exec.Command(shell, script, secopsTag)
+			cmd.Env = []string{
+				"PATH=" + binDir + ":" + os.Getenv("PATH"),
+				"HOME=" + dir,
+				"SECOPS_DIR=" + dir,
+				"SECOPS_LOG=" + filepath.Join(dir, "handoff.log"),
+			}
+			in, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			ready := make(chan string, 1)
+			go func() {
+				line, _ := bufio.NewReader(out).ReadString('\n')
+				ready <- line
+			}()
+			defer func() { _ = in.Close() }()
+			select {
+			case line := <-ready:
+				if !strings.Contains(line, "ready") {
+					t.Fatalf("the seat did not print its ready line first, so there is no running seat to terminate: %q", line)
+				}
+			case <-time.After(10 * time.Second):
+				_ = cmd.Process.Kill()
+				t.Fatal("the seat never printed its ready line")
+			}
+			go func() { done <- cmd.Wait() }()
+			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+				t.Fatalf("cannot send TERM to the seat: %v", err)
+			}
+			select {
+			case err := <-done:
+				t.Logf("seat ended on TERM: %v", err)
+			case <-time.After(10 * time.Second):
+				_ = cmd.Process.Kill()
+				t.Fatal("the seat did not end on TERM")
+			}
+			calls, _ := os.ReadFile(record)
+			lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
+			if len(lines) < 2 || lines[0] != "-echo" || lines[len(lines)-1] != "echo" {
+				t.Errorf("under %s a seat ended by TERM does not turn echo back on; stty calls, in order: %q", shell, lines)
+			}
+		})
 	}
 }
