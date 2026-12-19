@@ -1,4 +1,4 @@
-package main
+package usageread
 
 import (
 	"os"
@@ -47,9 +47,9 @@ func mustTime(t *testing.T, s string) time.Time {
 // Enterprise shape) gives one window, in dollars, with no percentage: a dollar
 // window does not bind, gate or alert (director ruling 01M8SN5CPT).
 func TestUsageSpendOnlyAccountGivesAMonthlySpendWindow(t *testing.T) {
-	ws, err := windowsFromUsage(readUsageFixture(t, "get_usage-spend-only.json"))
+	ws, err := WindowsFromUsage(readUsageFixture(t, "get_usage-spend-only.json"))
 	if err != nil {
-		t.Fatalf("windowsFromUsage: %v", err)
+		t.Fatalf("WindowsFromUsage: %v", err)
 	}
 	if len(ws) != 1 {
 		t.Fatalf("got %d windows, want exactly the monthly_spend window (five_hour and seven_day are null): %+v", len(ws), ws)
@@ -72,9 +72,9 @@ func TestUsageSpendOnlyAccountGivesAMonthlySpendWindow(t *testing.T) {
 // A Max login gives a seven_day window and one window per limits[] entry named
 // from its kind and scope, and no five_hour window when that block is null.
 func TestUsageWeeklyScopedWindowIsSeparateAndNoFiveHour(t *testing.T) {
-	ws, err := windowsFromUsage(readUsageFixture(t, "get_usage-weekly-scoped.json"))
+	ws, err := WindowsFromUsage(readUsageFixture(t, "get_usage-weekly-scoped.json"))
 	if err != nil {
-		t.Fatalf("windowsFromUsage: %v", err)
+		t.Fatalf("WindowsFromUsage: %v", err)
 	}
 	for _, w := range ws {
 		if w.Name == "five_hour" {
@@ -107,9 +107,9 @@ func TestUsageWeeklyScopedWindowIsSeparateAndNoFiveHour(t *testing.T) {
 func TestUsageResetJitterLandsOnOneSecond(t *testing.T) {
 	read := func(resets string) time.Time {
 		raw := `{"rate_limits_available":true,"five_hour":null,"seven_day":{"utilization":10,"resets_at":"` + resets + `"}}`
-		ws, err := windowsFromUsage([]byte(raw))
+		ws, err := WindowsFromUsage([]byte(raw))
 		if err != nil || len(ws) != 1 {
-			t.Fatalf("windowsFromUsage(%s) = %+v, %v", resets, ws, err)
+			t.Fatalf("WindowsFromUsage(%s) = %+v, %v", resets, ws, err)
 		}
 		return ws[0].ResetsAt
 	}
@@ -151,7 +151,7 @@ func TestUsageDoesNotNeedTheBreakdownBlock(t *testing.T) {
 		"null":    `,"seven_day_breakdown":null}`,
 		"present": `,"seven_day_breakdown":{"window_started_at":"2026-11-22T23:00:00+00:00"}}`,
 	} {
-		ws, err := windowsFromUsage([]byte(head + tail))
+		ws, err := WindowsFromUsage([]byte(head + tail))
 		if err != nil || len(ws) != 1 || ws[0].Name != "seven_day" || ws[0].UsedPercent == nil || *ws[0].UsedPercent != 12 {
 			t.Errorf("breakdown %s: windows = %+v, err = %v, want the one seven_day window at 12", name, ws, err)
 		}
@@ -164,13 +164,13 @@ func TestUsageUnavailableAndNullBlocksGiveNoWindows(t *testing.T) {
 		"all null":                `{"rate_limits_available":true,"five_hour":null,"seven_day":null,"extra_usage":null,"limits":[]}`,
 		"empty object":            `{}`,
 	} {
-		ws, err := windowsFromUsage([]byte(raw))
+		ws, err := WindowsFromUsage([]byte(raw))
 		if err != nil || len(ws) != 0 {
 			t.Errorf("%s: windows = %+v, err = %v, want none and no error", name, ws, err)
 		}
 	}
 	// The control: the same shape with the flag true and a window present reads.
-	ws, err := windowsFromUsage([]byte(`{"rate_limits_available":true,"seven_day":{"utilization":5,"resets_at":"2026-11-25T02:00:00+00:00"}}`))
+	ws, err := WindowsFromUsage([]byte(`{"rate_limits_available":true,"seven_day":{"utilization":5,"resets_at":"2026-11-25T02:00:00+00:00"}}`))
 	if err != nil || len(ws) != 1 {
 		t.Errorf("control: windows = %+v, err = %v, want the one seven_day window", ws, err)
 	}
@@ -179,7 +179,7 @@ func TestUsageUnavailableAndNullBlocksGiveNoWindows(t *testing.T) {
 // An unfamiliar block costs only its own window; a figure out of range is not
 // a reading; text that is not JSON is an error.
 func TestUsageToleratesUnfamiliarShapes(t *testing.T) {
-	ws, err := windowsFromUsage([]byte(`{"rate_limits_available":true,
+	ws, err := WindowsFromUsage([]byte(`{"rate_limits_available":true,
 		"five_hour":"soon",
 		"seven_day":{"utilization":250,"resets_at":"2026-11-25T02:00:00+00:00"},
 		"limits":[{"kind":"weekly_all","percent":-1,"resets_at":"2026-11-25T02:00:00+00:00"}]}`))
@@ -189,19 +189,19 @@ func TestUsageToleratesUnfamiliarShapes(t *testing.T) {
 	if len(ws) != 1 || ws[0].Name != "seven_day" || ws[0].UsedPercent == nil || *ws[0].UsedPercent != 100 {
 		t.Errorf("windows = %+v, want only seven_day, clamped to 100 (a limit reached), with the string block and the negative figure left out", ws)
 	}
-	if _, err := windowsFromUsage([]byte("not json")); err == nil {
+	if _, err := WindowsFromUsage([]byte("not json")); err == nil {
 		t.Errorf("text that is not JSON gave no error")
 	}
 }
 
-func proof(home string, loggedIn bool, digest string) usageProof {
-	return usageProof{Home: home, LoggedIn: loggedIn, Digest: digest}
+func proof(home string, loggedIn bool, digest string) UsageProof {
+	return UsageProof{Home: home, LoggedIn: loggedIn, Digest: digest}
 }
 
 func TestUsageReadingWithMatchingProofsIsStored(t *testing.T) {
 	raw := readUsageFixture(t, "get_usage-weekly-scoped.json")
 	p := proof("/h/mike", true, "d1")
-	ws, an, err := checkUsageReading(raw, "/h/mike", p, p)
+	ws, an, err := CheckUsageReading(raw, "/h/mike", p, p)
 	if err != nil || an != nil {
 		t.Fatalf("matching proofs: anomaly %+v, err %v, want neither", an, err)
 	}
@@ -217,7 +217,7 @@ func TestUsageReadingWithAFailedProofIsRefusedWithOneAnomaly(t *testing.T) {
 	for _, c := range []struct {
 		name          string
 		expected      string
-		before, after usageProof
+		before, after UsageProof
 		reason        string
 	}{
 		{"the digests differ", "/h/mike", proof("/h/mike", true, "d1"), proof("/h/mike", true, "d2"), "proof-mismatch"},
@@ -228,7 +228,7 @@ func TestUsageReadingWithAFailedProofIsRefusedWithOneAnomaly(t *testing.T) {
 		{"a different home", "/h/mike", proof("/h/other", true, "d1"), proof("/h/other", true, "d1"), "home-mismatch"},
 		{"several faults give one anomaly", "/h/mike", proof("/h/x", false, "d1"), proof("/h/y", false, "d2"), "not-logged-in"},
 	} {
-		ws, an, err := checkUsageReading(raw, c.expected, c.before, c.after)
+		ws, an, err := CheckUsageReading(raw, c.expected, c.before, c.after)
 		if err != nil {
 			t.Errorf("%s: error %v", c.name, err)
 			continue
@@ -256,7 +256,7 @@ func TestUsageReadingRefusesAnIdentityThatComparedNothing(t *testing.T) {
 	for _, c := range []struct {
 		name          string
 		expected      string
-		before, after usageProof
+		before, after UsageProof
 		reason        string
 	}{
 		{"an empty expected home with both proofs empty", "", proof("", true, "d1"), proof("", true, "d1"), "no-expected-home"},
@@ -265,7 +265,7 @@ func TestUsageReadingRefusesAnIdentityThatComparedNothing(t *testing.T) {
 		{"the digest before is empty", "/h/mike", proof("/h/mike", true, ""), proof("/h/mike", true, "d1"), "no-digest"},
 		{"the digest after is empty", "/h/mike", proof("/h/mike", true, "d1"), proof("/h/mike", true, ""), "no-digest"},
 	} {
-		ws, an, err := checkUsageReading(raw, c.expected, c.before, c.after)
+		ws, an, err := CheckUsageReading(raw, c.expected, c.before, c.after)
 		if err != nil {
 			t.Errorf("%s: error %v", c.name, err)
 			continue
@@ -289,13 +289,13 @@ func TestUsageReadingKeepsItsOrderForEmptyProofHomes(t *testing.T) {
 	raw := readUsageFixture(t, "get_usage-weekly-scoped.json")
 	for _, c := range []struct {
 		name          string
-		before, after usageProof
+		before, after UsageProof
 		reason        string
 	}{
 		{"proofs with no home against a named one", proof("", true, "d1"), proof("", true, "d1"), "home-mismatch"},
 		{"logged out is reported before an empty digest", proof("/h/mike", false, ""), proof("/h/mike", false, ""), "not-logged-in"},
 	} {
-		_, an, err := checkUsageReading(raw, "/h/mike", c.before, c.after)
+		_, an, err := CheckUsageReading(raw, "/h/mike", c.before, c.after)
 		if err != nil || an == nil || an.Reason != c.reason {
 			t.Errorf("%s: anomaly %+v err %v, want reason %q", c.name, an, err, c.reason)
 		}
@@ -306,7 +306,7 @@ func TestUsageReadingKeepsItsOrderForEmptyProofHomes(t *testing.T) {
 // proofs are not consulted for it.
 func TestUsageReadingOfUnreadableTextIsAnErrorNotAnAnomaly(t *testing.T) {
 	p := proof("/h/mike", true, "d1")
-	ws, an, err := checkUsageReading([]byte("{"), "/h/mike", p, p)
+	ws, an, err := CheckUsageReading([]byte("{"), "/h/mike", p, p)
 	if err == nil || an != nil || len(ws) != 0 {
 		t.Errorf("windows %+v, anomaly %+v, err %v: want an error and nothing else", ws, an, err)
 	}
