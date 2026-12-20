@@ -129,7 +129,7 @@ func TestSecopsSeatJournalsWhatItReads(t *testing.T) {
 // its EXIT trap. It does not run the script or look for a dead branch; the
 // TERM case is also run for real in TestSecopsSeatRestoresEchoWhenTerminated.
 func secopsEchoProblem(script string) string {
-	stty, read, restore := -1, -1, false
+	stty, read, lastTrap, restore := -1, -1, -1, false
 	signals := map[string]bool{"HUP": false, "INT": false, "TERM": false}
 	for i, line := range strings.Split(script, "\n") {
 		line = strings.TrimSpace(line)
@@ -138,6 +138,9 @@ func secopsEchoProblem(script string) string {
 		}
 		if stty < 0 && strings.Contains(line, "stty -echo") {
 			stty = i
+		}
+		if strings.HasPrefix(line, "trap ") && strings.Contains(line, "stty echo") {
+			lastTrap = i
 		}
 		if strings.HasPrefix(line, "trap ") && strings.Contains(line, "stty echo") && strings.HasSuffix(line, " EXIT") {
 			restore = true
@@ -167,6 +170,9 @@ func secopsEchoProblem(script string) string {
 		if !signals[sig] {
 			return "it has no trap on " + sig + " that runs stty echo, so a seat ended by " + sig + " can leave its pane with echo off"
 		}
+	}
+	if lastTrap > stty {
+		return fmt.Sprintf("it runs stty -echo on line %d, before its trap on line %d; every trap must be set first, or a signal in the gap leaves echo off", stty+1, lastTrap+1)
 	}
 	return ""
 }
@@ -208,12 +214,13 @@ func TestSecopsSeatEchoCheckCatchesBrokenScripts(t *testing.T) {
 		return strings.Join(keep, "\n")
 	}
 	for name, broken := range map[string]string{
-		"the EXIT trap is removed":    dropLine("stty echo"),
-		"the TERM trap is removed":    dropLine(" TERM"),
-		"the HUP trap is removed":     dropLine(" HUP"),
-		"the INT trap is removed":     dropLine(" INT"),
-		"stty -echo is removed":       dropLine("stty -echo"),
-		"stty -echo comes after read": strings.Replace(script, "stty -echo 2>/dev/null || true\n", "", 1) + "\nstty -echo\n",
+		"the EXIT trap is removed":          dropLine("stty echo"),
+		"the TERM trap is removed":          dropLine(" TERM"),
+		"the HUP trap is removed":           dropLine(" HUP"),
+		"the INT trap is removed":           dropLine(" INT"),
+		"stty -echo comes before the traps": strings.Replace(strings.Replace(script, "stty -echo 2>/dev/null || true\n", "", 1), "trap 'stty echo 2>/dev/null || true' EXIT\n", "stty -echo 2>/dev/null || true\ntrap 'stty echo 2>/dev/null || true' EXIT\n", 1),
+		"stty -echo is removed":             dropLine("stty -echo"),
+		"stty -echo comes after read":       strings.Replace(script, "stty -echo 2>/dev/null || true\n", "", 1) + "\nstty -echo\n",
 	} {
 		if broken == script {
 			t.Errorf("%s: the mutation changed nothing, so the case tests nothing", name)
