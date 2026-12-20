@@ -291,6 +291,8 @@ type driverGuardRun struct {
 	root   string
 	home   string // the scratch HOME the reel would use
 	log    string // $SECOPS_LOG as the stand-in left it
+	// timedOut is set when the driver did not finish inside the limit of the run.
+	timedOut bool
 }
 
 // runDriverGuard lays out a scratch directory and a "real-looking" marvel home
@@ -298,6 +300,18 @@ type driverGuardRun struct {
 // PATH, and returns what it did. env is applied over the scratch defaults, and
 // a value of "-" unsets the variable.
 func runDriverGuard(t *testing.T, env func(root string) map[string]string) driverGuardRun {
+	t.Helper()
+	run := runDriverWith(t, "1", 60*time.Second, env)
+	if run.timedOut {
+		t.Fatalf("the driver did not finish in 60s:\n%s", run.out)
+	}
+	return run
+}
+
+// runDriverWith is runDriverGuard for reel and a limit of the caller's choosing:
+// a run that outlasts limit is returned with timedOut set, so a test of a hung
+// call fails on its own assertion and not on a harness fatal.
+func runDriverWith(t *testing.T, reel string, limit time.Duration, env func(root string) map[string]string) driverGuardRun {
 	t.Helper()
 	root := shorttmp.Dir(t)
 	for _, d := range []string{"scripts", "bin", "s/h/.marvel/run", "s/t", "s/sd", "real/.marvel/run", "realhome/.marvel/run", "s2/.marvel/run"} {
@@ -318,6 +332,10 @@ func runDriverGuard(t *testing.T, env func(root string) map[string]string) drive
 	// seat would have logged, so a driver that waits on the log is not stuck.
 	stub := `#!/bin/sh
 printf '%s\n' "$*" >>"$CALLS"
+if [ "$HANG" = "$1" ] || { [ "$1" = inject ] && [ "$HANG" = "inject:$2" ]; }; then exec sleep 60; fi
+if [ "$1" = capture ]; then printf '%s\n' "$PANE_TEXT"; fi
+if [ "$1" = stop ] && [ -n "$REWRITE" ]; then printf '%s' "$REWRITE_TEXT" >"$REWRITE"; fi
+if [ "$FAIL" = "$1" ]; then exit 1; fi
 if [ "$1" = inject ] && [ "$2" != "$SILENT" ]; then
 	k=${2#secops/}
 	k=${k%-g1-0}
@@ -344,25 +362,23 @@ fi
 			base[k] = v
 		}
 	}
-	cmd := exec.Command("bash", "-c", "scripts/secops-reel.sh 1")
+	cmd := exec.Command("bash", "-c", "scripts/secops-reel.sh "+reel)
 	cmd.Dir = root
 	for k, v := range base {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	out, err, timedOut := runWithin(cmd, 60*time.Second)
-	if timedOut {
-		t.Fatalf("the driver did not finish in 60s:\n%s", out)
-	}
+	out, err, timedOut := runWithin(cmd, limit)
 	status := 0
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
 	case errors.As(err, &exit):
 		status = exit.ExitCode()
+	case timedOut:
 	default:
 		t.Fatalf("the driver could not run: %v", err)
 	}
-	run := driverGuardRun{out: string(out), status: status, root: root, home: base["HOME"]}
+	run := driverGuardRun{out: string(out), status: status, root: root, home: base["HOME"], timedOut: timedOut}
 	if logged, err := os.ReadFile(base["SECOPS_LOG"]); err == nil {
 		run.log = string(logged)
 	}
