@@ -70,17 +70,26 @@ for mutant in cmd/marvel/testdata/secops-teardown-mutants/*.sh; do
     test=${test%% | *}
     want=${line#* | }
     expected="$expected $test"
-    block=$(awk -v t="--- FAIL: $test " 'index($0, t) == 1 { f = 1; print; next } /^--- / { f = 0 } f' "$log")
-    if [[ -z "$block" ]]; then
+    failed=$(grep -c "^--- FAIL: $test " "$log" || true)
+    # go test -v streams a test's messages after its "=== RUN" line and before
+    # its "--- FAIL:" line, so the block is what lies between the two.
+    block=$(awk -v run="=== RUN   $test" -v fail="--- FAIL: $test " '
+      $0 == run { f = 1; next }
+      index($0, fail) == 1 { f = 0 }
+      f { print }' "$log")
+    if ((failed == 0)); then
       caught=0
       echo "secops-teardown-mutants: $name was not caught: $test did not fail" >&2
+    elif [[ -z "$block" ]]; then
+      caught=0
+      echo "secops-teardown-mutants: runner fault: $test failed under $name but no output was found between its RUN and FAIL lines, so the message cannot be checked; this is not counted as a catch" >&2
     elif ! grep -qF -- "$want" <<<"$block"; then
       caught=0
-      echo "secops-teardown-mutants: $name was not caught: $test failed, but not with \"$want\"; its failure was:" >&2
+      echo "secops-teardown-mutants: $name was not caught: $test failed, but not with \"$want\"; its output was:" >&2
       printf '%s\n' "$block" | cut -c1-220 | head -8 >&2
     else
       echo "  $test failed as expected: $want"
-      printf '%s\n' "$block" | sed 1d | cut -c1-220 | head -6
+      printf '%s\n' "$block" | cut -c1-220 | head -6
     fi
   done < <(grep '^# expect: ' "$mutant")
   if ((caught)); then
