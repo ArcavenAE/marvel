@@ -266,10 +266,11 @@ func secopsFakeStty(t *testing.T) (binDir, record string) {
 }
 
 // An EXIT trap alone is not enough: POSIX does not require a shell that dies
-// on an untrapped TERM to run it, and dash does not. The seat is killed by
-// marvel with TERM when a pane is replaced, so it must turn echo back on for
-// that signal too. The seat runs under each POSIX shell found on the host,
-// with a fake stty that records its calls; "echo" after "-echo" is the restore.
+// on an untrapped signal to run it, and dash does not. marvel ends a pane with
+// tmux kill-pane, which sends HUP, and a person may send INT or TERM; the seat
+// traps all three. This test sends TERM, and the text check covers the other
+// two. The seat runs under each POSIX shell found on the host, with a fake stty
+// that records its calls; "echo" after "-echo" is the restore.
 func TestSecopsSeatRestoresEchoWhenTerminated(t *testing.T) {
 	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", "secops-seat.sh"))
 	if err != nil {

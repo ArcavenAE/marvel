@@ -26,14 +26,16 @@ die() {
 }
 
 # POSIX does not require an EXIT trap to run when the shell dies on a signal
-# (dash does not run it), and marvel ends a seat with TERM. So each of those
-# signals restores echo itself and exits with the status of its signal, 128
-# plus its number.
-stty -echo 2>/dev/null || true
+# (dash does not run it). marvel ends a pane with tmux kill-pane, which sends
+# its process HUP, and a person may send INT or TERM. So each of the three
+# restores echo itself and exits with the status of its signal, 128 plus its
+# number. The traps come before stty -echo, so no signal can land between
+# echo going off and its restore being set. KILL cannot be trapped.
 trap 'stty echo 2>/dev/null || true' EXIT
 trap 'stty echo 2>/dev/null || true; exit 129' HUP
 trap 'stty echo 2>/dev/null || true; exit 130' INT
 trap 'stty echo 2>/dev/null || true; exit 143' TERM
+stty -echo 2>/dev/null || true
 
 mkdir -p "$(dirname "$journal")" "$dir/out" "$(dirname "$log")" || die "cannot create its journal, out or log directory under $dir"
 
