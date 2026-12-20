@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -176,6 +177,7 @@ func TestSecopsDriverOrder(t *testing.T) {
 			// 7: a driver that sleeps 2 s between hops needs 20 s and 14 s, and
 			// is caught here and not by the 120 s timeout. Reel 3 adds the kill
 			// and the replacement's start, which the 10 s deadline bounds.
+			t.Logf("reel %d driver time: %d s, limit %d s", reel, lineInt(text, "elapsed="), orderLimits[reel])
 			if limit := orderLimits[reel]; lineInt(text, "elapsed=") > limit {
 				t.Errorf("order-pace: reel %d must wait on the log and not on sleeps, and it took %d s, want at most %d s; output:\n%s", reel, lineInt(text, "elapsed="), limit, text)
 			}
@@ -201,7 +203,12 @@ func TestSecopsDriverOrder(t *testing.T) {
 // SIGSTOP, runs reel 1, and prints how it ended. It runs no teardown of its
 // own: whether anything is left running is the driver's doing.
 const secopsDriverDeadlineScript = secopsDriverUp + `
-stopped=$(tmux -L "$sock" list-panes -a -F '#{pane_pid} #{pane_start_command}' | awk '/incident-response\/commander/ { print $1; exit }')
+# The commander's pane is the one whose own output says so: the seat prints
+# "[<tag>] ready" as it starts, which a start command does not reliably carry.
+stopped=""
+while read -r pane_id pane_pid; do
+  if tmux -L "$sock" capture-pane -p -t "$pane_id" | grep -qF '[incident-response/commander] ready'; then stopped=$pane_pid; break; fi
+done < <(tmux -L "$sock" list-panes -a -F '#{pane_id} #{pane_pid}')
 echo "stopped=${stopped:-none}"
 [[ -n "$stopped" ]] || { echo "premise-failed"; if declare -F secops_teardown >/dev/null; then secops_teardown; else tape_teardown; fi; exit 1; }
 kill -STOP "$stopped"
@@ -209,10 +216,25 @@ began=$(date +%s)
 scripts/secops-reel.sh 1
 echo "driver-status=$?"
 echo "elapsed=$(( $(date +%s) - began ))"
+echo "log-begin"
+cat "$SECOPS_LOG" 2>/dev/null
+echo "log-end"
 `
+
+// sigstopWorks reports whether SIGSTOP stops a process on this host. Under some
+// sandboxes the signal is accepted and nothing stops, which would leave a "stopped"
+// seat logging every line and the driver with nothing to time out on.
+func sigstopWorks() bool {
+	probe := exec.Command("bash", "-c", `sleep 30 & p=$!; kill -STOP $p; sleep 0.3; [ -n "$(jobs -s)" ]; rc=$?; kill -KILL $p 2>/dev/null; wait $p 2>/dev/null; exit $rc`)
+	_, err, timedOut := runWithin(probe, 20*time.Second)
+	return err == nil && !timedOut
+}
 
 func TestSecopsDriverDeadline(t *testing.T) {
 	t.Parallel()
+	if !sigstopWorks() {
+		t.Skip("SIGSTOP has no effect on this host, so no seat can be stopped here; TestSecopsDriverDeadlineOnASilentSeat covers the deadline without it, and CI runs this one")
+	}
 	tables := secopsHopTable(t)
 	r := runSecopsReel(t, secopsDriverDeadlineScript)
 	text := r.output()
@@ -234,6 +256,11 @@ func TestSecopsDriverDeadline(t *testing.T) {
 	}
 	if elapsed > 25 {
 		t.Errorf("deadline-bound: the driver must end within the 10 s deadline plus the teardown, and it took %d s; output:\n%s", elapsed, text)
+	}
+	// The driver stopped at the missed hop: the log holds hop 1's line alone, so
+	// a driver that types hops 3 to 10 past a missed wait fails here.
+	if got, ok := between(text, "log"); !ok || got != tables[1][0].want+"\n" {
+		t.Errorf("deadline-stops-at-the-hop: after the commander's hop is missed the log must hold hop 1's line alone, %q; it held %q", tables[1][0].want+"\n", got)
 	}
 	// The driver ran the teardown: nothing recorded is left running.
 	var alive []int
@@ -257,6 +284,7 @@ type driverGuardRun struct {
 	calls  []string // every marvel call, one argument line each
 	root   string
 	home   string // the scratch HOME the reel would use
+	log    string // $SECOPS_LOG as the stand-in left it
 }
 
 // runDriverGuard lays out a scratch directory and a "real-looking" marvel home
@@ -284,7 +312,7 @@ func runDriverGuard(t *testing.T, env func(root string) map[string]string) drive
 	// seat would have logged, so a driver that waits on the log is not stuck.
 	stub := `#!/bin/sh
 printf '%s\n' "$*" >>"$CALLS"
-if [ "$1" = inject ]; then
+if [ "$1" = inject ] && [ "$2" != "$SILENT" ]; then
 	k=${2#secops/}
 	k=${k%-g1-0}
 	printf '[%s/%s] %s\n' "${k%-*}" "${k##*-}" "$3" >>"$SECOPS_LOG"
@@ -329,6 +357,9 @@ fi
 		t.Fatalf("the driver could not run: %v", err)
 	}
 	run := driverGuardRun{out: string(out), status: status, root: root, home: base["HOME"]}
+	if logged, err := os.ReadFile(base["SECOPS_LOG"]); err == nil {
+		run.log = string(logged)
+	}
 	if rec, err := os.ReadFile(filepath.Join(root, "calls.log")); err == nil {
 		run.calls = strings.Split(strings.TrimSpace(string(rec)), "\n")
 		if len(run.calls) == 1 && run.calls[0] == "" {
@@ -436,5 +467,65 @@ func TestSecopsDriverRefusesASocketOutsideScratch(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			runDriverGuard(t, c.env).refused(t, "MARVEL_SOCKET")
 		})
+	}
+}
+
+// The deadline without a stopped seat: the stand-in marvel never logs the
+// commander's line, as a seat that has stopped would not. The driver must wait
+// the 10 s deadline, name the seat and the line, run the teardown (which here
+// asks marvel to stop and ends the recorded daemon pid), and exit 1. A
+// stand-in daemon, a sleep the test started, shows the teardown ran.
+func TestSecopsDriverDeadlineOnASilentSeat(t *testing.T) {
+	t.Parallel()
+	tables := secopsHopTable(t)
+	daemon := exec.Command("sleep", "60")
+	if err := daemon.Start(); err != nil {
+		t.Fatal(err)
+	}
+	gone := make(chan struct{})
+	go func() { _ = daemon.Wait(); close(gone) }()
+	t.Cleanup(func() { _ = daemon.Process.Kill() })
+
+	began := time.Now()
+	g := runDriverGuard(t, func(root string) map[string]string {
+		return map[string]string{
+			"SILENT":             "secops/incident-response-commander-g1-0",
+			"TAPE_DAEMON_PID":    strconv.Itoa(daemon.Process.Pid),
+			"TAPE_TEARDOWN_WAIT": "1",
+		}
+	})
+	took := time.Since(began)
+	if g.status != 1 {
+		t.Errorf("driver-status: with the commander's line never logged, scripts/secops-reel.sh 1 must exit 1, and it exited %d; output:\n%s", g.status, g.out)
+	}
+	want := tables[1][1].want
+	if !strings.Contains(g.out, want) || !strings.Contains(g.out, "secops/incident-response-commander-g1-0") {
+		t.Errorf("deadline-names-seat-and-line: the driver must print the seat and the line it waited for, %q; output:\n%s", want, g.out)
+	}
+	if took < 10*time.Second {
+		t.Errorf("deadline-wait: the driver must wait the 10 s deadline before it gives up, and it ended after %s; output:\n%s", took.Round(100*time.Millisecond), g.out)
+	}
+	if took > 25*time.Second {
+		t.Errorf("deadline-bound: the driver must end within the 10 s deadline plus the teardown, and it took %s", took.Round(100*time.Millisecond))
+	}
+	var injects int
+	for _, c := range g.calls {
+		if strings.HasPrefix(c, "inject ") {
+			injects++
+		}
+	}
+	if injects != 2 {
+		t.Errorf("deadline-stops-at-the-hop: the driver must stop at the silent hop after 2 injects (the triager's, then the commander's), and the stand-in recorded %d: %q", injects, g.calls)
+	}
+	if g.log != tables[1][0].want+"\n" {
+		t.Errorf("deadline-stops-at-the-hop: after the commander's hop is missed the log must hold hop 1's line alone, %q; it held %q", tables[1][0].want+"\n", g.log)
+	}
+	if !slices.Contains(g.calls, "stop --teardown") {
+		t.Errorf("deadline-teardown: the driver must ask marvel to stop its seats after the deadline; calls: %q", g.calls)
+	}
+	select {
+	case <-gone:
+	case <-time.After(5 * time.Second):
+		t.Errorf("deadline-teardown: the driver must end the recorded daemon pid %d after the deadline, and it still runs", daemon.Process.Pid)
 	}
 }
