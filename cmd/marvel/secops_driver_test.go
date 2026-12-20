@@ -533,7 +533,13 @@ func TestSecopsDriverDeadlineOnASilentSeat(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, "bin", "tmux"), []byte(tmux), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		// A proc root that proves both start times, so the teardown has the record
+		// it needs to end each pid on any host, with or without a /proc.
+		procRoot := filepath.Join(root, "proc")
+		fakeProc(t, procRoot, daemon.Process.Pid, "4242")
+		fakeProc(t, procRoot, pane.Process.Pid, "4243")
 		return map[string]string{
+			"SECOPS_PROC_ROOT":   procRoot,
 			"PANE_PID":           strconv.Itoa(pane.Process.Pid),
 			"SILENT":             "secops/incident-response-commander-g1-0",
 			"TAPE_DAEMON_PID":    strconv.Itoa(daemon.Process.Pid),
