@@ -381,3 +381,73 @@ sleep 1
 		t.Errorf("%d recorded seat or tmux pids still run after the teardown (%v); output:\n%s", len(alive), alive, text)
 	}
 }
+
+// The sweep ends a recorded pid only while it is still the process recorded: a
+// pid freed when its seat died can be reused by anything on the host, and a
+// KILL to it would land on a stranger. secops_end_recorded takes the pid, the
+// start time recorded for it and, for a tmux server, the -L socket recorded. A
+// bystander stands in for the reused pid; the readers of start time and
+// arguments are replaced by functions that read a file, so the test needs no
+// ps and no pid reuse.
+func TestSecopsEndRecordedChecksTheStartTime(t *testing.T) {
+	root := shorttmp.Dir(t)
+	reel, err := os.ReadFile(filepath.Join("..", "..", "scripts", "secops-reel.sh"))
+	if err != nil {
+		t.Fatalf("scripts/secops-reel.sh cannot be read: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "secops-reel.sh"), reel, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", `
+source ./secops-reel.sh
+if ! declare -F secops_end_recorded >/dev/null; then echo "defined=no"; exit 0; fi
+echo "defined=yes"
+secops_proc_start() { cat "$PWD/start"; }
+secops_proc_args() { cat "$PWD/args"; }
+bystander() { sleep 300 </dev/null >/dev/null 2>&1 & echo $!; }
+check() { # name, recorded start, recorded sock, expected: ended|kept
+  local pid; pid=$(bystander)
+  sleep 0.3
+  echo "pid=$pid" >>"$PWD/pids"
+  secops_end_recorded "$pid" "$2" "$3" >/dev/null 2>&1
+  sleep 0.3
+  if kill -0 "$pid" 2>/dev/null; then echo "$1=kept"; else echo "$1=ended"; fi
+  kill -KILL "$pid" 2>/dev/null
+}
+echo "tmux -u -L marvel-abc new-session" >"$PWD/args"
+echo "A" >"$PWD/start"
+check same-start A "" ended
+check reused-start B "" kept
+echo "" >"$PWD/start"
+check start-unreadable-now A "" kept
+echo "A" >"$PWD/start"
+check server-with-its-socket A marvel-abc ended
+check server-without-its-socket A marvel-other kept
+check nothing-recorded "" "" kept
+`)
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + root}
+	out, runErr, timedOut := runWithin(cmd, 60*time.Second)
+	text := string(out)
+	if timedOut {
+		t.Fatalf("the check did not finish in 60s:\n%s", text)
+	}
+	if runErr != nil {
+		t.Logf("the check script ended: %v", runErr)
+	}
+	if !strings.Contains(text, "defined=yes\n") {
+		t.Fatalf("scripts/secops-reel.sh defines no secops_end_recorded, so the sweep has no check that a pid is still the process recorded; output:\n%s", text)
+	}
+	for _, c := range []struct{ name, want string }{
+		{"same-start", "ended"},
+		{"reused-start", "kept"},
+		{"start-unreadable-now", "kept"},
+		{"server-with-its-socket", "ended"},
+		{"server-without-its-socket", "kept"},
+		{"nothing-recorded", "kept"},
+	} {
+		if !strings.Contains(text, c.name+"="+c.want+"\n") {
+			t.Errorf("%s: want the process %s; output:\n%s", c.name, c.want, text)
+		}
+	}
+}
