@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/arcavenae/marvel/internal/shorttmp"
 )
 
 // Four ways the reel driver could still reach what it must not, or hang on
@@ -107,6 +109,13 @@ func TestSecopsDriverRefusesALinkChainItCannotFollow(t *testing.T) {
 			return map[string]string{"MARVEL_SOCKET": chain(root, 25, target)}
 		}).refused(t, "MARVEL_SOCKET")
 	})
+	t.Run("a marvel home that is a chain of 25 links ending outside scratch", func(t *testing.T) {
+		runDriverGuard(t, func(root string) map[string]string {
+			target := filepath.Join(root, "real", "home-target")
+			writeScratchFile(t, target, "")
+			return map[string]string{"MARVEL_HOME": chain(root, 25, target)}
+		}).refused(t, "MARVEL_HOME")
+	})
 	t.Run("a loop of links", func(t *testing.T) {
 		runDriverGuard(t, func(root string) map[string]string {
 			dir := filepath.Join(root, "s", "loop")
@@ -140,28 +149,27 @@ func fakeProc(t *testing.T, procRoot string, pid int, token string) string {
 // signal. On a mismatch, or when the start time cannot be read, the pid is
 // left running and the output names it.
 func TestSecopsDriverFallbackTeardownEndsTheDaemonOnlyWhileItIsTheRecordedProcess(t *testing.T) {
-	run := func(t *testing.T, prepare func(procRoot string, pid int) map[string]string) (alive bool, out string) {
+	sleeper := func(string) *exec.Cmd { return exec.Command("sleep", "60") }
+	run := func(t *testing.T, spawn func(procRoot string) *exec.Cmd, prepare func(procRoot string, pid int) map[string]string) (alive bool, out string) {
 		t.Helper()
-		daemon := exec.Command("sleep", "60")
+		procRoot := shorttmp.Dir(t)
+		daemon := spawn(procRoot)
 		if err := daemon.Start(); err != nil {
 			t.Fatal(err)
 		}
 		gone := make(chan struct{})
 		go func() { _ = daemon.Wait(); close(gone) }()
 		t.Cleanup(func() { _ = daemon.Process.Kill() })
-		g := runDriverGuard(t, func(root string) map[string]string {
-			procRoot := filepath.Join(root, "proc")
-			env := map[string]string{
-				"SECOPS_PROC_ROOT":   procRoot,
-				"TAPE_DAEMON_PID":    strconv.Itoa(daemon.Process.Pid),
-				"TAPE_TEARDOWN_WAIT": "1",
-				"FAIL":               "inject",
-			}
-			for k, v := range prepare(procRoot, daemon.Process.Pid) {
-				env[k] = v
-			}
-			return env
-		})
+		env := map[string]string{
+			"SECOPS_PROC_ROOT":   procRoot,
+			"TAPE_DAEMON_PID":    strconv.Itoa(daemon.Process.Pid),
+			"TAPE_TEARDOWN_WAIT": "1",
+			"FAIL":               "inject",
+		}
+		for k, v := range prepare(procRoot, daemon.Process.Pid) {
+			env[k] = v
+		}
+		g := runDriverGuard(t, func(string) map[string]string { return env })
 		if g.status != 1 {
 			t.Errorf("fallback-setup: a failed first inject must end the driver with status 1, and it exited %d; output:\n%s", g.status, g.out)
 		}
@@ -177,7 +185,7 @@ func TestSecopsDriverFallbackTeardownEndsTheDaemonOnlyWhileItIsTheRecordedProces
 	}
 
 	t.Run("control: the start time is unchanged, so the daemon is ended", func(t *testing.T) {
-		alive, out := run(t, func(procRoot string, pid int) map[string]string {
+		alive, out := run(t, sleeper, func(procRoot string, pid int) map[string]string {
 			fakeProc(t, procRoot, pid, "4242")
 			return nil
 		})
@@ -187,7 +195,7 @@ func TestSecopsDriverFallbackTeardownEndsTheDaemonOnlyWhileItIsTheRecordedProces
 	})
 	t.Run("the start time changed before the signal", func(t *testing.T) {
 		var pidSeen int
-		alive, out := run(t, func(procRoot string, pid int) map[string]string {
+		alive, out := run(t, sleeper, func(procRoot string, pid int) map[string]string {
 			pidSeen = pid
 			stat := fakeProc(t, procRoot, pid, "4242")
 			// The stand-in's "stop --teardown" is the moment the pid is reused.
@@ -200,9 +208,46 @@ func TestSecopsDriverFallbackTeardownEndsTheDaemonOnlyWhileItIsTheRecordedProces
 			t.Errorf("fallback-mismatch-report: the driver must name the pid %d it left running; output:\n%s", pidSeen, out)
 		}
 	})
+	t.Run("the start time changed before the first inject", func(t *testing.T) {
+		var pidSeen int
+		alive, out := run(t, sleeper, func(procRoot string, pid int) map[string]string {
+			pidSeen = pid
+			stat := fakeProc(t, procRoot, pid, "4242")
+			// The pid is reused while the reel runs, at its first inject. The driver
+			// must have recorded the start time before that, when it began.
+			return map[string]string{"REWRITE": stat, "REWRITE_ON": "inject", "REWRITE_TEXT": fmt.Sprintf("%d (other) S %s9999\n", pid, strings.Repeat("0 ", 18))}
+		})
+		if !alive {
+			t.Errorf("fallback-recorded-at-start: the start time must be recorded when the driver begins, so a pid reused during the reel is left alone, and the driver ended it; output:\n%s", out)
+		}
+		if !named(out, pidSeen) {
+			t.Errorf("fallback-recorded-at-start-report: the driver must name the pid %d it left running; output:\n%s", pidSeen, out)
+		}
+	})
+	t.Run("the start time changed between TERM and KILL", func(t *testing.T) {
+		var pidSeen int
+		spawn := func(procRoot string) *exec.Cmd {
+			// The TERM itself is the moment of reuse: the trap rewrites the stat and the
+			// process keeps running, so a KILL sent without a second read ends it.
+			next := filepath.Join(procRoot, "next-stat")
+			writeScratchFile(t, next, "0 (other) S "+strings.Repeat("0 ", 18)+"9999\n")
+			return exec.Command("sh", "-c", "trap 'cat "+next+" >"+procRoot+"/'$$'/stat' TERM; while :; do sleep 0.1; done")
+		}
+		alive, out := run(t, spawn, func(procRoot string, pid int) map[string]string {
+			pidSeen = pid
+			fakeProc(t, procRoot, pid, "4242")
+			return nil
+		})
+		if !alive {
+			t.Errorf("fallback-term-to-kill: the start time must be read again before KILL, so a pid that changed after TERM is left alone, and the driver ended it; output:\n%s", out)
+		}
+		if !named(out, pidSeen) {
+			t.Errorf("fallback-term-to-kill-report: the driver must name the pid %d it left running; output:\n%s", pidSeen, out)
+		}
+	})
 	t.Run("the start time cannot be read", func(t *testing.T) {
 		var pidSeen int
-		alive, out := run(t, func(procRoot string, pid int) map[string]string {
+		alive, out := run(t, sleeper, func(procRoot string, pid int) map[string]string {
 			pidSeen = pid
 			if err := os.MkdirAll(procRoot, 0o755); err != nil {
 				t.Fatal(err)
@@ -224,9 +269,23 @@ func TestSecopsDriverFallbackTeardownEndsTheDaemonOnlyWhileItIsTheRecordedProces
 // the driver until the call ends.
 func TestSecopsDriverBoundsEachMarvelCall(t *testing.T) {
 	const bound = 25 * time.Second
-	reel3 := func(extra map[string]string) func(root string) map[string]string {
+	// A daemon the test started, with a proc entry that proves its start time, so
+	// the teardown's fallback reaches "marvel stop --teardown" after the bound.
+	reel3 := func(t *testing.T, extra map[string]string) func(root string) map[string]string {
+		daemon := exec.Command("sleep", "60")
+		if err := daemon.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = daemon.Process.Kill(); _ = daemon.Wait() })
 		return func(root string) map[string]string {
-			env := map[string]string{"TAPE_TEARDOWN_WAIT": "1", "PANE_TEXT": reelThreeResume}
+			procRoot := filepath.Join(root, "proc")
+			fakeProc(t, procRoot, daemon.Process.Pid, "4242")
+			env := map[string]string{
+				"TAPE_TEARDOWN_WAIT": "1",
+				"PANE_TEXT":          reelThreeResume,
+				"SECOPS_PROC_ROOT":   procRoot,
+				"TAPE_DAEMON_PID":    strconv.Itoa(daemon.Process.Pid),
+			}
 			for k, v := range extra {
 				env[k] = v
 			}
@@ -234,7 +293,7 @@ func TestSecopsDriverBoundsEachMarvelCall(t *testing.T) {
 		}
 	}
 	t.Run("control: no call hangs", func(t *testing.T) {
-		g := runDriverWith(t, "3", 40*time.Second, reel3(nil))
+		g := runDriverWith(t, "3", 40*time.Second, reel3(t, nil))
 		if g.timedOut || g.status != 0 {
 			t.Errorf("bound-control: reel 3 against a stand-in that answers must exit 0, it exited %d (timed out: %v); output:\n%s", g.status, g.timedOut, g.out)
 		}
@@ -255,10 +314,10 @@ func TestSecopsDriverBoundsEachMarvelCall(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			began := time.Now()
-			g := runDriverWith(t, "3", 40*time.Second, reel3(map[string]string{"HANG": c.hang}))
+			g := runDriverWith(t, "3", 40*time.Second, reel3(t, map[string]string{"HANG": c.hang}))
 			took := time.Since(began)
 			if g.timedOut {
-				t.Errorf("bound-hang: the driver must end by itself within the 10 s deadline plus the teardown (%s), and it was still running after %s; output:\n%s", bound, took.Round(time.Second), g.out)
+				t.Errorf("bound-hang: the driver must end by itself within the 10 s deadline plus the teardown (%s), and it was still running after %s (or a child it left holds the output); output:\n%s", bound, took.Round(time.Second), g.out)
 				return
 			}
 			if g.status != 1 {

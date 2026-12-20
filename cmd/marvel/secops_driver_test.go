@@ -334,7 +334,7 @@ func runDriverWith(t *testing.T, reel string, limit time.Duration, env func(root
 printf '%s\n' "$*" >>"$CALLS"
 if [ "$HANG" = "$1" ] || { [ "$1" = inject ] && [ "$HANG" = "inject:$2" ]; }; then exec sleep 60; fi
 if [ "$1" = capture ]; then printf '%s\n' "$PANE_TEXT"; fi
-if [ "$1" = stop ] && [ -n "$REWRITE" ]; then printf '%s' "$REWRITE_TEXT" >"$REWRITE"; fi
+if [ "$1" = "${REWRITE_ON:-stop}" ] && [ -n "$REWRITE" ]; then printf '%s' "$REWRITE_TEXT" >"$REWRITE"; fi
 if [ "$FAIL" = "$1" ]; then exit 1; fi
 if [ "$1" = inject ] && [ "$2" != "$SILENT" ]; then
 	k=${2#secops/}
