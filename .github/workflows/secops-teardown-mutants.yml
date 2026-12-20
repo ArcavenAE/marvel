@@ -1,0 +1,46 @@
+name: secops teardown mutants
+
+# Mutation evidence for scripts/secops-reel.sh: the runner applies each variant
+# in cmd/marvel/testdata/secops-teardown-mutants and requires the teardown tests
+# to fail on it, after a control run on the real script. Mutants run here and
+# never on a fleet host.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/secops-reel.sh'
+      - 'scripts/secops-teardown-mutants.sh'
+      - 'scripts/secops-seat.sh'
+      - 'scripts/tape-setup.sh'
+      - 'cmd/marvel/secops_teardown_test.go'
+      - 'cmd/marvel/testdata/secops-teardown-mutants/**'
+      - '.github/workflows/secops-teardown-mutants.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  mutants:
+    name: Teardown mutants
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Print the tmux version
+        run: tmux -V
+
+      - name: Control run, then each mutant
+        run: scripts/secops-teardown-mutants.sh

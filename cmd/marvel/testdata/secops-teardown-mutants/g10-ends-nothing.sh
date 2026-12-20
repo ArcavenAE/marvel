@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# MUTANT g10-ends-nothing: runs tape_teardown only, so a reel with no daemon leaks its seats and server
+# expect-fail: TestSecopsTeardownLeavesNoSeat TestSecopsTeardownEndsOnlyPidsItRecorded
+# Applied only by CI (scripts/secops-teardown-mutants.sh) to a runner's copy of
+# scripts/secops-reel.sh. Never source or run it on a fleet host.
+# The secops demo reel's helpers (docs/design/secops-demo-reels.md, "The
+# driver"). Source it after scripts/tape-setup.sh has set up the scratch daemon:
+#
+#   source scripts/tape-setup.sh || exit 1
+#   source scripts/secops-reel.sh
+#   trap secops_teardown EXIT
+#
+# The driver (T4) goes below the teardown. This file holds the teardown only.
+#
+# secops_teardown ends the reel so nothing is left running: it stops marvel
+# (tape_teardown, which asks the daemon to stop its seats and ends the daemon by
+# pid), ends the scratch tmux server, and ends by pid any seat or server that is
+# still there. It is for the case `marvel stop --teardown` cannot cover, a
+# daemon that is already gone: there is nobody to ask, and the seats and the
+# tmux server keep running.
+#
+# It ends only what it can show is the reel's own:
+#   - the tmux server it ends is the one under TMUX_TMPDIR, and it refuses
+#     (status 2, a message naming TMUX_TMPDIR) unless TMUX_TMPDIR, with every
+#     symlink resolved, lies inside TAPE_SCRATCH, also resolved;
+#   - the pids it ends are the ones it read from that tmux server before it
+#     ended anything, and never a match on a name or a path.
+#
+# The script is sourced, so it does not set -e or -u.
+
+if [[ -z "${BASH_VERSION:-}" ]]; then
+  echo "secops-reel: source this file from bash" >&2
+  return 1 2>/dev/null || exit 1
+fi
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  echo "secops-reel: source this file (source scripts/secops-reel.sh); the driver arrives in a later change" >&2
+  exit 2
+fi
+
+# secops_teardown returns 0 when the reel is ended and 2 when it refuses.
+secops_teardown() {
+  local scratch real_scratch real_tmux
+  scratch=${TAPE_SCRATCH:-}
+  if [[ -z "$scratch" || ! -d "$scratch" ]]; then
+    echo "secops-teardown: TAPE_SCRATCH is not set to a directory, so TMUX_TMPDIR cannot be shown to be the reel's; not ending any tmux server or seat" >&2
+    return 2
+  fi
+  if [[ -z "${TMUX_TMPDIR:-}" || ! -d "$TMUX_TMPDIR" ]]; then
+    echo "secops-teardown: TMUX_TMPDIR is not set to a directory; not ending any tmux server or seat" >&2
+    return 2
+  fi
+  real_scratch=$(cd -P "$scratch" 2>/dev/null && pwd -P) || real_scratch=""
+  real_tmux=$(cd -P "$TMUX_TMPDIR" 2>/dev/null && pwd -P) || real_tmux=""
+  if [[ -z "$real_scratch" || -z "$real_tmux" || "$real_tmux/" != "$real_scratch"/* ]]; then
+    echo "secops-teardown: TMUX_TMPDIR $TMUX_TMPDIR resolves to ${real_tmux:-nothing}, which is not inside the reel's scratch directory ${real_scratch:-$scratch}; not ending any tmux server or seat" >&2
+    return 2
+  fi
+
+  # Read the pids first, from the reel's own tmux servers, before anything ends.
+  local sockets=() recorded=() path sock pid
+  for path in "$real_tmux"/tmux-*/*; do
+    [[ -S "$path" ]] || continue
+    sock=${path##*/}
+    sockets+=("$sock")
+    while read -r pid; do
+      [[ "$pid" =~ ^[0-9]+$ ]] && recorded+=("$pid")
+    done < <(tmux -L "$sock" list-panes -a -F '#{pane_pid}' 2>/dev/null)
+    pid=$(tmux -L "$sock" display -p '#{pid}' 2>/dev/null)
+    [[ "$pid" =~ ^[0-9]+$ ]] && recorded+=("$pid")
+  done
+
+  if declare -F tape_teardown >/dev/null; then
+    tape_teardown >/dev/null 2>&1 || true
+  fi
+  for sock in "${sockets[@]}"; do
+    :
+  done
+
+  # What is left of the recorded pids: ask, wait a moment, then insist.
+  local end
+  for pid in "${recorded[@]}"; do
+    :
+  done
+  end=$((SECONDS + 3))
+  for pid in "${recorded[@]}"; do
+    while kill -0 "$pid" 2>/dev/null && ((SECONDS < end)); do sleep 0.1; done
+    :
+  done
+  return 0
+}
