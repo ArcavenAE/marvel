@@ -24,7 +24,12 @@
 #     (status 2, a message naming TMUX_TMPDIR) unless TMUX_TMPDIR, with every
 #     symlink resolved, lies inside TAPE_SCRATCH, also resolved;
 #   - the pids it ends are the ones it read from that tmux server before it
-#     ended anything, and never a match on a name or a path.
+#     ended anything, never a match on a name or a path, and each is ended only
+#     while it is still the process that was recorded: its start time is read
+#     when the pid is recorded and again before each TERM and each KILL, and a
+#     pid whose start time differs or cannot be read is left alone, because a
+#     pid freed when its seat died can be reused by any process on the host. A
+#     tmux server pid must also carry its recorded -L socket in its arguments.
 #
 # The script is sourced, so it does not set -e or -u.
 
@@ -36,6 +41,55 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   echo "secops-reel: source this file (source scripts/secops-reel.sh); the driver arrives in a later change" >&2
   exit 2
 fi
+
+# secops_proc_start prints a token that changes when a pid is reused: field 22
+# of /proc/<pid>/stat where there is a /proc, else ps's lstart. It prints
+# nothing when the pid cannot be read.
+secops_proc_start() {
+  local pid=$1 stat rest
+  if [[ -r "/proc/$pid/stat" ]]; then
+    stat=$(cat "/proc/$pid/stat" 2>/dev/null) || return 0
+    rest=${stat##*) }
+    set -- $rest
+    echo "${20:-}"
+  else
+    ps -o lstart= -p "$pid" 2>/dev/null
+  fi
+}
+
+# secops_proc_args prints the process's arguments on one line, or nothing.
+secops_proc_args() {
+  local pid=$1
+  if [[ -r "/proc/$pid/cmdline" ]]; then
+    tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null
+  else
+    ps -o args= -p "$pid" 2>/dev/null
+  fi
+}
+
+# secops_end_recorded <pid> <start> [<socket>] ends pid only while its start
+# time still equals the one recorded, and, when a socket is given, while its
+# arguments carry it as a whole word. It asks with TERM, waits up to 3 seconds,
+# and reads the start time again before it sends KILL. It returns 1 and sends
+# nothing when the record is empty or the process is not the one recorded.
+secops_end_recorded() {
+  local pid=$1 want=$2 sock=${3:-} now args end
+  [[ "$pid" =~ ^[0-9]+$ && -n "$want" ]] || return 1
+  now=$(secops_proc_start "$pid")
+  [[ -n "$now" && "$now" == "$want" ]] || return 1
+  if [[ -n "$sock" ]]; then
+    args=$(secops_proc_args "$pid")
+    [[ " $args " == *" $sock "* ]] || return 1
+  fi
+  kill -TERM "$pid" 2>/dev/null || return 0
+  end=$((SECONDS + 3))
+  while ((SECONDS < end)) && [[ "$(secops_proc_start "$pid")" == "$want" ]]; do sleep 0.1; done
+  now=$(secops_proc_start "$pid")
+  if [[ -n "$now" && "$now" == "$want" ]]; then
+    kill -KILL "$pid" 2>/dev/null || true
+  fi
+  return 0
+}
 
 # secops_teardown returns 0 when the reel is ended and 2 when it refuses.
 secops_teardown() {
@@ -58,16 +112,18 @@ secops_teardown() {
   fi
 
   # Read the pids first, from the reel's own tmux servers, before anything ends.
-  local sockets=() recorded=() path sock pid
+  local sockets=() recorded=() path sock pid start
   for path in "$real_tmux"/tmux-*/*; do
     [[ -S "$path" ]] || continue
     sock=${path##*/}
     sockets+=("$sock")
     while read -r pid; do
-      [[ "$pid" =~ ^[0-9]+$ ]] && recorded+=("$pid")
+      start=$([[ "$pid" =~ ^[0-9]+$ ]] && secops_proc_start "$pid")
+      [[ -n "$start" ]] && recorded+=("$pid|$start|")
     done < <(tmux -L "$sock" list-panes -a -F '#{pane_pid}' 2>/dev/null)
     pid=$(tmux -L "$sock" display -p '#{pid}' 2>/dev/null)
-    [[ "$pid" =~ ^[0-9]+$ ]] && recorded+=("$pid")
+    start=$([[ "$pid" =~ ^[0-9]+$ ]] && secops_proc_start "$pid")
+    [[ -n "$start" ]] && recorded+=("$pid|$start|$sock")
   done
 
   if declare -F tape_teardown >/dev/null; then
@@ -77,15 +133,12 @@ secops_teardown() {
     tmux -L "$sock" kill-server >/dev/null 2>&1 || true
   done
 
-  # What is left of the recorded pids: ask, wait a moment, then insist.
-  local end
-  for pid in "${recorded[@]}"; do
-    kill -TERM "$pid" 2>/dev/null || true
-  done
-  end=$((SECONDS + 3))
-  for pid in "${recorded[@]}"; do
-    while kill -0 "$pid" 2>/dev/null && ((SECONDS < end)); do sleep 0.1; done
-    kill -KILL "$pid" 2>/dev/null || true
+  # What is left of the recorded pids: each is ended only if it is still the
+  # process recorded.
+  local rec
+  for rec in "${recorded[@]}"; do
+    IFS='|' read -r pid start sock <<<"$rec"
+    secops_end_recorded "$pid" "$start" "$sock" || true
   done
   return 0
 }
