@@ -221,8 +221,10 @@ secops_tag() {
 }
 
 # secops_resolve <path> prints the path with every link followed, and nothing
-# and status 1 when no directory above it can be entered. The last part need not
-# exist, so a socket that is not yet there resolves through its directory.
+# and status 1 when no directory above it can be entered or when the path is
+# still a link after 20 links (a longer chain, or a loop, cannot be shown to end
+# inside any directory). The last part need not exist, so a socket that is not
+# yet there resolves through its directory.
 secops_resolve() {
   local p=$1 n=0 target dir base
   while [[ -L "$p" ]] && ((n < 20)); do
@@ -230,6 +232,7 @@ secops_resolve() {
     if [[ "$target" == /* ]]; then p=$target; else p=$(dirname "$p")/$target; fi
     n=$((n + 1))
   done
+  [[ -L "$p" ]] && return 1
   if [[ -d "$p" ]]; then
     (cd -P "$p" 2>/dev/null && pwd -P)
     return
@@ -239,13 +242,49 @@ secops_resolve() {
   echo "$dir/$base"
 }
 
-# secops_guard refuses (status 2) before any marvel call unless the marvel home
-# and the socket the driver's injects would reach are inside TAPE_SCRATCH, each
-# with every link resolved: an inject that reaches a live daemon types into a
-# live seat. The marvel home is MARVEL_HOME, or HOME/.marvel when it is unset,
-# and MARVEL_SOCKET is checked only when it is set.
+# secops_config_check <config.yaml> <real scratch> succeeds when the marvel
+# client would not be sent anywhere else by the file: it names no current
+# cluster, and every cluster socket it names resolves inside the scratch
+# directory, and it names no cluster server (a server is another host). It
+# prints the reason on failure. A file that does not exist passes.
+secops_config_check() {
+  local cfg=$1 scratch=$2 line val real
+  [[ -e "$cfg" ]] || return 0
+  if grep -Eq 'current_cluster:[[:space:]]*[^[:space:]#]' "$cfg" 2>/dev/null &&
+    ! grep -Eq "current_cluster:[[:space:]]*(\"\"|'')[[:space:]]*(#.*)?$" "$cfg" 2>/dev/null; then
+    echo "names a current cluster, so the client may reach a socket or server that is not the reel's"
+    return 1
+  fi
+  while IFS= read -r line; do
+    val=${line#*:}
+    val=${val#"${val%%[![:space:]]*}"}
+    val=${val#[\"\']}
+    val=${val%[\"\']}
+    [[ -n "$val" ]] || continue
+    case $line in
+    *server:*)
+      echo "names the cluster server $val, which is not inside the scratch directory"
+      return 1
+      ;;
+    esac
+    real=$(secops_resolve "$val") || real=""
+    if [[ -z "$real" || "$real" != "$scratch"/* ]]; then
+      echo "names the cluster socket $val, which resolves to ${real:-nothing}, not inside the scratch directory"
+      return 1
+    fi
+  done < <(grep -oE "(socket|server):[[:space:]]*(\"[^\"]*\"|'[^']*'|[^],}[:space:]#]+)" "$cfg" 2>/dev/null)
+  return 0
+}
+
+# secops_guard refuses (status 2) before any marvel call unless three things
+# hold, each with every link resolved and none of them allowed to stop at a link
+# it cannot follow: the marvel home (MARVEL_HOME, or HOME/.marvel when unset) is
+# inside TAPE_SCRATCH; MARVEL_SOCKET, when it is set, is inside it; and the
+# home's config.yaml, when it exists, names no current cluster and no socket or
+# server outside it, since the client reads that file when MARVEL_SOCKET is
+# unset. An inject that reaches a live daemon types into a live seat.
 secops_guard() {
-  local scratch real_scratch home home_note real_home sock real_sock
+  local scratch real_scratch home home_note real_home sock real_sock why
   scratch=${TAPE_SCRATCH:-}
   if [[ -z "$scratch" || ! -d "$scratch" ]]; then
     echo "secops-reel: TAPE_SCRATCH is not set to a directory, so MARVEL_HOME and MARVEL_SOCKET cannot be shown to lie inside it; no inject was sent" >&2
@@ -272,6 +311,10 @@ secops_guard() {
       return 2
     fi
   fi
+  if ! why=$(secops_config_check "$home/config.yaml" "$real_scratch"); then
+    echo "secops-reel: $home/config.yaml $why; TAPE_SCRATCH is $real_scratch; no inject was sent" >&2
+    return 2
+  fi
   return 0
 }
 
@@ -295,16 +338,63 @@ secops_log_has() {
   tail -n +"$(($1 + 1))" "$SECOPS_LOG" 2>/dev/null | grep -qxF -- "$2"
 }
 
-# secops_pane_has <session key> <text> succeeds when the seat's pane shows the text.
+# secops_bounded <seconds> <command...> runs the command and ends it by its own
+# pid when it has not finished in the given whole seconds, returning 124 then,
+# and the command's status otherwise. Stock macOS has no timeout, so this is the
+# bound on each marvel call: a call that never returns would otherwise hold the
+# wait past its deadline.
+secops_bounded() {
+  local limit=$1 pid end rc
+  shift
+  "$@" &
+  pid=$!
+  end=$((SECONDS + limit))
+  while kill -0 "$pid" 2>/dev/null; do
+    if ((SECONDS >= end)); then
+      kill -TERM "$pid" 2>/dev/null || true
+      sleep 0.2
+      kill -KILL "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      return 124
+    fi
+    sleep 0.1
+  done
+  wait "$pid"
+  rc=$?
+  return $rc
+}
+
+# secops_step_left prints the whole seconds (at least 1) left in the current
+# step, whose end is SECOPS_STEP_END.
+secops_step_left() {
+  local left=$((${SECOPS_STEP_END:-0} - SECONDS))
+  ((left < 1)) && left=1
+  echo "$left"
+}
+
+# secops_pane_has <session key> <text> succeeds when the seat's pane shows the
+# text. The capture is bounded by what is left of the step.
 secops_pane_has() {
-  marvel capture "$1" 2>/dev/null | grep -qF -- "$2"
+  local out
+  out=$(secops_bounded "$(secops_step_left)" marvel capture "$1" 2>/dev/null) || return 1
+  printf '%s\n' "$out" | grep -qF -- "$2"
+}
+
+# secops_end_reel runs the teardown, then names a daemon the fallback left
+# running because it could not be shown to be the recorded one.
+secops_end_reel() {
+  secops_teardown || true
+  if [[ -n "${SECOPS_DAEMON_LEFT:-}" ]]; then
+    echo "secops-teardown: left running, because its start time is not the one recorded when the driver began, so it cannot be shown to be the reel's own daemon: $SECOPS_DAEMON_LEFT" >&2
+  fi
+  return 0
 }
 
 # secops_deadline names the seat and the line a wait ran out on, ends the reel
 # through the teardown, and returns 1.
 secops_deadline() {
   echo "secops-reel: reel $1, step $2: $3 did not show the line within 10 s; waited for: $4" >&2
-  secops_teardown || true
+  secops_end_reel
   return 1
 }
 
@@ -312,12 +402,12 @@ secops_deadline() {
 # recording leaves no seat behind.
 secops_driver_abort() {
   trap - INT TERM HUP
-  secops_teardown || true
+  secops_end_reel
   exit $((128 + $1))
 }
 
 secops_driver() {
-  local reel=${1:-} steps kind key line before want tag n=0
+  local reel=${1:-} steps kind key line before want tag rc n=0
   case $reel in
   1 | 2 | 3) ;;
   *)
@@ -333,20 +423,36 @@ secops_driver() {
   # A child process does not inherit the shell function the tape sourced from
   # scripts/tape-setup.sh, and sourcing that file would start a second daemon.
   # So the teardown gets a function of the same name when none is defined: ask
-  # marvel to stop its seats and the daemon, then end the daemon by its pid.
+  # marvel to stop its seats and the daemon, then end the daemon by its pid, but
+  # only while that pid still has the start time read when the driver began.
+  # A pid freed when the daemon died can be reused by any process, so a start
+  # time that differs, or cannot be read, leaves the pid alone and names it.
+  SECOPS_DAEMON_LEFT=""
+  SECOPS_DAEMON_START=""
+  if [[ "${TAPE_DAEMON_PID:-}" =~ ^[0-9]+$ ]]; then
+    SECOPS_DAEMON_START=$(secops_proc_start "$TAPE_DAEMON_PID")
+  fi
   if ! declare -F tape_teardown >/dev/null; then
     tape_teardown() {
-      local pid=${TAPE_DAEMON_PID:-} end
+      local pid=${TAPE_DAEMON_PID:-} want=${SECOPS_DAEMON_START:-} end
       [[ "$pid" =~ ^[0-9]+$ ]] || return 1
       kill -0 "$pid" 2>/dev/null || return 0
       marvel stop --teardown >/dev/null 2>&1 || true
       end=$((SECONDS + ${TAPE_TEARDOWN_WAIT:-10}))
       while kill -0 "$pid" 2>/dev/null && ((SECONDS < end)); do sleep 0.2; done
-      if kill -0 "$pid" 2>/dev/null; then
-        kill -TERM "$pid" 2>/dev/null || true
-        end=$((SECONDS + 5))
-        while kill -0 "$pid" 2>/dev/null && ((SECONDS < end)); do sleep 0.2; done
+      kill -0 "$pid" 2>/dev/null || return 0
+      if [[ -z "$want" || "$(secops_proc_start "$pid")" != "$want" ]]; then
+        SECOPS_DAEMON_LEFT=$pid
+        return 0
+      fi
+      kill -TERM "$pid" 2>/dev/null || true
+      end=$((SECONDS + 5))
+      while kill -0 "$pid" 2>/dev/null && [[ "$(secops_proc_start "$pid")" == "$want" ]] && ((SECONDS < end)); do sleep 0.2; done
+      kill -0 "$pid" 2>/dev/null || return 0
+      if [[ "$(secops_proc_start "$pid")" == "$want" ]]; then
         kill -KILL "$pid" 2>/dev/null || true
+      else
+        SECOPS_DAEMON_LEFT=$pid
       fi
       return 0
     }
@@ -365,21 +471,33 @@ secops_driver() {
       want="[$tag] $line"
       before=$({ wc -l <"$SECOPS_LOG"; } 2>/dev/null || echo 0)
       before=$((before + 0))
-      if ! marvel inject "$key" "$line" --key Enter; then
+      SECOPS_STEP_END=$((SECONDS + 10))
+      secops_bounded 10 marvel inject "$key" "$line" --key Enter
+      rc=$?
+      if ((rc == 124)); then
+        secops_deadline "$reel" "$n" "$key" "$want"
+        return 1
+      elif ((rc != 0)); then
         echo "secops-reel: reel $reel, step $n: marvel inject to $key failed; waited for: $want" >&2
-        secops_teardown || true
+        secops_end_reel
         return 1
       fi
-      secops_wait_for 10 secops_log_has "$before" "$want" || { secops_deadline "$reel" "$n" "$key" "$want"; return 1; }
+      secops_wait_for "$(($(secops_step_left) - 1))" secops_log_has "$before" "$want" || { secops_deadline "$reel" "$n" "$key" "$want"; return 1; }
       ;;
     kill)
       want="[$tag] resuming: $line"
-      if ! marvel kill "$key"; then
+      SECOPS_STEP_END=$((SECONDS + 10))
+      secops_bounded 10 marvel kill "$key"
+      rc=$?
+      if ((rc == 124)); then
+        secops_deadline "$reel" "$n" "$key" "$want"
+        return 1
+      elif ((rc != 0)); then
         echo "secops-reel: reel $reel, step $n: marvel kill $key failed; waited for: $want" >&2
-        secops_teardown || true
+        secops_end_reel
         return 1
       fi
-      secops_wait_for 10 secops_pane_has "$key" "$want" || { secops_deadline "$reel" "$n" "$key" "$want"; return 1; }
+      secops_wait_for "$(($(secops_step_left) - 1))" secops_pane_has "$key" "$want" || { secops_deadline "$reel" "$n" "$key" "$want"; return 1; }
       ;;
     esac
   done 3<<<"$steps"
