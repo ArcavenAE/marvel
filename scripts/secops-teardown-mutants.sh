@@ -68,6 +68,8 @@ for mutant in cmd/marvel/testdata/secops-teardown-mutants/*.sh; do
   done
   echo "== $name (expect fail: $expect)"
   grep -E '^--- (PASS|FAIL)' "$log" || true
+  # The assertion lines that failed, so the log shows why each variant was caught.
+  grep -E '^    secops_teardown_test\.go:[0-9]+: ' "$log" | cut -c1-220 | head -8 || true
   if ((caught)); then
     echo "| $name | $expect | caught |" >>"$summary"
   else
