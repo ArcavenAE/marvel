@@ -424,6 +424,17 @@ echo "A" >"$PWD/start"
 check server-with-its-socket A marvel-abc ended
 check server-without-its-socket A marvel-other kept
 check nothing-recorded "" "" kept
+# A recorded process that traps TERM, changes the start the stub reports (as a
+# pid reused during the wait would) and keeps running. The sweep must read the
+# start again before it sends KILL, and so keep it.
+echo "A" >"$PWD/start"
+( trap 'echo B >"$PWD/start"' TERM; while :; do sleep 0.1; done ) </dev/null >/dev/null 2>&1 &
+trapper=$!
+sleep 0.3
+secops_end_recorded "$trapper" A "" >/dev/null 2>&1
+sleep 0.3
+if kill -0 "$trapper" 2>/dev/null; then echo "start-changes-after-term=kept"; else echo "start-changes-after-term=ended"; fi
+kill -KILL "$trapper" 2>/dev/null
 `)
 	cmd.Dir = root
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + root}
@@ -445,6 +456,7 @@ check nothing-recorded "" "" kept
 		{"server-with-its-socket", "ended"},
 		{"server-without-its-socket", "kept"},
 		{"nothing-recorded", "kept"},
+		{"start-changes-after-term", "kept"},
 	} {
 		if !strings.Contains(text, c.name+"="+c.want+"\n") {
 			t.Errorf("%s: want the process %s; output:\n%s", c.name, c.want, text)
