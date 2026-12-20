@@ -3,7 +3,7 @@
 # It runs only on a CI runner, where every process is the job's own: it refuses
 # anywhere else, so no mutant runs on a fleet host.
 #
-# It first runs the four teardown tests against the real scripts/secops-reel.sh
+# It first runs the five teardown tests against the real scripts/secops-reel.sh
 # (the positive control, which must pass). Then, for each file in
 # cmd/marvel/testdata/secops-teardown-mutants, it copies the mutant over the
 # script in the runner's checkout, runs the tests, and requires that every test
@@ -26,7 +26,7 @@ trap restore EXIT
 
 run_tests() { # $1 = log file; returns go test's status
   set +e
-  go test ./cmd/marvel -run '^(TestSecopsTeardown|TestSecopsEndRecorded)' -count=1 -v >"$1" 2>&1
+  go test ./cmd/marvel -run '^(TestSecopsTeardown|TestSecopsEndRecorded|TestSecopsSweep)' -count=1 -v >"$1" 2>&1
   local status=$?
   set -e
   return $status
