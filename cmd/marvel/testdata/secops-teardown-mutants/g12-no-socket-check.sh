@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # MUTANT g12-no-socket-check: ends a server pid without requiring the recorded socket in its arguments
-# expect-fail: TestSecopsEndRecordedChecksTheStartTime
+# expect: TestSecopsEndRecordedChecksTheStartTime | server-without-its-socket: want the process kept
 # Applied only by CI (scripts/secops-teardown-mutants.sh) to a runner's copy of
 # scripts/secops-reel.sh. Never source or run it on a fleet host.
 # The secops demo reel's helpers (docs/design/secops-demo-reels.md, "The

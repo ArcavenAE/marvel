@@ -7,7 +7,8 @@
 # (the positive control, which must pass). Then, for each file in
 # cmd/marvel/testdata/secops-teardown-mutants, it copies the mutant over the
 # script in the runner's checkout, runs the tests, and requires that every test
-# the mutant's "expect-fail:" header names fails. It puts the real script back
+# the mutant's "# expect: <Test> | <message>" headers name fails with that message
+# in its own output. It puts the real script back
 # before it exits. A mutant that no test catches fails the job.
 set -euo pipefail
 
@@ -52,28 +53,40 @@ echo "| unmutated (control) | none | pass |" >>"$summary"
 survived=0
 for mutant in cmd/marvel/testdata/secops-teardown-mutants/*.sh; do
   name=$(basename "$mutant" .sh)
-  expect=$(sed -n 's/^# expect-fail: //p' "$mutant")
-  if [[ -z "$expect" ]]; then
-    echo "secops-teardown-mutants: $mutant has no expect-fail header" >&2
+  if ! grep -q '^# expect: ' "$mutant"; then
+    echo "secops-teardown-mutants: $mutant has no '# expect: <Test> | <message>' header" >&2
     exit 1
   fi
   cp "$mutant" "$real"
   run_tests "$log" || true
+  echo "== $name"
+  grep -E '^--- (PASS|FAIL)' "$log" || true
   caught=1
-  for test in $expect; do
-    if ! grep -q "^--- FAIL: $test " "$log"; then
+  expected=""
+  # A variant is caught only when each named test fails with the named message
+  # in its own output: a test that fails in setup does not count.
+  while IFS= read -r line; do
+    test=${line#\# expect: }
+    test=${test%% | *}
+    want=${line#* | }
+    expected="$expected $test"
+    block=$(awk -v t="--- FAIL: $test " 'index($0, t) == 1 { f = 1; print; next } /^--- / { f = 0 } f' "$log")
+    if [[ -z "$block" ]]; then
       caught=0
       echo "secops-teardown-mutants: $name was not caught: $test did not fail" >&2
+    elif ! grep -qF -- "$want" <<<"$block"; then
+      caught=0
+      echo "secops-teardown-mutants: $name was not caught: $test failed, but not with \"$want\"; its failure was:" >&2
+      printf '%s\n' "$block" | cut -c1-220 | head -8 >&2
+    else
+      echo "  $test failed as expected: $want"
+      printf '%s\n' "$block" | sed 1d | cut -c1-220 | head -6
     fi
-  done
-  echo "== $name (expect fail: $expect)"
-  grep -E '^--- (PASS|FAIL)' "$log" || true
-  # The assertion lines that failed, so the log shows why each variant was caught.
-  grep -E '^    secops_teardown_test\.go:[0-9]+: ' "$log" | cut -c1-220 | head -8 || true
+  done < <(grep '^# expect: ' "$mutant")
   if ((caught)); then
-    echo "| $name | $expect | caught |" >>"$summary"
+    echo "| $name |$expected | caught |" >>"$summary"
   else
-    echo "| $name | $expect | SURVIVED |" >>"$summary"
+    echo "| $name |$expected | SURVIVED |" >>"$summary"
     survived=$((survived + 1))
   fi
   restore

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # MUTANT g11-bare-pid: ends a recorded pid without checking that its start time still matches
-# expect-fail: TestSecopsEndRecordedChecksTheStartTime
+# expect: TestSecopsEndRecordedChecksTheStartTime | reused-start: want the process kept
 # Applied only by CI (scripts/secops-teardown-mutants.sh) to a runner's copy of
 # scripts/secops-reel.sh. Never source or run it on a fleet host.
 # The secops demo reel's helpers (docs/design/secops-demo-reels.md, "The

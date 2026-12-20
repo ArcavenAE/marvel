@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # MUTANT g10-ends-nothing: runs tape_teardown only, so a reel with no daemon leaks its seats and server
-# expect-fail: TestSecopsTeardownLeavesNoSeat TestSecopsTeardownEndsOnlyPidsItRecorded
+# expect: TestSecopsTeardownLeavesNoSeat | still run after its teardown
+# expect: TestSecopsTeardownEndsOnlyPidsItRecorded | recorded seat or tmux pids still run
 # Applied only by CI (scripts/secops-teardown-mutants.sh) to a runner's copy of
 # scripts/secops-reel.sh. Never source or run it on a fleet host.
 # The secops demo reel's helpers (docs/design/secops-demo-reels.md, "The

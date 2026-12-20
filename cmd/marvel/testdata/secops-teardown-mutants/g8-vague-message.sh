@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # MUTANT g8-vague-message: refuses without naming TMUX_TMPDIR
-# expect-fail: TestSecopsTeardownRefusesATmuxDirOutsideItsScratch
+# expect: TestSecopsTeardownRefusesATmuxDirOutsideItsScratch | the refusal does not name TMUX_TMPDIR
 # Applied only by CI (scripts/secops-teardown-mutants.sh) to a runner's copy of
 # scripts/secops-reel.sh. Never source or run it on a fleet host.
 # The secops demo reel's helpers (docs/design/secops-demo-reels.md, "The

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # MUTANT g3-parent-scope: checks against the scratch dir's parent, so a sibling directory passes
-# expect-fail: TestSecopsTeardownRefusesATmuxDirOutsideItsScratch
+# expect: TestSecopsTeardownRefusesATmuxDirOutsideItsScratch | ended a server it does not own
 # Applied only by CI (scripts/secops-teardown-mutants.sh) to a runner's copy of
 # scripts/secops-reel.sh. Never source or run it on a fleet host.
 # The secops demo reel's helpers (docs/design/secops-demo-reels.md, "The
