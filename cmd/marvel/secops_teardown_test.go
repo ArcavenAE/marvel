@@ -183,6 +183,13 @@ func (r *reelRun) handle(line, scratch string) {
 // limit and the seats never start.
 func runSecopsReel(t *testing.T, script string) *reelRun {
 	t.Helper()
+	return runSecopsReelWith(t, script, nil)
+}
+
+// runSecopsReelWith is runSecopsReel with a hook that changes the layout after
+// the real scripts and manifest are copied in, so a test can swap one seat.
+func runSecopsReelWith(t *testing.T, script string, layout func(root string)) *reelRun {
+	t.Helper()
 	root := shorttmp.Dir(t)
 	tapeParent, err := os.MkdirTemp("/tmp", "sx")
 	if err != nil {
@@ -212,6 +219,9 @@ func runSecopsReel(t *testing.T, script string) *reelRun {
 	}
 	if err := os.WriteFile(filepath.Join(root, "examples", "secops.toml"), manifest, 0o644); err != nil {
 		t.Fatal(err)
+	}
+	if layout != nil {
+		layout(root)
 	}
 	if err := os.WriteFile(filepath.Join(root, "bin", "marvel-simulator"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)

@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -199,19 +200,19 @@ func TestSecopsDriverOrder(t *testing.T) {
 	}
 }
 
-// secopsDriverDeadlineScript stops the incident-response commander's seat with
-// SIGSTOP, runs reel 1, and prints how it ended. It runs no teardown of its
-// own: whether anything is left running is the driver's doing.
+// secopsDriverDeadlineScript runs reel 1 with a commander that never writes
+// $SECOPS_LOG (testdata/secops/secops-silent.toml), after a control line shows
+// the silence by effect: the seat reads the line, and the log does not gain it.
+// It runs no teardown of its own: whether anything is left running is the
+// driver's doing.
+//
+// The seat is silent by design and not stopped with SIGSTOP: a tmux pane
+// process was measured not to stay stopped.
 const secopsDriverDeadlineScript = secopsDriverUp + `
-# The commander's pane is the one whose own output says so: the seat prints
-# "[<tag>] ready" as it starts, which a start command does not reliably carry.
-stopped=""
-while read -r pane_id pane_pid; do
-  if tmux -L "$sock" capture-pane -p -t "$pane_id" | grep -qF '[incident-response/commander] ready'; then stopped=$pane_pid; break; fi
-done < <(tmux -L "$sock" list-panes -a -F '#{pane_id} #{pane_pid}')
-echo "stopped=${stopped:-none}"
-[[ -n "$stopped" ]] || { echo "premise-failed"; if declare -F secops_teardown >/dev/null; then secops_teardown; else tape_teardown; fi; exit 1; }
-kill -STOP "$stopped"
+marvel inject secops/incident-response-commander-g1-0 'SILENT-CONTROL' --key Enter >/dev/null
+sleep 1
+if marvel capture secops/incident-response-commander-g1-0 | grep -qF '[incident-response/commander] SILENT-CONTROL'; then echo "control-read"; else echo "control-unread"; fi
+if grep -qF 'SILENT-CONTROL' "$SECOPS_LOG" 2>/dev/null; then echo "control-logged"; else echo "control-not-logged"; fi
 began=$(date +%s)
 scripts/secops-reel.sh 1
 echo "driver-status=$?"
@@ -221,33 +222,33 @@ cat "$SECOPS_LOG" 2>/dev/null
 echo "log-end"
 `
 
-// sigstopWorks reports whether SIGSTOP stops a process on this host. Under some
-// sandboxes the signal is accepted and nothing stops, which would leave a "stopped"
-// seat logging every line and the driver with nothing to time out on.
-func sigstopWorks() bool {
-	probe := exec.Command("bash", "-c", `sleep 30 & p=$!; kill -STOP $p; sleep 0.3; [ -n "$(jobs -s)" ]; rc=$?; kill -KILL $p 2>/dev/null; wait $p 2>/dev/null; exit $rc`)
-	_, err, timedOut := runWithin(probe, 20*time.Second)
-	return err == nil && !timedOut
+// silentCommanderLayout swaps the commander for a seat that never writes the
+// log: the manifest copy and the seat script come from testdata.
+func silentCommanderLayout(root string) {
+	for src, dst := range map[string]string{
+		"secops-silent.toml":    filepath.Join("examples", "secops.toml"),
+		"secops-seat-silent.sh": filepath.Join("scripts", "secops-seat-silent.sh"),
+	} {
+		raw, err := os.ReadFile(filepath.Join("testdata", "secops", src))
+		if err != nil {
+			panic("the silent commander's testdata cannot be read: " + err.Error())
+		}
+		if err := os.WriteFile(filepath.Join(root, dst), raw, 0o755); err != nil {
+			panic(err)
+		}
+	}
 }
 
 func TestSecopsDriverDeadline(t *testing.T) {
 	t.Parallel()
-	if !sigstopWorks() {
-		// A skip must not hide in CI: there the real-seat deadline runs or the
-		// test fails.
-		if os.Getenv("GITHUB_ACTIONS") == "true" {
-			t.Fatal("deadline-sigstop: SIGSTOP has no effect on this CI runner, so the stopped-seat deadline cannot run")
-		}
-		t.Skip("SIGSTOP has no effect on this host, so no seat can be stopped here; TestSecopsDriverDeadlineOnASilentSeat covers the deadline without it, and CI runs this one")
-	}
 	tables := secopsHopTable(t)
-	r := runSecopsReel(t, secopsDriverDeadlineScript)
+	r := runSecopsReelWith(t, secopsDriverDeadlineScript, silentCommanderLayout)
 	text := r.output()
-	if strings.Contains(text, "premise-failed\n") {
-		t.Fatalf("no pane of the commander seat could be found to stop; output:\n%s", text)
+	if !strings.Contains(text, "control-read\n") || !strings.Contains(text, "control-not-logged\n") {
+		t.Fatalf("premise: a line injected to the silent commander must reach its pane and stay out of the log, and the run showed neither as it should; output:\n%s", text)
 	}
 	if !strings.Contains(text, "driver-status=1\n") {
-		t.Errorf("driver-status: with the commander seat stopped, scripts/secops-reel.sh 1 must exit 1; output:\n%s", text)
+		t.Errorf("driver-status: with the commander's line never logged, scripts/secops-reel.sh 1 must exit 1; output:\n%s", text)
 	}
 	// Hop 2 is the commander's. The driver names the seat and the line it
 	// waited for, which the table writes as the expected log line.
@@ -475,11 +476,14 @@ func TestSecopsDriverRefusesASocketOutsideScratch(t *testing.T) {
 	}
 }
 
-// The deadline without a stopped seat: the stand-in marvel never logs the
-// commander's line, as a seat that has stopped would not. The driver must wait
-// the 10 s deadline, name the seat and the line, run the teardown (which here
-// asks marvel to stop and ends the recorded daemon pid), and exit 1. A
-// stand-in daemon, a sleep the test started, shows the teardown ran.
+// The deadline against stand-ins, with no daemon: the stand-in marvel never
+// logs the commander's line. The driver must wait the 10 s deadline, name the
+// seat and the line, run the teardown, and exit 1. The teardown must ask marvel
+// to stop and end the recorded daemon pid (a sleep the test started), and it
+// must reach the scratch tmux server's pane: the stand-in tmux reports one pane
+// pid (another sleep), which the teardown ends, or, where it cannot prove the
+// pid is the reel's own, names in its "left running" line. A driver that calls
+// only tape_teardown does neither.
 func TestSecopsDriverDeadlineOnASilentSeat(t *testing.T) {
 	t.Parallel()
 	tables := secopsHopTable(t)
@@ -490,10 +494,31 @@ func TestSecopsDriverDeadlineOnASilentSeat(t *testing.T) {
 	gone := make(chan struct{})
 	go func() { _ = daemon.Wait(); close(gone) }()
 	t.Cleanup(func() { _ = daemon.Process.Kill() })
+	pane := exec.Command("sleep", "60")
+	if err := pane.Start(); err != nil {
+		t.Fatal(err)
+	}
+	paneGone := make(chan struct{})
+	go func() { _ = pane.Wait(); close(paneGone) }()
+	t.Cleanup(func() { _ = pane.Process.Kill() })
 
 	began := time.Now()
 	g := runDriverGuard(t, func(root string) map[string]string {
+		// A scratch tmux socket under TMUX_TMPDIR, and a tmux that reports the pane.
+		if err := os.MkdirAll(filepath.Join(root, "s", "t", "tmux-0"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		ln, err := net.Listen("unix", filepath.Join(root, "s", "t", "tmux-0", "default"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		tmux := "#!/bin/sh\ncase \"$*\" in *list-panes*) echo \"$PANE_PID\" ;; esac\n"
+		if err := os.WriteFile(filepath.Join(root, "bin", "tmux"), []byte(tmux), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		return map[string]string{
+			"PANE_PID":           strconv.Itoa(pane.Process.Pid),
 			"SILENT":             "secops/incident-response-commander-g1-0",
 			"TAPE_DAEMON_PID":    strconv.Itoa(daemon.Process.Pid),
 			"TAPE_TEARDOWN_WAIT": "1",
@@ -532,5 +557,13 @@ func TestSecopsDriverDeadlineOnASilentSeat(t *testing.T) {
 	case <-gone:
 	case <-time.After(5 * time.Second):
 		t.Errorf("deadline-teardown: the driver must end the recorded daemon pid %d after the deadline, and it still runs", daemon.Process.Pid)
+	}
+	select {
+	case <-paneGone:
+	case <-time.After(5 * time.Second):
+		leftRunning := regexp.MustCompile(`left running[^\n]*[ :]` + strconv.Itoa(pane.Process.Pid) + `( |\n|$)`)
+		if !leftRunning.MatchString(g.out) {
+			t.Errorf("deadline-teardown-pane: the teardown must end the scratch tmux server's pane pid %d or name it in its \"left running\" line, and it did neither; output:\n%s", pane.Process.Pid, g.out)
+		}
 	}
 }
