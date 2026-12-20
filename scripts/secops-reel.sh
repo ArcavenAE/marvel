@@ -39,8 +39,10 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
 fi
 
 # secops_proc_start prints a token that changes when a pid is reused: field 22
-# of /proc/<pid>/stat where there is a /proc, else ps's lstart. It prints
-# nothing when the pid cannot be read.
+# of /proc/<pid>/stat where there is a /proc (a clock tick), else ps's lstart,
+# which has whole-second resolution, so a pid reused within the same second of
+# the one recorded would not be told apart on that branch. It prints nothing
+# when the pid cannot be read.
 secops_proc_start() {
   local pid=$1 stat rest
   if [[ -r "/proc/$pid/stat" ]]; then
