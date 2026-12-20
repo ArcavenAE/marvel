@@ -28,7 +28,9 @@
 #     while it is still the process that was recorded: its start time is read
 #     when the pid is recorded and again before each TERM and each KILL, and a
 #     pid whose start time differs or cannot be read is left alone, because a
-#     pid freed when its seat died can be reused by any process on the host. A
+#     pid freed when its seat died can be reused by any process on the host.
+#     The start time is read from /proc only: on a host with no /proc the sweep
+#     ends nothing and the teardown says which pids it left running. A
 #     tmux server pid must also carry its recorded -L socket in its arguments.
 #
 # The script is sourced, so it does not set -e or -u.
@@ -43,25 +45,25 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
 fi
 
 # secops_proc_start prints a token that changes when a pid is reused: field 22
-# of /proc/<pid>/stat where there is a /proc, else ps's lstart. It prints
-# nothing when the pid cannot be read.
+# of /proc/<pid>/stat, a clock tick. It prints nothing when the pid cannot be
+# read, and on a host with no /proc: ps's lstart has whole-second resolution,
+# so a pid reused within the same second as the recorded one would read as the
+# same process, and the sweep acts only where /proc gives a start time.
+# SECOPS_PROC_ROOT names another root, for a test.
 secops_proc_start() {
-  local pid=$1 stat rest
-  if [[ -r "/proc/$pid/stat" ]]; then
-    stat=$(cat "/proc/$pid/stat" 2>/dev/null) || return 0
-    rest=${stat##*) }
-    set -- $rest
-    echo "${20:-}"
-  else
-    ps -o lstart= -p "$pid" 2>/dev/null
-  fi
+  local pid=$1 root=${SECOPS_PROC_ROOT:-/proc} stat rest
+  [[ -r "$root/$pid/stat" ]] || return 0
+  stat=$(cat "$root/$pid/stat" 2>/dev/null) || return 0
+  rest=${stat##*) }
+  set -- $rest
+  echo "${20:-}"
 }
 
 # secops_proc_args prints the process's arguments on one line, or nothing.
 secops_proc_args() {
-  local pid=$1
-  if [[ -r "/proc/$pid/cmdline" ]]; then
-    tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null
+  local pid=$1 root=${SECOPS_PROC_ROOT:-/proc}
+  if [[ -r "$root/$pid/cmdline" ]]; then
+    tr '\0' ' ' <"$root/$pid/cmdline" 2>/dev/null
   else
     ps -o args= -p "$pid" 2>/dev/null
   fi
@@ -91,6 +93,20 @@ secops_end_recorded() {
   return 0
 }
 
+# secops_report_left <pid>... says which of the given pids are still running, and
+# signals none of them. The teardown uses it for the pids it could not prove
+# were the reel's own, on a host with no /proc.
+secops_report_left() {
+  local pid alive=()
+  for pid in "$@"; do
+    [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && alive+=("$pid")
+  done
+  if ((${#alive[@]})); then
+    echo "secops-teardown: left running, because this host has no /proc start time to prove they are the reel's own: ${alive[*]}" >&2
+  fi
+  return 0
+}
+
 # secops_teardown returns 0 when the reel is ended and 2 when it refuses.
 secops_teardown() {
   local scratch real_scratch real_tmux
@@ -111,18 +127,21 @@ secops_teardown() {
   fi
 
   # Read the pids first, from the reel's own tmux servers, before anything ends.
-  local sockets=() recorded=() path sock pid start
+  local sockets=() recorded=() unproven=() path sock pid start
   for path in "$real_tmux"/tmux-*/*; do
     [[ -S "$path" ]] || continue
     sock=${path##*/}
     sockets+=("$sock")
     while read -r pid; do
-      start=$([[ "$pid" =~ ^[0-9]+$ ]] && secops_proc_start "$pid")
-      [[ -n "$start" ]] && recorded+=("$pid|$start|")
+      [[ "$pid" =~ ^[0-9]+$ ]] || continue
+      start=$(secops_proc_start "$pid")
+      if [[ -n "$start" ]]; then recorded+=("$pid|$start|"); else unproven+=("$pid"); fi
     done < <(tmux -L "$sock" list-panes -a -F '#{pane_pid}' 2>/dev/null)
     pid=$(tmux -L "$sock" display -p '#{pid}' 2>/dev/null)
-    start=$([[ "$pid" =~ ^[0-9]+$ ]] && secops_proc_start "$pid")
-    [[ -n "$start" ]] && recorded+=("$pid|$start|$sock")
+    if [[ "$pid" =~ ^[0-9]+$ ]]; then
+      start=$(secops_proc_start "$pid")
+      if [[ -n "$start" ]]; then recorded+=("$pid|$start|$sock"); else unproven+=("$pid"); fi
+    fi
   done
 
   if declare -F tape_teardown >/dev/null; then
@@ -139,5 +158,6 @@ secops_teardown() {
     IFS='|' read -r pid start sock <<<"$rec"
     secops_end_recorded "$pid" "$start" "$sock" || true
   done
+  secops_report_left "${unproven[@]}"
   return 0
 }
