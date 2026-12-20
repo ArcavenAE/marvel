@@ -302,13 +302,14 @@ func TestSecopsTeardownLeavesNoSeat(t *testing.T) {
 }
 
 // The teardown ends a tmux server, so it must be sure which one. A TMUX_TMPDIR
-// outside the reel's scratch directory names someone else's server, and so
-// does one that only looks inside it: a symlink in the scratch directory that
+// outside the reel's scratch directory names someone else's server (the decoy
+// is a sibling of it, so a check against the scratch directory's parent
+// fails too), and so does one that only looks inside it: a symlink in the scratch directory that
 // points out. Both are refused with status 2 and a message that names
 // TMUX_TMPDIR, and the server they name survives.
 func TestSecopsTeardownRefusesATmuxDirOutsideItsScratch(t *testing.T) {
 	r := runSecopsReel(t, secopsReelUp+`
-decoy_dir="$SCRATCH_PARENT/decoy"
+decoy_dir="$(dirname "$TAPE_SCRATCH")/decoy"
 mkdir -p "$decoy_dir/real" || exit 1
 ( export TMUX_TMPDIR="$decoy_dir/real"; tmux -L decoy new-session -d 'sleep 300' )
 echo "decoy=$(TMUX_TMPDIR="$decoy_dir/real" tmux -L decoy display -p '#{pid}')"
