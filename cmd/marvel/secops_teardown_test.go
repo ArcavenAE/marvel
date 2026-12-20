@@ -470,3 +470,68 @@ end_if_running "$trapper"
 		}
 	}
 }
+
+// ps's lstart has whole-second resolution, so on a host with no /proc a pid
+// reused within the same second as the recorded one reads as the same process,
+// and would take the TERM and the KILL. The sweep therefore acts only where
+// /proc gives a start time. Here SECOPS_PROC_ROOT points at an empty directory
+// to stand for a host with no /proc, and a stand-in ps answers the same lstart
+// for every pid, as a reuse within one second would. The readers must give
+// nothing, the sweep must keep the process, and the teardown must name the
+// pids it left running.
+func TestSecopsSweepFailsClosedWithoutProc(t *testing.T) {
+	root := shorttmp.Dir(t)
+	reel, err := os.ReadFile(filepath.Join("..", "..", "scripts", "secops-reel.sh"))
+	if err != nil {
+		t.Fatalf("scripts/secops-reel.sh cannot be read: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "secops-reel.sh"), reel, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"bin", "noproc"} {
+		if err := os.Mkdir(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stub := "#!/bin/sh\ncase \"$*\" in *lstart*) echo 'Sat Dec 20 02:00:00 2026' ;; *) echo 'tmux -u -L marvel-abc' ;; esac\n"
+	if err := os.WriteFile(filepath.Join(root, "bin", "ps"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-c", `
+source ./secops-reel.sh
+if ! declare -F secops_report_left >/dev/null; then echo "defined=no"; exit 0; fi
+echo "defined=yes"
+export SECOPS_PROC_ROOT="$PWD/noproc"
+export PATH="$PWD/bin:$PATH"
+sleep 300 </dev/null >/dev/null 2>&1 &
+pid=$!
+sleep 0.3
+echo "start=[$(secops_proc_start "$pid")]"
+secops_end_recorded "$pid" "Sat Dec 20 02:00:00 2026" "" >/dev/null 2>&1
+echo "status=$?"
+sleep 0.3
+if kill -0 "$pid" 2>/dev/null; then echo "process=kept"; else echo "process=ended"; fi
+echo "report=$(secops_report_left "$pid" 999999 2>&1 | tr '\n' ' ')"
+if kill -0 "$pid" 2>/dev/null; then echo "after-report=kept"; else echo "after-report=ended"; fi
+case " $(jobs -rp | tr '\n' ' ') " in *" $pid "*) kill -KILL "$pid" 2>/dev/null ;; esac
+`)
+	cmd.Dir = root
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + root}
+	out, _, timedOut := runWithin(cmd, 60*time.Second)
+	text := string(out)
+	if timedOut {
+		t.Fatalf("the check did not finish in 60s:\n%s", text)
+	}
+	if !strings.Contains(text, "defined=yes\n") {
+		t.Fatalf("scripts/secops-reel.sh defines no secops_report_left, so a host with no /proc has no way to say which pids the teardown left; output:\n%s", text)
+	}
+	if !strings.Contains(text, "start=[]\n") {
+		t.Errorf("start-time-reader: with no /proc the reader must give nothing, and not ps's one-second lstart; output:\n%s", text)
+	}
+	if !strings.Contains(text, "process=kept\n") {
+		t.Errorf("no-proc-sweep: with no /proc the sweep must keep the process, and it was ended on a one-second lstart; output:\n%s", text)
+	}
+	if !regexp.MustCompile(`(?m)^report=.*left running.*`).MatchString(text) || strings.Contains(text, "999999") || !strings.Contains(text, "after-report=kept\n") {
+		t.Errorf("no-proc-report: the teardown must name the pids it left running that are still alive (and not a dead one), and signal none; output:\n%s", text)
+	}
+}
