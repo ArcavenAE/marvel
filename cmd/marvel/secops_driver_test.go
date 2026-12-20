@@ -233,6 +233,11 @@ func sigstopWorks() bool {
 func TestSecopsDriverDeadline(t *testing.T) {
 	t.Parallel()
 	if !sigstopWorks() {
+		// A skip must not hide in CI: there the real-seat deadline runs or the
+		// test fails.
+		if os.Getenv("GITHUB_ACTIONS") == "true" {
+			t.Fatal("deadline-sigstop: SIGSTOP has no effect on this CI runner, so the stopped-seat deadline cannot run")
+		}
 		t.Skip("SIGSTOP has no effect on this host, so no seat can be stopped here; TestSecopsDriverDeadlineOnASilentSeat covers the deadline without it, and CI runs this one")
 	}
 	tables := secopsHopTable(t)
