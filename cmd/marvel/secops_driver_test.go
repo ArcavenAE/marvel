@@ -157,6 +157,10 @@ sleep 1
 	return script
 }
 
+// orderLimits is the most seconds the driver may take for each reel, measured
+// with date +%s, whose resolution is one second.
+var orderLimits = map[int]int{1: 15, 2: 12, 3: 25}
+
 func TestSecopsDriverOrder(t *testing.T) {
 	t.Parallel()
 	tables := secopsHopTable(t)
@@ -166,6 +170,14 @@ func TestSecopsDriverOrder(t *testing.T) {
 			text := r.output()
 			if !strings.Contains(text, "driver-status=0\n") {
 				t.Errorf("driver-status: scripts/secops-reel.sh %d must run the reel and exit 0; output:\n%s", reel, text)
+			}
+			// Each hop waits on the log, so a seat that answers at once costs
+			// the driver a poll, not a sleep. Reel 1 has 10 hops and reel 2 has
+			// 7: a driver that sleeps 2 s between hops needs 20 s and 14 s, and
+			// is caught here and not by the 120 s timeout. Reel 3 adds the kill
+			// and the replacement's start, which the 10 s deadline bounds.
+			if limit := orderLimits[reel]; lineInt(text, "elapsed=") > limit {
+				t.Errorf("order-pace: reel %d must wait on the log and not on sleeps, and it took %d s, want at most %d s; output:\n%s", reel, lineInt(text, "elapsed="), limit, text)
 			}
 			got, ok := between(text, "log")
 			if !ok {
@@ -254,7 +266,7 @@ type driverGuardRun struct {
 func runDriverGuard(t *testing.T, env func(root string) map[string]string) driverGuardRun {
 	t.Helper()
 	root := shorttmp.Dir(t)
-	for _, d := range []string{"scripts", "bin", "s/h/.marvel/run", "s/t", "s/sd", "real/.marvel/run", "realhome/.marvel/run"} {
+	for _, d := range []string{"scripts", "bin", "s/h/.marvel/run", "s/t", "s/sd", "real/.marvel/run", "realhome/.marvel/run", "s2/.marvel/run"} {
 		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -326,6 +338,29 @@ fi
 	return run
 }
 
+// passes is the control: a layout whose marvel home and socket are inside
+// TAPE_SCRATCH passes the guard and the driver injects, so a refusal in the
+// same test is the guard's and not a script that does nothing. Each refusal
+// test runs it first, so a run of that test cannot pass without it.
+func (g driverGuardRun) passes(t *testing.T) {
+	t.Helper()
+	if g.status != 0 {
+		t.Errorf("guard-control-status: a reel whose marvel home and socket are inside TAPE_SCRATCH must run and exit 0, and it exited %d; output:\n%s", g.status, g.out)
+	}
+	injects := 0
+	for _, c := range g.calls {
+		if strings.HasPrefix(c, "inject ") {
+			injects++
+		}
+	}
+	if injects != 10 {
+		t.Errorf("guard-control-injects: reel 1 has 10 hops and the stand-in must record 10 injects, it recorded %d: %q", injects, g.calls)
+	}
+	if len(g.calls) > 0 && !strings.HasPrefix(g.calls[0], "inject secops/monitoring-triager-g1-0 ") {
+		t.Errorf("guard-control-first: the first call must be the triager's inject, it was %q", g.calls[0])
+	}
+}
+
 // refused checks one refusal: status 2, a message naming the variable and
 // TAPE_SCRATCH, and no marvel call of any kind in the stand-in's record.
 func (g driverGuardRun) refused(t *testing.T, variable string) {
@@ -352,6 +387,9 @@ func TestSecopsDriverRefusesAHomeOutsideScratch(t *testing.T) {
 		{"home outside, marvel home unset", func(root string) map[string]string {
 			return map[string]string{"HOME": filepath.Join(root, "realhome")}
 		}},
+		{"marvel home beside the scratch directory, with the same name prefix", func(root string) map[string]string {
+			return map[string]string{"MARVEL_HOME": filepath.Join(root, "s2", ".marvel")}
+		}},
 		{"marvel home a link into the scratch directory that leads out", func(root string) map[string]string {
 			if err := os.Symlink(filepath.Join(root, "real", ".marvel"), filepath.Join(root, "s", "link")); err != nil {
 				t.Fatal(err)
@@ -359,6 +397,11 @@ func TestSecopsDriverRefusesAHomeOutsideScratch(t *testing.T) {
 			return map[string]string{"MARVEL_HOME": filepath.Join(root, "s", "link")}
 		}},
 	}
+	t.Run("control: marvel home inside scratch", func(t *testing.T) {
+		runDriverGuard(t, func(root string) map[string]string {
+			return map[string]string{"MARVEL_HOME": filepath.Join(root, "s", "h", ".marvel")}
+		}).passes(t)
+	})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			runDriverGuard(t, c.env).refused(t, "MARVEL_HOME")
@@ -374,6 +417,9 @@ func TestSecopsDriverRefusesASocketOutsideScratch(t *testing.T) {
 		{"socket outside", func(root string) map[string]string {
 			return map[string]string{"MARVEL_SOCKET": filepath.Join(root, "real", ".marvel", "run", "marvel.sock")}
 		}},
+		{"socket beside the scratch directory, with the same name prefix", func(root string) map[string]string {
+			return map[string]string{"MARVEL_SOCKET": filepath.Join(root, "s2", ".marvel", "run", "marvel.sock")}
+		}},
 		{"socket a link into the scratch directory that leads out", func(root string) map[string]string {
 			if err := os.Symlink(filepath.Join(root, "real", ".marvel", "run"), filepath.Join(root, "s", "runlink")); err != nil {
 				t.Fatal(err)
@@ -381,33 +427,14 @@ func TestSecopsDriverRefusesASocketOutsideScratch(t *testing.T) {
 			return map[string]string{"MARVEL_SOCKET": filepath.Join(root, "s", "runlink", "marvel.sock")}
 		}},
 	}
+	t.Run("control: socket inside scratch", func(t *testing.T) {
+		runDriverGuard(t, func(root string) map[string]string {
+			return map[string]string{"MARVEL_SOCKET": filepath.Join(root, "s", "h", ".marvel", "run", "marvel.sock")}
+		}).passes(t)
+	})
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			runDriverGuard(t, c.env).refused(t, "MARVEL_SOCKET")
 		})
-	}
-}
-
-// The control: a layout that is entirely inside scratch passes the guard and
-// the driver injects, so the refusals above are the guard's and not a script
-// that does nothing.
-func TestSecopsDriverGuardLetsAScratchReelThrough(t *testing.T) {
-	g := runDriverGuard(t, func(root string) map[string]string {
-		return map[string]string{"MARVEL_HOME": filepath.Join(root, "s", "h", ".marvel")}
-	})
-	if g.status != 0 {
-		t.Errorf("guard-control-status: a reel whose marvel home is inside TAPE_SCRATCH must run and exit 0, and it exited %d; output:\n%s", g.status, g.out)
-	}
-	injects := 0
-	for _, c := range g.calls {
-		if strings.HasPrefix(c, "inject ") {
-			injects++
-		}
-	}
-	if injects != 10 {
-		t.Errorf("guard-control-injects: reel 1 has 10 hops and the stand-in must record 10 injects, it recorded %d: %q", injects, g.calls)
-	}
-	if len(g.calls) > 0 && !strings.HasPrefix(g.calls[0], "inject secops/monitoring-triager-g1-0 ") {
-		t.Errorf("guard-control-first: the first call must be the triager's inject, it was %q", g.calls[0])
 	}
 }
