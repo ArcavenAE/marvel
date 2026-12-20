@@ -404,15 +404,22 @@ if ! declare -F secops_end_recorded >/dev/null; then echo "defined=no"; exit 0; 
 echo "defined=yes"
 secops_proc_start() { cat "$PWD/start"; }
 secops_proc_args() { cat "$PWD/args"; }
-bystander() { sleep 300 </dev/null >/dev/null 2>&1 & echo $!; }
+# end_if_running ends one of this shell's own background jobs, and only while
+# the shell's job table still lists it as running, so a pid the shell has
+# already reaped, and the host may have reused, is never signalled.
+end_if_running() {
+  case " $(jobs -rp | tr '\n' ' ') " in *" $1 "*) kill -KILL "$1" 2>/dev/null ;; esac
+}
 check() { # name, recorded start, recorded sock, expected: ended|kept
-  local pid; pid=$(bystander)
+  local pid
+  sleep 300 </dev/null >/dev/null 2>&1 &
+  pid=$!
   sleep 0.3
   echo "pid=$pid" >>"$PWD/pids"
   secops_end_recorded "$pid" "$2" "$3" >/dev/null 2>&1
   sleep 0.3
   if kill -0 "$pid" 2>/dev/null; then echo "$1=kept"; else echo "$1=ended"; fi
-  kill -KILL "$pid" 2>/dev/null
+  end_if_running "$pid"
 }
 echo "tmux -u -L marvel-abc new-session" >"$PWD/args"
 echo "A" >"$PWD/start"
@@ -434,7 +441,7 @@ sleep 0.3
 secops_end_recorded "$trapper" A "" >/dev/null 2>&1
 sleep 0.3
 if kill -0 "$trapper" 2>/dev/null; then echo "start-changes-after-term=kept"; else echo "start-changes-after-term=ended"; fi
-kill -KILL "$trapper" 2>/dev/null
+end_if_running "$trapper"
 `)
 	cmd.Dir = root
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + root}
