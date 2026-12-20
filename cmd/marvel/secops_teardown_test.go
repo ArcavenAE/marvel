@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -478,7 +479,9 @@ end_if_running "$trapper"
 // to stand for a host with no /proc, and a stand-in ps answers the same lstart
 // for every pid, as a reuse within one second would. The readers must give
 // nothing, the sweep must keep the process, and the teardown must name the
-// pids it left running.
+// pids it left running. The teardown itself is run on the same empty root,
+// over a stand-in tmux that reports one pane pid and one server pid: it must
+// name both on stderr and leave both alive.
 func TestSecopsSweepFailsClosedWithoutProc(t *testing.T) {
 	root := shorttmp.Dir(t)
 	reel, err := os.ReadFile(filepath.Join("..", "..", "scripts", "secops-reel.sh"))
@@ -488,10 +491,20 @@ func TestSecopsSweepFailsClosedWithoutProc(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "secops-reel.sh"), reel, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range []string{"bin", "noproc"} {
-		if err := os.Mkdir(filepath.Join(root, d), 0o755); err != nil {
+	for _, d := range []string{"bin", "noproc", "tt/tmux-0"} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// A listening socket for the teardown to find under TMUX_TMPDIR.
+	ln, err := net.Listen("unix", filepath.Join(root, "tt", "tmux-0", "default"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	tmuxStub := "#!/bin/sh\ncase \"$*\" in *list-panes*) echo \"$SECOPS_TEST_PANE\" ;; *display*) echo \"$SECOPS_TEST_SERVER\" ;; esac\n"
+	if err := os.WriteFile(filepath.Join(root, "bin", "tmux"), []byte(tmuxStub), 0o755); err != nil {
+		t.Fatal(err)
 	}
 	stub := "#!/bin/sh\ncase \"$*\" in *lstart*) echo 'Sat Dec 20 02:00:00 2026' ;; *) echo 'tmux -u -L marvel-abc' ;; esac\n"
 	if err := os.WriteFile(filepath.Join(root, "bin", "ps"), []byte(stub), 0o755); err != nil {
@@ -511,9 +524,25 @@ secops_end_recorded "$pid" "Sat Dec 20 02:00:00 2026" "" >/dev/null 2>&1
 echo "status=$?"
 sleep 0.3
 if kill -0 "$pid" 2>/dev/null; then echo "process=kept"; else echo "process=ended"; fi
+echo "pid=$pid"
 echo "report=$(secops_report_left "$pid" 999999 2>&1 | tr '\n' ' ')"
 if kill -0 "$pid" 2>/dev/null; then echo "after-report=kept"; else echo "after-report=ended"; fi
-case " $(jobs -rp | tr '\n' ' ') " in *" $pid "*) kill -KILL "$pid" 2>/dev/null ;; esac
+sleep 300 </dev/null >/dev/null 2>&1 &
+pane=$!
+sleep 300 </dev/null >/dev/null 2>&1 &
+server=$!
+sleep 0.3
+export SECOPS_TEST_PANE=$pane SECOPS_TEST_SERVER=$server TAPE_SCRATCH="$PWD" TMUX_TMPDIR="$PWD/tt"
+echo "pane=$pane"
+echo "server=$server"
+secops_teardown 2>"$PWD/td.err" >/dev/null
+echo "td-status=$?"
+echo "td-err=$(tr '\n' ' ' <"$PWD/td.err")"
+if kill -0 "$pane" 2>/dev/null; then echo "td-pane=kept"; else echo "td-pane=ended"; fi
+if kill -0 "$server" 2>/dev/null; then echo "td-server=kept"; else echo "td-server=ended"; fi
+for j in "$pid" "$pane" "$server"; do
+  case " $(jobs -rp | tr '\n' ' ') " in *" $j "*) kill -KILL "$j" 2>/dev/null ;; esac
+done
 `)
 	cmd.Dir = root
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + root}
@@ -530,6 +559,28 @@ case " $(jobs -rp | tr '\n' ' ') " in *" $pid "*) kill -KILL "$pid" 2>/dev/null 
 	}
 	if !strings.Contains(text, "process=kept\n") {
 		t.Errorf("no-proc-sweep: with no /proc the sweep must keep the process, and it was ended on a one-second lstart; output:\n%s", text)
+	}
+	pidOf := func(key string) string {
+		m := regexp.MustCompile(`(?m)^` + key + `=(\d+)$`).FindStringSubmatch(text)
+		if m == nil {
+			return ""
+		}
+		return m[1]
+	}
+	livePid := pidOf("pid")
+	if livePid == "" || !regexp.MustCompile(`(?m)^report=.*left running.*[ :]`+livePid+`( |$)`).MatchString(text) {
+		t.Errorf("report-names-pid: the report must name the live pid %q it left running; output:\n%s", livePid, text)
+	}
+	pane, server := pidOf("pane"), pidOf("server")
+	errLine := regexp.MustCompile(`(?m)^td-err=(.*)$`).FindStringSubmatch(text)
+	named := func(pid string) bool {
+		return pid != "" && errLine != nil && regexp.MustCompile(`(^|[ :])`+pid+`( |$)`).MatchString(errLine[1])
+	}
+	if !named(pane) || !named(server) {
+		t.Errorf("teardown-report: with no /proc the teardown must name the pane pid %q and the server pid %q it left running on stderr; output:\n%s", pane, server, text)
+	}
+	if !strings.Contains(text, "td-pane=kept\n") || !strings.Contains(text, "td-server=kept\n") {
+		t.Errorf("teardown-keeps: with no /proc the teardown must signal neither the pane pid nor the server pid; output:\n%s", text)
 	}
 	if !regexp.MustCompile(`(?m)^report=.*left running.*`).MatchString(text) || strings.Contains(text, "999999") || !strings.Contains(text, "after-report=kept\n") {
 		t.Errorf("no-proc-report: the teardown must name the pids it left running that are still alive (and not a dead one), and signal none; output:\n%s", text)
