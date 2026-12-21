@@ -29,7 +29,10 @@ type cpDaemon struct {
 
 func newCPDaemon(t *testing.T, reply func(daemonrpc.Request) any) *cpDaemon {
 	t.Helper()
-	t.Setenv("HOME", shorttmp.Dir(t))
+	home := shorttmp.Dir(t)
+	t.Setenv("HOME", home)
+	// paths.Default prefers MARVEL_HOME, so it is pinned too.
+	t.Setenv("MARVEL_HOME", filepath.Join(home, ".marvel"))
 	sock := filepath.Join(shorttmp.Dir(t), "d.sock")
 	l, err := net.Listen("unix", sock)
 	if err != nil {

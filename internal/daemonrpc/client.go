@@ -100,7 +100,7 @@ func SendRequest(socketPath string, req Request) (*Response, error) {
 // this when the caller has a per-cluster identity key or known_hosts
 // file it wants to thread through.
 func SendRequestWith(socketPath string, req Request, opts DialOptions) (*Response, error) {
-	if secretBearingMethods[req.Method] && IsBareTCP(socketPath) {
+	if (secretBearingMethods[req.Method] || fileMethods[req.Method]) && IsBareTCP(socketPath) {
 		return nil, fmt.Errorf("%w: %s goes only over a unix socket, mrvl:// or ssh://", ErrSecretOverBareTCP, req.Method)
 	}
 	if fileMethods[req.Method] {
@@ -672,11 +672,14 @@ func IsBareTCP(addr string) bool {
 // file method would be sent without a key the caller named.
 var ErrNoExplicitIdentity = errors.New("this call needs an explicit identity")
 
-// fileMethods are the methods that move a file to or from a daemon's jail.
+// fileMethods are the methods that move a file to or from a daemon's jail. A
+// file's bytes may be private and no key is named on bare TCP, so they are
+// refused there as the secret-bearing methods are.
 var fileMethods = map[string]bool{MethodFilePut: true, MethodFileGet: true}
 
 // ErrSecretOverBareTCP is returned, before any connection is made, when a
-// request that carries or returns a secret is aimed at a bare TCP address.
+// request that carries or returns a secret, or a file, is aimed at a bare TCP
+// address.
 var ErrSecretOverBareTCP = errors.New("refusing to send a secret-bearing request over bare TCP")
 
 // secretBearingMethods are the methods whose params or result hold a

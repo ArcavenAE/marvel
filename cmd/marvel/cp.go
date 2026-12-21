@@ -109,13 +109,17 @@ type cpClientLine struct {
 	Actual    int64  `json:"actual"`
 	SHA256    string `json:"sha256,omitempty"`
 	Outcome   string `json:"outcome"`
+	Rule      string `json:"rule,omitempty"`
 }
 
 func (c cpClient) line(direction, path, outcome string, size int64, sum string) {
-	b, err := json.Marshal(cpClientLine{
-		Time: time.Now().UTC().Format(time.RFC3339Nano), Cluster: c.cluster, Direction: direction,
-		Workspace: c.workspace, Path: path, Actual: size, SHA256: sum, Outcome: outcome,
-	})
+	c.print(cpClientLine{Direction: direction, Path: path, Actual: size, SHA256: sum, Outcome: outcome})
+}
+
+func (c cpClient) print(l cpClientLine) {
+	l.Time = time.Now().UTC().Format(time.RFC3339Nano)
+	l.Cluster, l.Workspace = c.cluster, c.workspace
+	b, err := json.Marshal(l)
 	if err != nil {
 		return
 	}
@@ -175,7 +179,13 @@ func (c cpClient) failed(direction, path string, size int64, sum string, err err
 	case errors.As(err, &unknown):
 		c.line(direction, path, "unknown", size, sum)
 	case strings.HasPrefix(err.Error(), "refused:"):
-		c.line(direction, path, "refused", size, sum)
+		// The wire form is "refused: <rule> (<detail>)" (U4). A K1 line carries
+		// no digest, which would fingerprint a credential (U1).
+		rule, _, _ := strings.Cut(strings.TrimPrefix(err.Error(), "refused: "), " ")
+		if rule == "K1" {
+			sum = ""
+		}
+		c.print(cpClientLine{Direction: direction, Path: path, Actual: size, SHA256: sum, Outcome: "refused", Rule: rule})
 	}
 	return err
 }
@@ -225,12 +235,20 @@ func (c cpClient) pull(remote, local string) error {
 	if err := c.call(daemonrpc.MethodFileGet, api.FileGetRequest{Workspace: c.workspace, Path: remote}, &res); err != nil {
 		return c.failed("get", remote, 0, "", err)
 	}
+	// The daemon has served the read from here on, so every return prints the
+	// client's line, with the daemon's digest to match its read line (U3).
 	sum := sha256.Sum256(res.Content)
 	if int64(len(res.Content)) != res.Bytes || hex.EncodeToString(sum[:]) != res.SHA256 {
+		c.line("get", remote, "failed", res.Bytes, res.SHA256)
 		return fmt.Errorf("the bytes received do not match the daemon's size and sha256; %s is unchanged", local)
 	}
 	if err := c.place(local, res.Content); err != nil {
+		c.line("get", remote, "failed", res.Bytes, res.SHA256)
 		return err
+	}
+	if err := syncDir(filepath.Dir(local)); err != nil {
+		c.line("get", remote, "unknown", res.Bytes, res.SHA256)
+		return fmt.Errorf("%s was placed and its directory could not be synced: %w", local, err)
 	}
 	c.line("get", remote, "read", res.Bytes, res.SHA256)
 	return nil
@@ -279,4 +297,14 @@ func (c cpClient) place(local string, content []byte) error {
 		return os.Rename(tmp, local)
 	}
 	return os.Link(tmp, local)
+}
+
+// syncDir makes a name just placed in dir durable (O1).
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return d.Sync()
 }
