@@ -845,9 +845,10 @@ func TestCpPullCallsSyncOnTheDirectoryAfterPlacing(t *testing.T) {
 	}
 }
 
-// The bytes sent are those of the file K1 checked. A source whose path changes
-// between the resolve and the read is refused, and nothing is sent.
-func TestCpPushRefusesASourceThatChangesWhileItIsRead(t *testing.T) {
+// The bytes sent are those of the file K1 judged. The file is reached through
+// the directories the walk holds, so a path that changes once it has been walked
+// changes nothing: the file that was walked is the one sent.
+func TestCpPushOfASourceThatChangesWhileItIsReadSendsNoK1Bytes(t *testing.T) {
 	ordinary, secret := []byte("ordinary text\n"), []byte("a private key\n")
 	must := func(t *testing.T, err error) {
 		t.Helper()
@@ -881,7 +882,7 @@ func TestCpPushRefusesASourceThatChangesWhileItIsRead(t *testing.T) {
 				must(t, os.Mkdir(filepath.Join(root, dir), 0o700))
 				must(t, os.WriteFile(filepath.Join(root, dir, "notes.txt"), content, 0o600))
 			}
-			d := newCPDaemon(t, cpPutAnswers(cpSum(secret), len(secret)))
+			d := newCPDaemon(t, cpPutAnswers(cpSum(ordinary), len(ordinary)))
 			was := cpPushStep
 			t.Cleanup(func() { cpPushStep = was })
 			cpPushStep = func(step string) {
@@ -893,11 +894,11 @@ func TestCpPushRefusesASourceThatChangesWhileItIsRead(t *testing.T) {
 				}
 			}
 			out, err := runCP(filepath.Join(root, "work", "notes.txt"), "lab:copy.txt")
-			if err == nil {
-				t.Errorf("a push whose source changed under it succeeded:\n%s", out)
+			if err != nil || !cpCarries(d, ordinary) {
+				t.Errorf("the push of the file that was walked: err = %v, sent = %v\n%s", err, cpCarries(d, ordinary), out)
 			}
-			if n := len(d.requests()); n != 0 {
-				t.Errorf("%d requests reached the daemon, want none", n)
+			if cpCarries(d, secret) {
+				t.Errorf("a request carried the bytes of the K1 file:\n%s", out)
 			}
 			if strings.Contains(out, cpSum(secret)) {
 				t.Errorf("the client's output holds the digest of the K1 file:\n%s", out)

@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -229,54 +228,9 @@ func (c cpClient) failed(direction, path string, size int64, sum string, err err
 }
 
 // cpPushStep is a test's place to change the source's directories while push
-// reads it: "resolved" runs before the open, "read" after the read, and "again"
-// after the second resolve and before the comparison.
+// reads it: "resolved" runs once the walk holds the file and before it is
+// read, and "read" after the read.
 var cpPushStep = func(string) {}
-
-// readSource reads the file local names and returns the path K1 is to check.
-// The bytes come from one descriptor, and after the read local must still
-// resolve to that path and that path must still name the file read. Otherwise
-// a directory or the file was changed meanwhile, and the path says nothing
-// about the bytes.
-func readSource(local string) (string, []byte, error) {
-	source, err := filepath.EvalSymlinks(local)
-	if err != nil {
-		return "", nil, err
-	}
-	cpPushStep("resolved")
-	// The resolved path has no links, so one found at the end of it is new.
-	// O_NONBLOCK keeps a pipe put there from holding the open.
-	f, err := os.OpenFile(source, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return "", nil, err
-	}
-	defer func() { _ = f.Close() }()
-	opened, err := f.Stat()
-	if err != nil {
-		return "", nil, err
-	}
-	if !opened.Mode().IsRegular() {
-		return "", nil, fmt.Errorf("%s is not a regular file", local)
-	}
-	content, err := io.ReadAll(f)
-	if err != nil {
-		return "", nil, err
-	}
-	cpPushStep("read")
-	again, err := filepath.EvalSymlinks(local)
-	if err != nil {
-		return "", nil, err
-	}
-	cpPushStep("again")
-	named, err := os.Lstat(again)
-	if err != nil {
-		return "", nil, err
-	}
-	if again != source || !os.SameFile(opened, named) {
-		return "", nil, fmt.Errorf("%s changed while it was read; nothing was sent", local)
-	}
-	return source, content, nil
-}
 
 func (c cpClient) push(local, remote string) error {
 	fi, err := os.Stat(local)
@@ -289,7 +243,7 @@ func (c cpClient) push(local, remote string) error {
 	if fi.Size() > daemonrpc.DefaultMaxRequestBytes {
 		return fmt.Errorf("%s is %d bytes, more than one request can carry", local, fi.Size())
 	}
-	source, content, err := readSource(local)
+	source, content, err := readWalked(local)
 	if err != nil {
 		return err
 	}

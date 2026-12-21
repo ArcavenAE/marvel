@@ -19,10 +19,13 @@ func cpCarries(d *cpDaemon, content []byte) bool {
 	return false
 }
 
-// K1 is judged on the file the descriptor read. A parent that is swapped for a
-// link into a K1 directory after the first resolve, swapped back before the
-// second resolve and swapped again before the comparison leaves every check on
-// the path string satisfied, so the K1 bytes must not go out under a clean path.
+// K1 is judged on the file the descriptor read. A parent swapped for a link into
+// a K1 directory, swapped back and swapped again leaves every check on a path
+// string satisfied, so the K1 bytes must not go out under a clean path. The row
+// pins only the moments it swaps at: a check that re-reads a path at another
+// moment passes it. What closes the hole is that the file is reached by a walk
+// of descriptors (walkSource), and TestCpWalkNamesTheDirectoriesItWalked pins
+// that walk's result.
 func TestCpPushThatIsSwappedThreeTimesSendsNoK1Bytes(t *testing.T) {
 	ordinary, secret := []byte("ordinary text\n"), []byte("a private key\n")
 	root := t.TempDir()
@@ -54,7 +57,7 @@ func TestCpPushThatIsSwappedThreeTimesSendsNoK1Bytes(t *testing.T) {
 			}
 		}
 	}
-	d := newCPDaemon(t, cpPutAnswers(cpSum(secret), len(secret)))
+	d := newCPDaemon(t, cpPutAnswers(cpSum(ordinary), len(ordinary)))
 	was := cpPushStep
 	t.Cleanup(func() { cpPushStep = was })
 	cpPushStep = func(step string) {
@@ -127,6 +130,79 @@ func TestCpPushOfPathsThatNeedAWalkSendsTheFile(t *testing.T) {
 		out, err := runCP(local, "lab:copy.txt")
 		if err != nil || !cpCarries(d, content) || !strings.Contains(out, cpSum(content)) {
 			t.Errorf("%s: err = %v, sent = %v\n%s", name, err, cpCarries(d, content), out)
+		}
+	}
+}
+
+// The path K1 judges is the path of the directories the walk held, which is
+// what the file system resolves the name to.
+func TestCpWalkNamesTheDirectoriesItWalked(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"work", "work/sub", "gate"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"work/notes.txt", "gate/notes.txt"} {
+		if err := os.WriteFile(filepath.Join(root, f), []byte("x\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{
+		"dl":    filepath.Join(root, "work", "sub"),
+		"rel":   "work/notes.txt",
+		"first": "rel",
+		"abs":   filepath.Join(root, "work", "notes.txt"),
+		"up":    "work/sub/../notes.txt",
+	} {
+		if err := os.Symlink(target, filepath.Join(root, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(filepath.Join(root, "gate"), 0o100); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(root, "gate"), 0o700) })
+	for _, local := range []string{
+		root + "/work/notes.txt",
+		root + "/dl/../notes.txt",
+		root + "/first",
+		root + "/abs",
+		root + "/up",
+		root + "//work/./notes.txt",
+		root + "/gate/notes.txt",
+		root + "/work/sub/../../work/notes.txt",
+	} {
+		want, err := filepath.EvalSymlinks(local)
+		if err != nil {
+			t.Fatalf("%s: %v", local, err)
+		}
+		f, got, err := walkSource(local)
+		if err != nil {
+			t.Errorf("%s: %v", local, err)
+			continue
+		}
+		_ = f.Close()
+		if got != want {
+			t.Errorf("%s: the walk names %q, the file system resolves it to %q", local, got, want)
+		}
+	}
+	for name, local := range map[string]string{
+		"a link loop":        root + "/loop",
+		"a file as a parent": root + "/work/notes.txt/x",
+		"a directory":        root + "/work",
+	} {
+		if name == "a link loop" {
+			if err := os.Symlink(root+"/loop", root+"/loop"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if f, _, err := walkSource(local); err == nil {
+			_ = f.Close()
+			t.Errorf("%s: the walk of %s succeeded", name, local)
 		}
 	}
 }
