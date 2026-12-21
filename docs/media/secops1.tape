@@ -80,10 +80,8 @@ Hide
 Ctrl+B
 Type "d"
 Sleep 2s
-Type "secops1_cleanup && echo cleanup-ok-$((40+2))" Enter
-Sleep 20s
-Ctrl+C
-Sleep 1s
-Type "tail -n 22 $TAPE_SCRATCH/tr | cut -c1-110" Enter
+Type "( secops1_cleanup; echo rc=$? ) >$TAPE_SCRATCH/co 2>&1 </dev/null &" Enter
+Sleep 30s
+Type "cat $TAPE_SCRATCH/co; tail -n 24 $TAPE_SCRATCH/tr | cut -c1-110" Enter
 Sleep 3s
 Wait+Screen@5s /NEVER-MATCHES/
