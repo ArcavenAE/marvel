@@ -227,6 +227,10 @@ func (c cpClient) failed(direction, path string, size int64, sum string, err err
 	return err
 }
 
+// cpPushStep is a test's place to change the source's directories while push
+// reads it: "resolved" runs before the open, "read" after the read.
+var cpPushStep = func(string) {}
+
 func (c cpClient) push(local, remote string) error {
 	fi, err := os.Stat(local)
 	if err != nil {
@@ -244,10 +248,12 @@ func (c cpClient) push(local, remote string) error {
 	if err != nil {
 		return err
 	}
+	cpPushStep("resolved")
 	content, err := os.ReadFile(source)
 	if err != nil {
 		return err
 	}
+	cpPushStep("read")
 	sum := sha256.Sum256(content)
 	req := api.FilePutRequest{
 		Workspace: c.workspace, Path: remote, Size: int64(len(content)),

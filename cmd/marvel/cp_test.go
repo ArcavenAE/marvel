@@ -842,3 +842,64 @@ func TestCpPullCallsSyncOnTheDirectoryAfterPlacing(t *testing.T) {
 		}
 	}
 }
+
+// The bytes sent are those of the file K1 checked. A source whose path changes
+// between the resolve and the read is refused, and nothing is sent.
+func TestCpPushRefusesASourceThatChangesWhileItIsRead(t *testing.T) {
+	ordinary, secret := []byte("ordinary text\n"), []byte("a private key\n")
+	must := func(t *testing.T, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Each row changes root/work/notes.txt once the path is resolved. The
+	// secret is at root/credentials/notes.txt, a K1 path.
+	swapParent := func(t *testing.T, root string) {
+		must(t, os.Rename(filepath.Join(root, "work"), filepath.Join(root, "aside")))
+		must(t, os.Symlink(filepath.Join(root, "credentials"), filepath.Join(root, "work")))
+	}
+	restoreParent := func(t *testing.T, root string) {
+		must(t, os.Rename(filepath.Join(root, "work"), filepath.Join(root, "spent")))
+		must(t, os.Rename(filepath.Join(root, "aside"), filepath.Join(root, "work")))
+	}
+	swapFile := func(t *testing.T, root string) {
+		file := filepath.Join(root, "work", "notes.txt")
+		must(t, os.Rename(file, file+".aside"))
+		must(t, os.Symlink(filepath.Join(root, "credentials", "notes.txt"), file))
+	}
+	for name, row := range map[string]struct{ resolved, read func(*testing.T, string) }{
+		"parent swapped":                  {resolved: swapParent},
+		"parent swapped and swapped back": {resolved: swapParent, read: restoreParent},
+		"file swapped for a link":         {resolved: swapFile},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			for dir, content := range map[string][]byte{"work": ordinary, "credentials": secret} {
+				must(t, os.Mkdir(filepath.Join(root, dir), 0o700))
+				must(t, os.WriteFile(filepath.Join(root, dir, "notes.txt"), content, 0o600))
+			}
+			d := newCPDaemon(t, cpPutAnswers(cpSum(secret), len(secret)))
+			was := cpPushStep
+			t.Cleanup(func() { cpPushStep = was })
+			cpPushStep = func(step string) {
+				switch {
+				case step == "resolved" && row.resolved != nil:
+					row.resolved(t, root)
+				case step == "read" && row.read != nil:
+					row.read(t, root)
+				}
+			}
+			out, err := runCP(filepath.Join(root, "work", "notes.txt"), "lab:copy.txt")
+			if err == nil {
+				t.Errorf("a push whose source changed under it succeeded:\n%s", out)
+			}
+			if n := len(d.requests()); n != 0 {
+				t.Errorf("%d requests reached the daemon, want none", n)
+			}
+			if strings.Contains(out, cpSum(secret)) {
+				t.Errorf("the client's output holds the digest of the K1 file:\n%s", out)
+			}
+		})
+	}
+}
