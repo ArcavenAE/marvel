@@ -250,6 +250,23 @@ func TestLoadAuthorizedKeysScopeOptionForms(t *testing.T) {
 		"quoted name, other case":  {`Marvel-Scope""="file" `, skipped},
 		"quoted bare name":         {`marvel-scope"" `, skipped},
 		"quoted repeat":            {`marvel-scope="file",marvel-scope""="admin" `, skipped},
+		"whole option quoted":      {`"marvel-scope=file" `, skipped},
+		"whole quoted, not first":  {`restrict,"marvel-scope=file" `, skipped},
+		"whole quoted with value":  {`"marvel-scope=\"file\"" `, skipped},
+		"name in single quotes":    {`'marvel-scope'="file" `, skipped},
+		"single quoted option":     {`'marvel-scope=file' `, skipped},
+		"single quote after name":  {`marvel-scope'="file" `, skipped},
+		"escaped quotes in name":   {`marvel-scope\"\"="file" `, skipped},
+		"backslash in name":        {`marvel\-scope="file" `, skipped},
+		"colon for equals":         {`marvel-scope:"file" `, skipped},
+		"misspelled name":          {`marvl-scope="file" `, skipped},
+		"unlisted beside scope":    {`no-such-option,marvel-scope="file" `, skipped},
+		"listed options and scope": {`restrict,command="true",marvel-scope="file" `, ScopeFile},
+		"every listed option": {`agent-forwarding,cert-authority,command="echo a,b",environment="A=b",` +
+			`expiry-time="20990101",from="10.0.0.0/8",no-agent-forwarding,no-port-forwarding,no-pty,` +
+			`no-user-rc,no-X11-forwarding,permitlisten="8080",permitopen="host:80",port-forwarding,` +
+			`principals="a",pty,no-touch-required,verify-required,restrict,tunnel="0",user-rc,X11-forwarding `, ScopeAdmin},
+		"listed name, other case": {`Restrict,NO-PTY `, ScopeAdmin},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
