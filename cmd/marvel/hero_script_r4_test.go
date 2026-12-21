@@ -53,8 +53,8 @@ cleanup`
 func TestHeroCleanupEndsTheServerOnAnyStatusButNoServer(t *testing.T) {
 	t.Run("control: status 1 is no server and a clean teardown", func(t *testing.T) {
 		code, out, calls := runCleanupK(t, "1", "0")
-		if code != 0 || !strings.Contains(out, "clean teardown") || strings.Contains(calls, "kill-server") {
-			t.Errorf("cleanup-none: want exit 0, a clean teardown and no kill-server, got %d, %q, calls %q", code, out, calls)
+		if code != 0 || !strings.Contains(out, "clean teardown") || !strings.Contains(calls, "kill-server") {
+			t.Errorf("cleanup-none: want exit 0, a clean teardown and a kill-server (a status of 1 does not prove the server is gone), got %d, %q, calls %q", code, out, calls)
 		}
 	})
 	for _, rc := range []string{"2", "126", "127", "134", "137", "143"} {

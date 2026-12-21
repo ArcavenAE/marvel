@@ -51,10 +51,10 @@ cleanup`
 }
 
 func TestHeroCleanupDoesNotCallATimedOutTmuxCheckClean(t *testing.T) {
-	t.Run("control: no tmux server is left", func(t *testing.T) {
+	t.Run("control: no tmux server is left, and the socket is gone", func(t *testing.T) {
 		code, out, calls := runCleanup(t, "1")
-		if code != 0 || !strings.Contains(out, "clean teardown") || strings.Contains(calls, "kill-server") {
-			t.Errorf("cleanup-none: want exit 0, a clean teardown and no kill-server, got %d, %q, calls %q", code, out, calls)
+		if code != 0 || !strings.Contains(out, "clean teardown") || !strings.Contains(calls, "kill-server") {
+			t.Errorf("cleanup-none: want exit 0, a clean teardown and a kill-server (a status of 1 does not prove the server is gone), got %d, %q, calls %q", code, out, calls)
 		}
 	})
 	t.Run("control: a tmux server with sessions is ended and the run fails", func(t *testing.T) {
