@@ -122,6 +122,10 @@ func TestHeroBoundedEndsACommandThatIgnoresTerm(t *testing.T) {
 		defer cancel()
 		args := append([]string{"-c", `. "$1"; shift; bounded "$@"`, "x", lib, limit}, command...)
 		cmd := exec.CommandContext(ctx, "bash", args...)
+		// A grandchild that outlives its shell holds the output pipe, so the
+		// read is cut off a little after the process ends and cannot hold the
+		// test to the command's own length.
+		cmd.WaitDelay = 2 * time.Second
 		began := time.Now()
 		out, err := cmd.CombinedOutput()
 		took := time.Since(began)
@@ -144,7 +148,7 @@ func TestHeroBoundedEndsACommandThatIgnoresTerm(t *testing.T) {
 		}
 	})
 	t.Run("control: a command that obeys TERM", func(t *testing.T) {
-		code, _, took := run("1", "sh", "-c", "sleep 20")
+		code, _, took := run("1", "sh", "-c", "exec sleep 20")
 		if code != 124 || took > 8*time.Second {
 			t.Errorf("bounded-term: a command that obeys TERM is ended at its limit with 124, got %d after %v", code, took)
 		}
