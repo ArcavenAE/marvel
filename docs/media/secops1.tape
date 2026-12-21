@@ -35,8 +35,9 @@ Set WindowBar Colorful
 # (cmd/marvel/tape_hidden_test.go). The first Show also follows a hidden
 # Sleep 500ms (cmd/marvel/tape_settle_test.go).
 # The wait needs a screen that holds only the prompt, so the shell enters tmux
-# with one pane and no status line, running a bash that reads only a one-line file that sets the prompt, so the
-# runner's startup file cannot replace it. A background job, started before that and
+# with one pane and no status line, running a bash that reads only a one-line file that sets the prompt and
+# sources scripts/secops1-pane-deadline.sh, so the runner's startup file cannot
+# replace the prompt and each command typed in view runs under a deadline. A background job, started before that and
 # ended by its own deadline, splits the other two panes in once the team is up.
 # Setup, not shown: the guard, scratch directories, the cleanup function with its
 # EXIT trap (the shell enters tmux without exec, so the trap stays), and the daemon.
@@ -48,9 +49,9 @@ Type@5ms `secops1_cleanup() { local rc=0 p e st said f_rc brc d sock n ms; bnd()
 Type `trap secops1_cleanup EXIT` Enter
 Type `marvel daemon >/dev/null 2>&1 &` Enter
 Type `export TAPE_DAEMON_PID=$!` Enter
-Type `ok=0; end=$((SECONDS + 30)); for i in $(seq 100); do [[ $SECONDS -lt $end ]] || break; if marvel reap >/dev/null 2>&1 & r=$! && { sleep 5 && kill -KILL $r 2>/dev/null & } && wait $r; then ok=1; break; fi; sleep 0.3; done; [[ $ok = 1 ]] || { echo "daemon never answered"; exit 1; }` Enter
+Type `ok=0; end=$((SECONDS + 30)); for i in $(seq 100); do [[ $SECONDS -lt $end ]] || break; if marvel reap >/dev/null 2>&1 & r=$!; { sleep 5 && kill -KILL $r; } >/dev/null 2>&1 & k=$!; wait $r; s=$?; kill $k 2>/dev/null; wait $k 2>/dev/null; ((s == 0)); then ok=1; break; fi; sleep 0.3; done; [[ $ok = 1 ]] || { echo "daemon never answered"; exit 1; }` Enter
 Type `( end=$((SECONDS + 90)); until marvel get sessions 2>/dev/null | grep -q triager; do ((SECONDS < end)) || exit 0; sleep 0.2; done; tmux -L reel split-window -v -b -l 35 -t reel:0.0 'tail -f "$SECOPS_LOG"'; tmux -L reel split-window -v -b -l 23 -t reel:0.0 'marvel get sessions -w 1 --columns team,role,name,state,age'; tmux -L reel select-pane -t reel:0.2 ) >/dev/null 2>&1 &` Enter
-Type `echo "PS1='\$ '" >"$TAPE_SCRATCH/rc"` Enter
+Type `echo "PS1='\$ '; . '$PWD/scripts/secops1-pane-deadline.sh'" >"$TAPE_SCRATCH/rc"` Enter
 Type `tmux -L reel -f /dev/null new-session -d -s reel -x 150 -y 46 "bash --rcfile $TAPE_SCRATCH/rc --noprofile" \; set-option status off` Enter
 Type `tmux -L reel attach -t reel` Enter
 Type "clear" Enter

@@ -145,11 +145,8 @@ exit 0
 	}
 }
 
-// The pane's two teardown commands were typed with no bound and followed by a
-// fixed sleep. A detach with Ctrl+B and d does not render: after it the VHS
-// terminal stops answering as soon as the outer shell runs a marvel or tmux
-// command (CI runs 50865121146, 50866771129 and 50867589073 on the bootstrap
-// branch). So the pane types its own stop and kill-server again, each as one
+// The pane types its own `marvel stop --teardown` and `tmux -L reel
+// kill-server` before the outer shell runs the cleanup, each as one
 // typed line that bounds the call: the call runs in the background, the line
 // polls it for a limit, and a call still alive at the limit gets TERM and then
 // KILL. The stand-ins ignore TERM and hang for 100 s.
