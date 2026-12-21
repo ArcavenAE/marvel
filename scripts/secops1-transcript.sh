@@ -201,7 +201,7 @@ out="$scratch/transcript.txt"
 
 echo "secops1-transcript: running the reel" >&2
 {
-  work_out=$(shown 60 work examples/secops.toml) || die "marvel work failed"
+  work_out=$(shown 60 work examples/secops.toml | sed "s# (socket .*)\$##") || die "marvel work failed"
   printf '%s\n' "${work_out//"$sock"/<scratch-socket>}"
   shown_driver 120 1 || die "the reel driver failed"
   cat "$log"
@@ -213,6 +213,7 @@ expected=10
 
 # A path on the recording host would slip past a label.
 if grep -q -F "$scratch" "$out"; then
+  grep -n -F "$scratch" "$out" >&2 || true
   die "the transcript still shows a path on the recording host"
 fi
 
