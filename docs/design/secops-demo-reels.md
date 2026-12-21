@@ -113,7 +113,7 @@ says so.
 
 ## The reels
 
-Reel 1, "Night shift" (`docs/media/secops-1-night-shift.tape`), the main
+Reel 1, "Night shift" (`docs/media/secops1.tape`), the main
 reel:
 1. The monitoring triager escalates an alert on dock-gw-02 to the incident
    commander.
@@ -129,7 +129,7 @@ reel:
 The last frame shows, in order: PASS, VULN-114 closed, source quiet,
 INC-0042 closed.
 
-Reel 2, "New threat" (`docs/media/secops-2-new-threat.tape`):
+Reel 2, "New threat" (`docs/media/secops2.tape`):
 1. Threat-intel posts an advisory.
 2. The detection writer writes `out/beacon.rule` and the tester prints PASS.
 3. The driver feeds a canned event, and the monitoring triager prints the
@@ -139,7 +139,7 @@ Reel 2, "New threat" (`docs/media/secops-2-new-threat.tape`):
 
 The last frame is the lesson landing at threat-intel.
 
-Reel 3, "Seat down" (`docs/media/secops-3-seat-down.tape`):
+Reel 3, "Seat down" (`docs/media/secops3.tape`):
 1. After hop 3 of the reel 1 chain, the driver runs
    `marvel kill secops/incident-response-commander-g1-0`.
 2. The watch table loses the row, and marvel starts the replacement. The
@@ -158,10 +158,13 @@ Each reel runs under 60 seconds.
   TMUX_TMPDIR and SECOPS_DIR are scratch directories from mktemp.
 - Every Show follows a clear, a hidden `Sleep 500ms`, and a `Wait+Screen`
   for a lone prompt (`tape_hidden_test.go`, `tape_settle_test.go`).
-- Each reel has a transcript script, `scripts/secops-<n>-transcript.sh`. It
-  runs the same marvel commands in the same order and writes
-  `docs/media/secops-<n>.txt`. A Go test per reel holds the tape and the
-  transcript equal, as `e1_tape_test.go` does.
+- Each reel has a transcript script, `scripts/secops<n>-transcript.sh`. It
+  runs the same commands in the same order and writes
+  `docs/media/secops<n>.txt`. The transcript holds the commands typed in the
+  bottom pane and the handoff log the driver leaves; it excludes the commands
+  that fill the watch and log panes. A Go test per reel holds the tape and the
+  transcript equal, as `e1_tape_test.go` does. The names carry no dash, because
+  the Tapes workflow's transcript input takes lowercase letters and digits.
 - Teardown runs `marvel stop --teardown` and then kills the scratch tmux
   server.
 
