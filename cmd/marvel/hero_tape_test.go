@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -319,6 +320,10 @@ func TestTapesWorkflowListsHeroOnUbuntuOnly(t *testing.T) {
 // since `go test -run <a name nothing matches>` prints "no tests to run" and
 // exits 0. The byte-for-byte diff against the committed copy stays a report.
 
+// driftJobIf is the condition the drift job has today. A different one, such as
+// `false`, would skip the job and so skip the check.
+const driftJobIf = "inputs.transcript == ''"
+
 type tapesStep struct {
 	Name            string `yaml:"name"`
 	If              string `yaml:"if"`
@@ -327,6 +332,7 @@ type tapesStep struct {
 }
 
 type tapesJob struct {
+	If              string      `yaml:"if"`
 	ContinueOnError any         `yaml:"continue-on-error"`
 	Steps           []tapesStep `yaml:"steps"`
 }
@@ -363,6 +369,9 @@ func driftStep(t *testing.T) (tapesJob, tapesStep) {
 // copy aside, empty, script, tests, pass marker.
 func driftStepProblems(job tapesJob, s tapesStep) []string {
 	var p []string
+	if job.If != driftJobIf {
+		p = append(p, "the drift job's if is `"+job.If+"`, and it must be `"+driftJobIf+"`, so the job runs on a normal run and is skipped on a bootstrap run only")
+	}
 	if s.If != "" && s.If != "true" {
 		p = append(p, "the step runs only under `if: "+s.If+"`")
 	}
@@ -387,8 +396,8 @@ func driftStepProblems(job tapesJob, s tapesStep) []string {
 	empty := idx(`(?m)^\s*(:\s*>|truncate -s 0|>)\s*"?docs/media/\$\{TAPE\}\.txt"?\s*$`)
 	script := idx(`(?m)^\s*"scripts/\$\{TAPE\}-transcript\.sh"`)
 	test := idx(`(?m)^\s*go test \./cmd/marvel -run "\^Test\$\{TAPE\^\}Transcript[^"]*"[^\n]*`)
-	pass := idx(`(?m)^\s*grep -q -- '--- PASS: Test\$\{TAPE\^\}Transcript`)
-	fail := idx(`(?m)^\s*! grep -q -- '--- FAIL`)
+	pass := idx(`(?m)^\s*grep -q -- "--- PASS: Test\$\{TAPE\^\}Transcript`)
+	fail := idx(`(?m)^\s*if grep -q -- '--- FAIL' [^;\n]*; then exit 1; fi\s*$`)
 	switch {
 	case cp < 0 || script < 0:
 		p = append(p, "the step no longer copies the committed transcript aside and runs the script, which this test reads")
@@ -411,10 +420,10 @@ func driftStepProblems(job tapesJob, s tapesStep) []string {
 		}
 	}
 	if pass < 0 || pass < test {
-		p = append(p, "the step must grep the log of the tests for `--- PASS: Test${TAPE^}Transcript`, so that a run of no tests fails")
+		p = append(p, "the step must grep the log of the tests for \"--- PASS: Test${TAPE^}Transcript\" in double quotes, since in single quotes ${TAPE^} never expands and the step fails on every run")
 	}
 	if fail < 0 || fail < test {
-		p = append(p, "the step must fail when the log holds `--- FAIL` (`! grep -q -- '--- FAIL' <log>`)")
+		p = append(p, "the step must fail when the log holds `--- FAIL`, written `if grep -q -- '--- FAIL' \"${log}\"; then exit 1; fi`, since a `!` pipeline does not stop a shell run under set -e unless it is the last command and the drift report follows")
 	}
 	if test < 0 || !strings.Contains(run[test:], "GITHUB_STEP_SUMMARY") || strings.Index(run[test:], "GITHUB_STEP_SUMMARY") > strings.Index(run[test:], "--- PASS: Test") {
 		p = append(p, "the log of the tests is not written to the run summary before the pass marker is read")
@@ -440,8 +449,8 @@ cp "docs/media/${TAPE}.txt" "${RUNNER_TEMP}/${TAPE}.txt"
 log="${RUNNER_TEMP}/${TAPE}-transcript-tests.log"
 go test ./cmd/marvel -run "^Test${TAPE^}Transcript" -count=1 -v >"${log}" 2>&1 || { cat "${log}"; exit 1; }
 cat "${log}" >>"${GITHUB_STEP_SUMMARY}"
-grep -q -- '--- PASS: Test${TAPE^}Transcript' "${log}"
-! grep -q -- '--- FAIL' "${log}"
+grep -q -- "--- PASS: Test${TAPE^}Transcript" "${log}"
+if grep -q -- '--- FAIL' "${log}"; then exit 1; fi
 `
 	cases := []struct {
 		name string
@@ -449,20 +458,96 @@ grep -q -- '--- PASS: Test${TAPE^}Transcript' "${log}"
 		step tapesStep
 		want int // problems; -1 means at least one
 	}{
-		{"the step as the note asks", tapesJob{}, tapesStep{Run: good}, 0},
-		{"a -run that matches no test", tapesJob{}, tapesStep{Run: strings.Replace(good, `"^Test${TAPE^}Transcript"`, `'^TestNoTranscript$'`, 1)}, -1},
-		{"no pass marker", tapesJob{}, tapesStep{Run: strings.Replace(good, "grep -q -- '--- PASS: Test${TAPE^}Transcript' \"${log}\"\n", "", 1)}, -1},
-		{"no fail check", tapesJob{}, tapesStep{Run: strings.Replace(good, "! grep -q -- '--- FAIL' \"${log}\"\n", "", 1)}, -1},
-		{"no emptying line", tapesJob{}, tapesStep{Run: strings.Replace(good, ": > \"docs/media/${TAPE}.txt\"\n", "", 1)}, -1},
-		{"a step under if: false", tapesJob{}, tapesStep{If: "false", Run: good}, -1},
-		{"a heredoc", tapesJob{}, tapesStep{Run: good + "cat <<EOF\nEOF\n"}, -1},
-		{"continue-on-error on the job", tapesJob{ContinueOnError: true}, tapesStep{Run: good}, -1},
-		{"a test line that cannot fail", tapesJob{}, tapesStep{Run: strings.Replace(good, " || { cat \"${log}\"; exit 1; }", " || true", 1)}, -1},
+		{"the step as the note asks", tapesJob{If: driftJobIf}, tapesStep{Run: good}, 0},
+		{"a -run that matches no test", tapesJob{If: driftJobIf}, tapesStep{Run: strings.Replace(good, `"^Test${TAPE^}Transcript"`, `'^TestNoTranscript$'`, 1)}, -1},
+		{"no pass marker", tapesJob{If: driftJobIf}, tapesStep{Run: strings.Replace(good, "grep -q -- \"--- PASS: Test${TAPE^}Transcript\" \"${log}\"\n", "", 1)}, -1},
+		{"a pass marker in single quotes", tapesJob{If: driftJobIf}, tapesStep{Run: strings.Replace(good, "\"--- PASS: Test${TAPE^}Transcript\"", "'--- PASS: Test${TAPE^}Transcript'", 1)}, -1},
+		{"a fail check that a set -e shell skips", tapesJob{If: driftJobIf}, tapesStep{Run: strings.Replace(good, "if grep -q -- '--- FAIL' \"${log}\"; then exit 1; fi\n", "! grep -q -- '--- FAIL' \"${log}\"\n", 1)}, -1},
+		{"a job under if: false", tapesJob{If: "false"}, tapesStep{Run: good}, -1},
+		{"a job with no if", tapesJob{}, tapesStep{Run: good}, -1},
+		{"no fail check", tapesJob{If: driftJobIf}, tapesStep{Run: strings.Replace(good, "if grep -q -- '--- FAIL' \"${log}\"; then exit 1; fi\n", "", 1)}, -1},
+		{"no emptying line", tapesJob{If: driftJobIf}, tapesStep{Run: strings.Replace(good, ": > \"docs/media/${TAPE}.txt\"\n", "", 1)}, -1},
+		{"a step under if: false", tapesJob{If: driftJobIf}, tapesStep{If: "false", Run: good}, -1},
+		{"a heredoc", tapesJob{If: driftJobIf}, tapesStep{Run: good + "cat <<EOF\nEOF\n"}, -1},
+		{"continue-on-error on the job", tapesJob{If: driftJobIf, ContinueOnError: true}, tapesStep{Run: good}, -1},
+		{"a test line that cannot fail", tapesJob{If: driftJobIf}, tapesStep{Run: strings.Replace(good, " || { cat \"${log}\"; exit 1; }", " || true", 1)}, -1},
 	}
 	for _, c := range cases {
 		got := driftStepProblems(c.job, c.step)
 		if (c.want == 0 && len(got) != 0) || (c.want < 0 && len(got) == 0) {
 			t.Errorf("%s: %d problems %q, want %d", c.name, len(got), got, c.want)
+		}
+	}
+}
+
+// The script is the tape's own recording of what the commands print, so it
+// must produce the transcript, and not copy one. A script that copies the file
+// the step set aside (in RUNNER_TEMP) or reads the committed docs/media copy
+// would write a transcript nobody recorded and pass every other check.
+func heroScriptProblems(text string) []string {
+	var p []string
+	if strings.Contains(text, "RUNNER_TEMP") {
+		p = append(p, "the script reads RUNNER_TEMP, where the drift step sets the committed copy aside")
+	}
+	write := regexp.MustCompile(`^\s*(cp|mv)\s+\S+\s+"?[^\s"]*docs/media/hero\.txt"?\s*$|>\s*"?[^\s"]*docs/media/hero\.txt"?`)
+	for i, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") || !strings.Contains(line, "hero.txt") {
+			continue
+		}
+		if !write.MatchString(line) {
+			p = append(p, "line "+strconv.Itoa(i+1)+" names hero.txt other than as the file it writes: "+strings.TrimSpace(line))
+		}
+	}
+	for _, want := range []struct{ re, what string }{
+		{`marvel"?\s+daemon`, "starts a marvel daemon"},
+		{`get sessions --columns role,generation,name,state,health,context,age`, "runs the snapshot listing the tape's watch pane shows"},
+		{`kill ` + heroKilled, "kills " + heroKilled},
+		{`shift ` + heroTeam, "shifts " + heroTeam},
+		{`work (examples/)?tour\.toml`, "applies examples/tour.toml"},
+	} {
+		if !regexp.MustCompile(want.re).MatchString(text) {
+			p = append(p, "the script never "+want.what)
+		}
+	}
+	return p
+}
+
+func TestHeroTranscriptScriptRunsTheCommandsAndCopiesNothing(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", "scripts", "hero-transcript.sh"))
+	if err != nil {
+		t.Fatalf("scripts/hero-transcript.sh is missing: %v", err)
+	}
+	for _, p := range heroScriptProblems(string(data)) {
+		t.Error(p)
+	}
+}
+
+func TestHeroScriptReaderReadsWhatItClaims(t *testing.T) {
+	good := `repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+(cd "$scratch/w" && exec "$scratch/bin/marvel" daemon --socket "$sock") &
+m work examples/tour.toml
+m get sessions --columns role,generation,name,state,health,context,age
+m kill demo/crew-worker-g1-1
+m shift demo/crew
+cp "$out" "$repo/docs/media/hero.txt"
+`
+	cases := []struct {
+		name string
+		text string
+		bad  bool
+	}{
+		{"a script that records the commands", good, false},
+		{"a copy of the file the step set aside", good + "cp \"$RUNNER_TEMP/hero.txt\" \"$out\"\n", true},
+		{"a copy of the committed file", good + "cp \"$repo/docs/media/hero.txt\" \"$out\"\n", true},
+		{"a cat of the committed file", good + "cat docs/media/hero.txt > \"$out\"\n", true},
+		{"no daemon", strings.Replace(good, "daemon", "version", 1), true},
+		{"no snapshot listing", strings.Replace(good, "get sessions --columns role,generation,name,state,health,context,age", "get sessions", 1), true},
+		{"no shift", strings.Replace(good, "m shift demo/crew\n", "", 1), true},
+	}
+	for _, c := range cases {
+		got := heroScriptProblems(c.text)
+		if (c.bad && len(got) == 0) || (!c.bad && len(got) != 0) {
+			t.Errorf("%s: %d problems %q, bad = %v", c.name, len(got), got, c.bad)
 		}
 	}
 }
