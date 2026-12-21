@@ -17,9 +17,8 @@ import (
 // cleanup keeps a failed status whenever the daemon had to be signalled, shows
 // marvel's own tmux server gone by the round 6 rule as well as the reel's, and
 // fails the run when `marvel stop --teardown` fails. Every wait in the tape has
-// a bound: the wait for the daemon to answer, and the two teardown commands that
-// the pane typed, which are now run only by the cleanup, in the outer shell,
-// after the pane detaches.
+// a bound: the wait for the daemon to answer, and the two teardown commands, which
+// the pane types through a bound, one typed line each.
 
 // A daemon that did not stop on `marvel stop --teardown` and was ended by TERM
 // leaves the run failed, as the transcript script and the hero cleanup do. The
