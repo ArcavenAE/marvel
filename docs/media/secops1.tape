@@ -80,8 +80,12 @@ Hide
 Ctrl+B
 Type "d"
 Sleep 2s
+Type "echo alive-$((40+2))" Enter
+Wait+Screen@10s /alive-42/
 Type "( secops1_cleanup; echo rc=$? ) >$TAPE_SCRATCH/co 2>&1 </dev/null &" Enter
-Sleep 30s
+Sleep 15s
+Type "echo alive2-$((40+2))" Enter
+Wait+Screen@10s /alive2-42/
 Type "cat $TAPE_SCRATCH/co; tail -n 24 $TAPE_SCRATCH/tr | cut -c1-110" Enter
 Sleep 3s
 Wait+Screen@5s /NEVER-MATCHES/
