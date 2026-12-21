@@ -174,9 +174,10 @@ jobs:
           : > "docs/media/${TAPE}.txt"
           "scripts/${TAPE}-transcript.sh"
           log="${RUNNER_TEMP}/${TAPE}-transcript-tests.log"
-          go test ./cmd/marvel -run "^Test${TAPE^}Transcript" -count=1 -v >"${log}" 2>&1 || { cat "${log}"; exit 1; }
+          name="$(printf '%s' "${TAPE}" | cut -c1 | tr '[:lower:]' '[:upper:]')${TAPE#?}"
+          go test ./cmd/marvel -run "^Test${name}Transcript" -count=1 -v >"${log}" 2>&1 || { cat "${log}"; exit 1; }
           cat "${log}" >>"${GITHUB_STEP_SUMMARY}"
-          grep -q -- "--- PASS: Test${TAPE^}Transcript" "${log}"
+          grep -q -- "--- PASS: Test${name}Transcript" "${log}"
           if grep -q -- '--- FAIL' "${log}"; then exit 1; fi
           scripts/tape-drift.sh "${RUNNER_TEMP}/${TAPE}.txt" "docs/media/${TAPE}.txt" >>"${GITHUB_STEP_SUMMARY}"
 
