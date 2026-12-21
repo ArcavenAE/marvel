@@ -243,6 +243,13 @@ func TestLoadAuthorizedKeysScopeOptionForms(t *testing.T) {
 		"repeated, narrow first":   {`marvel-scope="file",marvel-scope="admin" `, skipped},
 		"repeated, admin first":    {`marvel-scope="admin",marvel-scope="file" `, skipped},
 		"repeated in another case": {`marvel-scope="admin",Marvel-Scope="file" `, skipped},
+		"quotes after the name":    {`marvel-scope""="file" `, skipped},
+		"quotes before the name":   {`""marvel-scope="file" `, skipped},
+		"name in quotes":           {`"marvel-scope"="file" `, skipped},
+		"quotes inside the name":   {`marvel""-scope="file" `, skipped},
+		"quoted name, other case":  {`Marvel-Scope""="file" `, skipped},
+		"quoted bare name":         {`marvel-scope"" `, skipped},
+		"quoted repeat":            {`marvel-scope="file",marvel-scope""="admin" `, skipped},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
