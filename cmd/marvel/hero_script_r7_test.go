@@ -72,6 +72,13 @@ cleanup`
 		t.Errorf("cleanup-daemon-kill: the daemon (pid %d) ignores TERM and is still running after cleanup, which must follow TERM and a bounded wait with KILL; output %q", pid, out)
 		_ = syscall.Kill(pid, syscall.SIGKILL)
 	}
+	// KILL ended it, so no line may name the pid as still running, survived or
+	// outlived: that message belongs to a daemon the confirm found alive.
+	for _, l := range strings.Split(string(out), "\n") {
+		if strings.Contains(l, strconv.Itoa(pid)) && regexp.MustCompile(`(?i)still running|survived|outlived`).MatchString(l) {
+			t.Errorf("cleanup-daemon-survivor-line: a daemon that KILL ended is named as a survivor: %q", l)
+		}
+	}
 }
 
 // The confirm after KILL is bounded and names a survivor. A daemon_alive that
