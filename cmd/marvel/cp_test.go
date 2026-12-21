@@ -411,6 +411,105 @@ func TestCpPullOfAK1NamePrintsNoDigest(t *testing.T) {
 	}
 }
 
+// U1: a push reads through a local link, so the file the link resolves to is
+// named too, and a link with an ordinary name prints no digest of a K1 file.
+func TestCpPushThroughALinkToAK1FilePrintsNoDigest(t *testing.T) {
+	content := []byte("a private key\n")
+	// The subtest name goes into t.TempDir, so it must not be a K1 name itself.
+	for label, target := range map[string]string{
+		"auth file":        "auth.json",
+		"private key":      "id_ed25519",
+		"parent directory": "credentials/token",
+	} {
+		for _, tc := range []struct {
+			name, outcome string
+			reply         func(daemonrpc.Request) any
+		}{
+			{"written", "written", cpPutAnswers(cpSum(content), len(content))},
+			{"refused", "refused", func(daemonrpc.Request) any {
+				return daemonrpc.Response{Error: "refused: A3 (a detail)"}
+			}},
+			{"timed out", "unknown", nil},
+		} {
+			t.Run(label+" "+tc.name, func(t *testing.T) {
+				newCPDaemon(t, tc.reply)
+				out, _ := runCP(cpLink(t, target, content), "lab:copy.txt", "--timeout", "300ms")
+				if !strings.Contains(out, `"outcome":"`+tc.outcome+`"`) {
+					t.Fatalf("no %s line:\n%s", tc.outcome, out)
+				}
+				if strings.Contains(out, cpSum(content)) {
+					t.Errorf("the client's output holds the digest of the K1 file a link points to:\n%s", out)
+				}
+			})
+		}
+	}
+}
+
+// A link to an ordinary file keeps its digest.
+func TestCpPushThroughALinkToAnOrdinaryFileKeepsItsDigest(t *testing.T) {
+	content := []byte("some notes\n")
+	newCPDaemon(t, cpPutAnswers(cpSum(content), len(content)))
+	out, err := runCP(cpLink(t, "plain.txt", content), "lab:copy.txt")
+	if err != nil {
+		t.Fatalf("push: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, cpSum(content)) {
+		t.Errorf("the client's line lost the digest of an ordinary file:\n%s", out)
+	}
+}
+
+// cpLink writes content to target under a new directory and returns a link
+// named notes.txt there that points to it.
+func cpLink(t *testing.T, target string, content []byte) string {
+	t.Helper()
+	dir := t.TempDir()
+	file := filepath.Join(dir, filepath.FromSlash(target))
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "notes.txt")
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	return link
+}
+
+// U3: a daemon error that is not a refusal does not say whether the work was
+// done, and one of them says it may have been, so the client records unknown.
+func TestCpDaemonErrorThatIsNotARefusalPrintsAnUnknownLine(t *testing.T) {
+	const reply = "the file was placed and its directory could not be synced; the call may have landed"
+	content := []byte("to the daemon\n")
+	for _, tc := range []struct {
+		name, direction, remote string
+		push, digest            bool
+	}{
+		{"push", "put", "lab:a.txt", true, true},
+		{"push of a K1 name", "put", "lab:auth.json", true, false},
+		{"pull", "get", "lab:a.txt", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			newCPDaemon(t, func(daemonrpc.Request) any { return daemonrpc.Response{Error: reply} })
+			args := []string{tc.remote, filepath.Join(t.TempDir(), "a.txt")}
+			if tc.push {
+				args = []string{cpSource(t, "a.txt", content), tc.remote}
+			}
+			out, err := runCP(args...)
+			if err == nil || !strings.Contains(err.Error(), reply) {
+				t.Fatalf("err = %v, want the daemon's answer:\n%s", err, out)
+			}
+			if !strings.Contains(out, `"direction":"`+tc.direction+`"`) || !strings.Contains(out, `"outcome":"unknown"`) {
+				t.Fatalf("no unknown line for a daemon error that is not a refusal:\n%s", out)
+			}
+			if got := strings.Contains(out, cpSum(content)); got != tc.digest {
+				t.Errorf("the client's output holds the digest = %v, want %v:\n%s", got, tc.digest, out)
+			}
+		})
+	}
+}
+
 // U3: a put reply with another digest still has a client line, and on a K1
 // name neither digest is printed.
 func TestCpPushWithAMismatchedReplyPrintsItsLine(t *testing.T) {
