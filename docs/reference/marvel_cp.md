@@ -14,8 +14,9 @@ file is created mode 0600.
 
 A cluster reached over SSH needs a key you name, with --identity or the
 cluster's identity in the config; the SSH agent and default keys are never
-used. A timeout after the request was sent is reported as unknown: the daemon
-may still have done the work.
+used. A bare TCP address is refused: use a unix socket, mrvl:// or ssh://.
+A failure after the request was sent is reported as unknown: the daemon may
+still have done the work.
 
 cp is not for key material. Tokens, keys and credential files go through
 `marvel credential`.

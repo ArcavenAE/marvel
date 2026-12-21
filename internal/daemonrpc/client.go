@@ -134,7 +134,7 @@ func SendRequestWith(socketPath string, req Request, opts DialOptions) (*Respons
 	ex.enter(phaseReply, conn)
 
 	if _, err := conn.Write(encoded.Bytes()); err != nil {
-		return nil, ex.wrap(fmt.Errorf("send request: %w", err))
+		return nil, &SendError{Err: ex.wrap(fmt.Errorf("send request: %w", err))}
 	}
 
 	var resp Response

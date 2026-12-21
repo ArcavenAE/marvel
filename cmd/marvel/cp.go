@@ -17,6 +17,7 @@ import (
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/config"
+	"github.com/arcavenae/marvel/internal/daemon"
 	"github.com/arcavenae/marvel/internal/daemonrpc"
 )
 
@@ -43,8 +44,9 @@ file is created mode 0600.
 
 A cluster reached over SSH needs a key you name, with --identity or the
 cluster's identity in the config; the SSH agent and default keys are never
-used. A timeout after the request was sent is reported as unknown: the daemon
-may still have done the work.
+used. A bare TCP address is refused: use a unix socket, mrvl:// or ssh://.
+A failure after the request was sent is reported as unknown: the daemon may
+still have done the work.
 
 cp is not for key material. Tokens, keys and credential files go through
 ` + "`marvel credential`" + `.`,
@@ -97,6 +99,14 @@ type cpClient struct {
 	replace   bool
 	timeout   time.Duration
 	out       io.Writer
+	// credential is set for a copy whose remote or local path is a K1 name.
+	// No line carries its digest, which would fingerprint a secret (U1), and
+	// the daemon's answer is not needed to tell.
+	credential bool
+}
+
+func credentialCopy(remote, local string) bool {
+	return daemon.CPCredentialPath(remote) || daemon.CPCredentialPath(filepath.ToSlash(local))
 }
 
 // cpClientLine is the client's side of the daemon's audit line (U3).
@@ -119,6 +129,9 @@ func (c cpClient) line(direction, path, outcome string, size int64, sum string) 
 func (c cpClient) print(l cpClientLine) {
 	l.Time = time.Now().UTC().Format(time.RFC3339Nano)
 	l.Cluster, l.Workspace = c.cluster, c.workspace
+	if c.credential {
+		l.SHA256 = ""
+	}
 	b, err := json.Marshal(l)
 	if err != nil {
 		return
@@ -146,8 +159,7 @@ func (c cpClient) call(method string, params, out any) error {
 	}
 	resp, err := daemonrpc.SendRequestWith(target.Addr, daemonrpc.Request{Method: method, Params: raw}, target.Opts)
 	if err != nil {
-		var late *daemonrpc.TimeoutError
-		if errors.As(err, &late) && late.Phase == "reply" {
+		if requestSent(err) {
 			return &cpUnknown{err}
 		}
 		return err
@@ -158,12 +170,24 @@ func (c cpClient) call(method string, params, out any) error {
 		return errors.New(drawn(resp.Error))
 	}
 	if err := json.Unmarshal(resp.Result, out); err != nil {
-		return fmt.Errorf("read the daemon's result: %w", err)
+		return &cpUnknown{fmt.Errorf("read the daemon's result: %w", err)}
 	}
 	return nil
 }
 
-// cpUnknown is a timeout after the request may have reached the daemon.
+// requestSent reports whether a failed exchange got as far as sending, so that
+// the daemon may have acted on the request.
+func requestSent(err error) bool {
+	var (
+		late  *daemonrpc.TimeoutError
+		write *daemonrpc.SendError
+		reply *daemonrpc.BadReplyError
+	)
+	return errors.As(err, &write) || errors.As(err, &reply) ||
+		(errors.As(err, &late) && late.Phase == "reply")
+}
+
+// cpUnknown is a failure after the request may have reached the daemon.
 type cpUnknown struct{ err error }
 
 func (e *cpUnknown) Error() string {
@@ -179,8 +203,8 @@ func (c cpClient) failed(direction, path string, size int64, sum string, err err
 	case errors.As(err, &unknown):
 		c.line(direction, path, "unknown", size, sum)
 	case strings.HasPrefix(err.Error(), "refused:"):
-		// The wire form is "refused: <rule> (<detail>)" (U4). A K1 line carries
-		// no digest, which would fingerprint a credential (U1).
+		// The wire form is "refused: <rule> (<detail>)" (U4). The daemon's K1
+		// is believed even if the client's list did not match the name.
 		rule, _, _ := strings.Cut(strings.TrimPrefix(err.Error(), "refused: "), " ")
 		if rule == "K1" {
 			sum = ""
@@ -210,11 +234,16 @@ func (c cpClient) push(local, remote string) error {
 		Workspace: c.workspace, Path: remote, Size: int64(len(content)),
 		SHA256: hex.EncodeToString(sum[:]), Replace: c.replace, Content: content,
 	}
+	c.credential = credentialCopy(remote, local)
 	var res api.FilePutResult
 	if err := c.call(daemonrpc.MethodFilePut, req, &res); err != nil {
 		return c.failed("put", remote, req.Size, req.SHA256, err)
 	}
 	if res.SHA256 != req.SHA256 {
+		c.line("put", remote, "failed", res.Bytes, res.SHA256)
+		if c.credential {
+			return errors.New("the daemon reports another sha256 than the bytes sent")
+		}
 		return fmt.Errorf("the daemon reports sha256 %s for bytes sent as %s", drawn(res.SHA256), req.SHA256)
 	}
 	outcome := "written"
@@ -226,6 +255,7 @@ func (c cpClient) push(local, remote string) error {
 }
 
 func (c cpClient) pull(remote, local string) error {
+	c.credential = credentialCopy(remote, local)
 	// Checked before the call so a refusal costs no budget; the placement
 	// below checks again, atomically.
 	if err := c.targetAllowed(local); err != nil {

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -57,12 +58,17 @@ func checkCPName(rel string) error {
 	if strings.EqualFold(parts[0], cpReservedDir) {
 		return cpRefuse("C11", "the first component is the reserved directory")
 	}
-	for _, c := range parts {
-		if cpCredentialName(c) {
-			return cpRefuse("K1", "credential file name; use marvel credential for key material")
-		}
+	if CPCredentialPath(rel) {
+		return cpRefuse("K1", "credential file name; use marvel credential for key material")
 	}
 	return nil
+}
+
+// CPCredentialPath reports whether a component of a slash-separated path is one
+// of K1's credential file names. The client asks it too, so that a digest of
+// such a file is kept out of its output whatever the daemon answered.
+func CPCredentialPath(path string) bool {
+	return slices.ContainsFunc(strings.Split(path, "/"), cpCredentialName)
 }
 
 // C1: relative only. A leading slash or backslash, a drive form such as "C:",
