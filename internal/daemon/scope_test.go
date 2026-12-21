@@ -56,10 +56,10 @@ func TestScopeFromOptions(t *testing.T) {
 		wantErr bool
 	}{
 		{"none is admin", nil, ScopeAdmin, false},
-		{"unrelated option is admin", []string{`environment="X=1"`}, ScopeAdmin, false},
+		{"another option is refused", []string{`environment="X=1"`}, "", true},
 		{"explicit admin", []string{`marvel-scope="admin"`}, ScopeAdmin, false},
 		{"credential-push", []string{`marvel-scope="credential-push"`}, ScopeCredentialPush, false},
-		{"credential-push beside another", []string{`marvel-scope="credential-push"`, `environment="X=1"`}, ScopeCredentialPush, false},
+		{"another option beside the scope is refused", []string{`marvel-scope="credential-push"`, `environment="X=1"`}, "", true},
 		{"malformed fails closed", []string{`marvel-scope="root"`}, "", true},
 	}
 	for _, tt := range tests {
