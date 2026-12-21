@@ -221,7 +221,7 @@ wait_listing up 60
 sleep 8 # let heartbeats fill the health column
 
 {
-  echo "# work"
+  echo "# declare the team and bring it up"
   printf '%s\n' "${work_out//"$sock"/<scratch-socket>}"
   echo
 
@@ -229,7 +229,7 @@ sleep 8 # let heartbeats fill the health column
   listing up
   echo
 
-  echo "# kill a worker"
+  echo "# a worker dies, and the team replaces it"
   shown 30 kill demo/crew-worker-g1-1 | sed "s# (socket .*)\$##"
   wait_listing replaced 60
   sleep 8 # let the replacement report its first heartbeat
@@ -239,7 +239,7 @@ sleep 8 # let heartbeats fill the health column
   listing replaced
   echo
 
-  echo "# shift the team to a new generation"
+  echo "# the team shifts to a fresh generation"
   shown 60 shift demo/crew | sed "s# (socket .*)\$##"
   wait_listing shifted 120
   sleep 8 # let the new generation report its first heartbeat
