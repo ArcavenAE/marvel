@@ -13,12 +13,15 @@ import (
 	"time"
 )
 
-// Round 5 of the hero transcript script (review of marvel#1809): tmux's client
-// returns 1 both for "no server running" and for any other failure to connect,
-// and the script sends its stderr to /dev/null, so a status of 1 does not prove
-// the server is gone. Cleanup always runs kill-server and then confirms, with a
-// bound, that this run's own -L socket file no longer exists. The script also
-// runs work, kill and shift only through shown.
+// Rounds 5 and 6 of the hero transcript script (review of marvel#1809): tmux's
+// client returns 1 both for "no server running" and for any other failure to
+// connect, and it leaves a stale socket file behind after a server ends, so
+// neither a status of 1 nor the socket file proves the server is gone. Cleanup
+// always runs kill-server and then a bounded list-sessions that keeps its
+// stderr, and counts the server as gone only on status 1 with exactly "no
+// server running on <P>" or "error connecting to <P> (No such file or
+// directory)", where <P> is the physical socket path. The script also runs
+// work, kill and shift only through shown.
 
 // runCleanupFinal runs the script's cleanup function with stand-ins for its
 // tmux calls. The first list-sessions returns listRC. kill-server leaves the
@@ -97,7 +100,8 @@ cleanup`
 }
 
 // A server counts as gone only when a list-sessions after kill-server returns 1
-// and says "no server running on <this run's socket path>". tmux's client
+// and says "no server running on <this run's socket path>" or "error connecting
+// to <this run's socket path> (No such file or directory)". tmux's client
 // returns 1 for that and for every other failure to connect, so the status
 // alone, or the socket file (which tmux leaves behind), proves nothing.
 func TestHeroCleanupProvesTheTmuxServerIsGone(t *testing.T) {
