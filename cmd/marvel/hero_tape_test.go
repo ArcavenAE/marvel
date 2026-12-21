@@ -69,32 +69,108 @@ func TestHeroTapeShowsTheBeatsInOrder(t *testing.T) {
 	}
 }
 
-// The daemon's start is typed behind Hide, so no frame shows it, and it runs
-// under a scratch HOME and a scratch tmux directory with no MARVEL_ variable.
-func TestHeroTapeStartsItsDaemonHiddenUnderAScratchHome(t *testing.T) {
-	tape := readE1File(t, "hero.tape")
-	hidden := false
-	var setup []string
-	for _, line := range strings.Split(tape, "\n") {
-		line = strings.TrimSpace(line)
+// heroTypes splits the tape's Type lines into those typed behind Hide
+// and those typed in view, each with its index among the tape's command lines,
+// and returns the index of the first Show.
+func heroTypes(tape string) (hidden, shown []heroType, firstShow int) {
+	firstShow = -1
+	hide := false
+	i := 0
+	for _, raw := range strings.Split(tape, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
 		switch {
 		case line == "Hide":
-			hidden = true
+			hide = true
 		case line == "Show":
-			hidden = false
-		case hidden && strings.HasPrefix(line, "Type"):
-			setup = append(setup, line)
+			hide = false
+			if firstShow < 0 {
+				firstShow = i
+			}
+		case strings.HasPrefix(line, "Type"):
+			if hide {
+				hidden = append(hidden, heroType{i, line})
+			} else {
+				shown = append(shown, heroType{i, line})
+			}
 		}
+		i++
+	}
+	return hidden, shown, firstShow
+}
+
+type heroType struct {
+	at   int
+	line string
+}
+
+// The daemon's start is typed behind Hide, so no frame shows it. It refuses a
+// MARVEL_ variable that is set, and runs under a HOME and a TMUX_TMPDIR that
+// are each a fresh mktemp directory, as e2.tape does.
+func TestHeroTapeStartsItsDaemonHiddenUnderAScratchHome(t *testing.T) {
+	tape := readE1File(t, "hero.tape")
+	hidden, shown, _ := heroTypes(tape)
+	var setup []string
+	for _, h := range hidden {
+		setup = append(setup, h.line)
 	}
 	joined := strings.Join(setup, "\n")
-	for _, want := range []string{"marvel daemon", "mktemp", "HOME=", "TMUX_TMPDIR=", "MARVEL"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("the hidden setup of hero.tape never mentions %q; it must refuse a MARVEL_ variable, start the daemon, and use a fresh HOME and TMUX_TMPDIR", want)
+	if !strings.Contains(joined, "marvel daemon") {
+		t.Errorf("the hidden setup of hero.tape never starts the daemon")
+	}
+	for _, c := range []struct{ name, re string }{
+		{"refuses a set MARVEL_ variable (grep for ^MARVEL_ and exit)", `grep[^\n]*\^MARVEL[^\n]*exit 1`},
+		{"sets HOME to a fresh mktemp directory", `HOME="?\$\(mktemp -d [^)]*\)"?`},
+		{"sets TMUX_TMPDIR to a fresh mktemp directory", `TMUX_TMPDIR="?\$\(mktemp -d [^)]*\)"?`},
+	} {
+		if !regexp.MustCompile(c.re).MatchString(joined) {
+			t.Errorf("the hidden setup of hero.tape does not hold the line that %s", c.name)
 		}
 	}
-	for _, line := range strings.Split(tape, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "Type") && strings.Contains(line, "marvel daemon") && !slices.Contains(setup, strings.TrimSpace(line)) {
-			t.Errorf("hero.tape types the daemon start in view: %s", strings.TrimSpace(line))
+	if regexp.MustCompile(`HOME="?\$HOME`).MatchString(joined) {
+		t.Errorf("the hidden setup of hero.tape sets HOME to the caller's HOME")
+	}
+	for _, s := range shown {
+		if strings.Contains(s.line, "marvel daemon") {
+			t.Errorf("hero.tape types the daemon start in view: %s", s.line)
+		}
+	}
+}
+
+// The watch view is the tape's centre: a split pane that runs
+// "marvel get sessions -w" with these columns, opened in view after the first
+// Show. Opened before it, an attached split could never match the settle wait
+// and its border would be ink in the first frames, which the workflow's
+// first-frames check refuses. No exemption from that rule is given.
+const heroWatchColumns = "--columns role,generation,name,state,health,context,age"
+
+func TestHeroTapeOpensItsWatchViewAfterTheFirstShow(t *testing.T) {
+	hidden, shown, firstShow := heroTypes(readE1File(t, "hero.tape"))
+	if firstShow < 0 {
+		t.Fatal("hero.tape has no Show")
+	}
+	found := false
+	for _, s := range shown {
+		if strings.Contains(s.line, "marvel get sessions -w") && strings.Contains(s.line, heroWatchColumns) {
+			found = true
+			if s.at < firstShow {
+				t.Errorf("the watch view is typed before the first Show: %s", s.line)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("hero.tape types no watch view in view: a Type line holding \"marvel get sessions -w\" and %q", heroWatchColumns)
+	}
+	for _, h := range hidden {
+		if h.at > firstShow {
+			continue
+		}
+		for _, bad := range []string{"attach", "split-window", "new-session", "marvel get sessions -w"} {
+			if strings.Contains(h.line, bad) {
+				t.Errorf("hero.tape types %q behind Hide before its first Show, which leaves a screen the settle wait never matches: %s", bad, h.line)
+			}
 		}
 	}
 }
@@ -229,5 +305,49 @@ func TestTapesWorkflowListsHeroOnUbuntuOnly(t *testing.T) {
 		if !slices.Equal(lists[i+2], []string{"c3"}) {
 			t.Errorf("the %s matrix of tapes.yml is %q, and it must stay [c3]", which, lists[i+2])
 		}
+	}
+}
+
+// The drift step must be able to see a transcript script that writes nothing.
+// A committed hero.txt is copied aside and the script rewrites it, so a script
+// that does nothing leaves the committed copy in place and the report reads
+// "matches". The step must empty the docs copy before the script runs, and it
+// must run the tape's own transcript tests on the fresh file and report the
+// result. Whether that result fails the step is the marvel owner's to decide
+// and is not pinned.
+func TestTapesDriftStepEmptiesTheTranscriptAndChecksTheFreshOne(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "tapes.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	start := strings.Index(text, "\n  drift:\n")
+	end := strings.Index(text, "\n  render-macos:\n")
+	if start < 0 || end < start {
+		t.Fatalf("tapes.yml has no drift job before render-macos (drift at %d, render-macos at %d)", start, end)
+	}
+	job := text[start:end]
+	at := func(re string) int {
+		loc := regexp.MustCompile(re).FindStringIndex(job)
+		if loc == nil {
+			return -1
+		}
+		return loc[0]
+	}
+	cp := at(`(?m)^\s*cp "docs/media/\$\{TAPE\}\.txt" "\$\{RUNNER_TEMP\}/\$\{TAPE\}\.txt"`)
+	empty := at(`(?m)^\s*(:\s*>|truncate -s 0|>)\s*"?docs/media/\$\{TAPE\}\.txt"?\s*$`)
+	script := at(`(?m)^\s*"scripts/\$\{TAPE\}-transcript\.sh"`)
+	test := at(`(?m)^\s*go test \./cmd/marvel -run [^\n]*Transcript[^\n]*-count=1`)
+	if cp < 0 || script < 0 {
+		t.Fatalf("the drift job no longer copies the committed transcript aside (%d) and runs the script (%d); this test reads those two lines", cp, script)
+	}
+	if empty < 0 || empty < cp || empty > script {
+		t.Errorf("the drift step must empty docs/media/${TAPE}.txt after the copy-aside and before the script, so a script that writes nothing shows as drift; empty line at %d, copy at %d, script at %d", empty, cp, script)
+	}
+	if test < 0 || test < script {
+		t.Errorf("the drift step must run the tape's transcript tests (go test ./cmd/marvel -run ...Transcript... -count=1) after the script, on the fresh file; test line at %d, script at %d", test, script)
+	}
+	if line := regexp.MustCompile(`(?m)^\s*go test \./cmd/marvel -run [^\n]*Transcript[^\n]*$`).FindString(job); line != "" && !strings.Contains(line, "GITHUB_STEP_SUMMARY") && !strings.Contains(line, "tee") {
+		t.Errorf("the transcript tests of the drift step must be reported in the run summary: %s", strings.TrimSpace(line))
 	}
 }
