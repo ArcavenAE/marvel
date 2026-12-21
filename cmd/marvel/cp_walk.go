@@ -21,14 +21,16 @@ type cpDir struct {
 	name string
 }
 
-// walkSource opens the file local names by a walk from the root, or from the
-// working directory for a relative path. Every component is opened relative to
+// walkSource opens the file local names by a walk from the root. A relative
+// path is walked from the root too, behind the physical path of the working
+// directory (the getcwd answer, which holds no link), so the names K1 judges are
+// the whole path the file was reached by and a ".." above the working directory
+// drops a name like any other. A working directory that getcwd cannot name
+// refuses the push. Every component is opened relative to
 // the descriptor of the one before it, with no link followed by the kernel, so
 // a rename of any directory on the path cannot change which file is reached.
 // A link is read and its target walked in turn. The returned name is the
 // slash-separated path of the components walked, which is the path K1 judges.
-// A relative path's walk starts at the working directory, whose own name is not
-// part of it.
 func walkSource(local string) (*os.File, string, error) {
 	var stack []cpDir
 	defer func() {
@@ -51,12 +53,16 @@ func walkSource(local string) (*os.File, string, error) {
 		stack = append(stack, cpDir{fd: fd})
 		return nil
 	}
-	rest := strings.Split(local, "/")
-	first := "."
-	if strings.HasPrefix(local, "/") {
-		first = "/"
+	path := local
+	if !strings.HasPrefix(path, "/") {
+		cwd, err := unix.Getwd()
+		if err != nil {
+			return fail(err)
+		}
+		path = cwd + "/" + path
 	}
-	if err := start(first); err != nil {
+	rest := strings.Split(path, "/")
+	if err := start("/"); err != nil {
 		return fail(err)
 	}
 	links := 0
@@ -73,7 +79,7 @@ func walkSource(local string) (*os.File, string, error) {
 				stack = stack[:len(stack)-1]
 				continue
 			}
-			// Above the starting directory of a relative path, or the root.
+			// Above the root, which is its own parent.
 			fd, err := unix.Openat(stack[0].fd, "..", cpDirFlags|unix.O_CLOEXEC, 0)
 			if err != nil {
 				return fail(err)
