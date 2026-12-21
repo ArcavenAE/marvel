@@ -203,7 +203,7 @@ echo "secops1-transcript: running the reel" >&2
 {
   work_out=$(shown 60 work examples/secops.toml | sed "s# (socket .*)\$##") || die "marvel work failed"
   printf '%s\n' "${work_out//"$sock"/<scratch-socket>}"
-  shown_driver 120 1 || die "the reel driver failed"
+  shown_driver 120 1 | sed "s# (socket .*)\$##" || die "the reel driver failed"
   cat "$log"
 } >"$out"
 
