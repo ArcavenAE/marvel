@@ -99,7 +99,8 @@ type cpClient struct {
 	replace   bool
 	timeout   time.Duration
 	out       io.Writer
-	// credential is set for a copy whose remote or local path is a K1 name.
+	// credential is set for a copy whose remote or local path, or the file a
+	// pushed link resolves to, is a K1 name.
 	// No line carries its digest, which would fingerprint a secret (U1), and
 	// the daemon's answer is not needed to tell.
 	credential bool
@@ -167,7 +168,7 @@ func (c cpClient) call(method string, params, out any) error {
 	noteDaemonHome(c.out, target.Addr, resp.DaemonHome, config.ClientHome())
 	noteBuildMismatch(c.out, method, resp.DaemonBuild)
 	if resp.Error != "" {
-		return errors.New(drawn(resp.Error))
+		return &cpDaemonError{drawn(resp.Error)}
 	}
 	if err := json.Unmarshal(resp.Result, out); err != nil {
 		return &cpUnknown{fmt.Errorf("read the daemon's result: %w", err)}
@@ -196,9 +197,17 @@ func (e *cpUnknown) Error() string {
 
 func (e *cpUnknown) Unwrap() error { return e.err }
 
+// cpDaemonError is an error the daemon answered with.
+type cpDaemonError struct{ msg string }
+
+func (e *cpDaemonError) Error() string { return e.msg }
+
 // failed prints the client's line for a call that did not succeed.
 func (c cpClient) failed(direction, path string, size int64, sum string, err error) error {
-	var unknown *cpUnknown
+	var (
+		unknown  *cpUnknown
+		answered *cpDaemonError
+	)
 	switch {
 	case errors.As(err, &unknown):
 		c.line(direction, path, "unknown", size, sum)
@@ -210,6 +219,10 @@ func (c cpClient) failed(direction, path string, size int64, sum string, err err
 			sum = ""
 		}
 		c.print(cpClientLine{Direction: direction, Path: path, Actual: size, SHA256: sum, Outcome: "refused", Rule: rule})
+	case errors.As(err, &answered):
+		// Only a refusal says the work was not done. Some other answers come
+		// after the file was placed.
+		c.line(direction, path, "unknown", size, sum)
 	}
 	return err
 }
@@ -225,7 +238,13 @@ func (c cpClient) push(local, remote string) error {
 	if fi.Size() > daemonrpc.DefaultMaxRequestBytes {
 		return fmt.Errorf("%s is %d bytes, more than one request can carry", local, fi.Size())
 	}
-	content, err := os.ReadFile(local)
+	// A link is followed once, and the file it names is the one both read and
+	// checked against K1.
+	source, err := filepath.EvalSymlinks(local)
+	if err != nil {
+		return err
+	}
+	content, err := os.ReadFile(source)
 	if err != nil {
 		return err
 	}
@@ -234,7 +253,7 @@ func (c cpClient) push(local, remote string) error {
 		Workspace: c.workspace, Path: remote, Size: int64(len(content)),
 		SHA256: hex.EncodeToString(sum[:]), Replace: c.replace, Content: content,
 	}
-	c.credential = credentialCopy(remote, local)
+	c.credential = credentialCopy(remote, local) || daemon.CPCredentialPath(filepath.ToSlash(source))
 	var res api.FilePutResult
 	if err := c.call(daemonrpc.MethodFilePut, req, &res); err != nil {
 		return c.failed("put", remote, req.Size, req.SHA256, err)
