@@ -108,6 +108,12 @@ func TestHeroCleanupProvesTheTmuxServerIsGone(t *testing.T) {
 			t.Errorf("cleanup-final-gone: want exit 0, a clean teardown and a kill-server, got %d, %q, calls %q", code, out, calls)
 		}
 	})
+	t.Run("no socket file and the missing-file answer on this run's path is clean", func(t *testing.T) {
+		code, out, _ := runCleanupFinal(t, "1", false, false, "1", "error connecting to <sock> (No such file or directory)")
+		if code != 0 || !strings.Contains(out, "clean teardown") {
+			t.Errorf("cleanup-final-enoent: tmux prints this when the socket file is absent, which proves the server is gone; want exit 0 and a clean teardown, got %d, %q", code, out)
+		}
+	})
 	t.Run("no socket file and the no-server answer is clean", func(t *testing.T) {
 		code, out, _ := runCleanupFinal(t, "1", false, false, "1", gone)
 		if code != 0 || !strings.Contains(out, "clean teardown") {
@@ -118,7 +124,8 @@ func TestHeroCleanupProvesTheTmuxServerIsGone(t *testing.T) {
 		name, rc, msg, want string
 	}{
 		{"the no-server answer on a different path", "1", "no server running on /somewhere/else/tmux-0/other", "/somewhere/else"},
-		{"an error connecting", "1", "error connecting to <sock> (Permission denied)", "error connecting to"},
+		{"an error connecting", "1", "error connecting to <sock> (Permission denied)", "Permission denied"},
+		{"the missing-file answer on a different path", "1", "error connecting to /somewhere/else/tmux-0/other (No such file or directory)", "/somewhere/else"},
 		{"a status of 0, a server still answering", "0", "", ""},
 		{"a check that times out", "124", "", ""},
 		{"a status of 1 with no message", "1", "", ""},
