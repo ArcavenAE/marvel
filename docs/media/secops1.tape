@@ -81,7 +81,9 @@ Ctrl+B
 Type "d"
 Sleep 2s
 Type "secops1_cleanup && echo cleanup-ok-$((40+2))" Enter
-Sleep 25s
+Sleep 20s
+Ctrl+C
+Sleep 1s
 Type "tail -n 22 $TAPE_SCRATCH/tr | cut -c1-110" Enter
 Sleep 3s
 Wait+Screen@5s /NEVER-MATCHES/
