@@ -3,11 +3,13 @@ package daemonrpc
 import (
 	"encoding/json"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/arcavenae/marvel/internal/paths"
 	"github.com/arcavenae/marvel/internal/shorttmp"
 )
 
@@ -34,9 +36,25 @@ func countingListener(t *testing.T, network, addr string) (net.Listener, *atomic
 }
 
 // A7: a file call rides only on a key the caller named. With no identity it
-// is refused before any connection, to the daemon or to the SSH agent.
+// is refused before any connection, to the daemon or to the SSH agent, though
+// marvel's client key and a key under ~/.ssh are there to be picked up.
 func TestFileCallWithNoExplicitIdentityIsRefusedBeforeTheDial(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MARVEL_HOME", "")
+	layout, err := paths.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{layout.DefaultClientKey(), filepath.Join(home, ".ssh", "id_ed25519")} {
+		_, pemBytes := newSigner(t)
+		if err := os.MkdirAll(filepath.Dir(key), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(key, pemBytes, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	agentSock := filepath.Join(shorttmp.Dir(t), "agent.sock")
 	_, agentConns := countingListener(t, "unix", agentSock)
 	t.Setenv("SSH_AUTH_SOCK", agentSock)

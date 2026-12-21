@@ -212,7 +212,8 @@ func TestCpPushSendsTheFileAndItsDigest(t *testing.T) {
 }
 
 // A7: a timeout on the exchange is reported as unknown, not as a refusal: the
-// daemon may still place the file.
+// daemon may still place the file. "no answer within" is the client's own
+// wording for a timeout.
 func TestCpReportsATimeoutAsUnknown(t *testing.T) {
 	d := newCPDaemon(t, nil)
 	src := filepath.Join(t.TempDir(), "a.txt")
@@ -225,7 +226,8 @@ func TestCpReportsATimeoutAsUnknown(t *testing.T) {
 		{"--timeout", "300ms", "lab:a.txt", dst},
 	} {
 		out, err := runCP(args...)
-		if err == nil || !strings.Contains(out, "unknown") || strings.Contains(out, "refused:") {
+		if err == nil || !strings.Contains(out, "unknown") || !strings.Contains(out, "no answer within") ||
+			strings.Contains(out, "refused:") {
 			t.Errorf("cp %v with no answer: err = %v, output %q; want it reported as unknown", args, err, out)
 		}
 	}
