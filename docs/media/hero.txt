@@ -1,0 +1,35 @@
+# declare the team and bring it up
+$ marvel work examples/tour.toml
+workspace/demo ready
+
+# the watch view, team up
+$ marvel get sessions --columns role,generation,name,state,health,context,age
+ROLE        GEN  AGENT NAME            STATE    HEALTH   CTX%  AGE
+supervisor  1    crew-supervisor-g1-0  running  healthy  6%    8s
+worker      1    crew-worker-g1-0      running  healthy  6%    8s
+worker      1    crew-worker-g1-1      running  healthy  8%    8s
+worker      1    crew-worker-g1-2      running  healthy  6%    8s
+
+# a worker dies, and the team replaces it
+$ marvel kill demo/crew-worker-g1-1
+session/demo/crew-worker-g1-1 killed
+
+# the watch view, worker replaced
+$ marvel get sessions --columns role,generation,name,state,health,context,age
+ROLE        GEN  AGENT NAME            STATE    HEALTH   CTX%  AGE
+supervisor  1    crew-supervisor-g1-0  running  healthy  10%   18s
+worker      1    crew-worker-g1-0      running  healthy  16%   18s
+worker      1    crew-worker-g1-2      running  healthy  17%   18s
+worker      1    crew-worker-g1-3      running  healthy  6%    9s
+
+# the team shifts to a fresh generation
+$ marvel shift demo/crew
+shift initiated for team/demo/crew (all roles)
+
+# the watch view, after the shift
+$ marvel get sessions --columns role,generation,name,state,health,context,age
+ROLE        GEN  AGENT NAME            STATE    HEALTH   CTX%  AGE
+supervisor  2    crew-supervisor-g2-0  running  healthy  9%    15s
+worker      2    crew-worker-g2-0      running  healthy  31%   27s
+worker      2    crew-worker-g2-1      running  healthy  29%   27s
+worker      2    crew-worker-g2-2      running  healthy  29%   27s

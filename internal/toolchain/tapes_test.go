@@ -315,9 +315,31 @@ func writeFile(t *testing.T, path, body string, mode os.FileMode) {
 	}
 }
 
+// driftGoStub stands in for `go test ./cmd/marvel -run ...Transcript...` in the
+// drift step. Like the real tests, it reads the transcript the script has just
+// written: it reports a pass when docs/media/e1.txt is not empty, and a failure
+// when it is, as the real tests do for an empty file.
+const driftGoStub = `#!/bin/sh
+if [ -s docs/media/e1.txt ]; then
+	echo "--- PASS: TestE1TranscriptShowsTheStory"
+	echo "ok"
+else
+	echo "--- FAIL: TestE1TranscriptShowsTheStory"
+	exit 1
+fi
+`
+
 // runDriftStep runs the drift job's compare step in a scratch repository whose
-// transcript script does what body says.
+// transcript script does what body says, with the transcript tests stood in for
+// by driftGoStub.
 func runDriftStep(t *testing.T, body string) (code int, out, summary string) {
+	t.Helper()
+	return runDriftStepWith(t, body, driftGoStub)
+}
+
+// runDriftStepWith is runDriftStep with a go of the caller's choosing first on
+// PATH, so a test can say what the transcript tests print.
+func runDriftStepWith(t *testing.T, body, goStub string) (code int, out, summary string) {
 	t.Helper()
 	w, _ := loadTapes(t)
 	job := tapesJobNamed(t, w, "drift")
@@ -330,12 +352,14 @@ func runDriftStep(t *testing.T, body string) (code int, out, summary string) {
 	}
 	dir := t.TempDir()
 	temp := t.TempDir()
+	stubs := t.TempDir()
 	writeFile(t, filepath.Join(dir, "scripts", driftScript), readRepoFile(t, "scripts", driftScript), 0o755)
 	writeFile(t, filepath.Join(dir, "scripts", "e1-transcript.sh"), "#!/bin/bash\n"+body+"\n", 0o755)
 	writeFile(t, filepath.Join(dir, "docs", "media", "e1.txt"), "committed line\n", 0o644)
+	writeFile(t, filepath.Join(stubs, "go"), goStub, 0o755)
 	sum := filepath.Join(temp, "summary.md")
 	code, out = runStep(t, dir, job.Steps[at].Run,
-		"PATH=/usr/bin:/bin", "HOME="+temp, "TAPE=e1", "RUNNER_TEMP="+temp, "GITHUB_STEP_SUMMARY="+sum)
+		"PATH="+stubs+":/usr/bin:/bin", "HOME="+temp, "TAPE=e1", "RUNNER_TEMP="+temp, "GITHUB_STEP_SUMMARY="+sum)
 	data, _ := os.ReadFile(sum)
 	return code, out, string(data)
 }
@@ -362,6 +386,38 @@ func TestTapeDriftReportsAMatch(t *testing.T) {
 	if !strings.Contains(summary, "e1.txt") || !strings.Contains(summary, "matches") || strings.Contains(summary, "differs") {
 		t.Errorf("the run summary must say e1.txt matches:\n%s", summary)
 	}
+}
+
+// A transcript that does not tell the tape's story must not pass the drift
+// step. The transcript tests are the check, and they are read here the way the
+// step reads them: a run of no tests, a failed test and a script that writes
+// nothing each fail the step, and the step needs a pass marker to succeed.
+func TestTapeDriftStepFailsOnATranscriptThatDoesNotPass(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		script string
+		goStub string
+	}{
+		{"a script that writes nothing", ":", driftGoStub},
+		{"transcript tests that match nothing", "echo 'rendered line' > docs/media/e1.txt", "#!/bin/sh\necho 'testing: warning: no tests to run'\necho ok\n"},
+		{"a failed transcript test beside a passed one", "echo 'rendered line' > docs/media/e1.txt", "#!/bin/sh\necho '--- PASS: TestE1TranscriptShowsTheStory'\necho '--- FAIL: TestE1TranscriptIsPlainASCII'\nexit 0\n"},
+		{"transcript tests that exit 1", "echo 'rendered line' > docs/media/e1.txt", "#!/bin/sh\necho '--- FAIL: TestE1TranscriptShowsTheStory'\nexit 1\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			code, out, _ := runDriftStepWith(t, c.script, c.goStub)
+			if code == 0 {
+				t.Errorf("%s passed the drift step, and a transcript that does not pass the tape's tests must fail it:\n%s", c.name, out)
+			}
+		})
+	}
+	t.Run("control: a transcript that passes is reported, not failed", func(t *testing.T) {
+		code, out, summary := runDriftStep(t, "echo 'rendered line' > docs/media/e1.txt")
+		if code != 0 || !strings.Contains(summary, "differs") {
+			t.Errorf("a passing transcript that differs must exit 0 with a drift report, exit %d, summary %q:\n%s", code, summary, out)
+		}
+	})
 }
 
 // A tour that did not come up is a broken run, not drift.
@@ -683,6 +739,74 @@ func TestTapesRenderTheC1Tape(t *testing.T) {
 		got := tapesJobNamed(t, w, job).Strategy.Matrix.Tape
 		if !slices.Contains(got, "c1") {
 			t.Errorf("the %s job covers tapes %v, want c1 as well", job, got)
+		}
+	}
+}
+
+// runsWhenNeedFails reports whether a job still runs when the job it names
+// fails, read from the job graph: a job whose needs hold the failed job and
+// whose if has no status function (success is the implied one) is skipped, and
+// a job that does not need it, or has failure(), always() or !cancelled() in
+// its if, runs.
+func runsWhenNeedFails(job tapesJob, failed string) bool {
+	var needs []string
+	switch n := job.Needs.(type) {
+	case string:
+		needs = []string{n}
+	case []any:
+		for _, v := range n {
+			if name, ok := v.(string); ok {
+				needs = append(needs, name)
+			}
+		}
+	}
+	if !slices.Contains(needs, failed) {
+		return true
+	}
+	for _, fn := range []string{"always()", "failure()", "!cancelled()"} {
+		if strings.Contains(job.If, fn) {
+			return true
+		}
+	}
+	return false
+}
+
+// A drift job that fails (the hero transcript tests, or any tape's) must stop
+// the publish: publish adds the media to a release, and the drift step is
+// blocking so that media that no longer matches its transcript is not
+// published (review of marvel#1809).
+func TestTapesPublishSkipsWhenADriftJobFails(t *testing.T) {
+	w, _ := loadTapes(t)
+	publish := tapesJobNamed(t, w, "publish")
+	for _, drift := range []string{"drift", "drift-macos"} {
+		if runsWhenNeedFails(publish, drift) {
+			t.Errorf("publish still runs when %s fails: its needs are %v and its if is %q", drift, publish.Needs, publish.If)
+		}
+	}
+	// The control: the reader sees the render jobs, which publish already needs.
+	for _, render := range []string{"render", "render-macos"} {
+		if runsWhenNeedFails(publish, render) {
+			t.Errorf("publish runs when %s fails, and it needs it", render)
+		}
+	}
+}
+
+func TestRunsWhenNeedFailsReadsTheJobGraph(t *testing.T) {
+	cases := []struct {
+		name string
+		job  tapesJob
+		want bool
+	}{
+		{"needs the failed job, no status function", tapesJob{Needs: []any{"a", "b"}, If: publishIf}, false},
+		{"needs it as a single string", tapesJob{Needs: "a"}, false},
+		{"does not need it", tapesJob{Needs: []any{"b"}}, true},
+		{"needs it with always()", tapesJob{Needs: []any{"a"}, If: "always() && " + publishIf}, true},
+		{"needs it with failure()", tapesJob{Needs: []any{"a"}, If: "failure()"}, true},
+		{"needs it with !cancelled()", tapesJob{Needs: []any{"a"}, If: "!cancelled()"}, true},
+	}
+	for _, c := range cases {
+		if got := runsWhenNeedFails(c.job, "a"); got != c.want {
+			t.Errorf("%s: runs = %v, want %v", c.name, got, c.want)
 		}
 	}
 }
