@@ -36,11 +36,22 @@ func runCleanupFinal(t *testing.T, listRC string, present, killMoves bool, final
 	if err := os.WriteFile(lib, []byte(heroFunction(t, text, "cleanup")), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	sockDir := filepath.Join(dir, "t", "tmux-"+strconv.Itoa(os.Getuid()))
-	if err := os.MkdirAll(sockDir, 0o755); err != nil {
+	// The run's scratch directory is reached through a link, so the lexical path
+	// the script holds differs from the physical one. tmux resolves TMUX_TMPDIR
+	// with realpath() (tmux 3.5a, tmux.c expand_paths), so the message carries
+	// the physical path.
+	real := filepath.Join(dir, "real")
+	if err := os.MkdirAll(filepath.Join(real, "t", "tmux-"+strconv.Itoa(os.Getuid())), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	sock := filepath.Join(sockDir, "hero-x")
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(real, "t", "tmux-"+strconv.Itoa(os.Getuid()), "hero-x")
+	if resolved, err := filepath.EvalSymlinks(sock[:strings.LastIndex(sock, "/")]); err == nil {
+		sock = filepath.Join(resolved, "hero-x")
+	}
 	if present {
 		if err := os.WriteFile(sock, nil, 0o600); err != nil {
 			t.Fatal(err)
@@ -49,9 +60,9 @@ func runCleanupFinal(t *testing.T, listRC string, present, killMoves bool, final
 	// "<sock>" in finalMsg stands for this run's socket path.
 	finalMsg = strings.ReplaceAll(finalMsg, "<sock>", sock)
 	callsFile := filepath.Join(dir, "calls")
-	script := `scratch=$1; calls=$2; sock=$4; cnt=$1/count; tmux_server=hero-x; daemon_pid=""
+	script := `scratch=$1; calls=$2; sock=$4; cnt=$2.count; tmux_server=hero-x; daemon_pid=""
 daemon_alive() { return 1; }
-bounded() { shift; echo "$*" >>"$calls"
+bounded() { limit=$1; shift; echo "$limit $*" >>"$calls"
   if [[ "$*" == *list-sessions* ]]; then
     n=$(cat "$cnt" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >"$cnt"
     if ((n == 1)); then
@@ -68,7 +79,7 @@ bounded() { shift; echo "$*" >>"$calls"
 cleanup`
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", "-c", script, "x", dir, callsFile, lib, sock)
+	cmd := exec.CommandContext(ctx, "bash", "-c", script, "x", link, callsFile, lib, sock)
 	cmd.Env = append(os.Environ(), "LIST_RC="+listRC, "KILL_MOVES="+map[bool]string{true: "1", false: "0"}[killMoves], "FINAL_RC="+finalRC, "FINAL_MSG="+finalMsg)
 	cmd.WaitDelay = 2 * time.Second
 	b, err := cmd.CombinedOutput()
@@ -244,5 +255,25 @@ func TestHeroDirectCallReaderReadsWhatItClaims(t *testing.T) {
 		if got := heroDirectCallProblems(c.text); (len(got) > 0) != c.bad {
 			t.Errorf("%s: problems %q, bad = %v", c.name, got, c.bad)
 		}
+	}
+}
+
+// The check after kill-server is bounded like the first one: a tmux client that
+// hangs there must not hang the cleanup.
+func TestHeroFinalTmuxCheckIsBounded(t *testing.T) {
+	_, _, calls := runCleanupFinal(t, "1", true, false, "1", "no server running on <sock>")
+	var checks []string
+	for _, l := range strings.Split(calls, "\n") {
+		if strings.Contains(l, "list-sessions") {
+			checks = append(checks, l)
+		}
+	}
+	if len(checks) < 2 {
+		t.Fatalf("cleanup-final-bound: want a list-sessions after kill-server, calls %q", calls)
+	}
+	f := strings.Fields(checks[len(checks)-1])
+	limit, err := strconv.Atoi(f[0])
+	if err != nil || limit < 1 || limit > 10 {
+		t.Errorf("cleanup-final-limit: the list-sessions after kill-server runs with limit %q, want 1 to 10 s: %q", f[0], checks[len(checks)-1])
 	}
 }

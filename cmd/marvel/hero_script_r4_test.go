@@ -30,7 +30,12 @@ func runCleanupK(t *testing.T, listRC, killRC string) (code int, out string, cal
 	callsFile := filepath.Join(dir, "calls")
 	script := `scratch=$1; calls=$2; tmux_server=hero-x; daemon_pid=""
 daemon_alive() { return 1; }
-bounded() { shift; echo "$*" >>"$calls"; if [[ "$*" == *list-sessions* ]]; then if [[ "$LIST_RC" == 1 ]]; then echo "no server running on $scratch/t/tmux-$(id -u)/hero-x" >&2; fi; return "$LIST_RC"; fi; if [[ "$*" == *kill-server* ]]; then return "$KILL_RC"; fi; return 0; }
+bounded() { shift; echo "$*" >>"$calls"; if [[ "$*" == *list-sessions* ]]; then
+  n=$(cat "$scratch/count" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >"$scratch/count"
+  if ((n > 1)) || [[ "$LIST_RC" == 1 ]]; then echo "no server running on $scratch/t/tmux-$(id -u)/hero-x" >&2; fi
+  if ((n > 1)); then return 1; fi
+  return "$LIST_RC"
+fi; if [[ "$*" == *kill-server* ]]; then return "$KILL_RC"; fi; return 0; }
 . "$3"
 (exit 0)
 cleanup`
