@@ -181,6 +181,20 @@ func TestSecops1TapeTeardownTypesEachCallThroughABound(t *testing.T) {
 	}
 	stop := find("marvel stop --teardown")
 	kill := find("tmux -L reel kill-server")
+	for name, re := range map[string]*regexp.Regexp{
+		"marvel stop":      regexp.MustCompile(`\bmarvel\s+stop\b`),
+		"tmux kill-server": regexp.MustCompile(`\btmux\b.*\bkill-server\b`),
+	} {
+		count := 0
+		for _, l := range typed {
+			if re.MatchString(l) {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Errorf("the hidden teardown types %d lines that call %s, want exactly one, so a second unbounded call cannot ride beside the bounded one", count, name)
+		}
+	}
 	if stop == "" || kill == "" {
 		t.Fatalf("the hidden teardown types no stop line (%q) or no kill-server line (%q)", stop, kill)
 	}
@@ -269,6 +283,7 @@ exit 0
 					t.Errorf("teardown-pid: the hung %s stand-in never recorded a pid", c.name)
 				} else if !gone(pid) {
 					t.Errorf("teardown-gone: the hung %s (pid %d) is still running after the line ended; the bound must end it with KILL", c.name, pid)
+					_ = syscall.Kill(pid, syscall.SIGKILL)
 				}
 			}
 		}
