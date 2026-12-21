@@ -282,6 +282,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(failoverCmd())
 	root.AddCommand(doctorCmd())
 	root.AddCommand(credentialCmd())
+	root.AddCommand(cpCmd())
 	root.AddCommand(busCmd())
 	root.AddCommand(backendCmd())
 	root.AddCommand(handoffCmd())

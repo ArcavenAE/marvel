@@ -161,7 +161,11 @@ the key line (`command=`, `from=`, and the like) is refused and nothing is
 written, so every key marvel enrolls carries the scope you asked for.
 
 `--scope` sets the authority the key gets: `admin` (the default, every
-method) or `credential-push` (push, list and delete credentials only):
+method), `credential-push` (push, list and delete credentials only) or
+`file` (the two `marvel cp` calls only, and only where the daemon owner's cp
+policy also allows the key). Every cp call is refused (A2) until the daemon
+wires in its cp policy, audit file and protected roots, which it does not do
+yet:
 
 ```bash
 marvel keys authorize --scope credential-push /path/to/client.pub

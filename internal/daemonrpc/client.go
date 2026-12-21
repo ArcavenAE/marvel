@@ -103,6 +103,16 @@ func SendRequestWith(socketPath string, req Request, opts DialOptions) (*Respons
 	if secretBearingMethods[req.Method] && IsBareTCP(socketPath) {
 		return nil, fmt.Errorf("%w: %s goes only over a unix socket, mrvl:// or ssh://", ErrSecretOverBareTCP, req.Method)
 	}
+	if fileMethods[req.Method] {
+		// A7: a file call rides only on a key the caller named. A unix socket
+		// uses no key; an SSH address needs one, and only that one is offered.
+		if IsMRVL(socketPath) || IsSSH(socketPath) {
+			if opts.Identity == "" {
+				return nil, fmt.Errorf("%w: %s needs --identity or the cluster's identity, and never uses the SSH agent or a default key", ErrNoExplicitIdentity, req.Method)
+			}
+			opts.OfferOneKey = true
+		}
+	}
 	// The encoded request is measured before anything is dialed, so a caller
 	// of any method sees the size error and not a daemon's refusal after the
 	// bytes have gone. The daemon's own bound stays the authority.
@@ -657,6 +667,13 @@ func loadKeyFile(path string, strictPerms bool) (ssh.Signer, error) {
 func IsBareTCP(addr string) bool {
 	return !IsMRVL(addr) && !IsSSH(addr) && paths.IsTCPAddr(addr)
 }
+
+// ErrNoExplicitIdentity is returned, before any connection is made, when a
+// file method would be sent without a key the caller named.
+var ErrNoExplicitIdentity = errors.New("this call needs an explicit identity")
+
+// fileMethods are the methods that move a file to or from a daemon's jail.
+var fileMethods = map[string]bool{MethodFilePut: true, MethodFileGet: true}
 
 // ErrSecretOverBareTCP is returned, before any connection is made, when a
 // request that carries or returns a secret is aimed at a bare TCP address.

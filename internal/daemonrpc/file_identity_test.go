@@ -2,6 +2,7 @@ package daemonrpc
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -74,5 +75,25 @@ func TestFileCallWithNoExplicitIdentityIsRefusedBeforeTheDial(t *testing.T) {
 	}
 	if d, a := daemonConns.Load(), agentConns.Load(); d != 0 || a != 0 {
 		t.Errorf("a refused file call connected: daemon %d, ssh agent %d, want none", d, a)
+	}
+}
+
+// With a key named, the call dials, and the SSH agent is still never read.
+func TestFileCallWithAnIdentityDialsAndLeavesTheAgentAlone(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	agentSock := filepath.Join(shorttmp.Dir(t), "agent.sock")
+	_, agentConns := countingListener(t, "unix", agentSock)
+	t.Setenv("SSH_AUTH_SOCK", agentSock)
+	daemon, daemonConns := countingListener(t, "tcp", "127.0.0.1:0")
+	_, pemBytes := newSigner(t)
+
+	_, err := SendRequestWith("mrvl://"+daemon.Addr().String(),
+		Request{Method: MethodFileGet, Params: json.RawMessage(`{}`)},
+		DialOptions{Identity: writeIdentity(t, pemBytes), StrictHostKey: true})
+	if errors.Is(err, ErrNoExplicitIdentity) {
+		t.Errorf("a file call with an identity was refused: %v", err)
+	}
+	if d, a := daemonConns.Load(), agentConns.Load(); d != 1 || a != 0 {
+		t.Errorf("connections: daemon %d, ssh agent %d, want 1 and 0", d, a)
 	}
 }
