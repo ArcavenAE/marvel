@@ -510,6 +510,120 @@ func TestCpDaemonErrorThatIsNotARefusalPrintsAnUnknownLine(t *testing.T) {
 	}
 }
 
+// U1: the link may be a chain, sit in a parent directory, or name its target
+// relatively. The subtest names go into t.TempDir, so none is a K1 name.
+func TestCpPushThroughAnyShapeOfLinkToAK1FilePrintsNoDigest(t *testing.T) {
+	content := []byte("a private key\n")
+	for label, source := range map[string]func(t *testing.T, dir string) string{
+		"chain of two": func(t *testing.T, dir string) string {
+			cpWrite(t, filepath.Join(dir, "auth.json"), content)
+			cpSymlink(t, filepath.Join(dir, "auth.json"), filepath.Join(dir, "first.txt"))
+			cpSymlink(t, filepath.Join(dir, "first.txt"), filepath.Join(dir, "notes.txt"))
+			return filepath.Join(dir, "notes.txt")
+		},
+		"linked parent": func(t *testing.T, dir string) string {
+			cpWrite(t, filepath.Join(dir, "credentials", "token"), content)
+			cpSymlink(t, filepath.Join(dir, "credentials"), filepath.Join(dir, "dl"))
+			return filepath.Join(dir, "dl", "token")
+		},
+		"relative": func(t *testing.T, dir string) string {
+			cpWrite(t, filepath.Join(dir, "auth.json"), content)
+			cpSymlink(t, "auth.json", filepath.Join(dir, "notes.txt"))
+			return filepath.Join(dir, "notes.txt")
+		},
+	} {
+		t.Run(label, func(t *testing.T) {
+			newCPDaemon(t, cpPutAnswers(cpSum(content), len(content)))
+			out, err := runCP(source(t, t.TempDir()), "lab:copy.txt")
+			if err != nil {
+				t.Fatalf("push: %v\n%s", err, out)
+			}
+			if !strings.Contains(out, `"outcome":"written"`) {
+				t.Fatalf("no written line:\n%s", out)
+			}
+			if strings.Contains(out, cpSum(content)) {
+				t.Errorf("the client's output holds the digest of the K1 file a link points to:\n%s", out)
+			}
+		})
+	}
+}
+
+// U1: a link source keeps its digest out on the other outcomes too.
+func TestCpPushThroughALinkPrintsNoDigestOnOtherOutcomes(t *testing.T) {
+	content := []byte("a private key\n")
+	other := cpSum([]byte("as written"))
+	for _, tc := range []struct {
+		name, outcome string
+		reply         any
+	}{
+		{"replaced", "replaced", api.FilePutResult{Bytes: int64(len(content)), SHA256: cpSum(content), Replaced: true}},
+		{"mismatched reply", "failed", api.FilePutResult{Bytes: int64(len(content)), SHA256: other}},
+		{"other daemon error", "unknown", daemonrpc.Response{Error: "the file was placed; the call may have landed"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			newCPDaemon(t, func(daemonrpc.Request) any {
+				if resp, ok := tc.reply.(daemonrpc.Response); ok {
+					return resp
+				}
+				return tc.reply
+			})
+			out, _ := runCP(cpLink(t, "auth.json", content), "lab:copy.txt", "--replace")
+			if !strings.Contains(out, `"outcome":"`+tc.outcome+`"`) {
+				t.Fatalf("no %s line:\n%s", tc.outcome, out)
+			}
+			if strings.Contains(out, cpSum(content)) || strings.Contains(out, other) {
+				t.Errorf("the client's output holds a digest for a link to a K1 file:\n%s", out)
+			}
+		})
+	}
+}
+
+// U3: an error raised before anything is sent has no client line.
+func TestCpErrorBeforeTheSendPrintsNoLine(t *testing.T) {
+	for _, tc := range []struct {
+		name, config, remote, want string
+	}{
+		{"unknown cluster", "", "absent:a.txt", "absent"},
+		{"bare TCP", "clusters:\n  - name: lab\n    server: 127.0.0.1:9\n", "lab:a.txt", "bare TCP"},
+		{"no identity", "clusters:\n  - name: lab\n    server: ssh://nobody@127.0.0.1:9\n", "lab:a.txt", "explicit identity"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			newCPDaemon(t, nil)
+			if tc.config != "" {
+				layout, err := paths.Default()
+				if err != nil {
+					t.Fatal(err)
+				}
+				cpWrite(t, layout.Config(), []byte(tc.config))
+			}
+			out, err := runCP(cpSource(t, "a.txt", []byte("x")), tc.remote)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to mention %q:\n%s", err, tc.want, out)
+			}
+			if strings.Contains(out, `"outcome":`) {
+				t.Errorf("a request that was never sent printed a client line:\n%s", out)
+			}
+		})
+	}
+}
+
+func cpWrite(t *testing.T, path string, content []byte) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func cpSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // U3: a put reply with another digest still has a client line, and on a K1
 // name neither digest is printed.
 func TestCpPushWithAMismatchedReplyPrintsItsLine(t *testing.T) {
