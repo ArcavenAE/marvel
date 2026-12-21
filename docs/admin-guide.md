@@ -440,6 +440,12 @@ yet.
 marvel keys authorize --scope credential-push /path/to/client.pub
 ```
 
+**If you edited `authorized_keys` by hand:** a line with any option other than
+`marvel-scope` (`from=`, `restrict`, `command=` and the like) no longer
+authenticates, because marvel enforces none of them. A quoted or misspelled
+`marvel-scope` is refused too. Remove the other options from the line; the
+daemon log names the one it refused.
+
 ### Listing authorized clients
 
 ```bash
