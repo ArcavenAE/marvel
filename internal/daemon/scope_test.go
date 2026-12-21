@@ -3,6 +3,7 @@ package daemon
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,10 +56,10 @@ func TestScopeFromOptions(t *testing.T) {
 		wantErr bool
 	}{
 		{"none is admin", nil, ScopeAdmin, false},
-		{"unrelated option is admin", []string{`environment="X=1"`}, ScopeAdmin, false},
+		{"another option is refused", []string{`environment="X=1"`}, "", true},
 		{"explicit admin", []string{`marvel-scope="admin"`}, ScopeAdmin, false},
 		{"credential-push", []string{`marvel-scope="credential-push"`}, ScopeCredentialPush, false},
-		{"credential-push beside another", []string{`marvel-scope="credential-push"`, `environment="X=1"`}, ScopeCredentialPush, false},
+		{"another option beside the scope is refused", []string{`marvel-scope="credential-push"`, `environment="X=1"`}, "", true},
 		{"malformed fails closed", []string{`marvel-scope="root"`}, "", true},
 	}
 	for _, tt := range tests {
@@ -231,7 +232,7 @@ func TestLoadAuthorizedKeysScopeOptionForms(t *testing.T) {
 		"no option":                {"", ScopeAdmin},
 		"quoted":                   {`marvel-scope="file" `, ScopeFile},
 		"unquoted":                 {`marvel-scope=file `, ScopeFile},
-		"beside another option":    {`restrict,marvel-scope="file" `, ScopeFile},
+		"beside another option":    {`restrict,marvel-scope="file" `, skipped},
 		"name capitalized":         {`Marvel-Scope="file" `, ScopeFile},
 		"name upper case":          {`MARVEL-SCOPE="credential-push" `, ScopeCredentialPush},
 		"value in another case":    {`marvel-scope="File" `, skipped},
@@ -243,6 +244,32 @@ func TestLoadAuthorizedKeysScopeOptionForms(t *testing.T) {
 		"repeated, narrow first":   {`marvel-scope="file",marvel-scope="admin" `, skipped},
 		"repeated, admin first":    {`marvel-scope="admin",marvel-scope="file" `, skipped},
 		"repeated in another case": {`marvel-scope="admin",Marvel-Scope="file" `, skipped},
+		"quotes after the name":    {`marvel-scope""="file" `, skipped},
+		"quotes before the name":   {`""marvel-scope="file" `, skipped},
+		"name in quotes":           {`"marvel-scope"="file" `, skipped},
+		"quotes inside the name":   {`marvel""-scope="file" `, skipped},
+		"quoted name, other case":  {`Marvel-Scope""="file" `, skipped},
+		"quoted bare name":         {`marvel-scope"" `, skipped},
+		"quoted repeat":            {`marvel-scope="file",marvel-scope""="admin" `, skipped},
+		"whole option quoted":      {`"marvel-scope=file" `, skipped},
+		"whole quoted, not first":  {`restrict,"marvel-scope=file" `, skipped},
+		"whole quoted with value":  {`"marvel-scope=\"file\"" `, skipped},
+		"name in single quotes":    {`'marvel-scope'="file" `, skipped},
+		"single quoted option":     {`'marvel-scope=file' `, skipped},
+		"single quote after name":  {`marvel-scope'="file" `, skipped},
+		"escaped quotes in name":   {`marvel-scope\"\"="file" `, skipped},
+		"backslash in name":        {`marvel\-scope="file" `, skipped},
+		"colon for equals":         {`marvel-scope:"file" `, skipped},
+		"misspelled name":          {`marvl-scope="file" `, skipped},
+		"unlisted beside scope":    {`no-such-option,marvel-scope="file" `, skipped},
+		"options beside scope":     {`restrict,command="true",marvel-scope="file" `, skipped},
+		"every OpenSSH option": {`agent-forwarding,cert-authority,command="echo a,b",environment="A=b",` +
+			`expiry-time="20990101",from="10.0.0.0/8",no-agent-forwarding,no-port-forwarding,no-pty,` +
+			`no-user-rc,no-X11-forwarding,permitlisten="8080",permitopen="host:80",port-forwarding,` +
+			`principals="a",pty,no-touch-required,verify-required,restrict,tunnel="0",user-rc,X11-forwarding `, skipped},
+		"restrict alone":    {`restrict `, skipped},
+		"from alone":        {`from="10.0.0.1" `, skipped},
+		"expiry-time alone": {`expiry-time="20300101" `, skipped},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -263,5 +290,21 @@ func TestLoadAuthorizedKeysScopeOptionForms(t *testing.T) {
 				t.Errorf("a line with options %q loads as scope %q, want %q (empty means skipped)", tc.options, got, tc.want)
 			}
 		})
+	}
+}
+
+// A refused option is named in the error, so the operator can find it on the
+// line. Only the name is given, not the value.
+func TestScopeFromOptionsNamesTheRefusedOption(t *testing.T) {
+	t.Parallel()
+	for _, option := range []string{"restrict", `from="10.0.0.1"`, "marvl-scope"} {
+		name, _, _ := strings.Cut(option, "=")
+		_, err := scopeFromOptions([]string{option, `marvel-scope="file"`})
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q", name)) {
+			t.Errorf("scopeFromOptions with option %q: err = %v, want an error naming %q", option, err, name)
+		}
+		if err != nil && strings.Contains(err.Error(), "10.0.0.1") {
+			t.Errorf("scopeFromOptions with option %q: err = %v, want no option value in it", option, err)
+		}
 	}
 }

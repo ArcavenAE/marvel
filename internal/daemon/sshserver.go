@@ -213,9 +213,9 @@ type authorizedEntry struct {
 }
 
 // loadAuthorizedKeys reads ~/.marvel/authorized_keys (OpenSSH format) and the
-// marvel-scope option beside each key. A line whose scope option is malformed
-// is skipped rather than admitted, so a typo fails closed instead of granting
-// a default.
+// marvel-scope option beside each key. A line that scopeFromOptions refuses is
+// skipped rather than admitted, so a typo fails closed instead of granting a
+// default.
 func loadAuthorizedKeys(layout paths.Layout) ([]authorizedEntry, error) {
 	path := layout.AuthorizedKeys()
 	data, err := os.ReadFile(path)
@@ -269,6 +269,12 @@ func AddAuthorizedKey(pubKeyData []byte, comment string, scope Scope) error {
 // the parsed key; the input bytes are never copied. A refused input writes
 // nothing.
 func EnrollAuthorizedKey(pubKeyData []byte, comment string, scope Scope) (string, error) {
+	// The loader skips a line whose scope ParseScope refuses, so write only
+	// what it returns.
+	scope, err := ParseScope(string(scope))
+	if err != nil {
+		return "", err
+	}
 	key, keyComment, err := parseEnrollmentKey(pubKeyData)
 	if err != nil {
 		return "", err
