@@ -53,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tape: [c1, e1, e2, m3]
+        tape: [c1, e1, e2, hero, m3]
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -133,7 +133,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tape: [c1, e1, e2, m3]
+        tape: [c1, e1, e2, hero, m3]
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -155,16 +155,30 @@ jobs:
           go build -o bin/marvel ./cmd/marvel
           go build -o bin/marvel-simulator ./cmd/simulator
 
-      - name: Write the transcript and compare it with the committed copy
-        # The script writes over the committed file, so that is copied aside
-        # first. A script that cannot write a transcript fails the step; a
-        # transcript that differs does not.
+      - name: Write the transcript, check it and compare it with the committed copy
+        # The committed file is copied aside and then emptied, so a script that
+        # writes nothing leaves an empty file, not the committed one. A script
+        # that cannot write a transcript fails the step. The tape's own
+        # transcript tests then run on the fresh file, and the step fails if
+        # none of them passed or any failed: a transcript that does not tell the
+        # tape's story is not published. That is a structural check, which may
+        # gate, like a schema check, a linter, a compiler or a test suite. A
+        # bare `go test -run` whose pattern matches nothing exits 0, so the log
+        # is read for a pass marker. How far the fresh transcript differs from the committed one
+        # is only reported.
         env:
           TAPE: ${{ matrix.tape }}
         run: |
           set -euo pipefail
           cp "docs/media/${TAPE}.txt" "${RUNNER_TEMP}/${TAPE}.txt"
+          : > "docs/media/${TAPE}.txt"
           "scripts/${TAPE}-transcript.sh"
+          log="${RUNNER_TEMP}/${TAPE}-transcript-tests.log"
+          name="$(printf '%s' "${TAPE}" | cut -c1 | tr '[:lower:]' '[:upper:]')${TAPE#?}"
+          go test ./cmd/marvel -run "^Test${name}Transcript" -count=1 -v >"${log}" 2>&1 || { cat "${log}"; exit 1; }
+          cat "${log}" >>"${GITHUB_STEP_SUMMARY}"
+          grep -q -- "--- PASS: Test${name}Transcript" "${log}"
+          if grep -q -- '--- FAIL' "${log}"; then exit 1; fi
           scripts/tape-drift.sh "${RUNNER_TEMP}/${TAPE}.txt" "docs/media/${TAPE}.txt" >>"${GITHUB_STEP_SUMMARY}"
 
   render-macos:
@@ -407,7 +421,9 @@ jobs:
 
   publish:
     name: Publish media to the release
-    needs: [render, render-macos]
+    # The drift jobs are blocking, so media whose transcript tests fail is not
+    # published: a failed need skips this job.
+    needs: [render, render-macos, drift, drift-macos]
     if: github.event_name == 'push' || inputs.tag != ''
     runs-on: ubuntu-26.04
     timeout-minutes: 45
