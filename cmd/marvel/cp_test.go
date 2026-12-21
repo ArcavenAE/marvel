@@ -22,6 +22,9 @@ import (
 // cpHangUp is a reply that closes the connection and sends nothing.
 type cpHangUp struct{}
 
+// cpRaw is a reply sent byte for byte, whether or not it is a Response.
+type cpRaw []byte
+
 // cpDaemon is a stand-in daemon on a unix socket, named "lab" in the client
 // config. It records each request and answers with reply; a nil reply means
 // it reads the request and never answers. A reply that is a
@@ -66,6 +69,10 @@ func newCPDaemon(t *testing.T, reply func(daemonrpc.Request) any) *cpDaemon {
 				}
 				answer := reply(req)
 				if _, ok := answer.(cpHangUp); ok {
+					return
+				}
+				if raw, ok := answer.(cpRaw); ok {
+					_, _ = c.Write(raw)
 					return
 				}
 				if resp, ok := answer.(daemonrpc.Response); ok {
@@ -278,6 +285,9 @@ func TestCpRefusalLineNamesTheRuleAndKeepsNoK1Digest(t *testing.T) {
 		{"K1 rule", "K1", "lab:id_ed25519", false},
 		{"A2 on a K1 name", "A2", "lab:id_ed25519", false},
 		{"A3 on a K1 name", "A3", "lab:id_ed25519", false},
+		{"A4 on a K1 name", "A4", "lab:id_ed25519", false},
+		{"A8 on a K1 name", "A8", "lab:id_ed25519", false},
+		{"K1 name in another case", "A3", "lab:AUTH.JSON", false},
 		{"K1 parent directory", "A3", "lab:Credentials/token", false},
 		{"A3 on another name", "A3", "lab:notes.txt", true},
 	} {
@@ -347,6 +357,60 @@ func TestCpPushOfAK1LocalFilePrintsNoDigest(t *testing.T) {
 	}
 }
 
+// U1: a local K1 name counts on every outcome, not on success alone.
+func TestCpPushOfAK1LocalFileThatFailsPrintsNoDigest(t *testing.T) {
+	content := []byte("a token\n")
+	for name, tc := range map[string]struct {
+		reply   func(daemonrpc.Request) any
+		outcome string
+	}{
+		"refused": {func(daemonrpc.Request) any {
+			return daemonrpc.Response{Error: "refused: A3 (a detail)"}
+		}, "refused"},
+		"timed out": {nil, "unknown"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			newCPDaemon(t, tc.reply)
+			out, err := runCP(cpSource(t, "auth.json", content), "lab:notes.txt", "--timeout", "300ms")
+			if err == nil {
+				t.Fatalf("the push succeeded:\n%s", out)
+			}
+			if !strings.Contains(out, `"outcome":"`+tc.outcome+`"`) {
+				t.Fatalf("no %s line:\n%s", tc.outcome, out)
+			}
+			if strings.Contains(out, cpSum(content)) {
+				t.Errorf("the client's output holds the digest of a K1 file:\n%s", out)
+			}
+		})
+	}
+}
+
+// U1: a pull carries no digest either, when the local name or the remote one is
+// a K1 name.
+func TestCpPullOfAK1NamePrintsNoDigest(t *testing.T) {
+	content := []byte("from the daemon\n")
+	other := cpSum([]byte("as read"))
+	for name, tc := range map[string]struct {
+		remote, local, sum, outcome string
+	}{
+		"into a K1 local name":     {"lab:notes.txt", "auth.json", cpSum(content), "read"},
+		"mismatch, K1 remote name": {"lab:id_ed25519", "a.txt", other, "failed"},
+		"mismatch, K1 local name":  {"lab:notes.txt", ".env", other, "failed"},
+		"served under a K1 name":   {"lab:id_ed25519", "a.txt", cpSum(content), "read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			newCPDaemon(t, cpServes(content, tc.sum))
+			out, _ := runCP(tc.remote, filepath.Join(t.TempDir(), tc.local))
+			if !strings.Contains(out, `"outcome":"`+tc.outcome+`"`) {
+				t.Fatalf("no %s line:\n%s", tc.outcome, out)
+			}
+			if strings.Contains(out, cpSum(content)) || strings.Contains(out, tc.sum) {
+				t.Errorf("the client's output holds a digest of a K1 file:\n%s", out)
+			}
+		})
+	}
+}
+
 // U3: a put reply with another digest still has a client line, and on a K1
 // name neither digest is printed.
 func TestCpPushWithAMismatchedReplyPrintsItsLine(t *testing.T) {
@@ -382,8 +446,12 @@ func TestCpSendThatFailsAfterTheRequestIsUnknown(t *testing.T) {
 		reply any
 		size  int
 	}{
-		"closed without a reply":  {cpHangUp{}, 16},
-		"a reply that is not one": {"not a response", 16},
+		"closed without a reply":        {cpHangUp{}, 16},
+		"a result that does not decode": {"not a result", 16},
+		"a reply that is not JSON":      {cpRaw("garbage\n"), 16},
+		"a truncated reply":             {cpRaw(`{"result":`), 16},
+		"a reply over the bound": {cpRaw(`{"result":"` +
+			strings.Repeat("a", int(daemonrpc.MaxReplyBytes()))), 16},
 	} {
 		t.Run(name, func(t *testing.T) {
 			newCPDaemon(t, func(daemonrpc.Request) any { return tc.reply })
@@ -395,6 +463,18 @@ func TestCpSendThatFailsAfterTheRequestIsUnknown(t *testing.T) {
 				t.Errorf("no unknown line:\n%s", out)
 			}
 		})
+	}
+}
+
+// A pull is sent too, and the daemon records a read it may have served.
+func TestCpPullThatFailsAfterTheRequestIsUnknown(t *testing.T) {
+	newCPDaemon(t, func(daemonrpc.Request) any { return cpHangUp{} })
+	out, err := runCP("lab:a.txt", filepath.Join(t.TempDir(), "a.txt"))
+	if err == nil {
+		t.Fatalf("an unanswered pull succeeded:\n%s", out)
+	}
+	if !strings.Contains(out, `"outcome":"unknown"`) {
+		t.Errorf("no unknown line:\n%s", out)
 	}
 }
 
@@ -447,8 +527,11 @@ func TestCpSendThatNeverConnectsPrintsNoUnknownLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, err := runCP(cpSource(t, "a.txt", []byte("x")), "lab:a.txt")
-	if err == nil || strings.Contains(out, `"outcome":`) {
-		t.Errorf("err = %v; want a failure with no client line:\n%s", err, out)
+	if err == nil || !strings.Contains(out, "connect to daemon") || !strings.Contains(out, "absent.sock") {
+		t.Fatalf("err = %v, want the failure to connect:\n%s", err, out)
+	}
+	if strings.Contains(out, `"outcome":`) {
+		t.Errorf("a request that was never sent printed a client line:\n%s", out)
 	}
 }
 
