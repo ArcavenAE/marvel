@@ -351,3 +351,45 @@ func TestTapesDriftStepEmptiesTheTranscriptAndChecksTheFreshOne(t *testing.T) {
 		t.Errorf("the transcript tests of the drift step must be reported in the run summary: %s", strings.TrimSpace(line))
 	}
 }
+
+// The drift step is a structural check: the committed transcript must be what
+// the tape's script produces, and must pass the tape's own transcript tests
+// (aae-orc rule diagnostic-not-gate.md: schema checks, linters, compilers and
+// test suites may gate). So a mismatch fails the job: the go test line runs
+// under the step's `set -euo pipefail`, and nothing turns its status into a
+// pass. The byte-for-byte diff against the committed copy stays a report.
+func TestTapesDriftStepFailsTheJobOnATranscriptMismatch(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "tapes.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(data)
+	start := strings.Index(text, "\n  drift:\n")
+	end := strings.Index(text, "\n  render-macos:\n")
+	if start < 0 || end < start {
+		t.Fatalf("tapes.yml has no drift job before render-macos (drift at %d, render-macos at %d)", start, end)
+	}
+	job := text[start:end]
+	line := regexp.MustCompile(`(?m)^\s*go test \./cmd/marvel -run [^\n]*Transcript[^\n]*$`).FindString(job)
+	if line == "" {
+		t.Fatal("the drift job runs no go test of the tape's transcript tests, so a faked transcript passes the job")
+	}
+	for _, bad := range []string{"|| true", "|| :", "||true"} {
+		if strings.Contains(line, bad) {
+			t.Errorf("the transcript tests of the drift step cannot fail the job: %s", strings.TrimSpace(line))
+		}
+	}
+	if strings.Contains(job, "continue-on-error") {
+		t.Error("the drift job sets continue-on-error, so a failed transcript test does not fail the job")
+	}
+	if !strings.Contains(job, "set -euo pipefail") {
+		t.Error("the drift step does not run under set -euo pipefail, so a failed go test line does not stop it")
+	}
+	// The tests read the committed docs/media/<tape>.txt, which the script has
+	// just rewritten, and they must run in the same step as the script.
+	script := strings.Index(job, `"scripts/${TAPE}-transcript.sh"`)
+	run := strings.Index(job, strings.TrimSpace(line))
+	if script < 0 || run < script {
+		t.Errorf("the transcript tests must run after the script in the same step; script at %d, tests at %d", script, run)
+	}
+}
