@@ -23,6 +23,7 @@ Agent orchestration control plane
 * [marvel capture](marvel_capture.md)	 - Capture a session's pane content
 * [marvel config](marvel_config.md)	 - Manage marvel cluster configuration
 * [marvel converge](marvel_converge.md)	 - Release a team (or all teams) from the start-line hold and converge to desired
+* [marvel cp](marvel_cp.md)	 - Copy one file to or from a daemon's cp jail
 * [marvel credential](marvel_credential.md)	 - Manage bus credentials the daemon holds (transient, never persisted)
 * [marvel daemon](marvel_daemon.md)	 - Start the marvel daemon
 * [marvel delete](marvel_delete.md)	 - Delete a resource

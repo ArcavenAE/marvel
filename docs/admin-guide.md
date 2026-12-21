@@ -430,11 +430,21 @@ Each file holds one public key (blank and `#` comment lines are ignored).
 A file with two keys, other text, or options on the key line is refused and
 nothing is written. To hand someone a key that can only push, list and
 delete credentials, add `--scope credential-push`; the command prints
-`authorized <fingerprint> scope=<scope>` when it succeeds.
+`authorized <fingerprint> scope=<scope>` when it succeeds. `--scope file`
+makes a key that may only call `marvel cp`, and only where the daemon owner's
+cp policy also allows it; every cp call is refused (A2) until the daemon
+wires in its cp policy, audit file and protected roots, which it does not do
+yet.
 
 ```bash
 marvel keys authorize --scope credential-push /path/to/client.pub
 ```
+
+**If you edited `authorized_keys` by hand:** a line with any option other than
+`marvel-scope` (`from=`, `restrict`, `command=` and the like) no longer
+authenticates, because marvel enforces none of them. A quoted or misspelled
+`marvel-scope` is refused too. Remove the other options from the line; the
+daemon log names the one it refused.
 
 ### Listing authorized clients
 

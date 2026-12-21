@@ -160,8 +160,18 @@ are ignored; a file with two keys, text that is not a key, or options on
 the key line (`command=`, `from=`, and the like) is refused and nothing is
 written, so every key marvel enrolls carries the scope you asked for.
 
+**If you edited `authorized_keys` by hand:** a line with any option other than
+`marvel-scope` (`from=`, `restrict`, `command=` and the like) no longer
+authenticates, because marvel enforces none of them. A quoted or misspelled
+`marvel-scope` is refused too. Remove the other options from the line; the
+daemon log names the one it refused.
+
 `--scope` sets the authority the key gets: `admin` (the default, every
-method) or `credential-push` (push, list and delete credentials only):
+method), `credential-push` (push, list and delete credentials only) or
+`file` (the two `marvel cp` calls only, and only where the daemon owner's cp
+policy also allows the key). Every cp call is refused (A2) until the daemon
+wires in its cp policy, audit file and protected roots, which it does not do
+yet:
 
 ```bash
 marvel keys authorize --scope credential-push /path/to/client.pub
