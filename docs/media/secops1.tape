@@ -85,5 +85,7 @@ Hide
 Type `marvel stop --teardown >/dev/null 2>&1 & s=$!; e=$((SECONDS + 20)); while kill -0 $s 2>/dev/null && ((SECONDS < e)); do sleep 0.2; done; if kill -0 $s 2>/dev/null; then kill -TERM $s 2>/dev/null; sleep 1; kill -KILL $s 2>/dev/null; fi` Enter
 Type `tmux -L reel kill-server >/dev/null 2>&1 & s=$!; e=$((SECONDS + 5)); while kill -0 $s 2>/dev/null && ((SECONDS < e)); do sleep 0.2; done; if kill -0 $s 2>/dev/null; then kill -TERM $s 2>/dev/null; sleep 1; kill -KILL $s 2>/dev/null; fi` Enter
 Sleep 2s
+Type "clear" Enter
+Sleep 1s
 Type "secops1_cleanup && echo cleanup-ok-$((40+2))" Enter
 Wait+Screen@2m /cleanup-ok-42/
