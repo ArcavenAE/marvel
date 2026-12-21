@@ -87,7 +87,12 @@ func TestHeroCleanupNamesADaemonThatSurvivesKill(t *testing.T) {
 	if err := os.WriteFile(lib, []byte(heroFunction(t, text, "cleanup")), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	script := `scratch=$1; daemon_pid=999999; tmux_server=""
+	// kill is shadowed by a function that writes to fd 3, a copy of stderr, so the
+	// call's own 2>/dev/null does not hide it. It stands for the signals the
+	// cleanup sends, and the survivor line must come after the KILL.
+	script := `exec 3>&2
+scratch=$1; daemon_pid=999999; tmux_server=""
+kill() { echo "SENT kill $*" >&3; }
 daemon_alive() { return 0; }
 report() { :; }
 bounded() { return 0; }
@@ -106,14 +111,21 @@ cleanup`
 	if err == nil {
 		t.Errorf("cleanup-survivor-exit: a daemon that outlives KILL fails the run; output %q", out)
 	}
-	named := false
-	for _, l := range strings.Split(string(out), "\n") {
-		if strings.Contains(l, "999999") && regexp.MustCompile(`(?i)still running|survived|outlived`).MatchString(l) {
-			named = true
+	killAt, namedAt := -1, -1
+	lines := strings.Split(string(out), "\n")
+	for i, l := range lines {
+		if strings.TrimSpace(l) == "SENT kill -KILL 999999" && killAt < 0 {
+			killAt = i
+		}
+		if strings.Contains(l, "999999") && !strings.HasPrefix(l, "SENT ") && regexp.MustCompile(`(?i)still running|survived|outlived`).MatchString(l) {
+			namedAt = i
 		}
 	}
-	if !named {
-		t.Errorf("cleanup-survivor-message: want a line that names pid 999999 as still running after KILL; output %q", out)
+	if killAt < 0 {
+		t.Errorf("cleanup-survivor-kill: the cleanup never sent KILL to pid 999999 (the stand-in prints SENT kill -KILL 999999); output %q", out)
+	}
+	if namedAt < 0 || namedAt < killAt {
+		t.Errorf("cleanup-survivor-message: want a line after the KILL (line %d) that names pid 999999 as still running, found it at line %d; output %q", killAt, namedAt, out)
 	}
 }
 
