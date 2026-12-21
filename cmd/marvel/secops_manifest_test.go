@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -98,15 +99,16 @@ func TestSecopsManifestParses(t *testing.T) {
 	}
 }
 
-// A missing tape is not a failure: until the reels land, no tape exists, and
-// the fixture test below covers the resolver.
+// Reel 1 must exist (T5); reels 2 and 3 are checked as they arrive, so a tape
+// that is absent is not a failure for them, and the fixture test below covers
+// the resolver.
 func TestSecopsTapeCommandsResolve(t *testing.T) {
-	tapes, err := filepath.Glob(filepath.Join("..", "..", "docs", "media", "secops-*.tape"))
+	tapes, err := filepath.Glob(filepath.Join("..", "..", "docs", "media", "secops[0-9].tape"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tapes) == 0 {
-		return
+	if !slices.ContainsFunc(tapes, func(p string) bool { return filepath.Base(p) == "secops1.tape" }) {
+		t.Errorf("docs/media/secops1.tape is missing, so reel 1 is not checked; found %q", tapes)
 	}
 	m, mErr := loadSecopsManifest()
 	for _, path := range tapes {
