@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -187,35 +188,89 @@ func TestSecops1TapeTeardownTypesEachCallThroughABound(t *testing.T) {
 		t.Error("the pane must stop marvel before it ends the tmux server, not after")
 	}
 	dir := t.TempDir()
-	for name, body := range map[string]string{
-		"marvel": "#!/bin/bash\nif [[ \"$HANG\" == 1 ]]; then trap '' TERM; end=$((SECONDS + 100)); while ((SECONDS < end)); do sleep 1 & wait $!; done; fi\nexit 0\n",
-		"tmux":   "#!/bin/bash\nif [[ \"$HANG\" == 1 ]]; then trap '' TERM; end=$((SECONDS + 100)); while ((SECONDS < end)); do sleep 1 & wait $!; done; fi\nexit 0\n",
-	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+	// Each stand-in appends its own name and arguments to the calls file, so a
+	// run proves the typed line made exactly one call. HANG=1 ignores TERM, records
+	// its pid and hangs for 100 s; SLOW=1 answers after 3 s and writes the done
+	// marker just before it exits.
+	stand := `#!/bin/bash
+echo "$(basename "$0") $*" >>"$CALLS"
+if [[ "$HANG" == 1 ]]; then echo $$ >"$PIDFILE"; trap '' TERM; end=$((SECONDS + 100)); while ((SECONDS < end)); do sleep 1 & wait $!; done; fi
+if [[ "$SLOW" == 1 ]]; then sleep 3; echo done >"$DONE"; fi
+exit 0
+`
+	for _, name := range []string{"marvel", "tmux"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(stand), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	run := func(line, hang string) (string, time.Duration) {
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, "bash", "-c", line+"; echo reached", "x")
-		cmd.Env = append(os.Environ(), "PATH="+dir+":/usr/bin:/bin", "HANG="+hang)
-		cmd.WaitDelay = 2 * time.Second
-		began := time.Now()
-		b, _ := cmd.CombinedOutput()
-		return string(b), time.Since(began)
+	gone := func(pid int) bool {
+		for range 20 {
+			if err := syscall.Kill(pid, 0); err != nil {
+				return true
+			}
+			if b, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output(); err == nil && strings.HasPrefix(strings.TrimSpace(string(b)), "Z") {
+				return true
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		return false
 	}
-	for name, line := range map[string]string{"marvel stop --teardown": stop, "tmux -L reel kill-server": kill} {
-		out, _ := run(line, "0")
-		if !strings.Contains(out, "reached") {
-			t.Errorf("teardown-control: a %s that answers at once must let the line go on, got %q", name, out)
+	for _, c := range []struct{ name, line string }{
+		{"marvel stop --teardown", stop},
+		{"tmux -L reel kill-server", kill},
+	} {
+		want := c.name
+		run := func(mode string) (out, calls string, took time.Duration, pid int) {
+			tag := strings.NewReplacer(" ", "_", "-", "_").Replace(c.name) + mode
+			calls = filepath.Join(dir, "calls."+tag)
+			done := filepath.Join(dir, "done."+tag)
+			pidf := filepath.Join(dir, "pid."+tag)
+			tail := "; echo reached"
+			if mode == "slow" {
+				tail = "; if [[ -f " + done + " ]]; then echo reached-after-done; else echo reached-early; fi"
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "bash", "-c", c.line+tail, "x")
+			cmd.Env = append(os.Environ(), "PATH="+dir+":/usr/bin:/bin", "CALLS="+calls, "DONE="+done, "PIDFILE="+pidf,
+				"HANG="+onOff(mode == "hang"), "SLOW="+onOff(mode == "slow"))
+			cmd.WaitDelay = 2 * time.Second
+			began := time.Now()
+			b, _ := cmd.CombinedOutput()
+			took = time.Since(began)
+			if raw, err := os.ReadFile(pidf); err == nil {
+				pid, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+			}
+			rec, _ := os.ReadFile(calls)
+			return string(b), strings.TrimSpace(string(rec)), took, pid
 		}
-		out, took := run(line, "1")
-		if took > 30*time.Second {
-			t.Errorf("teardown-bound: a %s that ignores TERM and hangs held the typed line for %s, want under 30 s; output %q", name, took.Round(time.Second), out)
-		}
-		if !strings.Contains(out, "reached") {
-			t.Errorf("teardown-continue: after the bound a hung %s must let the pane go on to its next line, got %q", name, out)
+		for _, mode := range []string{"fast", "slow", "hang"} {
+			out, calls, took, pid := run(mode)
+			if calls != want {
+				t.Errorf("teardown-call-%s: the typed %s line must make exactly one call %q, recorded %q", mode, c.name, want, calls)
+			}
+			switch mode {
+			case "fast":
+				if !strings.Contains(out, "reached") {
+					t.Errorf("teardown-control: a %s that answers at once must let the line go on, got %q", c.name, out)
+				}
+			case "slow":
+				if !strings.Contains(out, "reached-after-done") || took < 3*time.Second {
+					t.Errorf("teardown-waits: a %s that answers after 3 s must be waited for, so the pane goes on only after its done marker; got %q after %s", c.name, out, took.Round(time.Millisecond))
+				}
+			case "hang":
+				if took > 30*time.Second {
+					t.Errorf("teardown-bound: a %s that ignores TERM and hangs held the typed line for %s, want under 30 s; output %q", c.name, took.Round(time.Second), out)
+				}
+				if !strings.Contains(out, "reached") {
+					t.Errorf("teardown-continue: after the bound a hung %s must let the pane go on to its next line, got %q", c.name, out)
+				}
+				if pid == 0 {
+					t.Errorf("teardown-pid: the hung %s stand-in never recorded a pid", c.name)
+				} else if !gone(pid) {
+					t.Errorf("teardown-gone: the hung %s (pid %d) is still running after the line ended; the bound must end it with KILL", c.name, pid)
+				}
+			}
 		}
 	}
 }
