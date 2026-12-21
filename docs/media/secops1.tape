@@ -46,7 +46,7 @@ Type `export HOME="$TAPE_SCRATCH/h" TMUX_TMPDIR="$TAPE_SCRATCH/t" SECOPS_DIR="$T
 Type `marvel daemon >/dev/null 2>&1 &` Enter
 Type `ok=0; for i in $(seq 100); do if marvel reap >/dev/null 2>&1; then ok=1; break; fi; sleep 0.3; done; [[ $ok = 1 ]] || { echo "daemon never answered"; exit 1; }` Enter
 Type `export TAPE_DAEMON_PID=$!` Enter
-Type `( end=$((SECONDS + 90)); until marvel get sessions 2>/dev/null | grep -q triager; do ((SECONDS < end)) || exit 0; sleep 0.2; done; tmux -L reel split-window -v -b -l 72% -t reel:0.0 'tail -f "$SECOPS_LOG"'; tmux -L reel split-window -v -b -l 45% -t reel:0.0 'marvel get sessions -w 1 --columns team,role,name,state,age'; tmux -L reel select-pane -t reel:0.2 ) >/dev/null 2>&1 &` Enter
+Type `( end=$((SECONDS + 90)); until marvel get sessions 2>/dev/null | grep -q triager; do ((SECONDS < end)) || exit 0; sleep 0.2; done; tmux -L reel split-window -v -b -l 35 -t reel:0.0 'tail -f "$SECOPS_LOG"'; tmux -L reel split-window -v -b -l 23 -t reel:0.0 'marvel get sessions -w 1 --columns team,role,name,state,age'; tmux -L reel select-pane -t reel:0.2 ) >/dev/null 2>&1 &` Enter
 Type `echo "PS1='\$ '" >"$TAPE_SCRATCH/rc"` Enter
 Type `tmux -L reel -f /dev/null new-session -d -s reel -x 150 -y 46 "bash --rcfile $TAPE_SCRATCH/rc --noprofile" \; set-option status off` Enter
 Type `exec tmux -L reel attach -t reel` Enter
