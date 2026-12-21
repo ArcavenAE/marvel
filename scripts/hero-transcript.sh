@@ -131,7 +131,7 @@ report() {
 }
 
 cleanup() {
-  local rc=$? end tmux_rc=0 kill_rc=0
+  local rc=$? end tmux_rc=0 kill_rc=0 tmux_sock
   trap - EXIT
   if daemon_alive; then
     report >&2 || true
@@ -151,21 +151,31 @@ cleanup() {
     fi
   fi
   if [[ -n "$tmux_server" ]]; then
-    # 1: the server has no sessions or is gone, and nothing more is done. Every
-    # other status ends the server and fails the run: 0 means it still has
-    # sessions, 124 that the check timed out, and anything else (126, 127, 143)
-    # that the check did not run to an answer, so a server may still be there.
+    # A reachable server with no sessions returns 0 from list-sessions, and 1 is
+    # any failure to connect, with stderr sent to /dev/null, so a status of 1 does
+    # not prove the server is gone. So kill-server always runs, and the run is
+    # clean only once this run's own socket file is gone. Status 0 means the
+    # server still had sessions, 124 that the check timed out, and anything
+    # other than 1 fails the run.
     bounded 10 t -L "$tmux_server" list-sessions >/dev/null 2>&1 || tmux_rc=$?
+    case "$tmux_rc" in
+      1) ;;
+      0) echo "hero-transcript: tmux server $tmux_server still had sessions; ending it" >&2 ;;
+      124) echo "hero-transcript: teardown timed out: the check of tmux server $tmux_server did not answer; ending it" >&2 ;;
+      *) echo "hero-transcript: the check of tmux server $tmux_server ended with status $tmux_rc; ending it" >&2 ;;
+    esac
+    bounded 10 t -L "$tmux_server" kill-server >/dev/null 2>&1 || kill_rc=$?
+    if ((kill_rc != 0)); then
+      echo "hero-transcript: kill-server of tmux server $tmux_server failed with status $kill_rc" >&2
+    fi
+    tmux_sock="$scratch/t/tmux-$(id -u)/$tmux_server"
+    end=$((SECONDS + 3))
+    while [[ -e "$tmux_sock" ]] && ((SECONDS < end)); do sleep 0.2; done
+    if [[ -e "$tmux_sock" ]]; then
+      echo "hero-transcript: the socket of tmux server $tmux_server is still there after kill-server: $tmux_sock" >&2
+      rc=1
+    fi
     if ((tmux_rc != 1)); then
-      case "$tmux_rc" in
-        0) echo "hero-transcript: tmux server $tmux_server still had sessions; ending it" >&2 ;;
-        124) echo "hero-transcript: teardown timed out: the check of tmux server $tmux_server did not answer; ending it" >&2 ;;
-        *) echo "hero-transcript: the check of tmux server $tmux_server ended with status $tmux_rc; ending it" >&2 ;;
-      esac
-      bounded 10 t -L "$tmux_server" kill-server >/dev/null 2>&1 || kill_rc=$?
-      if ((kill_rc != 0)); then
-        echo "hero-transcript: kill-server of tmux server $tmux_server failed with status $kill_rc" >&2
-      fi
       rc=1
     fi
   fi
