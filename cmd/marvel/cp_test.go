@@ -417,12 +417,16 @@ func TestCpPushWithAMismatchedReplyPrintsItsLine(t *testing.T) {
 	content := []byte("to the daemon\n")
 	other := cpSum([]byte("as written"))
 	for _, tc := range []struct {
-		name, remote string
-		digest       bool
-	}{{"other name", "lab:a.txt", true}, {"K1 name", "lab:id_ed25519", false}} {
+		name, local, remote string
+		digest              bool
+	}{
+		{"other name", "a.txt", "lab:a.txt", true},
+		{"K1 name", "a.txt", "lab:id_ed25519", false},
+		{"K1 local name", "auth.json", "lab:notes.txt", false},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			newCPDaemon(t, cpPutAnswers(other, len(content)))
-			out, err := runCP(cpSource(t, "a.txt", content), tc.remote)
+			out, err := runCP(cpSource(t, tc.local, content), tc.remote)
 			if err == nil {
 				t.Fatalf("a mismatched reply succeeded:\n%s", out)
 			}
