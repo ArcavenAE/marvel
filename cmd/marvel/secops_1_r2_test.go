@@ -249,8 +249,9 @@ func TestSecops1TmuxCommentReaderReadsWhatItClaims(t *testing.T) {
 // When the daemon does not stop on `marvel stop --teardown`, cleanup sends TERM,
 // waits with a bound, sends KILL, and confirms the daemon is gone. The stand-in
 // daemon records the TERM it gets and ignores it, so only KILL ends it. It
-// ends itself after 40 s, so a script that never sends KILL leaves no process
-// behind for long.
+// lives for 55 s, well past the 30 s the cleanup may take (its 15 s wait for
+// marvel stop plus a short bounded wait after TERM), so a cleanup that waits for
+// the daemon with no bound and never sends KILL runs out the clock and fails.
 func TestSecops1CleanupEndsADaemonThatIgnoresTerm(t *testing.T) {
 	t.Parallel()
 	text := secops1Read(t, "scripts", "secops1-transcript.sh")
@@ -265,7 +266,7 @@ func TestSecops1CleanupEndsADaemonThatIgnoresTerm(t *testing.T) {
 report() { :; }
 bounded() { return 0; }
 . "$2"
-bash -c 'trap "echo term >>\"$TERMLOG\"" TERM; end=$((SECONDS + 40)); while ((SECONDS < end)); do sleep 1 & wait $!; done' &
+bash -c 'trap "echo term >>\"$TERMLOG\"" TERM; end=$((SECONDS + 55)); while ((SECONDS < end)); do sleep 1 & wait $!; done' >/dev/null 2>&1 &
 daemon_pid=$!
 echo "$daemon_pid" >"$PIDFILE"
 (exit 0)
@@ -275,9 +276,10 @@ cleanup`
 	cmd := exec.CommandContext(ctx, "bash", "-c", script, "x", dir, lib)
 	cmd.Env = append(os.Environ(), "PIDFILE="+pidfile, "TERMLOG="+termlog)
 	cmd.WaitDelay = 2 * time.Second
+	began := time.Now()
 	out, err := cmd.CombinedOutput()
-	if ctx.Err() != nil {
-		t.Fatalf("cleanup-daemon-timeout: cleanup did not end within 60 s; output %q", out)
+	if elapsed := time.Since(began); elapsed > 30*time.Second {
+		t.Errorf("cleanup-daemon-bound: cleanup took %s to end a daemon that ignores TERM, want under 30 s: a bounded wait after TERM and then KILL; output %q", elapsed.Round(time.Second), out)
 	}
 	if err == nil {
 		t.Errorf("cleanup-daemon-exit: a daemon that did not stop on its own fails the run; output %q", out)
@@ -532,8 +534,22 @@ func TestSecops1TapeChecksItsTeardown(t *testing.T) {
 // commands. daemon is none, term (a process that ends on TERM) or stubborn (one
 // that records TERM and ignores it). The list-sessions of the stand-in tmux
 // returns finalRC with finalMsg on stderr, or hangs when hang is set.
-func runTapeCleanup(t *testing.T, daemon, finalRC, finalMsg string, hang bool) (rc int, out, calls string, daemonGone bool) {
+type tapeRun struct {
+	daemon, finalRC, finalMsg string
+	hang, twice               bool
+}
+
+type tapeResult struct {
+	rc, rc2 int
+	elapsed time.Duration
+	out     string
+	calls   string
+	gone    bool
+}
+
+func runTapeCleanup(t *testing.T, in tapeRun) (res tapeResult) {
 	t.Helper()
+	daemon, finalRC, finalMsg, hang := in.daemon, in.finalRC, in.finalMsg, in.hang
 	name, def, _ := secops1TapeCleanup(t)
 	dir := t.TempDir()
 	real := filepath.Join(dir, "real")
@@ -564,7 +580,7 @@ func runTapeCleanup(t *testing.T, daemon, finalRC, finalMsg string, hang bool) (
 echo "tmux $*" >>"$CALLS"
 case "$*" in
 *list-sessions*)
-  if [[ "$TMUX_HANG" == 1 ]]; then trap '' TERM; end=$((SECONDS + 25)); while ((SECONDS < end)); do sleep 1; done; fi
+  if [[ "$TMUX_HANG" == 1 ]]; then trap '' TERM; end=$((SECONDS + 50)); while ((SECONDS < end)); do sleep 1 & wait $!; done; fi
   if [[ -n "$FINAL_MSG" ]]; then echo "$FINAL_MSG" >&2; fi
   exit "$FINAL_RC" ;;
 esac
@@ -575,54 +591,65 @@ exit 0
 eval "$DEF"
 case "$DAEMON" in
 term) sleep 30 & export TAPE_DAEMON_PID=$! ;;
-stubborn) bash -c 'trap "echo term >>\"$TERMLOG\"" TERM; end=$((SECONDS + 40)); while ((SECONDS < end)); do sleep 1 & wait $!; done' &
+stubborn) bash -c 'trap "echo term >>\"$TERMLOG\"" TERM; end=$((SECONDS + 50)); while ((SECONDS < end)); do sleep 1 & wait $!; done' >/dev/null 2>&1 &
   export TAPE_DAEMON_PID=$! ;;
 esac
+began=$SECONDS
 ` + name + `
 echo "rc=$?"
-if [[ -n "${TAPE_DAEMON_PID:-}" ]]; then if kill -0 "$TAPE_DAEMON_PID" 2>/dev/null; then echo daemon-alive; else echo daemon-gone; fi; fi`
+echo "elapsed=$((SECONDS - began))"
+# A process KILL ended can read as running until it is reaped, so a state of Z is gone.
+if [[ -n "${TAPE_DAEMON_PID:-}" ]]; then st=$(ps -o stat= -p "$TAPE_DAEMON_PID" 2>/dev/null | tr -d ' '); if [[ -z "$st" || "$st" == Z* ]]; then echo daemon-gone; else echo daemon-alive "$st"; fi; fi
+if [[ "$TWICE" == 1 ]]; then ` + name + `; echo "rc2=$?"; fi`
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", "-c", script, "x", link)
 	finalMsg = strings.ReplaceAll(finalMsg, "<sock>", sock)
 	cmd.Env = append(os.Environ(), "STUBS="+stubs, "CALLS="+callsFile, "DEF="+def, "DAEMON="+daemon, "TERMLOG="+termlog,
-		"FINAL_RC="+finalRC, "FINAL_MSG="+finalMsg, "TMUX_HANG="+map[bool]string{true: "1", false: "0"}[hang])
+		"FINAL_RC="+finalRC, "FINAL_MSG="+finalMsg, "TMUX_HANG="+map[bool]string{true: "1", false: "0"}[hang], "TWICE="+map[bool]string{true: "1", false: "0"}[in.twice])
 	cmd.WaitDelay = 2 * time.Second
-	start := time.Now()
 	b, _ := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		t.Errorf("tape-cleanup-timeout: the cleanup did not end within 60 s; output %q", b)
 	}
-	if hang && time.Since(start) > 25*time.Second {
-		t.Errorf("tape-cleanup-bound: a tmux that hangs held the cleanup for %s, which must end it with its own bound", time.Since(start))
-	}
-	out = strings.ReplaceAll(string(b), dir, "<scratch>")
-	m := regexp.MustCompile(`rc=(\d+)`).FindStringSubmatch(out)
+	out := strings.ReplaceAll(string(b), dir, "<scratch>")
+	m := regexp.MustCompile(`\brc=(\d+)`).FindStringSubmatch(out)
 	if m == nil {
 		t.Fatalf("tape-cleanup: the cleanup function did not return to its caller; output %q", out)
 	}
-	rc, _ = strconv.Atoi(m[1])
+	rc, _ := strconv.Atoi(m[1])
+	rc2 := -1
+	if m2 := regexp.MustCompile(`\brc2=(\d+)`).FindStringSubmatch(out); m2 != nil {
+		rc2, _ = strconv.Atoi(m2[1])
+	}
+	var elapsed time.Duration
+	if m3 := regexp.MustCompile(`elapsed=(\d+)`).FindStringSubmatch(out); m3 != nil {
+		n, _ := strconv.Atoi(m3[1])
+		elapsed = time.Duration(n) * time.Second
+	}
 	raw, _ := os.ReadFile(callsFile)
 	if daemon == "stubborn" {
 		if _, err := os.Stat(termlog); err != nil {
 			t.Errorf("tape-cleanup-term: the cleanup sent no TERM to a daemon that did not stop (the stand-in records the TERM it gets); output %q", out)
 		}
 	}
-	return rc, out, string(raw), strings.Contains(out, "daemon-gone")
+	return tapeResult{rc: rc, rc2: rc2, elapsed: elapsed, out: out, calls: string(raw), gone: strings.Contains(out, "daemon-gone")}
 }
 
 func TestSecops1TapeCleanupProvesTheTmuxServerIsGone(t *testing.T) {
 	t.Parallel()
 	t.Run("the no-server answer on this run's path", func(t *testing.T) {
 		t.Parallel()
-		rc, out, calls, _ := runTapeCleanup(t, "term", "1", "no server running on <sock>", false)
+		r := runTapeCleanup(t, tapeRun{daemon: "term", finalRC: "1", finalMsg: "no server running on <sock>"})
+		rc, out, calls := r.rc, r.out, r.calls
 		if rc != 0 || !strings.Contains(calls, "kill-server") || !strings.Contains(calls, "stop --teardown") {
 			t.Errorf("tape-cleanup-gone: want status 0 after stop --teardown and kill-server, got %d, %q, calls %q", rc, out, calls)
 		}
 	})
 	t.Run("the missing-file answer on this run's path", func(t *testing.T) {
 		t.Parallel()
-		rc, out, _, _ := runTapeCleanup(t, "term", "1", "error connecting to <sock> (No such file or directory)", false)
+		r := runTapeCleanup(t, tapeRun{daemon: "term", finalRC: "1", finalMsg: "error connecting to <sock> (No such file or directory)"})
+		rc, out := r.rc, r.out
 		if rc != 0 {
 			t.Errorf("tape-cleanup-enoent: tmux prints this when the socket file is absent, which proves the server is gone; want status 0, got %d, %q", rc, out)
 		}
@@ -636,7 +663,8 @@ func TestSecops1TapeCleanupProvesTheTmuxServerIsGone(t *testing.T) {
 	} {
 		t.Run("the final check says "+c.name, func(t *testing.T) {
 			t.Parallel()
-			rc, out, calls, _ := runTapeCleanup(t, "term", c.rc, c.msg, false)
+			r := runTapeCleanup(t, tapeRun{daemon: "term", finalRC: c.rc, finalMsg: c.msg})
+			rc, out, calls := r.rc, r.out, r.calls
 			if rc == 0 {
 				t.Errorf("tape-cleanup-%s: want a non-zero status, got 0, %q", c.rc, out)
 			}
@@ -652,25 +680,50 @@ func TestSecops1TapeCleanupProvesTheTmuxServerIsGone(t *testing.T) {
 
 func TestSecops1TapeCleanupEndsADaemonThatIgnoresTerm(t *testing.T) {
 	t.Parallel()
-	_, out, _, gone := runTapeCleanup(t, "stubborn", "1", "no server running on <sock>", false)
-	if !gone {
-		t.Errorf("tape-cleanup-kill: the daemon ignores TERM and is still running after the cleanup, which must follow TERM and a bounded wait with KILL and confirm it is gone; output %q", out)
+	r := runTapeCleanup(t, tapeRun{daemon: "stubborn", finalRC: "1", finalMsg: "no server running on <sock>"})
+	if !r.gone {
+		t.Errorf("tape-cleanup-kill: the daemon ignores TERM and is still running after the cleanup, which must follow TERM and a bounded wait with KILL and confirm it is gone; output %q", r.out)
+	}
+	// The stand-in lives for 50 s, so a cleanup that waits for it with no bound
+	// and never sends KILL takes about that long.
+	if r.elapsed > 20*time.Second {
+		t.Errorf("tape-cleanup-daemon-bound: the cleanup took %s to end a daemon that ignores TERM, want under 20 s: a bounded wait after TERM and then KILL; output %q", r.elapsed, r.out)
 	}
 }
 
 func TestSecops1TapeCleanupBeforeAnyDaemonExists(t *testing.T) {
 	t.Parallel()
-	rc, out, _, _ := runTapeCleanup(t, "none", "1", "error connecting to <sock> (No such file or directory)", false)
+	r := runTapeCleanup(t, tapeRun{daemon: "none", finalRC: "1", finalMsg: "error connecting to <sock> (No such file or directory)"})
+	rc, out := r.rc, r.out
 	if rc != 0 || strings.Contains(out, "usage") || strings.Contains(out, "kill:") {
 		t.Errorf("tape-cleanup-nodaemon: with no daemon started, the cleanup has nothing to end and must return 0 without a stray kill; got %d, %q", rc, out)
 	}
 }
 
+// The final answer the stand-in gives is the clean pair, status 1 with the
+// no-server text, but it gives it after 50 s. A cleanup that waits for it with
+// no bound returns 0 after about 50 s, and one with a bound ends the check
+// itself, cannot tell the server is gone, and fails. Either way the cleanup
+// must return within 15 s.
 func TestSecops1TapeCleanupBoundsATmuxThatHangs(t *testing.T) {
 	t.Parallel()
-	rc, out, _, _ := runTapeCleanup(t, "term", "0", "", true)
-	if rc == 0 {
-		t.Errorf("tape-cleanup-hang: a tmux check that never answers must fail the cleanup, got status 0, %q", out)
+	r := runTapeCleanup(t, tapeRun{daemon: "term", finalRC: "1", finalMsg: "no server running on <sock>", hang: true})
+	if r.rc == 0 {
+		t.Errorf("tape-cleanup-hang: a tmux check that did not answer within its bound is not proof the server is gone, so the cleanup must fail; got status 0, %q", r.out)
+	}
+	if r.elapsed > 15*time.Second {
+		t.Errorf("tape-cleanup-bound: a tmux that hangs held the cleanup for %s, want under 15 s: the cleanup must end the check with its own bound; output %q", r.elapsed, r.out)
+	}
+}
+
+// The EXIT trap runs the cleanup a second time, after the teardown has called it,
+// and TAPE_DAEMON_PID then names a process that is gone. The second run ends
+// with status 0 as well.
+func TestSecops1TapeCleanupRunsTwiceCleanly(t *testing.T) {
+	t.Parallel()
+	r := runTapeCleanup(t, tapeRun{daemon: "term", finalRC: "1", finalMsg: "no server running on <sock>", twice: true})
+	if r.rc != 0 || r.rc2 != 0 {
+		t.Errorf("tape-cleanup-twice: want status 0 from the teardown call and 0 from the EXIT trap's call, got %d and %d; output %q", r.rc, r.rc2, r.out)
 	}
 }
 
