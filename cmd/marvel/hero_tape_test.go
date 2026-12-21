@@ -395,8 +395,24 @@ func driftStepProblems(job tapesJob, s tapesStep) []string {
 	cp := idx(`(?m)^\s*cp "docs/media/\$\{TAPE\}\.txt" "\$\{RUNNER_TEMP\}/\$\{TAPE\}\.txt"`)
 	empty := idx(`(?m)^\s*(:\s*>|truncate -s 0|>)\s*"?docs/media/\$\{TAPE\}\.txt"?\s*$`)
 	script := idx(`(?m)^\s*"scripts/\$\{TAPE\}-transcript\.sh"`)
-	test := idx(`(?m)^\s*go test \./cmd/marvel -run "\^Test\$\{TAPE\^\}Transcript[^"]*"[^\n]*`)
-	pass := idx(`(?m)^\s*grep -q -- "--- PASS: Test\$\{TAPE\^\}Transcript`)
+	// The tape name is capitalised without ${TAPE^}, which is bash 4 syntax:
+	// macOS runs bash 3.2, and the drift step is run there by the toolchain tests.
+	// So the -run is built from a variable the step sets, as ${name} below.
+	if regexp.MustCompile(`\$\{[A-Za-z_]+(\^\^?|,,?)\}`).MatchString(run) {
+		p = append(p, "the step uses a bash 4 case modifier such as ${TAPE^}, which bash 3.2 on macOS cannot run (bad substitution)")
+	}
+	nameRe := regexp.MustCompile(`(?m)^\s*go test \./cmd/marvel -run "\^Test\$\{([A-Za-z_]+)\}Transcript[^"]*"[^\n]*`)
+	name := ""
+	if m := nameRe.FindStringSubmatch(run); m != nil {
+		name = m[1]
+	}
+	test := idx(nameRe.String())
+	def := -1
+	pass := -1
+	if name != "" && name != "TAPE" {
+		def = idx(`(?m)^\s*` + regexp.QuoteMeta(name) + `=\S`)
+		pass = idx(`(?m)^\s*grep -q -- "--- PASS: Test\$\{` + regexp.QuoteMeta(name) + `\}Transcript`)
+	}
 	fail := idx(`(?m)^\s*if grep -q -- '--- FAIL' [^;\n]*; then exit 1; fi\s*$`)
 	switch {
 	case cp < 0 || script < 0:
@@ -405,9 +421,12 @@ func driftStepProblems(job tapesJob, s tapesStep) []string {
 		p = append(p, "the step must empty docs/media/${TAPE}.txt after the copy-aside and before the script, so a script that writes nothing shows as drift")
 	}
 	if test < 0 || test < script {
-		p = append(p, `the step must run go test ./cmd/marvel -run "^Test${TAPE^}Transcript..." after the script, built from the tape name, since a pattern that matches no test exits 0`)
+		p = append(p, `the step must run go test ./cmd/marvel -run "^Test${name}Transcript..." after the script, with ${name} the tape name capitalised by a variable the step sets, since a pattern that matches no test exits 0`)
 	} else {
-		line := regexp.MustCompile(`(?m)^\s*go test \./cmd/marvel -run "\^Test\$\{TAPE\^\}Transcript[^"]*"[^\n]*`).FindString(run)
+		if def < 0 || def > test {
+			p = append(p, "the step must set "+name+" (the capitalised tape name, for example with tr) before the go test line")
+		}
+		line := nameRe.FindString(run)
 		for _, want := range []string{" -v", "-count=1", ">"} {
 			if !strings.Contains(line, want) {
 				p = append(p, "the go test line lacks "+strings.TrimSpace(want)+" (-v and a log are what the pass marker is read from)")
@@ -420,7 +439,7 @@ func driftStepProblems(job tapesJob, s tapesStep) []string {
 		}
 	}
 	if pass < 0 || pass < test {
-		p = append(p, "the step must grep the log of the tests for \"--- PASS: Test${TAPE^}Transcript\" in double quotes, since in single quotes ${TAPE^} never expands and the step fails on every run")
+		p = append(p, "the step must grep the log of the tests for \"--- PASS: Test${name}Transcript\" in double quotes, with the same ${name} as the go test line, since in single quotes the name never expands and the step fails on every run")
 	}
 	if fail < 0 || fail < test {
 		p = append(p, "the step must fail when the log holds `--- FAIL`, written `if grep -q -- '--- FAIL' \"${log}\"; then exit 1; fi`, since a `!` pipeline does not stop a shell run under set -e unless it is the last command and the drift report follows")
@@ -447,9 +466,10 @@ cp "docs/media/${TAPE}.txt" "${RUNNER_TEMP}/${TAPE}.txt"
 : > "docs/media/${TAPE}.txt"
 "scripts/${TAPE}-transcript.sh"
 log="${RUNNER_TEMP}/${TAPE}-transcript-tests.log"
-go test ./cmd/marvel -run "^Test${TAPE^}Transcript" -count=1 -v >"${log}" 2>&1 || { cat "${log}"; exit 1; }
+name=$(printf '%s' "${TAPE}" | cut -c1 | tr '[:lower:]' '[:upper:]')${TAPE#?}
+go test ./cmd/marvel -run "^Test${name}Transcript" -count=1 -v >"${log}" 2>&1 || { cat "${log}"; exit 1; }
 cat "${log}" >>"${GITHUB_STEP_SUMMARY}"
-grep -q -- "--- PASS: Test${TAPE^}Transcript" "${log}"
+grep -q -- "--- PASS: Test${name}Transcript" "${log}"
 if grep -q -- '--- FAIL' "${log}"; then exit 1; fi
 `
 	cases := []struct {
@@ -459,9 +479,12 @@ if grep -q -- '--- FAIL' "${log}"; then exit 1; fi
 		want int // problems; -1 means at least one
 	}{
 		{"the step as the note asks", tapesJob{If: driftJobIf}, tapesStep{Run: good}, 0},
-		{"a -run that matches no test", tapesJob{If: driftJobIf}, tapesStep{Run: strings.Replace(good, `"^Test${TAPE^}Transcript"`, `'^TestNoTranscript$'`, 1)}, -1},
-		{"no pass marker", tapesJob{If: driftJobIf}, tapesStep{Run: strings.Replace(good, "grep -q -- \"--- PASS: Test${TAPE^}Transcript\" \"${log}\"\n", "", 1)}, -1},
-		{"a pass marker in single quotes", tapesJob{If: driftJobIf}, tapesStep{Run: strings.Replace(good, "\"--- PASS: Test${TAPE^}Transcript\"", "'--- PASS: Test${TAPE^}Transcript'", 1)}, -1},
+		{"a -run that matches no test", tapesJob{If: driftJobIf}, tapesStep{Run: strings.Replace(good, `"^Test${name}Transcript"`, `'^TestNoTranscript$'`, 1)}, -1},
+		{"no pass marker", tapesJob{If: driftJobIf}, tapesStep{Run: strings.Replace(good, "grep -q -- \"--- PASS: Test${name}Transcript\" \"${log}\"\n", "", 1)}, -1},
+		{"the bash 4 spelling ${TAPE^}", tapesJob{If: driftJobIf}, tapesStep{Run: strings.NewReplacer("${name}", "${TAPE^}", "name=$(printf '%s' \"${TAPE}\" | cut -c1 | tr '[:lower:]' '[:upper:]')${TAPE#?}\n", "").Replace(good)}, -1},
+		{"a name that is never set", tapesJob{If: driftJobIf}, tapesStep{Run: strings.Replace(good, "name=$(printf '%s' \"${TAPE}\" | cut -c1 | tr '[:lower:]' '[:upper:]')${TAPE#?}\n", "", 1)}, -1},
+		{"a pass marker for another name", tapesJob{If: driftJobIf}, tapesStep{Run: strings.Replace(good, "\"--- PASS: Test${name}Transcript\"", "\"--- PASS: Test${TAPE}Transcript\"", 1)}, -1},
+		{"a pass marker in single quotes", tapesJob{If: driftJobIf}, tapesStep{Run: strings.Replace(good, "\"--- PASS: Test${name}Transcript\"", "'--- PASS: Test${name}Transcript'", 1)}, -1},
 		{"a fail check that a set -e shell skips", tapesJob{If: driftJobIf}, tapesStep{Run: strings.Replace(good, "if grep -q -- '--- FAIL' \"${log}\"; then exit 1; fi\n", "! grep -q -- '--- FAIL' \"${log}\"\n", 1)}, -1},
 		{"a job under if: false", tapesJob{If: "false"}, tapesStep{Run: good}, -1},
 		{"a job with no if", tapesJob{}, tapesStep{Run: good}, -1},
