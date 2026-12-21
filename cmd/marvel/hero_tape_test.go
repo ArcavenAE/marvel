@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // The hero tape (docs/media/hero.tape) is the README's recording: a team of
@@ -308,88 +310,159 @@ func TestTapesWorkflowListsHeroOnUbuntuOnly(t *testing.T) {
 	}
 }
 
-// The drift step must be able to see a transcript script that writes nothing.
-// A committed hero.txt is copied aside and the script rewrites it, so a script
-// that does nothing leaves the committed copy in place and the report reads
-// "matches". The step must empty the docs copy before the script runs, and it
-// must run the tape's own transcript tests on the fresh file and report the
-// result. Whether that result fails the step is the marvel owner's to decide
-// and is not pinned.
-func TestTapesDriftStepEmptiesTheTranscriptAndChecksTheFreshOne(t *testing.T) {
+// The drift step is a structural check: the committed transcript must be what
+// the tape's script produces, and the fresh file must pass the tape's own
+// transcript tests (aae-orc rule diagnostic-not-gate.md: schema checks,
+// linters, compilers and test suites may gate), so a faked transcript does not
+// publish. The step reads like the render job's own frame check: a -run built
+// from the tape name, -v into a log, and a grep of that log for a pass marker,
+// since `go test -run <a name nothing matches>` prints "no tests to run" and
+// exits 0. The byte-for-byte diff against the committed copy stays a report.
+
+type tapesStep struct {
+	Name            string `yaml:"name"`
+	If              string `yaml:"if"`
+	Run             string `yaml:"run"`
+	ContinueOnError any    `yaml:"continue-on-error"`
+}
+
+type tapesJob struct {
+	ContinueOnError any         `yaml:"continue-on-error"`
+	Steps           []tapesStep `yaml:"steps"`
+}
+
+// driftStep returns the step of the drift job that runs the transcript script,
+// parsed from the workflow as YAML, so a pinned line cannot sit in a comment,
+// an `if: false` step or a heredoc.
+func driftStep(t *testing.T) (tapesJob, tapesStep) {
+	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "tapes.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := string(data)
-	start := strings.Index(text, "\n  drift:\n")
-	end := strings.Index(text, "\n  render-macos:\n")
-	if start < 0 || end < start {
-		t.Fatalf("tapes.yml has no drift job before render-macos (drift at %d, render-macos at %d)", start, end)
+	var wf struct {
+		Jobs map[string]tapesJob `yaml:"jobs"`
 	}
-	job := text[start:end]
-	at := func(re string) int {
-		loc := regexp.MustCompile(re).FindStringIndex(job)
+	if err := yaml.Unmarshal(data, &wf); err != nil {
+		t.Fatalf("tapes.yml does not parse: %v", err)
+	}
+	job, ok := wf.Jobs["drift"]
+	if !ok {
+		t.Fatal("tapes.yml has no drift job")
+	}
+	for _, s := range job.Steps {
+		if strings.Contains(s.Run, `"scripts/${TAPE}-transcript.sh"`) {
+			return job, s
+		}
+	}
+	t.Fatal("no step of the drift job runs scripts/${TAPE}-transcript.sh")
+	return job, tapesStep{}
+}
+
+// driftStepProblems names what is missing from the step. The order it holds is
+// copy aside, empty, script, tests, pass marker.
+func driftStepProblems(job tapesJob, s tapesStep) []string {
+	var p []string
+	if s.If != "" && s.If != "true" {
+		p = append(p, "the step runs only under `if: "+s.If+"`")
+	}
+	if job.ContinueOnError != nil || s.ContinueOnError != nil {
+		p = append(p, "continue-on-error is set, so a failed step does not fail the job")
+	}
+	run := s.Run
+	if strings.Contains(run, "<<") {
+		p = append(p, "the step holds a heredoc, where a pinned line can sit as text and never run")
+	}
+	if !strings.Contains(run, "set -euo pipefail") {
+		p = append(p, "the step does not run under set -euo pipefail")
+	}
+	idx := func(re string) int {
+		loc := regexp.MustCompile(re).FindStringIndex(run)
 		if loc == nil {
 			return -1
 		}
 		return loc[0]
 	}
-	cp := at(`(?m)^\s*cp "docs/media/\$\{TAPE\}\.txt" "\$\{RUNNER_TEMP\}/\$\{TAPE\}\.txt"`)
-	empty := at(`(?m)^\s*(:\s*>|truncate -s 0|>)\s*"?docs/media/\$\{TAPE\}\.txt"?\s*$`)
-	script := at(`(?m)^\s*"scripts/\$\{TAPE\}-transcript\.sh"`)
-	test := at(`(?m)^\s*go test \./cmd/marvel -run [^\n]*Transcript[^\n]*-count=1`)
-	if cp < 0 || script < 0 {
-		t.Fatalf("the drift job no longer copies the committed transcript aside (%d) and runs the script (%d); this test reads those two lines", cp, script)
-	}
-	if empty < 0 || empty < cp || empty > script {
-		t.Errorf("the drift step must empty docs/media/${TAPE}.txt after the copy-aside and before the script, so a script that writes nothing shows as drift; empty line at %d, copy at %d, script at %d", empty, cp, script)
+	cp := idx(`(?m)^\s*cp "docs/media/\$\{TAPE\}\.txt" "\$\{RUNNER_TEMP\}/\$\{TAPE\}\.txt"`)
+	empty := idx(`(?m)^\s*(:\s*>|truncate -s 0|>)\s*"?docs/media/\$\{TAPE\}\.txt"?\s*$`)
+	script := idx(`(?m)^\s*"scripts/\$\{TAPE\}-transcript\.sh"`)
+	test := idx(`(?m)^\s*go test \./cmd/marvel -run "\^Test\$\{TAPE\^\}Transcript[^"]*"[^\n]*`)
+	pass := idx(`(?m)^\s*grep -q -- '--- PASS: Test\$\{TAPE\^\}Transcript`)
+	fail := idx(`(?m)^\s*! grep -q -- '--- FAIL`)
+	switch {
+	case cp < 0 || script < 0:
+		p = append(p, "the step no longer copies the committed transcript aside and runs the script, which this test reads")
+	case empty < cp || empty > script:
+		p = append(p, "the step must empty docs/media/${TAPE}.txt after the copy-aside and before the script, so a script that writes nothing shows as drift")
 	}
 	if test < 0 || test < script {
-		t.Errorf("the drift step must run the tape's transcript tests (go test ./cmd/marvel -run ...Transcript... -count=1) after the script, on the fresh file; test line at %d, script at %d", test, script)
+		p = append(p, `the step must run go test ./cmd/marvel -run "^Test${TAPE^}Transcript..." after the script, built from the tape name, since a pattern that matches no test exits 0`)
+	} else {
+		line := regexp.MustCompile(`(?m)^\s*go test \./cmd/marvel -run "\^Test\$\{TAPE\^\}Transcript[^"]*"[^\n]*`).FindString(run)
+		for _, want := range []string{" -v", "-count=1", ">"} {
+			if !strings.Contains(line, want) {
+				p = append(p, "the go test line lacks "+strings.TrimSpace(want)+" (-v and a log are what the pass marker is read from)")
+			}
+		}
+		for _, bad := range []string{"|| true", "|| :", "||true"} {
+			if strings.Contains(line, bad) {
+				p = append(p, "the go test line cannot fail the step: "+bad)
+			}
+		}
 	}
-	if line := regexp.MustCompile(`(?m)^\s*go test \./cmd/marvel -run [^\n]*Transcript[^\n]*$`).FindString(job); line != "" && !strings.Contains(line, "GITHUB_STEP_SUMMARY") && !strings.Contains(line, "tee") {
-		t.Errorf("the transcript tests of the drift step must be reported in the run summary: %s", strings.TrimSpace(line))
+	if pass < 0 || pass < test {
+		p = append(p, "the step must grep the log of the tests for `--- PASS: Test${TAPE^}Transcript`, so that a run of no tests fails")
+	}
+	if fail < 0 || fail < test {
+		p = append(p, "the step must fail when the log holds `--- FAIL` (`! grep -q -- '--- FAIL' <log>`)")
+	}
+	if test < 0 || !strings.Contains(run[test:], "GITHUB_STEP_SUMMARY") || strings.Index(run[test:], "GITHUB_STEP_SUMMARY") > strings.Index(run[test:], "--- PASS: Test") {
+		p = append(p, "the log of the tests is not written to the run summary before the pass marker is read")
+	}
+	return p
+}
+
+func TestTapesDriftStepEmptiesTheTranscriptAndChecksTheFreshOne(t *testing.T) {
+	job, step := driftStep(t)
+	for _, p := range driftStepProblems(job, step) {
+		t.Error(p)
 	}
 }
 
-// The drift step is a structural check: the committed transcript must be what
-// the tape's script produces, and must pass the tape's own transcript tests
-// (aae-orc rule diagnostic-not-gate.md: schema checks, linters, compilers and
-// test suites may gate). So a mismatch fails the job: the go test line runs
-// under the step's `set -euo pipefail`, and nothing turns its status into a
-// pass. The byte-for-byte diff against the committed copy stays a report.
-func TestTapesDriftStepFailsTheJobOnATranscriptMismatch(t *testing.T) {
-	data, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "tapes.yml"))
-	if err != nil {
-		t.Fatal(err)
+// The reader above is what stands between a faked transcript and a published
+// one, so it is held to its claims: a step that does what the note asks passes,
+// and each loose form, each of which exits 0 with nothing run, is named.
+func TestTapesDriftStepReaderReadsWhatItClaims(t *testing.T) {
+	good := `set -euo pipefail
+cp "docs/media/${TAPE}.txt" "${RUNNER_TEMP}/${TAPE}.txt"
+: > "docs/media/${TAPE}.txt"
+"scripts/${TAPE}-transcript.sh"
+log="${RUNNER_TEMP}/${TAPE}-transcript-tests.log"
+go test ./cmd/marvel -run "^Test${TAPE^}Transcript" -count=1 -v >"${log}" 2>&1 || { cat "${log}"; exit 1; }
+cat "${log}" >>"${GITHUB_STEP_SUMMARY}"
+grep -q -- '--- PASS: Test${TAPE^}Transcript' "${log}"
+! grep -q -- '--- FAIL' "${log}"
+`
+	cases := []struct {
+		name string
+		job  tapesJob
+		step tapesStep
+		want int // problems; -1 means at least one
+	}{
+		{"the step as the note asks", tapesJob{}, tapesStep{Run: good}, 0},
+		{"a -run that matches no test", tapesJob{}, tapesStep{Run: strings.Replace(good, `"^Test${TAPE^}Transcript"`, `'^TestNoTranscript$'`, 1)}, -1},
+		{"no pass marker", tapesJob{}, tapesStep{Run: strings.Replace(good, "grep -q -- '--- PASS: Test${TAPE^}Transcript' \"${log}\"\n", "", 1)}, -1},
+		{"no fail check", tapesJob{}, tapesStep{Run: strings.Replace(good, "! grep -q -- '--- FAIL' \"${log}\"\n", "", 1)}, -1},
+		{"no emptying line", tapesJob{}, tapesStep{Run: strings.Replace(good, ": > \"docs/media/${TAPE}.txt\"\n", "", 1)}, -1},
+		{"a step under if: false", tapesJob{}, tapesStep{If: "false", Run: good}, -1},
+		{"a heredoc", tapesJob{}, tapesStep{Run: good + "cat <<EOF\nEOF\n"}, -1},
+		{"continue-on-error on the job", tapesJob{ContinueOnError: true}, tapesStep{Run: good}, -1},
+		{"a test line that cannot fail", tapesJob{}, tapesStep{Run: strings.Replace(good, " || { cat \"${log}\"; exit 1; }", " || true", 1)}, -1},
 	}
-	text := string(data)
-	start := strings.Index(text, "\n  drift:\n")
-	end := strings.Index(text, "\n  render-macos:\n")
-	if start < 0 || end < start {
-		t.Fatalf("tapes.yml has no drift job before render-macos (drift at %d, render-macos at %d)", start, end)
-	}
-	job := text[start:end]
-	line := regexp.MustCompile(`(?m)^\s*go test \./cmd/marvel -run [^\n]*Transcript[^\n]*$`).FindString(job)
-	if line == "" {
-		t.Fatal("the drift job runs no go test of the tape's transcript tests, so a faked transcript passes the job")
-	}
-	for _, bad := range []string{"|| true", "|| :", "||true"} {
-		if strings.Contains(line, bad) {
-			t.Errorf("the transcript tests of the drift step cannot fail the job: %s", strings.TrimSpace(line))
+	for _, c := range cases {
+		got := driftStepProblems(c.job, c.step)
+		if (c.want == 0 && len(got) != 0) || (c.want < 0 && len(got) == 0) {
+			t.Errorf("%s: %d problems %q, want %d", c.name, len(got), got, c.want)
 		}
-	}
-	if strings.Contains(job, "continue-on-error") {
-		t.Error("the drift job sets continue-on-error, so a failed transcript test does not fail the job")
-	}
-	if !strings.Contains(job, "set -euo pipefail") {
-		t.Error("the drift step does not run under set -euo pipefail, so a failed go test line does not stop it")
-	}
-	// The tests read the committed docs/media/<tape>.txt, which the script has
-	// just rewritten, and they must run in the same step as the script.
-	script := strings.Index(job, `"scripts/${TAPE}-transcript.sh"`)
-	run := strings.Index(job, strings.TrimSpace(line))
-	if script < 0 || run < script {
-		t.Errorf("the transcript tests must run after the script in the same step; script at %d, tests at %d", script, run)
 	}
 }
