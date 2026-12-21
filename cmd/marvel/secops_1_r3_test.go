@@ -252,3 +252,145 @@ func TestSecops1CleanupDoesNotReportAKillServerThatTheProbeExplains(t *testing.T
 		t.Errorf("cleanup-kill-unproven: a probe that does not prove the server gone fails the run and prints what tmux said; got %d, %q", code, out)
 	}
 }
+
+// secops1TranscriptBlockProblems reads the block of the script that writes the
+// transcript, from the line `{` that follows "running the reel" to `} >"$out"`.
+// A shown line is printed by shown or shown_driver from the arguments of the call
+// they run, and the rest of the transcript is the output of those calls and the
+// handoff log, so the block may hold four statements and no other: the work call
+// through shown, the printf of its output, the driver through shown_driver, and
+// cat of the log. A line that sets a variable, echoes or prints another way could
+// forge a shown line by a spelling no reader of the literal text sees.
+func secops1TranscriptBlockProblems(text string) []string {
+	lines := strings.Split(text, "\n")
+	start := -1
+	for i, l := range lines {
+		if strings.Contains(l, "running the reel") {
+			start = i
+			break
+		}
+	}
+	if start < 0 || start+1 >= len(lines) || strings.TrimSpace(lines[start+1]) != "{" {
+		return []string{"the script has no block of the form `{ ... } >\"$out\"` after the line that says it is running the reel"}
+	}
+	allowed := []*regexp.Regexp{
+		regexp.MustCompile(`^work_out=\$\(shown [0-9]+ work [A-Za-z0-9_./-]+ \| sed "[^"]*"\) \|\| die "[^"]*"$`),
+		regexp.MustCompile(`^printf '%s\\n' "\$\{work_out//"\$sock"/<scratch-socket>\}"$`),
+		regexp.MustCompile(`^shown_driver [0-9]+ [0-9]+ \| sed "[^"]*" \|\| die "[^"]*"$`),
+		regexp.MustCompile(`^cat "\$log"$`),
+	}
+	var p []string
+	closed := false
+	for i := start + 2; i < len(lines); i++ {
+		l := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(l, "}") {
+			closed = l == `} >"$out"`
+			break
+		}
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		ok := false
+		for _, re := range allowed {
+			if re.MatchString(l) {
+				ok = true
+			}
+		}
+		if !ok {
+			p = append(p, "script line "+strconv.Itoa(i+1)+" in the transcript block is none of the four statements it may hold (work through shown, the printf of its output, shown_driver, cat of the log): "+l)
+		}
+	}
+	if !closed {
+		p = append(p, "the transcript block does not end with `} >\"$out\"`")
+	}
+	return p
+}
+
+// secops1DirectCallProblems lists the bounded calls of the reel driver, or of a
+// marvel verb other than config, reap, events and stop, that sit outside the
+// bodies of shown and shown_driver. A shown line is printed from the arguments of
+// the call it runs, so a second run of the driver or of work outside the helpers
+// would be a run the transcript does not show.
+func secops1DirectCallProblems(text string) []string {
+	var p []string
+	call := regexp.MustCompile(`\bbounded\s+\S+\s+(m|driver)\b(?:\s+([A-Za-z0-9_-]+))?`)
+	inHelper := false
+	for i, line := range strings.Split(text, "\n") {
+		switch {
+		case strings.HasPrefix(line, "shown() {"), strings.HasPrefix(line, "shown_driver() {"):
+			inHelper = true
+		case inHelper && line == "}":
+			inHelper = false
+		}
+		if inHelper || strings.HasPrefix(strings.TrimSpace(line), "#") {
+			continue
+		}
+		for _, m := range call.FindAllStringSubmatch(line, -1) {
+			switch {
+			case m[1] == "driver":
+				p = append(p, "script line "+strconv.Itoa(i+1)+" runs the reel driver outside shown_driver: "+strings.TrimSpace(line))
+			case m[2] != "config" && m[2] != "reap" && m[2] != "events" && m[2] != "stop":
+				p = append(p, "script line "+strconv.Itoa(i+1)+" runs a marvel verb ("+m[2]+") outside shown: "+strings.TrimSpace(line))
+			}
+		}
+	}
+	return p
+}
+
+func TestSecops1TranscriptBlockWritesOnlyThroughTheHelpers(t *testing.T) {
+	t.Parallel()
+	text := secops1Read(t, "scripts", "secops1-transcript.sh")
+	for _, p := range secops1TranscriptBlockProblems(text) {
+		t.Error(p)
+	}
+	for _, p := range secops1DirectCallProblems(text) {
+		t.Error(p)
+	}
+}
+
+// The four spellings g16 found, and a second run of the driver, each appended to
+// the block or the script, are refused. The old readers let them through: the
+// literal "$ scripts/secops-reel.sh" count sees none of the first three, and the
+// printf spelling holds the one exemption.
+func TestSecops1TranscriptReadersRefuseEachForgedLine(t *testing.T) {
+	t.Parallel()
+	head := "echo \"secops1-transcript: running the reel\" >&2\n{\n" +
+		"  work_out=$(shown 60 work examples/secops.toml | sed \"s# (socket .*)\\$##\") || die \"marvel work failed\"\n" +
+		"  printf '%s\\n' \"${work_out//\"$sock\"/<scratch-socket>}\"\n" +
+		"  shown_driver 120 1 | sed \"s# (socket .*)\\$##\" || die \"the reel driver failed\"\n" +
+		"  cat \"$log\"\n} >\"$out\"\n"
+	if p := secops1TranscriptBlockProblems(head); len(p) != 0 {
+		t.Fatalf("the control block reads as wrong: %q", p)
+	}
+	blockWith := func(extra string) string {
+		return strings.Replace(head, "  cat \"$log\"\n", "  cat \"$log\"\n  "+extra+"\n", 1)
+	}
+	for name, extra := range map[string]string{
+		"a dollar kept in a variable":    `d="$"; echo "$d scripts/secops-reel.sh 2"`,
+		"an escaped dollar and space":    `echo \$\ scripts/secops-reel.sh 2`,
+		"a printf of a forged line":      `printf '%s\n' "$d scripts/secops-reel.sh 2"`,
+		"a second driver run in a block": `bounded 120 driver 2`,
+		"a plain echo of a shown line":   `echo '$ scripts/secops-reel.sh 2'`,
+	} {
+		if p := secops1TranscriptBlockProblems(blockWith(extra)); len(p) == 0 {
+			t.Errorf("%s inside the transcript block reads as clean", name)
+		}
+	}
+	good := "shown() {\n  bounded \"$limit\" m \"$@\"\n}\nshown_driver() {\n  bounded \"$limit\" driver \"$@\"\n}\nbounded 10 m config tmux-server\nbounded 5 m reap\n"
+	if p := secops1DirectCallProblems(good); len(p) != 0 {
+		t.Errorf("calls the script may make read as wrong: %q", p)
+	}
+	for name, extra := range map[string]string{
+		"a second driver run":    "bounded 120 driver 2\n",
+		"a work call by itself":  "bounded 60 m work examples/secops.toml\n",
+		"a kill call by itself":  "bounded 30 m kill secops/x\n",
+		"a driver run in a pipe": "bounded 120 driver 2 | cat\n",
+	} {
+		if p := secops1DirectCallProblems(good + extra); len(p) == 0 {
+			t.Errorf("%s outside the helpers reads as clean", name)
+		}
+	}
+	if p := secops1DirectCallProblems(good + "# bounded 120 driver 2\n"); len(p) != 0 {
+		t.Errorf("a comment reads as a problem: %q", p)
+	}
+}
