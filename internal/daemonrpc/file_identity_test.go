@@ -97,3 +97,20 @@ func TestFileCallWithAnIdentityDialsAndLeavesTheAgentAlone(t *testing.T) {
 		t.Errorf("connections: daemon %d, ssh agent %d, want 1 and 0", d, a)
 	}
 }
+
+// A file's bytes do not cross bare TCP, where they go in clear and no key is
+// named: both methods are refused before the dial.
+func TestFileCallOverBareTCPIsRefusedBeforeTheDial(t *testing.T) {
+	daemon, conns := countingListener(t, "tcp", "127.0.0.1:0")
+	for _, method := range []string{MethodFilePut, MethodFileGet} {
+		for _, addr := range []string{daemon.Addr().String(), "tcp://" + daemon.Addr().String()} {
+			_, err := SendRequestWith(addr, Request{Method: method, Params: json.RawMessage(`{}`)}, DialOptions{})
+			if !errors.Is(err, ErrSecretOverBareTCP) {
+				t.Errorf("%s to %s: err = %v, want ErrSecretOverBareTCP", method, addr, err)
+			}
+		}
+	}
+	if n := conns.Load(); n != 0 {
+		t.Errorf("a refused file call connected %d times, want none", n)
+	}
+}

@@ -20,7 +20,8 @@ import (
 
 // cpDaemon is a stand-in daemon on a unix socket, named "lab" in the client
 // config. It records each request and answers with reply; a nil reply means
-// it reads the request and never answers.
+// it reads the request and never answers. A reply that is a
+// daemonrpc.Response is sent as it is, so a test can answer with a refusal.
 type cpDaemon struct {
 	mu   sync.Mutex
 	reqs []daemonrpc.Request
@@ -56,7 +57,12 @@ func newCPDaemon(t *testing.T, reply func(daemonrpc.Request) any) *cpDaemon {
 					<-stop
 					return
 				}
-				b, _ := json.Marshal(reply(req))
+				answer := reply(req)
+				if resp, ok := answer.(daemonrpc.Response); ok {
+					_ = json.NewEncoder(c).Encode(resp)
+					return
+				}
+				b, _ := json.Marshal(answer)
 				_ = json.NewEncoder(c).Encode(daemonrpc.Response{Result: b})
 			}()
 		}
@@ -237,4 +243,95 @@ func TestCpReportsATimeoutAsUnknown(t *testing.T) {
 	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
 		t.Errorf("a pull that timed out left %s behind (%v)", dst, err)
 	}
+}
+
+// The fixture writes a client config, so it must not write one under a marvel
+// home it was handed.
+func TestCpFixtureLeavesAMarvelHomeAlone(t *testing.T) {
+	handed := t.TempDir()
+	t.Setenv("MARVEL_HOME", handed)
+	newCPDaemon(t, nil)
+	if _, err := os.Lstat(paths.WithHome(handed).Config()); !os.IsNotExist(err) {
+		t.Errorf("the fixture wrote a config under the MARVEL_HOME it was handed (%v)", err)
+	}
+}
+
+// U1, U3, U4: the client's line for a refusal names the daemon's rule, and for
+// K1 it carries no digest, since that would fingerprint a credential.
+func TestCpRefusalLineNamesTheRuleAndKeepsNoK1Digest(t *testing.T) {
+	content := []byte("a private key\n")
+	for _, tc := range []struct {
+		rule   string
+		digest bool
+	}{{"K1", false}, {"A3", true}} {
+		newCPDaemon(t, func(daemonrpc.Request) any {
+			return daemonrpc.Response{Error: "refused: " + tc.rule + " (a detail)"}
+		})
+		src := filepath.Join(t.TempDir(), "a.txt")
+		if err := os.WriteFile(src, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runCP(src, "lab:id_ed25519")
+		if err == nil {
+			t.Fatalf("a refused push succeeded:\n%s", out)
+		}
+		if !strings.Contains(out, `"outcome":"refused"`) || !strings.Contains(out, `"rule":"`+tc.rule+`"`) {
+			t.Errorf("%s: the client's line does not name the rule:\n%s", tc.rule, out)
+		}
+		if got := strings.Contains(out, cpSum(content)); got != tc.digest {
+			t.Errorf("%s: the client's output holds the digest = %v, want %v:\n%s", tc.rule, got, tc.digest, out)
+		}
+	}
+}
+
+// U3: a pull the daemon served and the client did not place still has a client
+// line, with the digest the daemon's read line carries.
+func TestCpPullThatIsNotPlacedPrintsItsLine(t *testing.T) {
+	content := []byte("from the daemon\n")
+	for name, tc := range map[string]struct {
+		sum  string
+		mode os.FileMode
+	}{
+		"digest mismatch": {cpSum([]byte("as read")), 0o700},
+		"unwritable dir":  {cpSum(content), 0o500},
+	} {
+		newCPDaemon(t, cpServes(content, tc.sum))
+		dir := t.TempDir()
+		if err := os.Chmod(dir, tc.mode); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+		out, err := runCP("lab:a.txt", filepath.Join(dir, "a.txt"))
+		if err == nil {
+			t.Fatalf("%s: the pull succeeded:\n%s", name, out)
+		}
+		if !strings.Contains(out, `"outcome":"failed"`) || !strings.Contains(out, tc.sum) {
+			t.Errorf("%s: no client line for a served pull that was not placed:\n%s", name, out)
+		}
+	}
+}
+
+// O1, O3: the pull syncs the parent directory after it places the file. A
+// directory that can be written and not read cannot be opened to be synced.
+func TestCpPullSyncsTheParentDirectory(t *testing.T) {
+	content := []byte("from the daemon\n")
+	newCPDaemon(t, cpServes(content, cpSum(content)))
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o300); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	dst := filepath.Join(dir, "a.txt")
+	out, err := runCP("lab:a.txt", dst)
+	if err == nil || !strings.Contains(out, "could not be synced") {
+		t.Errorf("a pull whose directory cannot be synced: err = %v, output %q; want it said", err, out)
+	}
+	if !strings.Contains(out, `"outcome":"unknown"`) {
+		t.Errorf("the client's line does not say unknown:\n%s", out)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wantFile(t, dst, string(content))
+	wantOnly(t, dir, "a.txt")
 }
