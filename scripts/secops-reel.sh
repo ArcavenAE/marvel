@@ -242,6 +242,23 @@ secops_resolve() {
   echo "$dir/$base"
 }
 
+# secops_bytes <string> prints the string's length in bytes, whatever the locale.
+secops_bytes() {
+  local LC_ALL=C
+  local s=$1
+  echo "${#s}"
+}
+
+# secops_clean <path> prints the path as the marvel client cleans it for the
+# cases the guard lets through (no dot part): repeated slashes become one, and a
+# trailing slash goes.
+secops_clean() {
+  local p
+  p=$(printf '%s' "$1" | tr -s '/')
+  [[ "$p" == / ]] || p=${p%/}
+  printf '%s' "$p"
+}
+
 # secops_config_check <config.yaml> <real scratch> succeeds only when the file
 # can be shown not to send the marvel client anywhere else. The client reads it
 # as YAML and this reads it as text, and no marvel command reports the address
@@ -252,8 +269,9 @@ secops_resolve() {
 # is the key current_cluster); so is the text current_cluster in any form
 # (plain, quoted, in a flow map, with its value on the next line, or empty); so
 # is a server key or a token with a scheme or an at sign; so is any comment mark
-# and any token that starts with an ampersand or an asterisk (an anchor or an
-# alias can stand for a key this check reads by its text). Every other token of
+# and any token that starts with an ampersand, an asterisk or an exclamation mark
+# (an anchor, an alias or a tag can stand for a key this check reads by its
+# text). Every other token of
 # the file, whatever its key or list form, that contains a slash or starts with
 # a dot or a tilde is a path and must resolve, by the cwd when relative, inside
 # the scratch directory. The value after a socket key is checked whatever its
@@ -290,6 +308,10 @@ secops_config_check() {
       echo "holds the anchor or alias $raw, which can stand for a key this check reads by its text"
       return 1
       ;;
+    "!"*)
+      echo "holds the tag $raw, which can change what a key or value means (a !!binary scalar is base64 that the client decodes), so this check cannot read it by its text"
+      return 1
+      ;;
     esac
     tok=${raw%:}
     if [[ "$prev" == socket && "$raw" != *: ]] || [[ "$tok" == */* || "$tok" == .* || "$tok" == "~"* ]]; then
@@ -311,7 +333,13 @@ secops_config_check() {
 # inside TAPE_SCRATCH; MARVEL_SOCKET, when it is set, is inside it; the home's
 # config.yaml, when it exists, passes secops_config_check, since the client reads
 # that file when MARVEL_SOCKET is unset; and, when MARVEL_SOCKET is unset, the
-# file HOME/run/marvel.sock, which the client then dials, resolves inside it.
+# file <marvel home>/run/marvel.sock, which the client then dials, resolves
+# inside it. The marvel client cleans the home as a string (so a link followed by
+# a dot-dot part leads elsewhere than the guard's physical walk) and measures
+# that string against the 104 bytes a unix socket path holds, so the home must be
+# an absolute path with no dot or dot-dot part, and no socket path may be over
+# 104 bytes as written; the physical walk decides only whether a path is inside
+# scratch.
 # An inject that reaches a live daemon types into a live seat.
 secops_guard() {
   local scratch real_scratch home home_note real_home sock real_sock why
@@ -328,6 +356,16 @@ secops_guard() {
     home=${HOME:-}/.marvel
     home_note="MARVEL_HOME (unset, so ${HOME:-}/.marvel)"
   fi
+  if [[ "$home" != /* ]]; then
+    echo "secops-reel: $home_note is not an absolute path, so the marvel client would not look in it as written; TAPE_SCRATCH is ${scratch}; no inject was sent" >&2
+    return 2
+  fi
+  case "/$home/" in
+  */./* | */../*)
+    echo "secops-reel: $home_note has a dot or dot-dot part, which the marvel client cleans as text while the guard follows links first; TAPE_SCRATCH is ${scratch}; no inject was sent" >&2
+    return 2
+    ;;
+  esac
   real_home=$(secops_resolve "$home") || real_home=""
   if [[ -z "$real_scratch" || -z "$real_home" || "$real_home/" != "$real_scratch"/* ]]; then
     echo "secops-reel: $home_note resolves to ${real_home:-nothing}, which is not inside TAPE_SCRATCH ${real_scratch:-$scratch}; no inject was sent" >&2
@@ -345,7 +383,16 @@ secops_guard() {
     echo "secops-reel: $home/config.yaml $why; TAPE_SCRATCH is $real_scratch; no inject was sent" >&2
     return 2
   fi
+  if [[ -n "$sock" ]] && (( $(secops_bytes "$sock") > 104 )); then
+    echo "secops-reel: MARVEL_SOCKET $sock is over 104 bytes, more than a unix socket path holds, so the client would not dial it; TAPE_SCRATCH is $real_scratch; no inject was sent" >&2
+    return 2
+  fi
   if [[ -z "$sock" ]]; then
+    # The client measures the cleaned string, not the resolved path.
+    if (( $(secops_bytes "$(secops_clean "$home/run/marvel.sock")") > 104 )); then
+      echo "secops-reel: the default socket $home/run/marvel.sock is over 104 bytes as written, more than a unix socket path holds, so the client falls back to another socket; TAPE_SCRATCH is $real_scratch; no inject was sent" >&2
+      return 2
+    fi
     # Nothing names a socket, so the client dials the file the layout names.
     real_sock=$(secops_resolve "$home/run/marvel.sock") || real_sock=""
     if [[ -z "$real_sock" || "$real_sock" != "$real_scratch"/* ]]; then
