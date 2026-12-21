@@ -170,17 +170,32 @@ end=$((SECONDS + 100))
 while ((SECONDS < end)); do /bin/sleep 1; done
 `
 
+// secops1HangWithChild is secops1Hang with a child, `hang`, that does the same.
+const secops1HangWithChild = `#!/bin/bash
+trap '' TERM
+echo $$ >>"$PIDS"
+hang
+`
+
 func TestSecops1TapeWorkRunsUnderADeadline(t *testing.T) {
 	t.Parallel()
 	const cmd = "marvel work examples/secops.toml"
 	limit := secops1SleepAfter(t, secops1Read(t, "docs", "media", "secops1.tape"), cmd)
-	out, took, dir := secops1Pane(t, map[string]string{"bin/marvel": secops1Hang}, cmd+"\necho went-on-$((40+2))\nexit\n")
+	// The stand-in starts a child of its own; both ignore TERM.
+	files := map[string]string{
+		"bin/marvel": secops1HangWithChild,
+		"bin/hang":   secops1Hang,
+	}
+	out, took, dir := secops1Pane(t, files, cmd+"\necho went-on-$((40+2))\nexit\n")
 	if !strings.Contains(out, "went-on-42") || took > limit+2*time.Second {
 		t.Errorf("work-deadline: a %q that never returns held the pane for %s; it must be ended within the %s the tape sleeps after it, output %q", cmd, took.Round(time.Second), limit, out)
 	}
+	if took < limit/2 {
+		t.Errorf("work-waits: marvel work was ended after %s of a %s slot; a healthy call needs time to answer", took.Round(time.Second), limit)
+	}
 	recorded, alive := secops1Alive(t, filepath.Join(dir, "pids"))
-	if recorded == 0 || len(alive) != 0 {
-		t.Errorf("work-gone: want the hung stand-in started and then ended with KILL; recorded %d, still running %v", recorded, alive)
+	if recorded != 2 || len(alive) != 0 {
+		t.Errorf("work-gone: want the hung stand-in and its child both ended with KILL; recorded %d, still running %v", recorded, alive)
 	}
 }
 
@@ -191,13 +206,9 @@ func TestSecops1TapeDriverRunsUnderADeadline(t *testing.T) {
 	// The driver starts a child of its own; both ignore TERM. The line before it
 	// answers at once, and the one after it outlives no deadline of its own.
 	files := map[string]string{
-		"bin/marvel": "#!/bin/bash\nexit 0\n",
-		"bin/hang":   secops1Hang,
-		cmd[:len(cmd)-2]: `#!/bin/bash
-trap '' TERM
-echo $$ >>"$PIDS"
-hang
-`,
+		"bin/marvel":     "#!/bin/bash\nexit 0\n",
+		"bin/hang":       secops1Hang,
+		cmd[:len(cmd)-2]: secops1HangWithChild,
 	}
 	input := "marvel work examples/secops.toml\n" + cmd + "\necho went-on-$((40+2))\nexit\n"
 	out, took, dir := secops1Pane(t, files, input)
