@@ -546,6 +546,10 @@ type tapeRun struct {
 	hang, twice               bool
 	msCustom                  bool
 	msRC, msMsg, stopRC       string
+	// configFail makes `marvel config tmux-server` exit 1 with no output. The
+	// hang fields make one call ignore TERM and hang for 100 s: the config read,
+	// the stop, marvel's list-sessions, and kill-server on any server.
+	configFail, hangConfig, hangStop, hangMsList, hangKill bool
 }
 
 type tapeResult struct {
@@ -554,6 +558,13 @@ type tapeResult struct {
 	out     string
 	calls   string
 	gone    bool
+}
+
+func onOff(b bool) string {
+	if b {
+		return "1"
+	}
+	return "0"
 }
 
 func runTapeCleanup(t *testing.T, in tapeRun) (res tapeResult) {
@@ -587,9 +598,14 @@ func runTapeCleanup(t *testing.T, in tapeRun) (res tapeResult) {
 	}
 	write("marvel", `#!/bin/bash
 echo "marvel $*" >>"$CALLS"
+hang() { trap '' TERM; end=$((SECONDS + 100)); while ((SECONDS < end)); do sleep 1 & wait $!; done; }
 case "$*" in
-*config*tmux-server*) echo mrvl-x; exit 0 ;;
+*config*tmux-server*)
+  if [[ "$CONFIG_HANG" == 1 ]]; then hang; fi
+  if [[ "$CONFIG_FAIL" == 1 ]]; then exit 1; fi
+  echo mrvl-x; exit 0 ;;
 *stop*--teardown*)
+  if [[ "$STOP_HANG" == 1 ]]; then hang; fi
   if [[ "$STOP_KILLS" == 1 && -n "${TAPE_DAEMON_PID:-}" ]]; then kill "$TAPE_DAEMON_PID" 2>/dev/null; fi
   exit "${STOP_RC:-0}" ;;
 esac
@@ -597,8 +613,13 @@ exit 0
 `)
 	write("tmux", `#!/bin/bash
 echo "tmux $*" >>"$CALLS"
+hang() { trap '' TERM; end=$((SECONDS + 100)); while ((SECONDS < end)); do sleep 1 & wait $!; done; }
 case "$*" in
+*kill-server*)
+  if [[ "$HANG_KILL" == 1 ]]; then hang; fi
+  exit 0 ;;
 *mrvl-x*list-sessions*)
+  if [[ "$MS_HANG" == 1 ]]; then hang; fi
   if [[ -n "$MS_MSG" ]]; then echo "$MS_MSG" >&2; fi
   exit "$MS_RC" ;;
 *list-sessions*)
@@ -638,7 +659,8 @@ if [[ "$TWICE" == 1 ]]; then ` + name + `; echo "rc2=$?"; fi`
 	finalMsg = strings.ReplaceAll(finalMsg, "<sock>", sock)
 	cmd.Env = append(os.Environ(), "STUBS="+stubs, "CALLS="+callsFile, "DEF="+def, "DAEMON="+daemon, "TERMLOG="+termlog,
 		"FINAL_RC="+finalRC, "FINAL_MSG="+finalMsg, "TMUX_HANG="+map[bool]string{true: "1", false: "0"}[hang], "TWICE="+map[bool]string{true: "1", false: "0"}[in.twice],
-		"MS_RC="+msRC, "MS_MSG="+msMsg, "STOP_RC="+stopRC, "STOP_KILLS="+map[bool]string{true: "1", false: "0"}[daemon == "stops"])
+		"MS_RC="+msRC, "MS_MSG="+msMsg, "STOP_RC="+stopRC, "STOP_KILLS="+map[bool]string{true: "1", false: "0"}[daemon == "stops"],
+		"CONFIG_FAIL="+onOff(in.configFail), "CONFIG_HANG="+onOff(in.hangConfig), "STOP_HANG="+onOff(in.hangStop), "MS_HANG="+onOff(in.hangMsList), "HANG_KILL="+onOff(in.hangKill))
 	cmd.WaitDelay = 2 * time.Second
 	b, _ := cmd.CombinedOutput()
 	if ctx.Err() != nil {

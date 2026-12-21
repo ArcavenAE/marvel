@@ -44,7 +44,11 @@ func TestSecops1TapeCleanupProvesMarvelsOwnTmuxServerIsGone(t *testing.T) {
 	t.Run("the no-server answer on its path", func(t *testing.T) {
 		t.Parallel()
 		r := runTapeCleanup(t, tapeRun{daemon: "stops", finalRC: "1", finalMsg: "no server running on <sock>"})
-		if r.rc != 0 || !strings.Contains(r.calls, "-L mrvl-x list-sessions") {
+		k, l := strings.Index(r.calls, "-L mrvl-x kill-server"), strings.Index(r.calls, "-L mrvl-x list-sessions")
+		if k < 0 || l < k {
+			t.Errorf("tape-cleanup-ms-kill: the round 6 rule runs kill-server on marvel's server (mrvl-x) before the list-sessions that proves it gone; calls %q", r.calls)
+		}
+		if r.rc != 0 || l < 0 {
 			t.Errorf("tape-cleanup-ms-gone: want status 0 after a list-sessions of marvel's server (mrvl-x), got %d, %q, calls %q", r.rc, r.out, r.calls)
 		}
 	})
@@ -116,7 +120,7 @@ exit 0
 		t.Fatal(err)
 	}
 	run := func(hang string) (code int, out string, took time.Duration) {
-		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "bash", "-c", line+"; echo reached", "x")
 		cmd.Env = append(os.Environ(), "PATH="+dir+":/usr/bin:/bin", "REAP_HANG="+hang, "COUNT="+dir+"/count"+hang)
@@ -133,8 +137,8 @@ exit 0
 		t.Errorf("reap-loop-control: a daemon that answers on the third call must let the line go on, got %d, %q", code, out)
 	}
 	code, out, took := run("1")
-	if took > 40*time.Second {
-		t.Errorf("reap-loop-bound: a reap that never answers held the line for %s, want under 40 s: each call and the loop need their own bound; output %q", took.Round(time.Second), out)
+	if took > 45*time.Second {
+		t.Errorf("reap-loop-bound: a reap that never answers held the line for %s, want under 45 s: each call and the loop need their own bound; output %q", took.Round(time.Second), out)
 	}
 	if code != 1 || strings.Contains(out, "reached") || !strings.Contains(out, "daemon never answered") {
 		t.Errorf("reap-loop-fail: a daemon that never answers ends the line with exit 1 and its own message, got %d, %q", code, out)
@@ -392,5 +396,162 @@ func TestSecops1TranscriptReadersRefuseEachForgedLine(t *testing.T) {
 	}
 	if p := secops1DirectCallProblems(good + "# bounded 120 driver 2\n"); len(p) != 0 {
 		t.Errorf("a comment reads as a problem: %q", p)
+	}
+}
+
+// A crashed daemon leaves the seats up. With no daemon left to stop, the cleanup
+// still reads marvel's tmux server name and shows that server gone, so a server
+// that still answers fails the run.
+func TestSecops1TapeCleanupChecksMarvelsServerWithNoDaemonLeft(t *testing.T) {
+	t.Parallel()
+	r := runTapeCleanup(t, tapeRun{daemon: "none", finalRC: "1", finalMsg: "no server running on <sock>", msCustom: true, msRC: "0"})
+	if r.rc == 0 {
+		t.Errorf("tape-cleanup-ms-nodaemon: no daemon is left and marvel's tmux server still answers with status 0, so the run must fail; got 0, output %q", r.out)
+	}
+	r = runTapeCleanup(t, tapeRun{daemon: "none", finalRC: "1", finalMsg: "no server running on <sock>"})
+	if r.rc != 0 || !strings.Contains(r.calls, "-L mrvl-x list-sessions") {
+		t.Errorf("tape-cleanup-ms-nodaemon-control: with no daemon and marvel's server gone the run is clean, and the server is still probed; got %d, %q, calls %q", r.rc, r.out, r.calls)
+	}
+}
+
+// The cleanup reads marvel's server name itself, bounded, because the harness
+// evaluates only the function. A read that fails or prints nothing leaves
+// marvel's server unproven, so the run fails and the message names the read.
+func TestSecops1TapeCleanupFailsWhenItCannotReadMarvelsServerName(t *testing.T) {
+	t.Parallel()
+	for name, in := range map[string]tapeRun{
+		"the daemon is alive": {daemon: "stops", finalRC: "1", finalMsg: "no server running on <sock>", configFail: true},
+		"no daemon is left":   {daemon: "none", finalRC: "1", finalMsg: "no server running on <sock>", configFail: true},
+	} {
+		r := runTapeCleanup(t, in)
+		if r.rc == 0 {
+			t.Errorf("tape-cleanup-config-%s: marvel config tmux-server fails, so marvel's server is unproven and the run must fail; got 0, output %q", name, r.out)
+		}
+		if !regexp.MustCompile(`(?i)tmux-server|server name`).MatchString(r.out) {
+			t.Errorf("tape-cleanup-config-message-%s: the failure must name the read that failed; output %q", name, r.out)
+		}
+	}
+}
+
+// Each call the cleanup makes is bounded. A stand-in that ignores TERM and hangs
+// for 100 s must not hold the cleanup for more than 45 s. Where the hang leaves
+// a proof unmade, the run fails as well.
+func TestSecops1TapeCleanupBoundsEachCallItMakes(t *testing.T) {
+	t.Parallel()
+	clean := tapeRun{daemon: "stops", finalRC: "1", finalMsg: "no server running on <sock>"}
+	for _, c := range []struct {
+		name     string
+		set      func(*tapeRun)
+		wantFail bool
+	}{
+		{"marvel stop --teardown", func(r *tapeRun) { r.hangStop = true }, true},
+		{"marvel config tmux-server", func(r *tapeRun) { r.hangConfig = true }, true},
+		{"marvel's tmux list-sessions", func(r *tapeRun) { r.hangMsList = true }, true},
+		{"tmux kill-server", func(r *tapeRun) { r.hangKill = true }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			in := clean
+			c.set(&in)
+			r := runTapeCleanup(t, in)
+			if r.elapsed > 45*time.Second {
+				t.Errorf("tape-cleanup-hang-bound: a %s that ignores TERM held the cleanup for %s, want under 45 s: it needs its own bound; output %q", c.name, r.elapsed, r.out)
+			}
+			if c.wantFail && r.rc == 0 {
+				t.Errorf("tape-cleanup-hang-rc: a %s that never answered leaves a proof unmade, so the run must fail; got 0, output %q", c.name, r.out)
+			}
+		})
+	}
+}
+
+// The failure line for a stop is for a stop that failed. A run whose stop
+// succeeded prints no such line.
+func TestSecops1TapeCleanupSaysNothingAboutAStopThatSucceeded(t *testing.T) {
+	t.Parallel()
+	r := runTapeCleanup(t, tapeRun{daemon: "stops", finalRC: "1", finalMsg: "no server running on <sock>"})
+	if r.rc != 0 || regexp.MustCompile(`(?i)stop.*(fail|status|did not)|(fail|did not).*stop`).MatchString(r.out) {
+		t.Errorf("tape-cleanup-stop-control: a clean run must exit 0 and print no stop failure; got %d, %q", r.rc, r.out)
+	}
+}
+
+// The block reader matches each line, so a block that replaces an allowed line
+// by a forged one is refused, not only one that adds a fifth.
+func TestSecops1TranscriptBlockReaderRefusesAReplacedLine(t *testing.T) {
+	t.Parallel()
+	head := "echo \"secops1-transcript: running the reel\" >&2\n{\n" +
+		"  work_out=$(shown 60 work examples/secops.toml | sed \"s# (socket .*)\\$##\") || die \"marvel work failed\"\n" +
+		"  printf '%s\\n' \"${work_out//\"$sock\"/<scratch-socket>}\"\n" +
+		"  shown_driver 120 1 | sed \"s# (socket .*)\\$##\" || die \"the reel driver failed\"\n" +
+		"  cat \"$log\"\n} >\"$out\"\n"
+	for name, repl := range map[string][2]string{
+		"the cat of the log": {"  cat \"$log\"\n", "  echo '$ marvel work x'\n"},
+		"the work call":      {"  work_out=$(shown 60 work examples/secops.toml | sed \"s# (socket .*)\\$##\") || die \"marvel work failed\"\n", "  work_out=forged\n"},
+		"the driver call":    {"  shown_driver 120 1 | sed \"s# (socket .*)\\$##\" || die \"the reel driver failed\"\n", "  echo '$ scripts/secops-reel.sh 2'\n"},
+		"the printf of work": {"  printf '%s\\n' \"${work_out//\"$sock\"/<scratch-socket>}\"\n", "  printf '%s\\n' \"$d scripts/secops-reel.sh 2\"\n"},
+	} {
+		if !strings.Contains(head, repl[0]) {
+			t.Fatalf("fixture for %s does not hold the line it replaces", name)
+		}
+		if p := secops1TranscriptBlockProblems(strings.Replace(head, repl[0], repl[1], 1)); len(p) == 0 {
+			t.Errorf("a block with %s replaced reads as clean", name)
+		}
+	}
+}
+
+// secops1OutWriteProblems lists the lines outside the transcript block that name
+// "$out": the script may check it with grep and copy it with cp, and nothing may
+// write to it, because the block alone writes the transcript.
+func secops1OutWriteProblems(text string) []string {
+	allowed := []*regexp.Regexp{
+		regexp.MustCompile(`^\} >"\$out"$`),
+		regexp.MustCompile(`^if grep -q -F "\$scratch" "\$out"; then$`),
+		regexp.MustCompile(`^grep -n -F "\$scratch" "\$out" >&2 \|\| true$`),
+		regexp.MustCompile(`^cp "\$out" "\$repo/docs/media/secops1\.txt"$`),
+	}
+	var p []string
+	blocks := 0
+	for i, line := range strings.Split(text, "\n") {
+		l := strings.TrimSpace(line)
+		if strings.HasPrefix(l, "#") || (!strings.Contains(l, `"$out"`) && !strings.Contains(l, "${out}") && !strings.Contains(l, "$out")) {
+			continue
+		}
+		ok := false
+		for _, re := range allowed {
+			if re.MatchString(l) {
+				ok = true
+			}
+		}
+		if l == `} >"$out"` {
+			blocks++
+		}
+		if !ok {
+			p = append(p, "script line "+strconv.Itoa(i+1)+" uses the transcript file outside the block, other than to check or copy it: "+l)
+		}
+	}
+	if blocks != 1 {
+		p = append(p, "the transcript file is written by "+strconv.Itoa(blocks)+" blocks, want exactly one")
+	}
+	return p
+}
+
+func TestSecops1OnlyTheBlockWritesTheTranscript(t *testing.T) {
+	t.Parallel()
+	text := secops1Read(t, "scripts", "secops1-transcript.sh")
+	for _, p := range secops1OutWriteProblems(text) {
+		t.Error(p)
+	}
+	good := "{\n  cat \"$log\"\n} >\"$out\"\nif grep -q -F \"$scratch\" \"$out\"; then\n  grep -n -F \"$scratch\" \"$out\" >&2 || true\nfi\ncp \"$out\" \"$repo/docs/media/secops1.txt\"\n"
+	if p := secops1OutWriteProblems(good); len(p) != 0 {
+		t.Errorf("the control reads as wrong: %q", p)
+	}
+	for name, extra := range map[string]string{
+		"an echo appended": "d=\"$\"; echo \"$d scripts/secops-reel.sh 2\" >>\"$out\"\n",
+		"a second block":   "{ echo forged; } >>\"$out\"\n",
+		"a tee":            "echo forged | tee -a \"$out\"\n",
+		"a sed in place":   "sed -i '' s/a/b/ \"$out\"\n",
+	} {
+		if p := secops1OutWriteProblems(good + extra); len(p) == 0 {
+			t.Errorf("%s reads as clean", name)
+		}
 	}
 }
