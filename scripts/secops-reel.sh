@@ -242,47 +242,61 @@ secops_resolve() {
   echo "$dir/$base"
 }
 
-# secops_config_check <config.yaml> <real scratch> succeeds when the marvel
-# client would not be sent anywhere else by the file: it names no current
-# cluster, and every cluster socket it names resolves inside the scratch
-# directory, and it names no cluster server (a server is another host). It
-# prints the reason on failure. A file that does not exist passes.
+# secops_config_check <config.yaml> <real scratch> succeeds only when the file
+# can be shown not to send the marvel client anywhere else. The client reads it
+# as YAML and this reads it as text, and no marvel command reports the address
+# it would dial without dialing it, so the check fails closed: a file that is a
+# link or exists but cannot be read is refused; so is any backslash (a
+# double-quoted YAML scalar decodes \x and \u escapes, so "current\x5fcluster"
+# is the key current_cluster); so is the text current_cluster in any form
+# (plain, quoted, in a flow map, with its value on the next line, or empty); so
+# is a server key or a token with a scheme or an at sign. Every other token of
+# the file, whatever its key or list form, that contains a slash or starts with
+# a dot or a tilde is a path and must resolve, by the cwd when relative, inside
+# the scratch directory. The value after a socket key is checked whatever its
+# shape. It prints the reason on failure. A file that does not exist passes.
 secops_config_check() {
-  local cfg=$1 scratch=$2 line val real
-  [[ -e "$cfg" ]] || return 0
-  if grep -Eq 'current_cluster:[[:space:]]*[^[:space:]#]' "$cfg" 2>/dev/null &&
-    ! grep -Eq "current_cluster:[[:space:]]*(\"\"|'')[[:space:]]*(#.*)?$" "$cfg" 2>/dev/null; then
+  local cfg=$1 scratch=$2 text raw tok prev="" real
+  [[ -e "$cfg" || -L "$cfg" ]] || return 0
+  if ! text=$(cat "$cfg" 2>/dev/null); then
+    echo "cannot be read, so it cannot be shown to name nothing outside the scratch directory"
+    return 1
+  fi
+  if [[ "$text" == *\\* ]]; then
+    echo "holds a backslash, so a YAML escape could spell a key or path this check cannot read"
+    return 1
+  fi
+  if [[ "$text" == *current_cluster* ]]; then
     echo "names a current cluster, so the client may reach a socket or server that is not the reel's"
     return 1
   fi
-  while IFS= read -r line; do
-    val=${line#*:}
-    val=${val#"${val%%[![:space:]]*}"}
-    val=${val#[\"\']}
-    val=${val%[\"\']}
-    [[ -n "$val" ]] || continue
-    case $line in
-    *server:*)
-      echo "names the cluster server $val, which is not inside the scratch directory"
-      return 1
-      ;;
-    esac
-    real=$(secops_resolve "$val") || real=""
-    if [[ -z "$real" || "$real" != "$scratch"/* ]]; then
-      echo "names the cluster socket $val, which resolves to ${real:-nothing}, not inside the scratch directory"
-      return 1
+  if printf '%s\n' "$text" | grep -Eq "(^|[^[:alnum:]_])server[\"']?[[:space:]]*:|://|@"; then
+    echo "names a cluster server, which is not inside the scratch directory"
+    return 1
+  fi
+  while IFS= read -r raw; do
+    tok=${raw%:}
+    if [[ "$prev" == socket && "$raw" != *: ]] || [[ "$tok" == */* || "$tok" == .* || "$tok" == "~"* ]]; then
+      [[ -n "$tok" ]] || continue
+      real=$(secops_resolve "$tok") || real=""
+      if [[ -z "$real" || "$real" != "$scratch"/* ]]; then
+        echo "names $tok, which resolves to ${real:-nothing}, not inside the scratch directory"
+        return 1
+      fi
     fi
-  done < <(grep -oE "(socket|server):[[:space:]]*(\"[^\"]*\"|'[^']*'|[^],}[:space:]#]+)" "$cfg" 2>/dev/null)
+    prev=$tok
+  done < <(printf '%s\n' "$text" | grep -oE "[^][{}[:space:],\"']+")
   return 0
 }
 
-# secops_guard refuses (status 2) before any marvel call unless three things
+# secops_guard refuses (status 2) before any marvel call unless four things
 # hold, each with every link resolved and none of them allowed to stop at a link
 # it cannot follow: the marvel home (MARVEL_HOME, or HOME/.marvel when unset) is
-# inside TAPE_SCRATCH; MARVEL_SOCKET, when it is set, is inside it; and the
-# home's config.yaml, when it exists, names no current cluster and no socket or
-# server outside it, since the client reads that file when MARVEL_SOCKET is
-# unset. An inject that reaches a live daemon types into a live seat.
+# inside TAPE_SCRATCH; MARVEL_SOCKET, when it is set, is inside it; the home's
+# config.yaml, when it exists, passes secops_config_check, since the client reads
+# that file when MARVEL_SOCKET is unset; and, when MARVEL_SOCKET is unset, the
+# file HOME/run/marvel.sock, which the client then dials, resolves inside it.
+# An inject that reaches a live daemon types into a live seat.
 secops_guard() {
   local scratch real_scratch home home_note real_home sock real_sock why
   scratch=${TAPE_SCRATCH:-}
@@ -314,6 +328,14 @@ secops_guard() {
   if ! why=$(secops_config_check "$home/config.yaml" "$real_scratch"); then
     echo "secops-reel: $home/config.yaml $why; TAPE_SCRATCH is $real_scratch; no inject was sent" >&2
     return 2
+  fi
+  if [[ -z "$sock" ]]; then
+    # Nothing names a socket, so the client dials the file the layout names.
+    real_sock=$(secops_resolve "$home/run/marvel.sock") || real_sock=""
+    if [[ -z "$real_sock" || "$real_sock" != "$real_scratch"/* ]]; then
+      echo "secops-reel: the default socket $home/run/marvel.sock resolves to ${real_sock:-nothing}, which is not inside TAPE_SCRATCH $real_scratch; no inject was sent" >&2
+      return 2
+    fi
   fi
   return 0
 }
@@ -437,7 +459,7 @@ secops_driver() {
       local pid=${TAPE_DAEMON_PID:-} want=${SECOPS_DAEMON_START:-} end
       [[ "$pid" =~ ^[0-9]+$ ]] || return 1
       kill -0 "$pid" 2>/dev/null || return 0
-      marvel stop --teardown >/dev/null 2>&1 || true
+      secops_bounded 10 marvel stop --teardown >/dev/null 2>&1 || true
       end=$((SECONDS + ${TAPE_TEARDOWN_WAIT:-10}))
       while kill -0 "$pid" 2>/dev/null && ((SECONDS < end)); do sleep 0.2; done
       kill -0 "$pid" 2>/dev/null || return 0
