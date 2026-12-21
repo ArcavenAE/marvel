@@ -73,16 +73,19 @@ func methodAllowedForScope(method string, scope Scope) bool {
 }
 
 // scopeFromOptions extracts the marvel-scope value from parsed authorized_keys
-// options. A line with no such option means admin, for keys from before scopes.
-// The name is matched without regard to case, as sshd matches option names. A
-// line that names the option but gives no value, or names it twice, is an
-// error, so it never reads as admin.
+// options. A line with no options means admin, for keys from before scopes.
+// marvel-scope is the only option marvel enforces, so any other one, a mistyped
+// or quoted marvel-scope included, is an error rather than being ignored.
+// Ignoring it would accept a restriction that is never applied, or read a
+// narrowed key as admin. The name is matched without regard to case, as sshd
+// matches option names. A line that gives marvel-scope no value, or gives it
+// twice, is also an error.
 func scopeFromOptions(options []string) (Scope, error) {
 	scope, seen := ScopeAdmin, false
 	for _, o := range options {
 		name, v, _ := strings.Cut(o, "=")
 		if !strings.EqualFold(name, scopeOption) {
-			continue
+			return "", fmt.Errorf("option %q is not enforced by marvel; only %s is allowed", name, scopeOption)
 		}
 		if seen {
 			return "", fmt.Errorf("%s is given more than once", scopeOption)
