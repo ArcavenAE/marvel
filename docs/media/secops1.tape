@@ -80,16 +80,7 @@ Hide
 Ctrl+B
 Type "d"
 Sleep 2s
-Type "ms=$(marvel config tmux-server); echo got-$ms; echo alive-1$((40+2))" Enter
-Wait+Screen@20s /alive-142/
-Type "tmux -L reel kill-server </dev/null >/dev/null 2>&1; echo alive-2$((40+2))" Enter
-Wait+Screen@20s /alive-242/
-Type "tmux -L reel list-sessions; echo alive-3$((40+2))" Enter
-Wait+Screen@20s /alive-342/
-Type "tmux -L $ms kill-server </dev/null >/dev/null 2>&1; echo alive-4$((40+2))" Enter
-Wait+Screen@20s /alive-442/
-Type "marvel stop --teardown </dev/null >/dev/null 2>&1; echo alive-6$((40+2))" Enter
-Wait+Screen@20s /alive-642/
-Type "( secops1_cleanup; echo rc=$? ) >$TAPE_SCRATCH/co 2>&1 </dev/null; cat $TAPE_SCRATCH/co; echo alive-7$((40+2))" Enter
-Wait+Screen@40s /alive-742/
+Sleep 15s
+Type "echo alive-A$((40+2))" Enter
+Wait+Screen@10s /alive-A42/
 Wait+Screen@5s /NEVER-MATCHES/
