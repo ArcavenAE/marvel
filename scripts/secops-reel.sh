@@ -269,9 +269,10 @@ secops_clean() {
 # is the key current_cluster); so is the text current_cluster in any form
 # (plain, quoted, in a flow map, with its value on the next line, or empty); so
 # is a server key or a token with a scheme or an at sign; so is any comment mark
-# and any token that starts with an ampersand, an asterisk or an exclamation mark
-# (an anchor, an alias or a tag can stand for a key this check reads by its
-# text). Every other token of
+# and any exclamation mark, ampersand or asterisk anywhere in the text (a tag,
+# an anchor or an alias can stand for a key this check reads by its text, and in
+# a flow map one can follow a question mark or a colon with no space, so no
+# token shape is matched). Every other token of
 # the file, whatever its key or list form, that contains a slash or starts with
 # a dot or a tilde is a path and must resolve, by the cwd when relative, inside
 # the scratch directory. The value after a socket key is checked whatever its
@@ -293,6 +294,10 @@ secops_config_check() {
     echo "holds a comment mark, which can sit between a key and its value where this check cannot tell what it hides"
     return 1
   fi
+  if [[ "$text" == *"!"* || "$text" == *"&"* || "$text" == *"*"* ]]; then
+    echo "holds an exclamation mark, an ampersand or an asterisk, which start a YAML tag, anchor or alias that the client reads and this check reads only as text (in a flow map one can follow a question mark or a colon with no space)"
+    return 1
+  fi
   if [[ "$text" == *current_cluster* ]]; then
     echo "names a current cluster, so the client may reach a socket or server that is not the reel's"
     return 1
@@ -302,17 +307,7 @@ secops_config_check() {
     return 1
   fi
   while IFS= read -r raw; do
-    case $raw in
-    :) continue ;;
-    "&"* | "*"*)
-      echo "holds the anchor or alias $raw, which can stand for a key this check reads by its text"
-      return 1
-      ;;
-    "!"*)
-      echo "holds the tag $raw, which can change what a key or value means (a !!binary scalar is base64 that the client decodes), so this check cannot read it by its text"
-      return 1
-      ;;
-    esac
+    [[ "$raw" == : ]] && continue
     tok=${raw%:}
     if [[ "$prev" == socket && "$raw" != *: ]] || [[ "$tok" == */* || "$tok" == .* || "$tok" == "~"* ]]; then
       [[ -n "$tok" ]] || continue
