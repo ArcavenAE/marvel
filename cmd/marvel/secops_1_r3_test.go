@@ -44,7 +44,7 @@ func TestSecops1TapeCleanupProvesMarvelsOwnTmuxServerIsGone(t *testing.T) {
 	t.Run("the no-server answer on its path", func(t *testing.T) {
 		t.Parallel()
 		r := runTapeCleanup(t, tapeRun{daemon: "stops", finalRC: "1", finalMsg: "no server running on <sock>"})
-		k, l := strings.Index(r.calls, "-L mrvl-x kill-server"), strings.Index(r.calls, "-L mrvl-x list-sessions")
+		k, l := strings.Index(r.calls, "-L mrvl-x kill-server"), strings.LastIndex(r.calls, "-L mrvl-x list-sessions")
 		if k < 0 || l < k {
 			t.Errorf("tape-cleanup-ms-kill: the round 6 rule runs kill-server on marvel's server (mrvl-x) before the list-sessions that proves it gone; calls %q", r.calls)
 		}
@@ -472,6 +472,9 @@ func TestSecops1TapeCleanupSaysNothingAboutAStopThatSucceeded(t *testing.T) {
 	if r.rc != 0 || regexp.MustCompile(`(?i)stop.*(fail|status|did not)|(fail|did not).*stop`).MatchString(r.out) {
 		t.Errorf("tape-cleanup-stop-control: a clean run must exit 0 and print no stop failure; got %d, %q", r.rc, r.out)
 	}
+	if regexp.MustCompile(`(?i)tmux-server|server name`).MatchString(r.out) {
+		t.Errorf("tape-cleanup-config-control: a run that read marvel's server name prints no message about the read; output %q", r.out)
+	}
 }
 
 // The block reader matches each line, so a block that replaces an allowed line
@@ -510,6 +513,17 @@ func secops1OutWriteProblems(text string) []string {
 	}
 	var p []string
 	blocks := 0
+	// The file is also named by path: the assignment of out, and the cp that copies
+	// it to docs, are the only places either path appears.
+	for i, line := range strings.Split(text, "\n") {
+		l := strings.TrimSpace(line)
+		if strings.HasPrefix(l, "#") {
+			continue
+		}
+		if (strings.Contains(l, "transcript.txt") && l != `out="$scratch/transcript.txt"`) || (strings.Contains(l, "media/secops1.txt") && l != `cp "$out" "$repo/docs/media/secops1.txt"`) {
+			p = append(p, "script line "+strconv.Itoa(i+1)+" names the transcript file by path other than where out is set or where it is copied: "+l)
+		}
+	}
 	for i, line := range strings.Split(text, "\n") {
 		l := strings.TrimSpace(line)
 		if strings.HasPrefix(l, "#") || (!strings.Contains(l, `"$out"`) && !strings.Contains(l, "${out}") && !strings.Contains(l, "$out")) {
@@ -545,10 +559,12 @@ func TestSecops1OnlyTheBlockWritesTheTranscript(t *testing.T) {
 		t.Errorf("the control reads as wrong: %q", p)
 	}
 	for name, extra := range map[string]string{
-		"an echo appended": "d=\"$\"; echo \"$d scripts/secops-reel.sh 2\" >>\"$out\"\n",
-		"a second block":   "{ echo forged; } >>\"$out\"\n",
-		"a tee":            "echo forged | tee -a \"$out\"\n",
-		"a sed in place":   "sed -i '' s/a/b/ \"$out\"\n",
+		"an echo appended":            "d=\"$\"; echo \"$d scripts/secops-reel.sh 2\" >>\"$out\"\n",
+		"a second block":              "{ echo forged; } >>\"$out\"\n",
+		"a tee":                       "echo forged | tee -a \"$out\"\n",
+		"a sed in place":              "sed -i '' s/a/b/ \"$out\"\n",
+		"a write by the scratch path": "echo forged >\"$scratch/transcript.txt\"\n",
+		"a write to the docs file":    "echo forged >>\"$repo/docs/media/secops1.txt\"\n",
 	} {
 		if p := secops1OutWriteProblems(good + extra); len(p) == 0 {
 			t.Errorf("%s reads as clean", name)
