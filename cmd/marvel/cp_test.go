@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -901,5 +903,21 @@ func TestCpPushRefusesASourceThatChangesWhileItIsRead(t *testing.T) {
 				t.Errorf("the client's output holds the digest of the K1 file:\n%s", out)
 			}
 		})
+	}
+}
+
+// A source that is a link to nothing is an ordinary error, and nothing is sent.
+func TestCpPushOfADanglingLinkSendsNothing(t *testing.T) {
+	d := newCPDaemon(t, cpPutAnswers(cpSum(nil), 0))
+	link := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.Symlink(filepath.Join(t.TempDir(), "nothing"), link); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runCP(link, "lab:copy.txt")
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("error %v, want one that says the file does not exist:\n%s", err, out)
+	}
+	if n := len(d.requests()); n != 0 {
+		t.Errorf("%d requests reached the daemon, want none", n)
 	}
 }
