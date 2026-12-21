@@ -54,15 +54,16 @@ func TestFileScopeReachesOnlyTheFileMethods(t *testing.T) {
 	}
 }
 
-// A4 at dispatch: on both file methods a file key passes the scope gate and a
-// credential-push key does not.
+// A4 at dispatch: on both file methods a file key passes the scope gate and
+// reaches the handler, which refuses A2 on a daemon with no cp service. A
+// credential-push key stops at the gate.
 func TestDispatchFileMethodsByScope(t *testing.T) {
 	d := newHandlerDaemon(t)
 	const refusal = "is not permitted for a"
 	for _, method := range []string{daemonrpc.MethodFilePut, daemonrpc.MethodFileGet} {
 		resp := d.dispatchAs(daemonrpc.Request{Method: method}, caller{scope: fileScopeWord, fingerprint: cpTestFP})
-		if strings.Contains(resp.Error, refusal) {
-			t.Errorf("file key on %s: refused by scope: %q", method, resp.Error)
+		if !strings.Contains(resp.Error, "refused: A2") {
+			t.Errorf("file key on %s: error = %q, want the handler's A2 refusal", method, resp.Error)
 		}
 		resp = d.dispatchAs(daemonrpc.Request{Method: method}, caller{scope: ScopeCredentialPush, fingerprint: cpTestFP})
 		if !strings.Contains(resp.Error, refusal) {

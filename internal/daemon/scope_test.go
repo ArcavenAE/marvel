@@ -218,3 +218,50 @@ func TestDispatchAsScopeEnforcement(t *testing.T) {
 		t.Errorf("empty scope on logs: error = %q, want a scope refusal", resp.Error)
 	}
 }
+
+// Every spelling of the scope option either narrows the key to what it says or
+// drops the line. None of them reads as admin (A4).
+func TestLoadAuthorizedKeysScopeOptionForms(t *testing.T) {
+	t.Parallel()
+	const skipped = Scope("")
+	for name, tc := range map[string]struct {
+		options string
+		want    Scope
+	}{
+		"no option":                {"", ScopeAdmin},
+		"quoted":                   {`marvel-scope="file" `, ScopeFile},
+		"unquoted":                 {`marvel-scope=file `, ScopeFile},
+		"beside another option":    {`restrict,marvel-scope="file" `, ScopeFile},
+		"name capitalized":         {`Marvel-Scope="file" `, ScopeFile},
+		"name upper case":          {`MARVEL-SCOPE="credential-push" `, ScopeCredentialPush},
+		"value in another case":    {`marvel-scope="File" `, skipped},
+		"empty quoted value":       {`marvel-scope="" `, skipped},
+		"empty value":              {`marvel-scope= `, skipped},
+		"empty, name capitalized":  {`Marvel-Scope="" `, skipped},
+		"bare name":                {`marvel-scope `, skipped},
+		"bare name, capitalized":   {`Marvel-Scope `, skipped},
+		"repeated, narrow first":   {`marvel-scope="file",marvel-scope="admin" `, skipped},
+		"repeated, admin first":    {`marvel-scope="admin",marvel-scope="file" `, skipped},
+		"repeated in another case": {`marvel-scope="admin",Marvel-Scope="file" `, skipped},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			line := tc.options + string(testPubKeyLine(t))
+			if err := os.WriteFile(filepath.Join(dir, "authorized_keys"), []byte(line), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			entries, err := loadAuthorizedKeys(paths.WithHome(dir))
+			if err != nil {
+				t.Fatalf("load: %v", err)
+			}
+			got := skipped
+			if len(entries) == 1 {
+				got = entries[0].scope
+			}
+			if got != tc.want {
+				t.Errorf("a line with options %q loads as scope %q, want %q (empty means skipped)", tc.options, got, tc.want)
+			}
+		})
+	}
+}
