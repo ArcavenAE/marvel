@@ -229,7 +229,8 @@ func (c cpClient) failed(direction, path string, size int64, sum string, err err
 }
 
 // cpPushStep is a test's place to change the source's directories while push
-// reads it: "resolved" runs before the open, "read" after the read.
+// reads it: "resolved" runs before the open, "read" after the read, and "again"
+// after the second resolve and before the comparison.
 var cpPushStep = func(string) {}
 
 // readSource reads the file local names and returns the path K1 is to check.
@@ -266,6 +267,7 @@ func readSource(local string) (string, []byte, error) {
 	if err != nil {
 		return "", nil, err
 	}
+	cpPushStep("again")
 	named, err := os.Lstat(again)
 	if err != nil {
 		return "", nil, err
