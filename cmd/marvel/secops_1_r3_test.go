@@ -146,10 +146,14 @@ exit 0
 }
 
 // The pane's two teardown commands were typed with no bound and followed by a
-// fixed sleep. The pane now detaches with Ctrl+B and d, and the cleanup, which
-// bounds each of its calls, ends marvel and both tmux servers from the outer
-// shell, so the hidden teardown types neither command.
-func TestSecops1TapeTeardownTypesNoUnboundedCommand(t *testing.T) {
+// fixed sleep. A detach with Ctrl+B and d does not render: after it the VHS
+// terminal stops answering as soon as the outer shell runs a marvel or tmux
+// command (CI runs 50865121146, 50866771129 and 50867589073 on the bootstrap
+// branch). So the pane types its own stop and kill-server again, each as one
+// typed line that bounds the call: the call runs in the background, the line
+// polls it for a limit, and a call still alive at the limit gets TERM and then
+// KILL. The stand-ins ignore TERM and hang for 100 s.
+func TestSecops1TapeTeardownTypesEachCallThroughABound(t *testing.T) {
 	t.Parallel()
 	tape := secops1Read(t, "docs", "media", "secops1.tape")
 	i := strings.LastIndex(tape, "\nHide\n")
@@ -157,13 +161,62 @@ func TestSecops1TapeTeardownTypesNoUnboundedCommand(t *testing.T) {
 		t.Fatal("secops1.tape has no hidden teardown")
 	}
 	tail := tape[i:]
+	if regexp.MustCompile(`(?m)^Ctrl\+B`).MatchString(tail) {
+		t.Error("the hidden teardown still detaches with Ctrl+B; that stalls the render terminal")
+	}
 	for _, bad := range []string{`Type "marvel stop --teardown"`, `Type "tmux -L reel kill-server"`} {
 		if strings.Contains(tail, bad) {
 			t.Errorf("the hidden teardown still types %s with no bound of its own", bad)
 		}
 	}
-	if !regexp.MustCompile(`(?m)^Ctrl\+B\s*\n(?:Sleep \S+\n)?Type "d"\s*$`).MatchString(tail) {
-		t.Error("the hidden teardown does not detach the pane's tmux client with Ctrl+B and d before it runs the cleanup")
+	typed := secops1AllTyped(tail)
+	find := func(sub string) string {
+		for _, l := range typed {
+			if strings.Contains(l, sub) {
+				return l
+			}
+		}
+		return ""
+	}
+	stop := find("marvel stop --teardown")
+	kill := find("tmux -L reel kill-server")
+	if stop == "" || kill == "" {
+		t.Fatalf("the hidden teardown types no stop line (%q) or no kill-server line (%q)", stop, kill)
+	}
+	if secops1IndexOf(typed, "marvel stop --teardown") > secops1IndexOf(typed, "tmux -L reel kill-server") {
+		t.Error("the pane must stop marvel before it ends the tmux server, not after")
+	}
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"marvel": "#!/bin/bash\nif [[ \"$HANG\" == 1 ]]; then trap '' TERM; end=$((SECONDS + 100)); while ((SECONDS < end)); do sleep 1 & wait $!; done; fi\nexit 0\n",
+		"tmux":   "#!/bin/bash\nif [[ \"$HANG\" == 1 ]]; then trap '' TERM; end=$((SECONDS + 100)); while ((SECONDS < end)); do sleep 1 & wait $!; done; fi\nexit 0\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(line, hang string) (string, time.Duration) {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "bash", "-c", line+"; echo reached", "x")
+		cmd.Env = append(os.Environ(), "PATH="+dir+":/usr/bin:/bin", "HANG="+hang)
+		cmd.WaitDelay = 2 * time.Second
+		began := time.Now()
+		b, _ := cmd.CombinedOutput()
+		return string(b), time.Since(began)
+	}
+	for name, line := range map[string]string{"marvel stop --teardown": stop, "tmux -L reel kill-server": kill} {
+		out, _ := run(line, "0")
+		if !strings.Contains(out, "reached") {
+			t.Errorf("teardown-control: a %s that answers at once must let the line go on, got %q", name, out)
+		}
+		out, took := run(line, "1")
+		if took > 30*time.Second {
+			t.Errorf("teardown-bound: a %s that ignores TERM and hangs held the typed line for %s, want under 30 s; output %q", name, took.Round(time.Second), out)
+		}
+		if !strings.Contains(out, "reached") {
+			t.Errorf("teardown-continue: after the bound a hung %s must let the pane go on to its next line, got %q", name, out)
+		}
 	}
 }
 
