@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -14,10 +15,8 @@ import (
 
 // Round 7 of the hero transcript script (review of marvel#1809). When the daemon
 // outlives `marvel stop --teardown`, cleanup sends TERM, waits with a bound,
-// sends KILL, and confirms the pid is gone, and it keeps rc=1. The daemon is the
-// script's own child, so a process that KILL ended is a zombie until it is
-// reaped, and a kill -0 check reads it as running unless the script reaps it
-// first. The stand-in daemon records the TERM it gets and ignores it, and lives
+// sends KILL, and confirms with a bounded check that the pid is gone, and it
+// keeps rc=1. The stand-in daemon records the TERM it gets and ignores it, and lives
 // for 55 s, well past the 30 s the cleanup may take (its 15 s wait for stop and
 // a short bounded wait after TERM), so a cleanup that waits with no bound and
 // never sends KILL runs out the clock and fails.
@@ -75,30 +74,54 @@ cleanup`
 	}
 }
 
-// The daemon is the script's own child, so a process that TERM or KILL ended is
-// a zombie until the script waits for it, and kill -0 reads a zombie as running.
-// Bash reaps children as signals arrive, which no stand-in can time reliably, so
-// this reads the cleanup: after the KILL, a wait on the daemon's pid comes before
-// the check that it is gone.
-func TestHeroCleanupReapsTheDaemonBeforeItConfirms(t *testing.T) {
+// The confirm after KILL is bounded and names a survivor. A daemon_alive that
+// answers alive for good stands for a process that outlives KILL (one in an
+// uninterruptible state, say). The cleanup must still end within a bound, fail
+// the run, and print a line that names the pid that survived. A wait with no
+// bound on that pid would hang here.
+func TestHeroCleanupNamesADaemonThatSurvivesKill(t *testing.T) {
 	t.Parallel()
-	fn := heroFunction(t, heroScriptText(t), "cleanup")
-	kill := strings.Index(fn, "kill -KILL \"$daemon_pid\"")
-	if kill < 0 {
-		t.Fatal("cleanup-reap: cleanup never sends KILL to the daemon, so no wait or confirm follows it")
+	text := heroScriptText(t)
+	dir := t.TempDir()
+	lib := filepath.Join(dir, "cleanup.sh")
+	if err := os.WriteFile(lib, []byte(heroFunction(t, text, "cleanup")), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	rest := fn[kill:]
-	wait := strings.Index(rest, "wait \"$daemon_pid\"")
-	confirm := strings.Index(rest, "daemon_alive")
-	if wait < 0 || confirm < 0 || wait > confirm {
-		t.Errorf("cleanup-reap: after KILL the cleanup must wait on the daemon's pid (at %d) before it confirms with daemon_alive (at %d); a zombie reads as running", wait, confirm)
+	script := `scratch=$1; daemon_pid=999999; tmux_server=""
+daemon_alive() { return 0; }
+report() { :; }
+bounded() { return 0; }
+. "$2"
+(exit 0)
+cleanup`
+	ctx, cancel := context.WithTimeout(context.Background(), 70*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", "-c", script, "x", dir, lib)
+	cmd.WaitDelay = 2 * time.Second
+	began := time.Now()
+	out, err := cmd.CombinedOutput()
+	if elapsed := time.Since(began); elapsed > 30*time.Second {
+		t.Errorf("cleanup-survivor-bound: cleanup took %s with a daemon that outlives KILL, want under 30 s; output %q", elapsed.Round(time.Second), out)
+	}
+	if err == nil {
+		t.Errorf("cleanup-survivor-exit: a daemon that outlives KILL fails the run; output %q", out)
+	}
+	named := false
+	for _, l := range strings.Split(string(out), "\n") {
+		if strings.Contains(l, "999999") && regexp.MustCompile(`(?i)still running|survived|outlived`).MatchString(l) {
+			named = true
+		}
+	}
+	if !named {
+		t.Errorf("cleanup-survivor-message: want a line that names pid 999999 as still running after KILL; output %q", out)
 	}
 }
 
 // runHeroCleanupMessages runs cleanup with stand-in tmux calls: the first
 // list-sessions returns firstRC, kill-server returns killRC, and the final
-// list-sessions answers status 1 with the no-server text for this run's socket.
-func runHeroCleanupMessages(t *testing.T, firstRC, killRC string) (code int, out string) {
+// list-sessions answers status 1 with finalMsg, where "<sock>" stands for this
+// run's socket path.
+func runHeroCleanupMessages(t *testing.T, firstRC, killRC, finalMsg string) (code int, out string) {
 	t.Helper()
 	text := heroScriptText(t)
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -120,7 +143,7 @@ bounded() { shift
   if [[ "$*" == *list-sessions* ]]; then
     n=$(cat "$scratch/n" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >"$scratch/n"
     if ((n == 1)); then return "$FIRST_RC"; fi
-    echo "no server running on $SOCK" >&2; return 1
+    echo "$FINAL_MSG" >&2; return 1
   fi
   if [[ "$*" == *kill-server* ]]; then return "$KILL_RC"; fi
   return 0; }
@@ -130,7 +153,7 @@ cleanup`
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", "-c", script, "x", dir, lib)
-	cmd.Env = append(os.Environ(), "FIRST_RC="+firstRC, "KILL_RC="+killRC, "SOCK="+sock)
+	cmd.Env = append(os.Environ(), "FIRST_RC="+firstRC, "KILL_RC="+killRC, "FINAL_MSG="+strings.ReplaceAll(finalMsg, "<sock>", sock))
 	cmd.WaitDelay = 2 * time.Second
 	b, err := cmd.CombinedOutput()
 	if err != nil {
@@ -147,7 +170,7 @@ cleanup`
 // sessions".
 func TestHeroCleanupNamesWhatTheFirstStatusOfZeroMeans(t *testing.T) {
 	t.Parallel()
-	code, out := runHeroCleanupMessages(t, "0", "0")
+	code, out := runHeroCleanupMessages(t, "0", "0", "no server running on <sock>")
 	if strings.Contains(out, "still had sessions") {
 		t.Errorf("cleanup-status0-message: a status of 0 means the server answered, not that it had sessions; output %q", out)
 	}
@@ -165,11 +188,25 @@ func TestHeroCleanupNamesWhatTheFirstStatusOfZeroMeans(t *testing.T) {
 // expected, and the output may not call it a failure.
 func TestHeroCleanupDoesNotReportAKillServerThatTheProbeExplains(t *testing.T) {
 	t.Parallel()
-	code, out := runHeroCleanupMessages(t, "1", "1")
+	code, out := runHeroCleanupMessages(t, "1", "1", "no server running on <sock>")
 	if code != 0 || !strings.Contains(out, "clean teardown") {
 		t.Errorf("cleanup-kill-exit: kill-server returned 1 and the final probe proved the server gone; want exit 0 and a clean teardown, got %d, %q", code, out)
 	}
 	if strings.Contains(out, "failed with status") {
 		t.Errorf("cleanup-kill-message: the output calls kill-server failed although the final probe proves the server gone; output %q", out)
+	}
+}
+
+// A kill-server that returned 1 is explained only when the final probe proves
+// the server gone. When the probe says something else, the run fails and prints
+// what tmux said.
+func TestHeroCleanupFailsWhenTheProbeDoesNotExplainAKillServerStatus(t *testing.T) {
+	t.Parallel()
+	code, out := runHeroCleanupMessages(t, "1", "1", "error connecting to <sock> (Permission denied)")
+	if code == 0 || strings.Contains(out, "clean teardown") {
+		t.Errorf("cleanup-kill-unproven: want a non-zero exit and no clean teardown, got %d, %q", code, out)
+	}
+	if !strings.Contains(out, "Permission denied") {
+		t.Errorf("cleanup-kill-unproven-stderr: the failure must print what tmux said; output %q", out)
 	}
 }
