@@ -740,3 +740,71 @@ func TestTapesRenderTheC1Tape(t *testing.T) {
 		}
 	}
 }
+
+// runsWhenNeedFails reports whether a job still runs when the job it names
+// fails, read from the job graph: a job whose needs hold the failed job and
+// whose if has no status function (success is the implied one) is skipped, and
+// a job that does not need it, or has failure(), always() or !cancelled() in
+// its if, runs.
+func runsWhenNeedFails(job tapesJob, failed string) bool {
+	var needs []string
+	switch n := job.Needs.(type) {
+	case string:
+		needs = []string{n}
+	case []any:
+		for _, v := range n {
+			if name, ok := v.(string); ok {
+				needs = append(needs, name)
+			}
+		}
+	}
+	if !slices.Contains(needs, failed) {
+		return true
+	}
+	for _, fn := range []string{"always()", "failure()", "!cancelled()"} {
+		if strings.Contains(job.If, fn) {
+			return true
+		}
+	}
+	return false
+}
+
+// A drift job that fails (the hero transcript tests, or any tape's) must stop
+// the publish: publish adds the media to a release, and the drift step is
+// blocking so that media that no longer matches its transcript is not
+// published (review of marvel#1809).
+func TestTapesPublishSkipsWhenADriftJobFails(t *testing.T) {
+	w, _ := loadTapes(t)
+	publish := tapesJobNamed(t, w, "publish")
+	for _, drift := range []string{"drift", "drift-macos"} {
+		if runsWhenNeedFails(publish, drift) {
+			t.Errorf("publish still runs when %s fails: its needs are %v and its if is %q", drift, publish.Needs, publish.If)
+		}
+	}
+	// The control: the reader sees the render jobs, which publish already needs.
+	for _, render := range []string{"render", "render-macos"} {
+		if runsWhenNeedFails(publish, render) {
+			t.Errorf("publish runs when %s fails, and it needs it", render)
+		}
+	}
+}
+
+func TestRunsWhenNeedFailsReadsTheJobGraph(t *testing.T) {
+	cases := []struct {
+		name string
+		job  tapesJob
+		want bool
+	}{
+		{"needs the failed job, no status function", tapesJob{Needs: []any{"a", "b"}, If: publishIf}, false},
+		{"needs it as a single string", tapesJob{Needs: "a"}, false},
+		{"does not need it", tapesJob{Needs: []any{"b"}}, true},
+		{"needs it with always()", tapesJob{Needs: []any{"a"}, If: "always() && " + publishIf}, true},
+		{"needs it with failure()", tapesJob{Needs: []any{"a"}, If: "failure()"}, true},
+		{"needs it with !cancelled()", tapesJob{Needs: []any{"a"}, If: "!cancelled()"}, true},
+	}
+	for _, c := range cases {
+		if got := runsWhenNeedFails(c.job, "a"); got != c.want {
+			t.Errorf("%s: runs = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

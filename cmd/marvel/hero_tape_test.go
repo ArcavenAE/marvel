@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -27,7 +28,8 @@ const (
 )
 
 // heroBeats are the marvel commands the viewer sees typed, in order. The
-// daemon, the watch view's own command and the clears are typed hidden.
+// daemon and the clears are typed hidden; the watch view's own command is typed
+// shown, after the first Show.
 var heroBeats = []string{
 	"marvel work examples/tour.toml",
 	"marvel kill " + heroKilled,
@@ -270,13 +272,28 @@ func TestHeroTranscriptShowsTheKillAndTheShift(t *testing.T) {
 	}
 }
 
-func TestHeroTranscriptScriptExistsAndRuns(t *testing.T) {
-	info, err := os.Stat(filepath.Join("..", "..", "scripts", "hero-transcript.sh"))
+// The script is what the drift job runs to write the transcript, so it must be
+// runnable and well formed: executable, a bash script that stops on an error,
+// and one bash parses. Its name does not start with TestHeroTranscript, so it
+// cannot satisfy the drift step's pass marker for the transcript tests.
+func TestHeroScriptIsExecutableAndParses(t *testing.T) {
+	path := filepath.Join("..", "..", "scripts", "hero-transcript.sh")
+	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatalf("scripts/hero-transcript.sh is missing, and the workflow's drift job runs it: %v", err)
 	}
 	if info.Mode()&0o111 == 0 {
 		t.Errorf("scripts/hero-transcript.sh is not executable (mode %v)", info.Mode())
+	}
+	text := heroScriptText(t)
+	if !strings.HasPrefix(text, "#!/usr/bin/env bash\n") {
+		t.Errorf("scripts/hero-transcript.sh does not start with a bash shebang: %q", strings.SplitN(text, "\n", 2)[0])
+	}
+	if !strings.Contains(text, "\nset -euo pipefail\n") {
+		t.Error("scripts/hero-transcript.sh does not set -euo pipefail")
+	}
+	if out, err := exec.Command("bash", "-n", path).CombinedOutput(); err != nil {
+		t.Errorf("bash -n scripts/hero-transcript.sh: %v\n%s", err, out)
 	}
 }
 
@@ -521,6 +538,15 @@ func heroScriptProblems(text string) []string {
 			p = append(p, "line "+strconv.Itoa(i+1)+" names hero.txt other than as the file it writes: "+strings.TrimSpace(line))
 		}
 	}
+	// A literal line that prints a command is not a call that runs it.
+	literal := regexp.MustCompile(`^\s*(echo|printf)\s`)
+	var calls []string
+	for _, line := range strings.Split(text, "\n") {
+		if !literal.MatchString(line) {
+			calls = append(calls, line)
+		}
+	}
+	text = strings.Join(calls, "\n")
 	for _, want := range []struct{ re, what string }{
 		{`marvel"?\s+daemon`, "starts a marvel daemon"},
 		{`get sessions --columns role,generation,name,state,health,context,age`, "runs the snapshot listing the tape's watch pane shows"},
@@ -566,6 +592,8 @@ cp "$out" "$repo/docs/media/hero.txt"
 		{"no daemon", strings.Replace(good, "daemon", "version", 1), true},
 		{"no snapshot listing", strings.Replace(good, "get sessions --columns role,generation,name,state,health,context,age", "get sessions", 1), true},
 		{"no shift", strings.Replace(good, "m shift demo/crew\n", "", 1), true},
+		{"a shift that is only a printed line", strings.Replace(good, "m shift demo/crew\n", "echo '$ marvel shift demo/crew'\n", 1), true},
+		{"a kill that is only a printed line", strings.Replace(good, "m kill demo/crew-worker-g1-1\n", "printf '%s\\n' '$ marvel kill demo/crew-worker-g1-1'\n", 1), true},
 	}
 	for _, c := range cases {
 		got := heroScriptProblems(c.text)
