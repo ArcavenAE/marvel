@@ -52,8 +52,33 @@ func heroShownLineProblems(text string) []string {
 			p = append(p, "a shown line that is not the helper's own arguments: "+s)
 		}
 	}
-	if !regexp.MustCompile(`(?s)\$ marvel \$[*@].{0,300}bounded`).MatchString(text) {
-		p = append(p, `no helper prints "$ marvel $*" and then runs bounded with the same arguments`)
+	p = append(p, heroShownHelperProblems(text)...)
+	return p
+}
+
+// heroShownHelperProblems reads the helper that prints a shown line: its body
+// must print "$ marvel $*" and run bounded on exactly the arguments it was
+// given, "$@" after the limit and m, and nothing else. A bounded call that
+// names other arguments, or adds some, would make the line differ from the call.
+func heroShownHelperProblems(text string) []string {
+	text = "\n" + text
+	start := strings.Index(text, "\nshown() {")
+	if start < 0 {
+		return []string{`no helper prints "$ marvel $*" and then runs bounded with the same arguments`}
+	}
+	rest := text[start+1:]
+	end := strings.Index(rest, "\n}\n")
+	if end < 0 {
+		return []string{"the shown helper has no closing brace"}
+	}
+	body := rest[:end]
+	var p []string
+	if !regexp.MustCompile(`(?m)^\s*echo "\\\$ marvel \$[*@]"\s*$`).MatchString(body) {
+		p = append(p, `the shown helper does not print exactly "$ marvel $*"`)
+	}
+	calls := regexp.MustCompile(`(?m)^\s*bounded\s.*$`).FindAllString(body, -1)
+	if len(calls) != 1 || !regexp.MustCompile(`^\s*bounded\s+"\$limit"\s+m\s+"\$@"\s*$`).MatchString(calls[0]) {
+		p = append(p, `the shown helper must run exactly one call, bounded "$limit" m "$@", and it runs: `+strings.Join(calls, "; "))
 	}
 	return p
 }
@@ -65,7 +90,7 @@ func TestHeroTranscriptShowsTheArgvThatRan(t *testing.T) {
 }
 
 func TestHeroShownLineReaderReadsWhatItClaims(t *testing.T) {
-	good := "shown() {\n  echo \"\\$ marvel $*\"\n  bounded 30 m \"$@\"\n}\nshown kill demo/crew-worker-g1-1\n"
+	good := "shown() {\n  local limit=$1\n  shift\n  echo \"\\$ marvel $*\"\n  bounded \"$limit\" m \"$@\"\n}\nshown 30 kill demo/crew-worker-g1-1\n"
 	cases := []struct {
 		name string
 		text string
@@ -80,6 +105,10 @@ func TestHeroShownLineReaderReadsWhatItClaims(t *testing.T) {
 		{"a literal heredoc with a plain dollar", good + "cat <<'EOF'\n$ marvel shift demo/crew\nEOF\n", true},
 		{"a literal line in a comment is not a line", good + "# echo '$ marvel shift demo/crew'\n", false},
 		{"a helper that prints something else", strings.Replace(good, "$*", "x", 1), true},
+		{"a helper that runs other arguments than it prints", strings.Replace(good, `m "$@"`, "m get sessions", 1), true},
+		{"a helper that adds an argument", strings.Replace(good, `m "$@"`, `m "$@" extra`, 1), true},
+		{"a helper that runs only the tail of its arguments", strings.Replace(good, `m "$@"`, `m "${@:2}"`, 1), true},
+		{"a helper that runs a second call", strings.Replace(good, "\n}\n", "\n  bounded 5 m reap\n}\n", 1), true},
 		{"no helper", "bounded 30 m kill x\n", true},
 	}
 	for _, c := range cases {
