@@ -222,3 +222,31 @@ func TestSecopsDriverRefusesADefaultSocketThatIsALinkOutOfScratch(t *testing.T) 
 		}).refused(t, "marvel.sock")
 	})
 }
+
+// A socket key can be written so that the colon is a token of its own: with a
+// quoted key, with a space before the colon, or as an explicit key. The client
+// reads each as the key socket and dials the value as written, from the
+// driver's working directory, so a bare name that resolves outside scratch must
+// be refused whatever the key's spelling (Red Gate on 3c16c54f).
+func TestSecopsDriverRefusesABareSocketNameWhateverTheKeySpelling(t *testing.T) {
+	inside := func(root string) string { return filepath.Join(root, "s", "h", ".marvel", "run", "marvel.sock") }
+	put := func(text string) func(root string) map[string]string {
+		return func(root string) map[string]string {
+			writeScratchFile(t, filepath.Join(root, "s", "h", ".marvel", "config.yaml"), strings.ReplaceAll(text, "INSIDE", inside(root)))
+			return nil
+		}
+	}
+	spellings := []struct{ name, key string }{
+		{"a quoted key", "\"socket\":"},
+		{"a space before the colon", "socket :"},
+		{"an explicit key", "? socket\n    :"},
+	}
+	for _, k := range spellings {
+		t.Run("control: "+k.name+" with a socket inside scratch", func(t *testing.T) {
+			runDriverGuard(t, put("clusters:\n  - name: scratch\n    "+k.key+" INSIDE\n")).passes(t)
+		})
+		t.Run(k.name+" with a bare name that resolves outside scratch", func(t *testing.T) {
+			runDriverGuard(t, put("clusters:\n  - name: live\n    "+k.key+" marvel.sock\n")).refused(t, "config.yaml")
+		})
+	}
+}
