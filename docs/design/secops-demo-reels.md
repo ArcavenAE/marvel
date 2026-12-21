@@ -39,6 +39,7 @@ ruled on the items the vote left open.
 | HEALTH reads for a loop seat | the same run | "unknown": a loop has no heartbeat, so the watch pane leaves HEALTH out |
 | `marvel stop --teardown` ends every seat | the same run, teardown from an EXIT trap | false at the first measurement: both loop panes outlived it in the scratch tmux server. At f1993d0d it is true: with a live daemon, `marvel stop --teardown` leaves nothing alive within 1 s, because the seat script traps HUP. The case that still leaks is a daemon already killed by KILL, where `tape_teardown` has nobody to ask and does nothing, so the reel's teardown also ends the scratch tmux server and the recorded seat pids |
 | Seats can inject each other | not run | unverified; a driver script outside the seats types every handoff |
+| The reel 3 kill point and the replacement's resume line | the ratified hop table, `docs/design/secops-demo-reels-hops.md` (director, sha256 4ca731d0) | corrected: the kill comes after hop 3, not "halfway", and the commander's hop 2 line is `INC-0042 opened, owner commander`, so the replacement prints `resuming: INC-0042 opened, owner commander`; the driver, not the tape, runs the kill and waits on the replacement's pane for that line |
 | The name a one-replica seat comes back under after `marvel kill` | a scratch daemon, measured at marvel 5a5d3ef (0.1.0-alpha.20261211, an ancestor of main, not at the base 1e3b15c2), one team with one `replicas = 1` role, `marvel kill <ws>/<team>-<role>-g1-0`, then `marvel get sessions` after 5 s | `-g1-0` again, which agrees with docs/media/c3.txt on main; the `-g1-1` in e2.txt comes from a two-replica role |
 
 ## The fictional org
@@ -139,12 +140,13 @@ Reel 2, "New threat" (`docs/media/secops-2-new-threat.tape`):
 The last frame is the lesson landing at threat-intel.
 
 Reel 3, "Seat down" (`docs/media/secops-3-seat-down.tape`):
-1. Halfway through the reel 1 chain, the tape runs
+1. After hop 3 of the reel 1 chain, the driver runs
    `marvel kill secops/incident-response-commander-g1-0`.
 2. The watch table loses the row, and marvel starts the replacement. The
    role has one replica, so it comes back as `-g1-0` (see the premises
    table); the reel shows the row go and return, with a new age.
-3. The replacement prints `resuming: INC-0042 opened` from its journal.
+3. The replacement prints `resuming: INC-0042 opened, owner commander` from
+   its journal.
 4. The driver delivers the next hop, and the chain finishes.
 5. `marvel events` closes the reel on the kill and spawn records.
 
