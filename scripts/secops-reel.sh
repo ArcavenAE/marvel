@@ -275,8 +275,9 @@ secops_clean() {
 # token shape is matched). Every other token of
 # the file, whatever its key or list form, that contains a slash or starts with
 # a dot or a tilde is a path and must resolve, by the cwd when relative, inside
-# the scratch directory. The value after a socket key is checked whatever its
-# shape, and a token that is only a colon (the colon of a quoted, spaced or
+# the scratch directory. The value after a socket key is checked when it is a
+# path; a bare scheme such as 'bare:' is not, and is inert while current_cluster
+# is refused. A token that is only a colon (the colon of a quoted, spaced or
 # explicit key) does not reset which token came before. It prints the reason on
 # failure. A file that does not exist passes.
 secops_config_check() {

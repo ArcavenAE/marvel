@@ -288,7 +288,9 @@ func TestTapesPinEveryActionToACommit(t *testing.T) {
 // variables given.
 func runStep(t *testing.T, dir, script string, env ...string) (int, string) {
 	t.Helper()
-	cmd := exec.Command("bash", "-e", "-c", script)
+	// The system bash, as the macOS runner's step shell is, so a Homebrew bash
+	// that comes first on PATH cannot hide a bash 4 spelling.
+	cmd := exec.Command("/bin/bash", "-e", "-c", script)
 	cmd.Dir = dir
 	cmd.Env = env
 	out, err := cmd.CombinedOutput()
