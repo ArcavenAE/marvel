@@ -189,7 +189,9 @@ jobs:
     # internal/toolchain/restructure_macos_test.go keeps this list and the
     # plan's packages in step. It also runs internal/childproof,
     # internal/procstat and internal/hostvitals, whose darwin readers have tests of their own that no
-    # other job builds; the job name stays so the check name does not change.
+    # other job builds, and internal/toolchain, whose tests run the workflow
+    # steps' shell under the bash on PATH, which is bash 3.2 here and a newer
+    # bash on the Linux job; the job name stays so the check name does not change.
     name: Restructure tests (macOS)
     runs-on: macos-latest
     steps:
@@ -264,6 +266,7 @@ jobs:
             ./internal/childproof/... \
             ./internal/procstat/... \
             ./internal/hostvitals/... \
+            ./internal/toolchain/... \
             > "${RUNNER_TEMP}/restructure-tests.json"
           scripts/no-skips.sh "${RUNNER_TEMP}/restructure-tests.json" \
             github.com/arcavenae/marvel/internal/daemon \
@@ -279,7 +282,8 @@ jobs:
             github.com/arcavenae/marvel/internal/tmux/tmuxtest/fake \
             github.com/arcavenae/marvel/internal/childproof \
             github.com/arcavenae/marvel/internal/procstat \
-            github.com/arcavenae/marvel/internal/hostvitals
+            github.com/arcavenae/marvel/internal/hostvitals \
+            github.com/arcavenae/marvel/internal/toolchain
 
   goreleaser-check:
     # The stable pipeline has never run, so its config is checked here on every
