@@ -9,9 +9,11 @@ import (
 	"testing"
 )
 
-// Reel 1 of the secops demo reels (docs/media/secops1.tape) is rendered and
-// checked for drift by the Tapes workflow from the commit that adds it, so a
-// reel cannot reach main with its tape unrendered.
+// The Tapes workflow lists reel 1 of the secops demo reels
+// (docs/media/secops1.tape) in the matrix of its render job and of its drift
+// job, and the three files the entries name exist. Whether those jobs then run
+// and pass is the workflow's own result on a pull request, which this test does
+// not read.
 func TestTapesRenderAndCheckSecopsReel1(t *testing.T) {
 	t.Parallel()
 	w, _ := loadTapes(t)

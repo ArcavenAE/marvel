@@ -293,7 +293,7 @@ func TestSecops1ShownReaderReadsWhatItClaims(t *testing.T) {
 		{"a literal echo of a shown line", good + "echo '$ marvel work x'\n", true},
 		{"an octal escape", good + "printf '\\044 marvel work x\\n'\n", true},
 		{"a helper that joins its arguments", strings.Replace(good, "  bounded", "  set -- \"$*\"\n  bounded", 1), true},
-		{"a helper that shifts twice", strings.Replace(good, "  bounded", "  shift\n  bounded", 1), true},
+		{"a helper that shifts twice", strings.Replace(good, "  shift\n", "  shift\n  shift\n", 1), true},
 		{"a helper that shifts after the echo", strings.Replace(good, "\n  bounded", "\n  shift\n  bounded", 1), true},
 		{"a helper that runs other arguments", strings.Replace(good, `m "$@"`, "m work y", 1), true},
 		{"no helper", "bounded 30 m work x\n", true},
@@ -435,10 +435,12 @@ func TestSecops1ShownRunReaderReadsWhatItClaims(t *testing.T) {
 	}
 }
 
-// R2: the log pane's longest hop line must fit unclipped. The tape's frame is
-// 1300 px wide with 16 px of padding on each side, and a cell of the 14 pt font
-// is at most 0.6 of its size wide (8.4 px), so the pane holds at most
-// (1300-32)/8.4 columns, and the panes are stacked, so each is that wide.
+// R2: the log pane's longest hop line must fit unclipped. This is a proxy, not
+// a measurement. The tape's frame is 1300 px wide with 16 px of padding on each
+// side, and a cell of a monospaced font is about 0.6 of its size wide (8.4 px at
+// 14 pt, an estimate that depends on the font the renderer picks), so the pane
+// holds about (1300-32)/8.4 columns, and the panes are stacked, so each is that
+// wide. The frame read from the render run is the measure.
 func TestSecops1LongestHopFitsTheLogPane(t *testing.T) {
 	tape := secops1Read(t, "docs", "media", "secops1.tape")
 	set := func(key string) int {
