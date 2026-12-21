@@ -127,9 +127,10 @@ func (s *SSHServer) handleConnection(conn net.Conn) {
 	defer func() { _ = sshConn.Close() }()
 
 	fp := ""
-	// The scope is the string authorizeKey recorded; an empty or unrecognized
-	// value permits nothing (methodAllowedForScope fails closed), so a caller
-	// only reaches methods its key was explicitly scoped for.
+	// The scope is what loadAuthorizedKeys read from the key's line: admin for a
+	// line with no marvel-scope option. A line whose option it cannot read is
+	// skipped there, so that key never authenticates. A scope that is empty or
+	// unrecognized here permits nothing (methodAllowedForScope fails closed).
 	var scope Scope
 	if sshConn.Permissions != nil {
 		fp = sshConn.Permissions.Extensions["pubkey-fp"]

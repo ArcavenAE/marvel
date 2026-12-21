@@ -73,14 +73,32 @@ func methodAllowedForScope(method string, scope Scope) bool {
 }
 
 // scopeFromOptions extracts the marvel-scope value from parsed authorized_keys
-// options. An absent option means admin.
+// options. A line with no such option means admin, for keys from before scopes.
+// The name is matched without regard to case, as sshd matches option names. A
+// line that names the option but gives no value, or names it twice, is an
+// error, so it never reads as admin.
 func scopeFromOptions(options []string) (Scope, error) {
+	scope, seen := ScopeAdmin, false
 	for _, o := range options {
-		if v, ok := strings.CutPrefix(o, scopeOption+"="); ok {
-			return ParseScope(strings.Trim(v, `"`))
+		name, v, _ := strings.Cut(o, "=")
+		if !strings.EqualFold(name, scopeOption) {
+			continue
 		}
+		if seen {
+			return "", fmt.Errorf("%s is given more than once", scopeOption)
+		}
+		seen = true
+		v = strings.Trim(v, `"`)
+		if v == "" {
+			return "", fmt.Errorf("%s has no value", scopeOption)
+		}
+		s, err := ParseScope(v)
+		if err != nil {
+			return "", err
+		}
+		scope = s
 	}
-	return ScopeAdmin, nil
+	return scope, nil
 }
 
 // caller identifies who is making a request, for authorization and for the
