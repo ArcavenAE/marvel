@@ -751,14 +751,15 @@ func TestSecops1TapeCleanupBoundsATmuxThatHangs(t *testing.T) {
 	}
 }
 
-// The EXIT trap runs the cleanup a second time, after the teardown has called it,
-// and TAPE_DAEMON_PID then names a process that is gone. The second run ends
-// with status 0 as well.
-func TestSecops1TapeCleanupRunsTwiceCleanly(t *testing.T) {
+// The cleanup clears its own EXIT trap when it starts, so the trap does not run
+// it a second time after the teardown has called it. The function is still
+// idempotent: called twice by hand, with TAPE_DAEMON_PID naming a process that
+// is gone the second time, it ends with status 0 both times.
+func TestSecops1TapeCleanupIsIdempotent(t *testing.T) {
 	t.Parallel()
 	r := runTapeCleanup(t, tapeRun{daemon: "stops", finalRC: "1", finalMsg: "no server running on <sock>", twice: true})
 	if r.rc != 0 || r.rc2 != 0 {
-		t.Errorf("tape-cleanup-twice: want status 0 from the teardown call and 0 from the EXIT trap's call, got %d and %d; output %q", r.rc, r.rc2, r.out)
+		t.Errorf("tape-cleanup-twice: want status 0 from the first call and 0 from the second call, got %d and %d; output %q", r.rc, r.rc2, r.out)
 	}
 }
 
