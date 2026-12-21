@@ -131,7 +131,7 @@ report() {
 }
 
 cleanup() {
-  local rc=$? end tmux_rc=0 kill_rc=0 tmux_sock
+  local rc=$? end tmux_rc=0 kill_rc=0 final_rc tmux_dir tmux_sock tmux_err tmux_said
   trap - EXIT
   if daemon_alive; then
     report >&2 || true
@@ -152,11 +152,16 @@ cleanup() {
   fi
   if [[ -n "$tmux_server" ]]; then
     # A reachable server with no sessions returns 0 from list-sessions, and 1 is
-    # any failure to connect, with stderr sent to /dev/null, so a status of 1 does
-    # not prove the server is gone. So kill-server always runs, and the run is
-    # clean only once this run's own socket file is gone. Status 0 means the
-    # server still had sessions, 124 that the check timed out, and anything
-    # other than 1 fails the run.
+    # any failure to connect, so a status of 1 alone does not prove the server is
+    # gone, and the socket file, which tmux leaves behind, proves nothing either.
+    # So kill-server always runs, and a second list-sessions then says what tmux
+    # found. The server is gone only on status 1 with exactly "no server running
+    # on <P>" (a refused connection) or "error connecting to <P> (No such file or
+    # directory)" (no socket file), where <P> is this run's socket path. tmux
+    # resolves TMUX_TMPDIR with realpath(), so <P> is built from the physical
+    # path of $scratch/t. Any other text or status, or a timeout, fails the run
+    # and prints what tmux said. A first check that found a server, or that did
+    # not answer 1, fails the run as well.
     bounded 10 t -L "$tmux_server" list-sessions >/dev/null 2>&1 || tmux_rc=$?
     case "$tmux_rc" in
       1) ;;
@@ -168,11 +173,14 @@ cleanup() {
     if ((kill_rc != 0)); then
       echo "hero-transcript: kill-server of tmux server $tmux_server failed with status $kill_rc" >&2
     fi
-    tmux_sock="$scratch/t/tmux-$(id -u)/$tmux_server"
-    end=$((SECONDS + 3))
-    while [[ -e "$tmux_sock" ]] && ((SECONDS < end)); do sleep 0.2; done
-    if [[ -e "$tmux_sock" ]]; then
-      echo "hero-transcript: the socket of tmux server $tmux_server is still there after kill-server: $tmux_sock" >&2
+    tmux_dir=$(cd -P "$scratch/t" 2>/dev/null && pwd -P) || tmux_dir="$scratch/t"
+    tmux_sock="$tmux_dir/tmux-$(id -u)/$tmux_server"
+    tmux_err="$scratch/tmux-final.err"
+    final_rc=0
+    bounded 10 t -L "$tmux_server" list-sessions >/dev/null 2>"$tmux_err" || final_rc=$?
+    tmux_said=$(cat "$tmux_err" 2>/dev/null || true)
+    if ((final_rc != 1)) || [[ "$tmux_said" != "no server running on $tmux_sock" && "$tmux_said" != "error connecting to $tmux_sock (No such file or directory)" ]]; then
+      echo "hero-transcript: tmux server $tmux_server is not shown to be gone (status $final_rc); tmux said: $tmux_said" >&2
       rc=1
     fi
     if ((tmux_rc != 1)); then
