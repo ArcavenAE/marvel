@@ -116,7 +116,12 @@ func TestHeroBoundedEndsACommandThatIgnoresTerm(t *testing.T) {
 	if err := os.WriteFile(lib, []byte(fn), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	stubborn := `trap '' TERM; i=0; while [ "$i" -lt 25 ]; do sleep 1; i=$((i+1)); done`
+	// Both commands end themselves after 25 s. The stubborn one records its pid
+	// and ignores TERM; the obedient one records that it was sent TERM.
+	stubborn := `echo $$ >"$1"; trap '' TERM; i=0; while [ "$i" -lt 25 ]; do sleep 1; i=$((i+1)); done`
+	obedient := `trap 'echo termed >"$1"; exit 0' TERM; i=0; while [ "$i" -lt 25 ]; do sleep 1; i=$((i+1)); done`
+	pidfile := filepath.Join(dir, "stubborn.pid")
+	marker := filepath.Join(dir, "termed")
 	run := func(limit string, command ...string) (int, string, time.Duration) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -148,13 +153,16 @@ func TestHeroBoundedEndsACommandThatIgnoresTerm(t *testing.T) {
 		}
 	})
 	t.Run("control: a command that obeys TERM", func(t *testing.T) {
-		code, _, took := run("1", "sh", "-c", "exec sleep 20")
+		code, _, took := run("1", "sh", "-c", obedient, "sh", marker)
 		if code != 124 || took > 8*time.Second {
 			t.Errorf("bounded-term: a command that obeys TERM is ended at its limit with 124, got %d after %v", code, took)
 		}
+		if _, err := os.Stat(marker); err != nil {
+			t.Errorf("bounded-term-first: the command never saw TERM, so bounded sent KILL first or only: %v", err)
+		}
 	})
 	t.Run("a command that ignores TERM", func(t *testing.T) {
-		code, out, took := run("1", "sh", "-c", stubborn)
+		code, out, took := run("1", "sh", "-c", stubborn, "sh", pidfile)
 		if code == -2 {
 			t.Fatalf("bounded-kill: bounded was still waiting for a command that ignores TERM after 20s; output %q", out)
 		}
@@ -163,6 +171,14 @@ func TestHeroBoundedEndsACommandThatIgnoresTerm(t *testing.T) {
 		}
 		if took > 12*time.Second {
 			t.Errorf("bounded-grace: want KILL within a few seconds of the limit, took %v", took)
+		}
+		raw, err := os.ReadFile(pidfile)
+		if err != nil {
+			t.Fatalf("the stubborn command never recorded its pid: %v", err)
+		}
+		pid := strings.TrimSpace(string(raw))
+		if err := exec.Command("kill", "-0", pid).Run(); err == nil {
+			t.Errorf("bounded-reaped: the command (pid %s) was still running after bounded returned, so it sent TERM and gave up without KILL", pid)
 		}
 	})
 }
