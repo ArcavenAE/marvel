@@ -10,8 +10,8 @@ import (
 
 // methodSpec is everything the daemon knows about one RPC method. The table
 // below is the one place a method is declared: the dispatch, the methods that
-// answer while the daemon is adopting, the set a credential-push key may call,
-// the local-socket-only set, the set a fan-out may call and the set the timing
+// answer while the daemon is adopting, the sets a credential-push key and a file
+// key may call, the local-socket-only set, the set a fan-out may call and the set the timing
 // buckets name are all derived from it (I-458 row 6). A method added here and
 // missing a column fails TestMethodTableSets, not a request at run time.
 type methodSpec struct {
@@ -26,6 +26,8 @@ type methodSpec struct {
 	Deferred bool
 	// CredentialPush is true when a credential-push key may call the method.
 	CredentialPush bool
+	// FileKey is true when a file key may call the method.
+	FileKey bool
 	// LocalOnly is true when only the daemon's own unix socket may call it,
 	// never the mrvl:// tunnel, whatever scope a tunnelled key carries.
 	LocalOnly bool
@@ -194,16 +196,18 @@ func init() {
 			},
 			LocalOnly: true,
 		},
-		// file.put writes one file into the owner's jail for a caller. It answers
-		// only where the owner's policy allows it, and no key scope may call it
-		// yet beyond admin: the file scope lands with the cp scope work (P6).
+		// file.put writes one file into the owner's jail for a caller. An admin or
+		// file key may call it, and it answers only where the owner's policy
+		// allows the caller.
 		daemonrpc.MethodFilePut: {
-			Handle: func(d *Daemon, p json.RawMessage, c caller) daemonrpc.Response { return d.handleFilePut(p, c) },
+			Handle:  func(d *Daemon, p json.RawMessage, c caller) daemonrpc.Response { return d.handleFilePut(p, c) },
+			FileKey: true,
 		},
 		// file.get reads one regular file from the owner's jail, under the same
-		// policy and the same scope limit as file.put.
+		// policy and the same scopes as file.put.
 		daemonrpc.MethodFileGet: {
-			Handle: func(d *Daemon, p json.RawMessage, c caller) daemonrpc.Response { return d.handleFileGet(p, c) },
+			Handle:  func(d *Daemon, p json.RawMessage, c caller) daemonrpc.Response { return d.handleFileGet(p, c) },
+			FileKey: true,
 		},
 		daemonrpc.MethodHeartbeat: {
 			Handle:   func(d *Daemon, p json.RawMessage, _ caller) daemonrpc.Response { return d.handleHeartbeat(p) },

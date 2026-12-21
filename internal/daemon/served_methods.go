@@ -23,6 +23,8 @@ var (
 	reportDeferredMethods map[string]bool
 	// credentialPushMethods is the exact set a credential-push key may call.
 	credentialPushMethods map[string]bool
+	// fileKeyMethods is the exact set a file key may call.
+	fileKeyMethods map[string]bool
 	// localOnlyMethods may be called only from the local unix socket.
 	localOnlyMethods map[string]bool
 )
@@ -46,6 +48,7 @@ func deriveMethodSets() {
 	reportDeferredMethods = map[string]bool{}
 	credentialPushMethods = map[string]bool{}
 	localOnlyMethods = map[string]bool{}
+	fileKeyMethods = map[string]bool{}
 	for name, s := range methodTable {
 		servedMethods[name] = true
 		if s.Starting {
@@ -56,6 +59,9 @@ func deriveMethodSets() {
 		}
 		if s.CredentialPush {
 			credentialPushMethods[name] = true
+		}
+		if s.FileKey {
+			fileKeyMethods[name] = true
 		}
 		if s.LocalOnly {
 			localOnlyMethods[name] = true

@@ -25,6 +25,11 @@ const (
 	// the reach that bus-credential enrollment needs, not logs, inject, or
 	// delete of arbitrary resources.
 	ScopeCredentialPush Scope = "credential-push"
+
+	// ScopeFile may call file.put and file.get and nothing else, so a key that
+	// copies files cannot also run every other method (marvel-cp.md A4). The
+	// scope only narrows: the owner's cp policy must allow the call too.
+	ScopeFile Scope = "file"
 )
 
 // scopeOption is the authorized_keys option marvel writes to record a key's
@@ -40,23 +45,28 @@ func ParseScope(s string) (Scope, error) {
 		return ScopeAdmin, nil
 	case ScopeCredentialPush:
 		return ScopeCredentialPush, nil
+	case ScopeFile:
+		return ScopeFile, nil
 	default:
-		return "", fmt.Errorf("unknown scope %q (want admin or credential-push)", s)
+		return "", fmt.Errorf("unknown scope %q (want admin, credential-push or file)", s)
 	}
 }
 
-// The set a credential-push key may call, and the set only the local socket may
-// call, are columns of methodTable (methods.go): CredentialPush and LocalOnly.
+// The sets a credential-push key and a file key may call, and the set only the
+// local socket may call, are columns of methodTable (methods.go):
+// CredentialPush, FileKey and LocalOnly.
 
 // methodAllowedForScope reports whether a caller with the given scope may call
-// method. Admin may call anything; credential-push is confined to its set; an
-// unrecognized scope may call nothing.
+// method. Admin may call anything; credential-push and file are each confined
+// to their set; an unrecognized scope may call nothing.
 func methodAllowedForScope(method string, scope Scope) bool {
 	switch scope {
 	case ScopeAdmin:
 		return true
 	case ScopeCredentialPush:
 		return credentialPushMethods[method]
+	case ScopeFile:
+		return fileKeyMethods[method]
 	default:
 		return false
 	}

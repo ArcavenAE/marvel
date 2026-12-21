@@ -138,8 +138,7 @@ func TestCPGuardPrefixesNarrowPerCallerAndDirection(t *testing.T) {
 	}
 }
 
-// A4: a credential-push key may never call either method, and until the file
-// scope exists (P6) only admin keys and the local socket reach the guard.
+// A4: a credential-push key may never call either method.
 func TestCPGuardCredentialPushKeyIsRefused(t *testing.T) {
 	f := newCPFixture(t)
 	for _, m := range []string{"file.put", "file.get"} {
