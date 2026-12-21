@@ -222,9 +222,6 @@ exit 0
 			if err := syscall.Kill(pid, 0); err != nil {
 				return true
 			}
-			if b, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output(); err == nil && strings.HasPrefix(strings.TrimSpace(string(b)), "Z") {
-				return true
-			}
 			time.Sleep(100 * time.Millisecond)
 		}
 		return false
