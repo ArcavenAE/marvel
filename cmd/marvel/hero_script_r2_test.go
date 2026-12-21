@@ -235,7 +235,10 @@ func TestHeroBoundedEndsTheTmuxClientAndNotOnlyItsShell(t *testing.T) {
 	}
 	pidfile := filepath.Join(dir, "pid")
 	stub := filepath.Join(dir, "tmux")
-	body := "#!/bin/sh\ntrap '' TERM\necho $$ >" + pidfile + "\ni=0\nwhile [ \"$i\" -lt 25 ]; do sleep 1; i=$((i+1)); done\n"
+	// The stand-in lets go of the test's output pipe at once, so a client left
+	// running does not hold CombinedOutput open and the test reaches the pid
+	// check, whose message names t, and not the 20 s limit.
+	body := "#!/bin/sh\nexec >/dev/null 2>&1\ntrap '' TERM\necho $$ >" + pidfile + "\ni=0\nwhile [ \"$i\" -lt 25 ]; do sleep 1; i=$((i+1)); done\n"
 	if err := os.WriteFile(stub, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
