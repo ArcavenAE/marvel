@@ -84,7 +84,7 @@ func heroShownHelperProblems(text string) []string {
 	// the call would join them into one argument, and the printed line and the
 	// bounded call above would still read as the same.
 	for _, line := range strings.Split(body, "\n") {
-		if regexp.MustCompile(`^\s*set(\s|$)`).MatchString(line) {
+		if regexp.MustCompile(`^\s*((builtin|command)\s+)?set(\s|$)`).MatchString(line) {
 			p = append(p, "the shown helper rewrites its arguments with set: "+strings.TrimSpace(line))
 		}
 	}
@@ -122,6 +122,8 @@ func TestHeroShownLineReaderReadsWhatItClaims(t *testing.T) {
 		{"a helper that runs a second call", strings.Replace(good, "\n}\n", "\n  bounded 5 m reap\n}\n", 1), true},
 		{"a helper that joins its arguments with set --", strings.Replace(good, "  bounded", "  set -- \"$*\"\n  bounded", 1), true},
 		{"a helper that joins its arguments with set --, spaced", strings.Replace(good, "  bounded", "  set   --   \"$*\"\n  bounded", 1), true},
+		{"a helper that joins its arguments with builtin set", strings.Replace(good, "  bounded", "  builtin set -- \"$*\"\n  bounded", 1), true},
+		{"a helper that joins its arguments with command set", strings.Replace(good, "  bounded", "  command set -- \"$*\"\n  bounded", 1), true},
 		{"a helper that shifts twice", strings.Replace(good, "  bounded", "  shift\n  bounded", 1), true},
 		{"no helper", "bounded 30 m kill x\n", true},
 	}

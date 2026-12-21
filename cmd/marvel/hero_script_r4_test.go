@@ -80,6 +80,15 @@ func TestHeroCleanupEndsTheServerOnAnyStatusButNoServer(t *testing.T) {
 			t.Errorf("cleanup-kill-message: want a line that says kill-server failed, so the log names the cause; output %q", out)
 		}
 	})
+	t.Run("control: a kill-server that succeeds says nothing about a failure", func(t *testing.T) {
+		_, out, calls := runCleanupK(t, "0", "0")
+		if !strings.Contains(calls, "kill-server") {
+			t.Fatalf("cleanup-kill-control-call: want a kill-server call for a server with sessions, calls %q", calls)
+		}
+		if regexp.MustCompile(`(?i)kill-server.*(failed|did not)|(failed|did not).*kill-server`).MatchString(out) {
+			t.Errorf("cleanup-kill-control-message: a kill-server that succeeded must not print a failure line; output %q", out)
+		}
+	})
 	t.Run("a kill-server that times out after a timed-out check", func(t *testing.T) {
 		code, out, _ := runCleanupK(t, "124", "124")
 		if code == 0 || strings.Contains(out, "clean teardown") {
