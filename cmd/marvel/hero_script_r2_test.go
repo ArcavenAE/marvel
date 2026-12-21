@@ -28,21 +28,30 @@ func heroScriptText(t *testing.T) string {
 }
 
 // heroShownLineProblems reads the script for a command line shown in the
-// transcript that is a literal. A shown line is printed by a helper that also
-// runs the same arguments, so the line and the call cannot differ.
+// transcript that is a literal. A shown line is printed by one helper that also
+// runs the same arguments, so the line and the call cannot differ. The text
+// "$ marvel" therefore appears once in the script outside comments, followed by
+// the helper's own arguments, whatever the spelling (echo, printf, a heredoc).
 func heroShownLineProblems(text string) []string {
 	var p []string
-	literal := regexp.MustCompile(`(echo|printf)\s+(-[a-z]+\s+)?['"]\$ marvel`)
+	var seen []string
 	for i, line := range strings.Split(text, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
 		}
-		if literal.MatchString(line) {
-			p = append(p, "script line "+strconv.Itoa(i+1)+" prints a shown marvel command as a literal, so it can differ from the argv that runs: "+strings.TrimSpace(line))
+		for range strings.Count(line, "$ marvel") {
+			seen = append(seen, "script line "+strconv.Itoa(i+1)+": "+strings.TrimSpace(line))
 		}
 	}
-	helper := regexp.MustCompile(`(?s)\$ marvel \$[*@].{0,300}bounded`)
-	if !helper.MatchString(text) {
+	if len(seen) != 1 {
+		p = append(p, "the text \"$ marvel\" appears "+strconv.Itoa(len(seen))+" times outside comments, want exactly once, in the helper that prints the argv it runs: "+strings.Join(seen, "; "))
+	}
+	for _, s := range seen {
+		if !regexp.MustCompile(`\$ marvel \$[*@]`).MatchString(s) {
+			p = append(p, "a shown line that is not the helper's own arguments: "+s)
+		}
+	}
+	if !regexp.MustCompile(`(?s)\$ marvel \$[*@].{0,300}bounded`).MatchString(text) {
 		p = append(p, `no helper prints "$ marvel $*" and then runs bounded with the same arguments`)
 	}
 	return p
@@ -62,9 +71,14 @@ func TestHeroShownLineReaderReadsWhatItClaims(t *testing.T) {
 		bad  bool
 	}{
 		{"a helper that prints the argv it runs", good, false},
+		{"a helper that prints $@", strings.Replace(good, "$*", "$@", 1), false},
 		{"a literal echo of a shown line", good + "echo '$ marvel shift demo/crew'\n", true},
-		{"a literal printf of a shown line", good + "printf '%s\\n' x\nprintf \"$ marvel work x\"\n", true},
-		{"a literal echo in a comment is not a line", good + "# echo '$ marvel shift demo/crew'\n", false},
+		{"a literal echo in double quotes", good + "echo \"\\$ marvel shift demo/crew\"\n", true},
+		{"a literal printf with a format", good + "printf '%s\\n' '$ marvel shift demo/crew'\n", true},
+		{"a literal heredoc", good + "cat <<EOF\n\\$ marvel shift demo/crew\nEOF\n", true},
+		{"a literal heredoc with a plain dollar", good + "cat <<'EOF'\n$ marvel shift demo/crew\nEOF\n", true},
+		{"a literal line in a comment is not a line", good + "# echo '$ marvel shift demo/crew'\n", false},
+		{"a helper that prints something else", strings.Replace(good, "$*", "x", 1), true},
 		{"no helper", "bounded 30 m kill x\n", true},
 	}
 	for _, c := range cases {
@@ -189,5 +203,56 @@ func TestHeroTmuxReaderReadsWhatItClaims(t *testing.T) {
 		if (c.bad && len(got) == 0) || (!c.bad && len(got) != 0) {
 			t.Errorf("%s: %d problems %q, bad = %v", c.name, len(got), got, c.bad)
 		}
+	}
+}
+
+// heroFunction extracts a function the script defines, so a test runs the
+// function the script runs and not a copy.
+func heroFunction(t *testing.T, text, name string) string {
+	t.Helper()
+	start := strings.Index(text, "\n"+name+"() {")
+	if start < 0 {
+		t.Fatalf("the script has no %s function", name)
+	}
+	rest := text[start+1:]
+	end := strings.Index(rest, "\n}\n")
+	if end < 0 {
+		t.Fatalf("the script's %s function has no closing brace", name)
+	}
+	return rest[:end+3]
+}
+
+// A tmux call that bounded ends must end the tmux client itself. t is a
+// function, so a TERM or KILL sent to the pid bounded holds reaches tmux only
+// when t replaces its shell with the command, as m does. The stand-in tmux
+// ignores TERM and records its pid, and ends itself after 25 s.
+func TestHeroBoundedEndsTheTmuxClientAndNotOnlyItsShell(t *testing.T) {
+	text := heroScriptText(t)
+	dir := t.TempDir()
+	lib := filepath.Join(dir, "lib.sh")
+	if err := os.WriteFile(lib, []byte(heroFunction(t, text, "bounded")+"\n"+heroFunction(t, text, "t")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pidfile := filepath.Join(dir, "pid")
+	stub := filepath.Join(dir, "tmux")
+	body := "#!/bin/sh\ntrap '' TERM\necho $$ >" + pidfile + "\ni=0\nwhile [ \"$i\" -lt 25 ]; do sleep 1; i=$((i+1)); done\n"
+	if err := os.WriteFile(stub, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "bash", "-c", `. "$1"; clean_env=(env); tmux_bin=$2; bounded 1 t -L x list-sessions; echo "rc=$?"`, "x", lib, stub)
+	out, _ := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("bounded was still waiting after 20s: %s", out)
+	}
+	raw, err := os.ReadFile(pidfile)
+	if err != nil {
+		t.Fatalf("the stand-in tmux never ran: %v\n%s", err, out)
+	}
+	pid := strings.TrimSpace(string(raw))
+	time.Sleep(500 * time.Millisecond)
+	if err := exec.Command("kill", "-0", pid).Run(); err == nil {
+		t.Errorf("the tmux client (pid %s) was still running after bounded returned: t does not exec, so bounded ended its shell and not tmux; output %s", pid, out)
 	}
 }
