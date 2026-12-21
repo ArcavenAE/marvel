@@ -313,9 +313,15 @@ func heroHeadingProblems(tape, script, transcript string) []string {
 	if strings.Join(heads, "\n") != strings.Join(seen, "\n") {
 		p = append(p, "the script's headings "+strings.Join(heads, " | ")+" differ from the transcript's "+strings.Join(seen, " | "))
 	}
+	// Each listing is headed by what the viewer sees in the watch view then:
+	// the team up, the worker replaced, and the team after the shift.
+	watch := []string{"the watch view, team up", "the watch view, worker replaced", "the watch view, after the shift"}
 	var want []string
-	for _, b := range beats {
-		want = append(want, b, "the watch view, ")
+	for i, b := range beats {
+		want = append(want, b)
+		if i < len(watch) {
+			want = append(want, watch[i])
+		}
 	}
 	if len(heads) != len(want) {
 		p = append(p, "the script has "+strconv.Itoa(len(heads))+" headings, want "+strconv.Itoa(len(want))+": a beat and then a watch view for each of the tape's beats")
@@ -325,8 +331,8 @@ func heroHeadingProblems(tape, script, transcript string) []string {
 		if i%2 == 0 && heads[i] != w {
 			p = append(p, "heading "+strconv.Itoa(i+1)+" is "+strconv.Quote(heads[i])+", want the tape's beat "+strconv.Quote(w))
 		}
-		if i%2 == 1 && !strings.HasPrefix(heads[i], w) {
-			p = append(p, "heading "+strconv.Itoa(i+1)+" is "+strconv.Quote(heads[i])+", want one that starts "+strconv.Quote(w))
+		if i%2 == 1 && heads[i] != w {
+			p = append(p, "heading "+strconv.Itoa(i+1)+" is "+strconv.Quote(heads[i])+", want the watch view heading "+strconv.Quote(w))
 		}
 	}
 	return p
@@ -366,6 +372,10 @@ func TestHeroHeadingReaderReadsWhatItClaims(t *testing.T) {
 	renamed := slices.Clone(heads)
 	renamed[2] = "kill a worker"
 	short := heads[:4]
+	swapped := slices.Clone(heads)
+	swapped[1], swapped[5] = swapped[5], swapped[1]
+	repeated := slices.Clone(heads)
+	repeated[3] = repeated[1]
 	cases := []struct {
 		name                string
 		tape, script, trans string
@@ -374,6 +384,8 @@ func TestHeroHeadingReaderReadsWhatItClaims(t *testing.T) {
 		{"headings that are the tape's beats", tape, script(heads), transcript(heads), false},
 		{"a beat heading that is not the tape's words", tape, script(renamed), transcript(renamed), true},
 		{"a transcript that differs from the script", tape, script(heads), transcript(renamed), true},
+		{"watch view suffixes that are swapped", tape, script(swapped), transcript(swapped), true},
+		{"a watch view suffix that is repeated", tape, script(repeated), transcript(repeated), true},
 		{"a missing step", tape, script(short), transcript(short), true},
 		{"a tape with a different beat", strings.Replace(tape, "a worker dies", "a worker is stopped", 1), script(heads), transcript(heads), true},
 	}
