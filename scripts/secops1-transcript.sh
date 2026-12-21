@@ -140,7 +140,7 @@ report() {
 }
 
 cleanup() {
-  local rc=$? end tmux_rc=0 kill_rc=0
+  local rc=$? end tmux_rc=0 kill_rc=0 final_rc tmux_dir tmux_sock tmux_err tmux_said
   trap - EXIT
   if daemon_alive; then
     report >&2 || true
@@ -150,22 +150,55 @@ cleanup() {
     end=$((SECONDS + 15))
     while daemon_alive && ((SECONDS < end)); do sleep 0.2; done
     if daemon_alive; then
+      # TERM, a bounded wait, then KILL, then the check that the daemon is gone.
       echo "secops1-transcript: the daemon (pid $daemon_pid) did not stop; ending it by pid" >&2
       kill -TERM "$daemon_pid" 2>/dev/null || true
+      end=$((SECONDS + 5))
+      while daemon_alive && ((SECONDS < end)); do sleep 0.2; done
+      if daemon_alive; then
+        kill -KILL "$daemon_pid" 2>/dev/null || true
+      fi
+      wait "$daemon_pid" 2>/dev/null || true
+      if daemon_alive; then
+        echo "secops1-transcript: the daemon (pid $daemon_pid) is still running after KILL" >&2
+      fi
       rc=1
     fi
   fi
   if [[ -n "$tmux_server" ]]; then
-    # 1: the server has no sessions or is gone. Every other status ends the
-    # server and fails the run: 0 means it still has sessions, 124 that the
-    # check timed out, and anything else that the check did not run to an answer.
+    # A reachable server with no sessions returns 0 from list-sessions, and 1 is
+    # any failure to connect, so a status of 1 alone does not prove the server is
+    # gone, and the socket file, which tmux leaves behind, proves nothing either.
+    # So kill-server always runs, and a second list-sessions then says what tmux
+    # found. The server is gone only on status 1 with exactly "no server running
+    # on <P>" (a refused connection) or "error connecting to <P> (No such file or
+    # directory)" (no socket file), where <P> is this run's socket path. tmux
+    # resolves TMUX_TMPDIR with realpath(), so <P> is built from the physical
+    # path of $scratch/t. Any other text or status, or a timeout, fails the run
+    # and prints what tmux said. A first check that found a server, or that did
+    # not answer 1, fails the run as well.
     bounded 10 t -L "$tmux_server" list-sessions >/dev/null 2>&1 || tmux_rc=$?
+    case "$tmux_rc" in
+      1) ;;
+      0) echo "secops1-transcript: tmux server $tmux_server still had sessions; ending it" >&2 ;;
+      124) echo "secops1-transcript: teardown timed out: the check of tmux server $tmux_server did not answer; ending it" >&2 ;;
+      *) echo "secops1-transcript: the check of tmux server $tmux_server ended with status $tmux_rc; ending it" >&2 ;;
+    esac
+    bounded 10 t -L "$tmux_server" kill-server >/dev/null 2>&1 || kill_rc=$?
+    if ((kill_rc != 0)); then
+      echo "secops1-transcript: kill-server of tmux server $tmux_server failed with status $kill_rc" >&2
+    fi
+    tmux_dir=$(cd -P "$scratch/t" 2>/dev/null && pwd -P) || tmux_dir="$scratch/t"
+    tmux_sock="$tmux_dir/tmux-$(id -u)/$tmux_server"
+    tmux_err="$scratch/tmux-final.err"
+    final_rc=0
+    bounded 10 t -L "$tmux_server" list-sessions >/dev/null 2>"$tmux_err" || final_rc=$?
+    tmux_said=$(cat "$tmux_err" 2>/dev/null || true)
+    if ((final_rc != 1)) || [[ "$tmux_said" != "no server running on $tmux_sock" && "$tmux_said" != "error connecting to $tmux_sock (No such file or directory)" ]]; then
+      echo "secops1-transcript: tmux server $tmux_server is not shown to be gone (status $final_rc); tmux said: $tmux_said" >&2
+      rc=1
+    fi
     if ((tmux_rc != 1)); then
-      echo "secops1-transcript: the check of tmux server $tmux_server ended with status $tmux_rc; ending it" >&2
-      bounded 10 t -L "$tmux_server" kill-server >/dev/null 2>&1 || kill_rc=$?
-      if ((kill_rc != 0)); then
-        echo "secops1-transcript: kill-server of tmux server $tmux_server failed with status $kill_rc" >&2
-      fi
       rc=1
     fi
   fi
