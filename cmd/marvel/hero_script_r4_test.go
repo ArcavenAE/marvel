@@ -147,12 +147,16 @@ func TestHeroShownPassesEachArgumentOnItsOwn(t *testing.T) {
 func TestHeroShownReaderSeesAJoinedArgument(t *testing.T) {
 	joined := "shown() {\n  local limit=$1\n  shift\n  echo \"\\$ marvel $*\"\n  bounded \"$limit\" m \"$*\"\n}\n"
 	good := strings.Replace(joined, `m "$*"`, `m "$@"`, 1)
+	// The form the review named: the call still reads bounded "$limit" m "$@".
+	viaSet := strings.Replace(good, "  bounded", "  set -- \"$*\"\n  bounded", 1)
 	args := []string{"get", "sessions", "--columns", "role,name"}
 	if p := shownProblems(t, good, args); len(p) != 0 {
 		t.Errorf("shown-reader-control: a helper that passes \"$@\" reads as wrong: %q", p)
 	}
-	if p := shownProblems(t, joined, args); len(p) == 0 {
-		t.Errorf("shown-reader-joined: a helper that joins \"$@\" into one argument reads as right")
+	for name, fn := range map[string]string{"joined in the call": joined, "joined by set --": viaSet} {
+		if p := shownProblems(t, fn, args); len(p) == 0 {
+			t.Errorf("shown-reader-%s: a helper that joins \"$@\" into one argument reads as right", name)
+		}
 	}
 }
 

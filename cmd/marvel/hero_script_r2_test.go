@@ -80,6 +80,17 @@ func heroShownHelperProblems(text string) []string {
 	if len(calls) != 1 || !regexp.MustCompile(`^\s*bounded\s+"\$limit"\s+m\s+"\$@"\s*$`).MatchString(calls[0]) {
 		p = append(p, `the shown helper must run exactly one call, bounded "$limit" m "$@", and it runs: `+strings.Join(calls, "; "))
 	}
+	// The body may not rewrite the positional parameters: "set -- "$*"" before
+	// the call would join them into one argument, and the printed line and the
+	// bounded call above would still read as the same.
+	for _, line := range strings.Split(body, "\n") {
+		if regexp.MustCompile(`^\s*set(\s|$)`).MatchString(line) {
+			p = append(p, "the shown helper rewrites its arguments with set: "+strings.TrimSpace(line))
+		}
+	}
+	if n := len(regexp.MustCompile(`(?m)^\s*shift\b`).FindAllString(body, -1)); n != 1 {
+		p = append(p, "the shown helper must shift once, to take its limit, and it shifts "+strconv.Itoa(n)+" times")
+	}
 	return p
 }
 
@@ -109,6 +120,9 @@ func TestHeroShownLineReaderReadsWhatItClaims(t *testing.T) {
 		{"a helper that adds an argument", strings.Replace(good, `m "$@"`, `m "$@" extra`, 1), true},
 		{"a helper that runs only the tail of its arguments", strings.Replace(good, `m "$@"`, `m "${@:2}"`, 1), true},
 		{"a helper that runs a second call", strings.Replace(good, "\n}\n", "\n  bounded 5 m reap\n}\n", 1), true},
+		{"a helper that joins its arguments with set --", strings.Replace(good, "  bounded", "  set -- \"$*\"\n  bounded", 1), true},
+		{"a helper that joins its arguments with set --, spaced", strings.Replace(good, "  bounded", "  set   --   \"$*\"\n  bounded", 1), true},
+		{"a helper that shifts twice", strings.Replace(good, "  bounded", "  shift\n  bounded", 1), true},
 		{"no helper", "bounded 30 m kill x\n", true},
 	}
 	for _, c := range cases {
