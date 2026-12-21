@@ -3,6 +3,7 @@ package daemon
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -299,8 +300,11 @@ func TestScopeFromOptionsNamesTheRefusedOption(t *testing.T) {
 	for _, option := range []string{"restrict", `from="10.0.0.1"`, "marvl-scope"} {
 		name, _, _ := strings.Cut(option, "=")
 		_, err := scopeFromOptions([]string{option, `marvel-scope="file"`})
-		if err == nil || !strings.Contains(err.Error(), name) {
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q", name)) {
 			t.Errorf("scopeFromOptions with option %q: err = %v, want an error naming %q", option, err, name)
+		}
+		if err != nil && strings.Contains(err.Error(), "10.0.0.1") {
+			t.Errorf("scopeFromOptions with option %q: err = %v, want no option value in it", option, err)
 		}
 	}
 }
