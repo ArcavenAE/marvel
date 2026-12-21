@@ -11,9 +11,12 @@
 # needs tmux and no model login. Everything it starts lives under a fresh
 # directory in /tmp: its own HOME, daemon socket and tmux servers. It refuses
 # to run with a MARVEL_ variable set, passes --socket on every call, and ends
-# what it started on the way out. Every line of the transcript is the output of
-# a bounded marvel call against that daemon; the script reads no committed
-# transcript and holds no listing of its own. Two settings serve a sandboxed
+# what it started on the way out. The step headings and the blank lines are
+# labels the script writes itself, and cmd/marvel/hero_script_r2_test.go holds
+# the headings to the words of the tape's beats. Every other line of the
+# transcript is a shown command line, printed from the arguments of a bounded
+# marvel call, or that call's output; the script reads no committed transcript
+# and holds no listing of its own. Two settings serve a sandboxed
 # run: HERO_SCRATCH_PARENT moves the scratch directory under a path the sandbox
 # allows, and HERO_PATH_PREPEND puts a directory in front of the sessions' PATH.
 #
@@ -92,6 +95,15 @@ t() {
   exec "${clean_env[@]}" "$tmux_bin" "$@"
 }
 
+# time_left prints the seconds a call may take before the deadline $1, less the
+# 3 s bounded allows after its limit. It is at least 1, so a call started with
+# less than 4 s left can end up to 3 s after the deadline.
+time_left() {
+  local left=$(($1 - SECONDS - 3))
+  ((left >= 1)) || left=1
+  echo "$left"
+}
+
 # shown prints the command line the viewer sees, from the arguments it then
 # runs under bounded, so a shown line cannot differ from the call that ran.
 shown() {
@@ -118,7 +130,7 @@ report() {
 }
 
 cleanup() {
-  local rc=$? end
+  local rc=$? end tmux_rc=0
   trap - EXIT
   if daemon_alive; then
     report >&2 || true
@@ -137,10 +149,19 @@ cleanup() {
       rc=1
     fi
   fi
-  if [[ -n "$tmux_server" ]] && bounded 10 t -L "$tmux_server" list-sessions >/dev/null 2>&1; then
-    echo "hero-transcript: tmux server $tmux_server still had sessions; ending it" >&2
-    bounded 10 t -L "$tmux_server" kill-server >/dev/null 2>&1 || true
-    rc=1
+  if [[ -n "$tmux_server" ]]; then
+    # 0: the server still has sessions. 1: it has none or is gone. 124: the
+    # check timed out, so the server may still be there, and it is ended too.
+    bounded 10 t -L "$tmux_server" list-sessions >/dev/null 2>&1 || tmux_rc=$?
+    if ((tmux_rc == 0)); then
+      echo "hero-transcript: tmux server $tmux_server still had sessions; ending it" >&2
+    elif ((tmux_rc == 124)); then
+      echo "hero-transcript: teardown timed out: the check of tmux server $tmux_server did not answer; ending it" >&2
+    fi
+    if ((tmux_rc == 0 || tmux_rc == 124)); then
+      bounded 10 t -L "$tmux_server" kill-server >/dev/null 2>&1 || true
+      rc=1
+    fi
   fi
   if ((rc == 0)); then
     echo "hero-transcript: clean teardown; scratch left at $scratch" >&2
@@ -164,7 +185,7 @@ echo "hero-transcript: tmux server $tmux_server under $scratch/t" >&2
 daemon_pid=$!
 
 end=$((SECONDS + 30))
-until bounded 5 m reap >/dev/null 2>&1; do
+until bounded "$(time_left "$end")" m reap >/dev/null 2>&1; do
   daemon_alive || die "the daemon exited; see $scratch/daemon.out"
   ((SECONDS < end)) || die "the daemon did not answer within 30s; see $scratch/daemon.out"
   sleep 0.3
@@ -197,7 +218,7 @@ listing() {
 wait_listing() {
   local end=$((SECONDS + $2)) text
   while :; do
-    text=$(bounded 5 m get sessions --columns role,generation,name,state) || text=""
+    text=$(bounded "$(time_left "$end")" m get sessions --columns role,generation,name,state) || text=""
     if printf '%s\n' "$text" | awk -v mode="$1" -v killed="${killed#demo/}" '
       $3 ~ /^crew-/ {
         n++
