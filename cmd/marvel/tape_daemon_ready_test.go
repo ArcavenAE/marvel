@@ -32,6 +32,10 @@ var (
 	// `if marvel reap ...; then`. An echo of the words, or a reap after the loop,
 	// does not wait for anything.
 	tapeReadyTested = regexp.MustCompile(`(?:\bdo +|\bif +)marvel reap\b[^;]*(?:&& *break|; *then)`)
+	// The same, for a reap that runs in the background with a bound beside it:
+	// `if marvel reap ... & r=$!; ...; wait $r; s=$?; ...; ((s == 0)); then`. The
+	// loop tests the reap's own status, read from the `wait $r` that follows it.
+	tapeReadyTestedBound = regexp.MustCompile(`\bif +marvel reap\b[^;]*& *r=\$!;.*\bwait +\$r; *s=\$\?;.*\(\(s == 0\)\); *then`)
 )
 
 // tapeReadyProblems reads one tape's commands and returns what is wrong with
@@ -91,7 +95,7 @@ func tapeReadyProblems(cmds []hiddenCmd) []string {
 	if loc := tapeReadyDone.FindStringIndex(w.text); loc != nil {
 		loop, after = w.text[:loc[0]], w.text[loc[1]:]
 	}
-	if !tapeReadyTested.MatchString(loop) {
+	if !tapeReadyTested.MatchString(loop) && !tapeReadyTestedBound.MatchString(loop) {
 		out = append(out, at("`marvel reap` is not the command the loop tests (`do marvel reap ... && break` or `if marvel reap ...; then`), so the loop does not wait on it"))
 	}
 	if tapeReadyExit.MatchString(loop) {
@@ -113,6 +117,7 @@ func TestTapeDaemonReadyReaderReadsWhatItClaims(t *testing.T) {
 		}
 		return out
 	}
+	bound := strings.Replace(good, "if marvel reap >/dev/null 2>&1; then", "if marvel reap >/dev/null 2>&1 & r=$!; { sleep 5 && kill -KILL $r; } >/dev/null 2>&1 & k=$!; wait $r; s=$?; kill $k 2>/dev/null; wait $k 2>/dev/null; ((s == 0)); then", 1)
 	verb := `Type "marvel work examples/tour.toml" Enter`
 	for _, c := range []struct {
 		name string
@@ -120,6 +125,8 @@ func TestTapeDaemonReadyReaderReadsWhatItClaims(t *testing.T) {
 		bad  bool
 	}{
 		{"reap wait that ends the shell", mk(daemon, good, verb), false},
+		{"reap wait with a bound beside it", mk(daemon, bound, verb), false},
+		{"bounded reap whose status is never read", mk(daemon, strings.Replace(bound, "wait $r; s=$?;", "wait $k;", 1), verb), true},
 		{"run is the first verb", mk(daemon, good, `Type "marvel run marvel-simulator" Enter`), false},
 		{"get sessions wait", mk(daemon, "Type `for i in $(seq 100); do marvel get sessions >/dev/null 2>&1 && break; sleep 0.3; done` Enter", verb), true},
 		{"reap wait that falls through", mk(daemon, "Type `for i in $(seq 100); do marvel reap >/dev/null 2>&1 && break; sleep 0.3; done` Enter", verb), true},
