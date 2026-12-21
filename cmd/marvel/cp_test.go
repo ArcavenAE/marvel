@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -337,4 +338,36 @@ func TestCpPullSyncsTheParentDirectory(t *testing.T) {
 	}
 	wantFile(t, dst, string(content))
 	wantOnly(t, dir, "a.txt")
+}
+
+// O1: Sync is called on the target's directory after the file is there, on the
+// link path and on the rename path (--replace).
+func TestCpPullCallsSyncOnTheDirectoryAfterPlacing(t *testing.T) {
+	content := []byte("from the daemon\n")
+	for name, flags := range map[string][]string{"link": nil, "rename": {"--replace"}} {
+		newCPDaemon(t, cpServes(content, cpSum(content)))
+		dir := t.TempDir()
+		dst := filepath.Join(dir, "a.txt")
+		if flags != nil {
+			if err := os.WriteFile(dst, []byte("mine\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var synced []string
+		real := fsyncFile
+		fsyncFile = func(f *os.File) error {
+			// What the name holds at the time of the sync.
+			held, _ := os.ReadFile(dst)
+			synced = append(synced, f.Name()+" holding "+string(held))
+			return real(f)
+		}
+		out, err := runCP(append(append([]string{}, flags...), "lab:a.txt", dst)...)
+		fsyncFile = real
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, out)
+		}
+		if want := []string{dir + " holding " + string(content)}; !slices.Equal(synced, want) {
+			t.Errorf("%s: Sync calls = %q, want %q", name, synced, want)
+		}
+	}
 }

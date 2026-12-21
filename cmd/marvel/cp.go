@@ -299,6 +299,9 @@ func (c cpClient) place(local string, content []byte) error {
 	return os.Link(tmp, local)
 }
 
+// fsyncFile is the sync call syncDir makes, a variable so a test can see it.
+var fsyncFile = (*os.File).Sync
+
 // syncDir makes a name just placed in dir durable (O1).
 func syncDir(dir string) error {
 	d, err := os.Open(dir)
@@ -306,5 +309,5 @@ func syncDir(dir string) error {
 		return err
 	}
 	defer func() { _ = d.Close() }()
-	return d.Sync()
+	return fsyncFile(d)
 }
