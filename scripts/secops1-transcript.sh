@@ -140,7 +140,7 @@ report() {
 }
 
 cleanup() {
-  local rc=$? end tmux_rc=0 kill_rc=0 final_rc tmux_dir tmux_sock tmux_err tmux_said
+  local rc=$? end tmux_rc=0 kill_rc=0 tmux_bad=0 final_rc tmux_dir tmux_sock tmux_err tmux_said
   trap - EXIT
   if daemon_alive; then
     report >&2 || true
@@ -181,14 +181,11 @@ cleanup() {
     bounded 10 t -L "$tmux_server" list-sessions >/dev/null 2>&1 || tmux_rc=$?
     case "$tmux_rc" in
       1) ;;
-      0) echo "secops1-transcript: tmux server $tmux_server still had sessions; ending it" >&2 ;;
+      0) echo "secops1-transcript: the first check of tmux server $tmux_server answered with status 0, so a server was reachable; ending it" >&2 ;;
       124) echo "secops1-transcript: teardown timed out: the check of tmux server $tmux_server did not answer; ending it" >&2 ;;
       *) echo "secops1-transcript: the check of tmux server $tmux_server ended with status $tmux_rc; ending it" >&2 ;;
     esac
     bounded 10 t -L "$tmux_server" kill-server >/dev/null 2>&1 || kill_rc=$?
-    if ((kill_rc != 0)); then
-      echo "secops1-transcript: kill-server of tmux server $tmux_server failed with status $kill_rc" >&2
-    fi
     tmux_dir=$(cd -P "$scratch/t" 2>/dev/null && pwd -P) || tmux_dir="$scratch/t"
     tmux_sock="$tmux_dir/tmux-$(id -u)/$tmux_server"
     tmux_err="$scratch/tmux-final.err"
@@ -196,10 +193,20 @@ cleanup() {
     bounded 10 t -L "$tmux_server" list-sessions >/dev/null 2>"$tmux_err" || final_rc=$?
     tmux_said=$(cat "$tmux_err" 2>/dev/null || true)
     if ((final_rc != 1)) || [[ "$tmux_said" != "no server running on $tmux_sock" && "$tmux_said" != "error connecting to $tmux_sock (No such file or directory)" ]]; then
+      tmux_bad=1
       echo "secops1-transcript: tmux server $tmux_server is not shown to be gone (status $final_rc); tmux said: $tmux_said" >&2
-      rc=1
     fi
     if ((tmux_rc != 1)); then
+      tmux_bad=1
+    fi
+    # The final check decides, and a kill-server status alone does not fail the
+    # run: tmux returns 1 from kill-server when no server is there to end. The
+    # status is named only when the run fails for a tmux reason, so the log
+    # carries the cause.
+    if ((tmux_bad != 0)); then
+      if ((kill_rc != 0)); then
+        echo "secops1-transcript: kill-server of tmux server $tmux_server failed with status $kill_rc" >&2
+      fi
       rc=1
     fi
   fi
