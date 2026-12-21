@@ -245,16 +245,21 @@ secops_resolve() {
 # secops_config_check <config.yaml> <real scratch> succeeds only when the file
 # can be shown not to send the marvel client anywhere else. The client reads it
 # as YAML and this reads it as text, and no marvel command reports the address
-# it would dial without dialing it, so the check fails closed: a file that is a
-# link or exists but cannot be read is refused; so is any backslash (a
+# it would dial without dialing it, so the check fails closed: a file that
+# cannot be read, or is a link to nothing, is refused (a readable link is checked
+# by its content); so is any backslash (a
 # double-quoted YAML scalar decodes \x and \u escapes, so "current\x5fcluster"
 # is the key current_cluster); so is the text current_cluster in any form
 # (plain, quoted, in a flow map, with its value on the next line, or empty); so
-# is a server key or a token with a scheme or an at sign. Every other token of
+# is a server key or a token with a scheme or an at sign; so is any comment mark
+# and any token that starts with an ampersand or an asterisk (an anchor or an
+# alias can stand for a key this check reads by its text). Every other token of
 # the file, whatever its key or list form, that contains a slash or starts with
 # a dot or a tilde is a path and must resolve, by the cwd when relative, inside
 # the scratch directory. The value after a socket key is checked whatever its
-# shape. It prints the reason on failure. A file that does not exist passes.
+# shape, and a token that is only a colon (the colon of a quoted, spaced or
+# explicit key) does not reset which token came before. It prints the reason on
+# failure. A file that does not exist passes.
 secops_config_check() {
   local cfg=$1 scratch=$2 text raw tok prev="" real
   [[ -e "$cfg" || -L "$cfg" ]] || return 0
@@ -266,6 +271,10 @@ secops_config_check() {
     echo "holds a backslash, so a YAML escape could spell a key or path this check cannot read"
     return 1
   fi
+  if [[ "$text" == *"#"* ]]; then
+    echo "holds a comment mark, which can sit between a key and its value where this check cannot tell what it hides"
+    return 1
+  fi
   if [[ "$text" == *current_cluster* ]]; then
     echo "names a current cluster, so the client may reach a socket or server that is not the reel's"
     return 1
@@ -275,6 +284,13 @@ secops_config_check() {
     return 1
   fi
   while IFS= read -r raw; do
+    case $raw in
+    :) continue ;;
+    "&"* | "*"*)
+      echo "holds the anchor or alias $raw, which can stand for a key this check reads by its text"
+      return 1
+      ;;
+    esac
     tok=${raw%:}
     if [[ "$prev" == socket && "$raw" != *: ]] || [[ "$tok" == */* || "$tok" == .* || "$tok" == "~"* ]]; then
       [[ -n "$tok" ]] || continue
