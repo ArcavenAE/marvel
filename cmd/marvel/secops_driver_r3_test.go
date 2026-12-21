@@ -159,3 +159,66 @@ func TestSecopsDriverBoundsTheFallbackTeardownStop(t *testing.T) {
 		t.Errorf("stop-bound-daemon: after the bounded stop the driver must end the recorded daemon pid, and it still runs; output:\n%s", g.out)
 	}
 }
+
+// Round 3, second red (Red Gate on 689d6a17). The marvel client reads config.yaml
+// as YAML, so a spelling the guard's text check cannot decode must be refused, a
+// path outside scratch must be refused under any key and in any list or relative
+// form, and the default socket must be checked as the file the client dials, not
+// only the directory above it.
+func TestSecopsDriverRefusesWhatTheTextCheckCannotDecode(t *testing.T) {
+	inside := func(root string) string { return filepath.Join(root, "s", "h", ".marvel", "run", "marvel.sock") }
+	outside := func(root string) string { return filepath.Join(root, "real", ".marvel", "run", "marvel.sock") }
+	put := func(text string) func(root string) map[string]string {
+		return func(root string) map[string]string {
+			writeScratchFile(t, filepath.Join(root, "s", "h", ".marvel", "config.yaml"), strings.ReplaceAll(strings.ReplaceAll(text, "INSIDE", inside(root)), "OUTSIDE", outside(root)))
+			return nil
+		}
+	}
+	t.Run("control: a path inside scratch in a flow list under an unrelated key", func(t *testing.T) {
+		runDriverGuard(t, put("clusters: []\njournal: INSIDE\npaths: [INSIDE]\n")).passes(t)
+	})
+	t.Run("control: a relative socket that stays inside scratch", func(t *testing.T) {
+		runDriverGuard(t, put("clusters:\n  - name: scratch\n    socket: s/h/.marvel/run/marvel.sock\n")).passes(t)
+	})
+	cases := []struct{ name, text string }{
+		// YAML decodes \x5f in a double-quoted key to an underscore.
+		{"a double-quoted current_cluster key spelled with an escape", "\"current\\x5fcluster\": live\nclusters:\n  - name: live\n    socket: INSIDE\n"},
+		// A relative value is dialed as written, against the working directory.
+		{"a relative socket that leads out of scratch", "clusters:\n  - name: live\n    socket: real/.marvel/run/marvel.sock\n"},
+		// A green that only adds one more key to its list still passes these.
+		{"an outside path under a second unknown key", "clusters: []\njournal: OUTSIDE\n"},
+		{"an outside path in a flow list under an unknown key", "clusters: []\npaths: [OUTSIDE]\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			runDriverGuard(t, put(c.text)).refused(t, "config.yaml")
+		})
+	}
+}
+
+// With a run directory that is real and inside scratch, the client still dials
+// <home>/run/marvel.sock as the file it is, and that name can be a link that
+// leaves scratch. A guard that resolves only the directory misses it.
+func TestSecopsDriverRefusesADefaultSocketThatIsALinkOutOfScratch(t *testing.T) {
+	altHome := func(root string) string { return filepath.Join(root, "s", "alt", ".marvel") }
+	setup := func(root, target string) map[string]string {
+		if err := os.MkdirAll(filepath.Join(altHome(root), "run"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeScratchFile(t, target, "")
+		if err := os.Symlink(target, filepath.Join(altHome(root), "run", "marvel.sock")); err != nil {
+			t.Fatal(err)
+		}
+		return map[string]string{"MARVEL_HOME": altHome(root)}
+	}
+	t.Run("control: marvel.sock is a link to a file inside scratch", func(t *testing.T) {
+		runDriverGuard(t, func(root string) map[string]string {
+			return setup(root, filepath.Join(root, "s", "sock-target"))
+		}).passes(t)
+	})
+	t.Run("marvel.sock is a link to a file outside scratch", func(t *testing.T) {
+		runDriverGuard(t, func(root string) map[string]string {
+			return setup(root, filepath.Join(root, "real", ".marvel", "run", "marvel.sock"))
+		}).refused(t, "marvel.sock")
+	})
+}
