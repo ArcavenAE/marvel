@@ -38,9 +38,9 @@ tmux_bin=$(command -v tmux) || die "tmux is not on PATH"
 
 # A short root keeps the unix socket paths under the 104 character limit.
 scratch=$(mktemp -d "${HERO_SCRATCH_PARENT:-/tmp}/hero.XXXXXX")
-mkdir -p "$scratch/h" "$scratch/t" "$scratch/tmp" "$scratch/bin" "$scratch/w"
+mkdir -p "$scratch/h" "$scratch/t" "$scratch/tmp" "$scratch/bin" "$scratch/w/examples"
 cp "$repo/bin/marvel" "$repo/bin/marvel-simulator" "$scratch/bin/"
-cp "$repo/examples/tour.toml" "$scratch/w/tour.toml"
+cp "$repo/examples/tour.toml" "$scratch/w/examples/tour.toml"
 sock="$scratch/h/.marvel/run/marvel.sock"
 mkdir -p "$(dirname "$sock")"
 chmod 700 "$scratch/h/.marvel" "$(dirname "$sock")"
@@ -57,9 +57,10 @@ daemon_pid=""
 tmux_server=""
 
 # bounded runs a command with a limit in seconds and stops it by pid at the
-# limit, so no step of the recording can hang.
+# limit, so no step of the recording can hang: TERM first, a short poll for it
+# to go, then KILL, and then the wait that reaps it.
 bounded() {
-  local limit=$1 pid end
+  local limit=$1 pid end grace
   shift
   "$@" &
   pid=$!
@@ -67,6 +68,9 @@ bounded() {
   while kill -0 "$pid" 2>/dev/null; do
     if ((SECONDS >= end)); then
       kill -TERM "$pid" 2>/dev/null || true
+      grace=$((SECONDS + 3))
+      while kill -0 "$pid" 2>/dev/null && ((SECONDS < grace)); do sleep 0.2; done
+      kill -KILL "$pid" 2>/dev/null || true
       wait "$pid" 2>/dev/null || true
       echo "hero-transcript: no answer within ${limit}s: $*" >&2
       return 124
@@ -82,8 +86,19 @@ m() {
   cd "$scratch/w" && exec "${clean_env[@]}" "$scratch/bin/marvel" --socket "$sock" "$@"
 }
 
+# t replaces the shell that calls it, like m, so that a stop by pid reaches
+# tmux itself. Call it only through bounded.
 t() {
-  "${clean_env[@]}" "$tmux_bin" "$@"
+  exec "${clean_env[@]}" "$tmux_bin" "$@"
+}
+
+# shown prints the command line the viewer sees, from the arguments it then
+# runs under bounded, so a shown line cannot differ from the call that ran.
+shown() {
+  local limit=$1
+  shift
+  echo "\$ marvel $*"
+  bounded "$limit" m "$@"
 }
 
 daemon_alive() {
@@ -122,9 +137,9 @@ cleanup() {
       rc=1
     fi
   fi
-  if [[ -n "$tmux_server" ]] && t -L "$tmux_server" list-sessions >/dev/null 2>&1; then
+  if [[ -n "$tmux_server" ]] && bounded 10 t -L "$tmux_server" list-sessions >/dev/null 2>&1; then
     echo "hero-transcript: tmux server $tmux_server still had sessions; ending it" >&2
-    t -L "$tmux_server" kill-server >/dev/null 2>&1 || true
+    bounded 10 t -L "$tmux_server" kill-server >/dev/null 2>&1 || true
     rc=1
   fi
   if ((rc == 0)); then
@@ -164,7 +179,7 @@ killed="demo/crew-worker-g1-1"
 # "shifted" (all generation 2).
 listing() {
   local text
-  text=$(bounded 30 m get sessions --columns role,generation,name,state,health,context,age)
+  text=$(shown 30 get sessions --columns role,generation,name,state,health,context,age)
   printf '%s\n' "$text"
   printf '%s\n' "$text" | awk -v mode="$1" -v killed="${killed#demo/}" '
     $3 ~ /^crew-/ {
@@ -201,42 +216,36 @@ wait_listing() {
 }
 
 echo "hero-transcript: bringing the team up" >&2
-work_out=$(bounded 30 m work tour.toml) || die "marvel work failed"
+work_out=$(shown 30 work examples/tour.toml) || die "marvel work failed"
 wait_listing up 60
 sleep 8 # let heartbeats fill the health column
 
 {
-  echo "# work"
-  echo '$ marvel work examples/tour.toml'
+  echo "# declare the team and bring it up"
   printf '%s\n' "${work_out//"$sock"/<scratch-socket>}"
   echo
 
   echo "# the watch view, team up"
-  echo '$ marvel get sessions --columns role,generation,name,state,health,context,age'
   listing up
   echo
 
-  echo "# kill a worker"
-  echo '$ marvel kill demo/crew-worker-g1-1'
-  bounded 30 m kill demo/crew-worker-g1-1 | sed "s# (socket .*)\$##"
+  echo "# a worker dies, and the team replaces it"
+  shown 30 kill demo/crew-worker-g1-1 | sed "s# (socket .*)\$##"
   wait_listing replaced 60
   sleep 8 # let the replacement report its first heartbeat
   echo
 
   echo "# the watch view, worker replaced"
-  echo '$ marvel get sessions --columns role,generation,name,state,health,context,age'
   listing replaced
   echo
 
-  echo "# shift the team to a new generation"
-  echo '$ marvel shift demo/crew'
-  bounded 60 m shift demo/crew | sed "s# (socket .*)\$##"
+  echo "# the team shifts to a fresh generation"
+  shown 60 shift demo/crew | sed "s# (socket .*)\$##"
   wait_listing shifted 120
   sleep 8 # let the new generation report its first heartbeat
   echo
 
   echo "# the watch view, after the shift"
-  echo '$ marvel get sessions --columns role,generation,name,state,health,context,age'
   listing shifted
 } >"$out"
 
