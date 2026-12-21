@@ -38,18 +38,21 @@ Set WindowBar Colorful
 # with one pane and no status line, running a bash that reads only a one-line file that sets the prompt, so the
 # runner's startup file cannot replace it. A background job, started before that and
 # ended by its own deadline, splits the other two panes in once the team is up.
-# Setup, not shown: the guard, scratch directories and the daemon.
+# Setup, not shown: the guard, scratch directories, the cleanup function with its
+# EXIT trap (the shell enters tmux without exec, so the trap stays), and the daemon.
 Hide
 Type `if env | grep -q '^MARVEL_'; then echo "unset every MARVEL_ variable first"; exit 1; fi` Enter
 Type `export PS1='$ ' PATH="$PWD/bin:$PATH" TAPE_SCRATCH="$(mktemp -d /tmp/s1.XXXXXX)"` Enter
 Type `export HOME="$TAPE_SCRATCH/h" TMUX_TMPDIR="$TAPE_SCRATCH/t" SECOPS_DIR="$TAPE_SCRATCH/d"; export SECOPS_LOG="$SECOPS_DIR/handoff.log"; mkdir -p "$HOME" "$TMUX_TMPDIR" "$SECOPS_DIR"; : >"$SECOPS_LOG"` Enter
+Type@5ms `secops1_cleanup() { local rc=0 end p s b c r st said f_rc=0 d sock; trap - EXIT; p=${TAPE_DAEMON_PID:-}; if [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null; then marvel stop --teardown >/dev/null 2>&1 & s=$!; end=$((SECONDS + 20)); while kill -0 "$s" 2>/dev/null && ((SECONDS < end)); do sleep 0.2; done; kill -KILL "$s" 2>/dev/null; wait "$s" 2>/dev/null; end=$((SECONDS + 5)); while kill -0 "$p" 2>/dev/null && ((SECONDS < end)); do sleep 0.2; done; if kill -0 "$p" 2>/dev/null; then kill -TERM "$p" 2>/dev/null; end=$((SECONDS + 3)); while kill -0 "$p" 2>/dev/null && ((SECONDS < end)); do sleep 0.2; done; kill -KILL "$p" 2>/dev/null; wait "$p" 2>/dev/null; if kill -0 "$p" 2>/dev/null; then echo "the daemon $p is still running after KILL" >&2; rc=1; fi; fi; fi; for c in kill-server list-sessions; do tmux -L reel "$c" >/dev/null 2>"$TAPE_SCRATCH/tmux.$c" & b=$!; end=$((SECONDS + 5)); while kill -0 "$b" 2>/dev/null && ((SECONDS < end)); do sleep 0.2; done; if kill -0 "$b" 2>/dev/null; then kill -TERM "$b" 2>/dev/null; sleep 1; kill -KILL "$b" 2>/dev/null; fi; wait "$b" 2>/dev/null; r=$?; done; f_rc=$r; d=$(cd -P "$TMUX_TMPDIR" 2>/dev/null && pwd -P) || d=$TMUX_TMPDIR; sock="$d/tmux-$(id -u)/reel"; said=$(cat "$TAPE_SCRATCH/tmux.list-sessions" 2>/dev/null); if [[ "$f_rc" != 1 || ( "$said" != "no server running on $sock" && "$said" != "error connecting to $sock (No such file or directory)" ) ]]; then echo "tmux server reel is not shown to be gone (status $f_rc); tmux said: $said" >&2; rc=1; fi; return "$rc"; }` Enter
+Type `trap secops1_cleanup EXIT` Enter
 Type `marvel daemon >/dev/null 2>&1 &` Enter
-Type `ok=0; for i in $(seq 100); do if marvel reap >/dev/null 2>&1; then ok=1; break; fi; sleep 0.3; done; [[ $ok = 1 ]] || { echo "daemon never answered"; exit 1; }` Enter
 Type `export TAPE_DAEMON_PID=$!` Enter
+Type `ok=0; for i in $(seq 100); do if marvel reap >/dev/null 2>&1; then ok=1; break; fi; sleep 0.3; done; [[ $ok = 1 ]] || { echo "daemon never answered"; exit 1; }` Enter
 Type `( end=$((SECONDS + 90)); until marvel get sessions 2>/dev/null | grep -q triager; do ((SECONDS < end)) || exit 0; sleep 0.2; done; tmux -L reel split-window -v -b -l 35 -t reel:0.0 'tail -f "$SECOPS_LOG"'; tmux -L reel split-window -v -b -l 23 -t reel:0.0 'marvel get sessions -w 1 --columns team,role,name,state,age'; tmux -L reel select-pane -t reel:0.2 ) >/dev/null 2>&1 &` Enter
 Type `echo "PS1='\$ '" >"$TAPE_SCRATCH/rc"` Enter
 Type `tmux -L reel -f /dev/null new-session -d -s reel -x 150 -y 46 "bash --rcfile $TAPE_SCRATCH/rc --noprofile" \; set-option status off` Enter
-Type `exec tmux -L reel attach -t reel` Enter
+Type `tmux -L reel attach -t reel` Enter
 Type "clear" Enter
 Wait+Screen@2m /\A\$\n*\z/
 Sleep 500ms
@@ -67,8 +70,15 @@ Sleep 22s
 # the closed incident.
 Sleep 6s
 
-# Teardown, not shown: stop the seats and the daemon, then the scratch tmux server.
+# Teardown, not shown: stop the seats and the daemon from the pane, end the
+# scratch tmux server, which returns the outer shell, and run the cleanup there.
+# The EXIT trap runs it once more when the shell ends. The marker is built by
+# arithmetic, so the typed text does not spell it: a cleanup that fails leaves the
+# Wait to time out and fails the render.
 Hide
 Type "marvel stop --teardown" Enter
 Sleep 4s
 Type "tmux -L reel kill-server" Enter
+Sleep 2s
+Type "secops1_cleanup && echo cleanup-ok-$((40+2))" Enter
+Wait+Screen@2m /cleanup-ok-42/

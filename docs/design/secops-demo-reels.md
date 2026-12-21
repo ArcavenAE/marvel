@@ -170,9 +170,11 @@ Each reel runs under 60 seconds.
 
 ## Files
 
-`examples/secops.toml`, `scripts/secops-*`, `docs/media/secops-*`,
-`cmd/marvel/secops_*_test.go`, and a page, `docs/secops-reels.md`, linked
-from docs/tour.md.
+`examples/secops.toml`, `scripts/secops-*`, `scripts/secops<n>-transcript.sh`,
+`docs/media/secops<n>.tape`, `docs/media/secops<n>.txt` (reel 1 is
+`docs/media/secops1.tape`, `docs/media/secops1.txt` and
+`scripts/secops1-transcript.sh`), `cmd/marvel/secops_*_test.go`, and a page,
+`docs/secops-reels.md`, linked from docs/tour.md.
 
 ## Dissent
 
