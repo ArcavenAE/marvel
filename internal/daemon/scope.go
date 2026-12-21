@@ -25,6 +25,11 @@ const (
 	// the reach that bus-credential enrollment needs, not logs, inject, or
 	// delete of arbitrary resources.
 	ScopeCredentialPush Scope = "credential-push"
+
+	// ScopeFile may call file.put and file.get and nothing else, so a key that
+	// copies files cannot also run every other method (marvel-cp.md A4). The
+	// scope only narrows: the owner's cp policy must allow the call too.
+	ScopeFile Scope = "file"
 )
 
 // scopeOption is the authorized_keys option marvel writes to record a key's
@@ -40,37 +45,63 @@ func ParseScope(s string) (Scope, error) {
 		return ScopeAdmin, nil
 	case ScopeCredentialPush:
 		return ScopeCredentialPush, nil
+	case ScopeFile:
+		return ScopeFile, nil
 	default:
-		return "", fmt.Errorf("unknown scope %q (want admin or credential-push)", s)
+		return "", fmt.Errorf("unknown scope %q (want admin, credential-push or file)", s)
 	}
 }
 
-// The set a credential-push key may call, and the set only the local socket may
-// call, are columns of methodTable (methods.go): CredentialPush and LocalOnly.
+// The sets a credential-push key and a file key may call, and the set only the
+// local socket may call, are columns of methodTable (methods.go):
+// CredentialPush, FileKey and LocalOnly.
 
 // methodAllowedForScope reports whether a caller with the given scope may call
-// method. Admin may call anything; credential-push is confined to its set; an
-// unrecognized scope may call nothing.
+// method. Admin may call anything; credential-push and file are each confined
+// to their set; an unrecognized scope may call nothing.
 func methodAllowedForScope(method string, scope Scope) bool {
 	switch scope {
 	case ScopeAdmin:
 		return true
 	case ScopeCredentialPush:
 		return credentialPushMethods[method]
+	case ScopeFile:
+		return fileKeyMethods[method]
 	default:
 		return false
 	}
 }
 
 // scopeFromOptions extracts the marvel-scope value from parsed authorized_keys
-// options. An absent option means admin.
+// options. A line with no options means admin, for keys from before scopes.
+// marvel-scope is the only option marvel enforces, so any other one, a mistyped
+// or quoted marvel-scope included, is an error rather than being ignored.
+// Ignoring it would accept a restriction that is never applied, or read a
+// narrowed key as admin. The name is matched without regard to case, as sshd
+// matches option names. A line that gives marvel-scope no value, or gives it
+// twice, is also an error.
 func scopeFromOptions(options []string) (Scope, error) {
+	scope, seen := ScopeAdmin, false
 	for _, o := range options {
-		if v, ok := strings.CutPrefix(o, scopeOption+"="); ok {
-			return ParseScope(strings.Trim(v, `"`))
+		name, v, _ := strings.Cut(o, "=")
+		if !strings.EqualFold(name, scopeOption) {
+			return "", fmt.Errorf("option %q is not enforced by marvel; only %s is allowed", name, scopeOption)
 		}
+		if seen {
+			return "", fmt.Errorf("%s is given more than once", scopeOption)
+		}
+		seen = true
+		v = strings.Trim(v, `"`)
+		if v == "" {
+			return "", fmt.Errorf("%s has no value", scopeOption)
+		}
+		s, err := ParseScope(v)
+		if err != nil {
+			return "", err
+		}
+		scope = s
 	}
-	return ScopeAdmin, nil
+	return scope, nil
 }
 
 // caller identifies who is making a request, for authorization and for the

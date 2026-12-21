@@ -2958,7 +2958,7 @@ Client-side (on your machine, for connecting to a daemon):
   marvel keys doctor            # audit and fix ~/.marvel/ permissions
 
 Daemon-side (on the machine running marvel daemon):
-  marvel keys authorize <file>  # add a client's pubkey (--scope admin|credential-push)
+  marvel keys authorize <file>  # add a client's pubkey (--scope admin|credential-push|file)
   marvel keys authorized        # list authorized clients and their scope
   marvel keys revoke <fp>       # remove a client by fingerprint
   marvel keys host-fingerprint  # print this daemon's host key fingerprint`,
@@ -3124,7 +3124,7 @@ Daemon-side (on the machine running marvel daemon):
 		},
 	}
 	authorize.Flags().StringVar(&authScope, "scope", string(daemon.ScopeAdmin),
-		"authority for this key: admin (every method) or credential-push (push, list, delete credentials only)")
+		"authority for this key: admin (every method), credential-push (push, list, delete credentials only) or file (file.put and file.get only)")
 	cmd.AddCommand(authorize)
 
 	// Daemon-side: keys authorized (formerly: list)

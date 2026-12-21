@@ -266,3 +266,34 @@ func TestAddAuthorizedKeyUnreadableFileFailsAndWritesNothing(t *testing.T) {
 		t.Fatalf("authorized_keys changed:\nbefore %q\nafter  %q", seed, got)
 	}
 }
+
+// A scope that ParseScope refuses is never written: the loader would skip the
+// line, leaving an enrolled key that cannot authenticate.
+func TestAddAuthorizedKeyRefusesUnknownScope(t *testing.T) {
+	layout := addKeyEnv(t)
+
+	if err := AddAuthorizedKey(testPubKeyLine(t), "typo", Scope("fil")); err == nil {
+		data, _ := os.ReadFile(layout.AuthorizedKeys())
+		t.Fatalf("an unknown scope was accepted; wrote %q", data)
+	}
+	if _, serr := os.Stat(layout.AuthorizedKeys()); !os.IsNotExist(serr) {
+		t.Fatalf("a refused scope left authorized_keys behind (stat err %v)", serr)
+	}
+}
+
+// An empty scope is admin to ParseScope, so enrolling with it writes a line
+// that loads as admin.
+func TestAddAuthorizedKeyEmptyScopeIsAdmin(t *testing.T) {
+	layout := addKeyEnv(t)
+
+	if err := AddAuthorizedKey(testPubKeyLine(t), "plain", Scope("")); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	entries, err := loadAuthorizedKeys(layout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].scope != ScopeAdmin {
+		t.Fatalf("entries = %+v, want one admin key", entries)
+	}
+}

@@ -176,9 +176,9 @@ func (g *cpGuard) Admit(call cpCall) (*cpAdmission, error) {
 	if !cpHasDirection(ws.Directions, dir) {
 		return nil, g.refuse(call, dir, cpRefuseCheck("A3", "direction", "the workspace does not allow this direction"))
 	}
-	// Until the file scope exists (P6) an admin key is the only scope that may
-	// call, and a credential-push key never may (A4).
-	if call.Caller.scope != ScopeAdmin {
+	// The scope and the policy must both allow the call: an admin or file key,
+	// then the caller row below. A credential-push key never may (A4).
+	if call.Caller.scope != ScopeAdmin && call.Caller.scope != ScopeFile {
 		return nil, g.refuse(call, dir, cpRefuseCheck("A4", "scope", "the key's scope may not call cp"))
 	}
 	row, ok := cpCallerRow(ws, call.Caller, dir)
