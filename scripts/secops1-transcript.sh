@@ -158,7 +158,8 @@ cleanup() {
       if daemon_alive; then
         kill -KILL "$daemon_pid" 2>/dev/null || true
       fi
-      wait "$daemon_pid" 2>/dev/null || true
+      end=$((SECONDS + 3))
+      while daemon_alive && ((SECONDS < end)); do sleep 0.2; done
       if daemon_alive; then
         echo "secops1-transcript: the daemon (pid $daemon_pid) is still running after KILL" >&2
       fi
