@@ -525,8 +525,8 @@ func TestSecops1TapeChecksItsTeardown(t *testing.T) {
 	if !teardown.MatchString(tail) {
 		t.Errorf("the hidden teardown never types `%s && echo <marker built by arithmetic>`", name)
 	}
-	if d, s := strings.Index(tail, "Ctrl+B"), strings.Index(tail, name+" &&"); d < 0 || s < d {
-		t.Error("the cleanup runs before the pane's tmux client ends; the pane detaches with Ctrl+B and d, and the cleanup then runs in the outer shell")
+	if d, s := strings.Index(tail, "tmux -L reel kill-server"), strings.Index(tail, name+" &&"); d < 0 || s < d {
+		t.Error("the cleanup runs before the pane's tmux server is ended; the pane's kill-server returns the outer shell, and the cleanup then runs there")
 	}
 }
 

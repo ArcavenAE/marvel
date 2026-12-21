@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -146,10 +147,14 @@ exit 0
 }
 
 // The pane's two teardown commands were typed with no bound and followed by a
-// fixed sleep. The pane now detaches with Ctrl+B and d, and the cleanup, which
-// bounds each of its calls, ends marvel and both tmux servers from the outer
-// shell, so the hidden teardown types neither command.
-func TestSecops1TapeTeardownTypesNoUnboundedCommand(t *testing.T) {
+// fixed sleep. A detach with Ctrl+B and d does not render: after it the VHS
+// terminal stops answering as soon as the outer shell runs a marvel or tmux
+// command (CI runs 50865121146, 50866771129 and 50867589073 on the bootstrap
+// branch). So the pane types its own stop and kill-server again, each as one
+// typed line that bounds the call: the call runs in the background, the line
+// polls it for a limit, and a call still alive at the limit gets TERM and then
+// KILL. The stand-ins ignore TERM and hang for 100 s.
+func TestSecops1TapeTeardownTypesEachCallThroughABound(t *testing.T) {
 	t.Parallel()
 	tape := secops1Read(t, "docs", "media", "secops1.tape")
 	i := strings.LastIndex(tape, "\nHide\n")
@@ -157,13 +162,131 @@ func TestSecops1TapeTeardownTypesNoUnboundedCommand(t *testing.T) {
 		t.Fatal("secops1.tape has no hidden teardown")
 	}
 	tail := tape[i:]
+	if regexp.MustCompile(`(?m)^Ctrl\+B`).MatchString(tail) {
+		t.Error("the hidden teardown still detaches with Ctrl+B; that stalls the render terminal")
+	}
 	for _, bad := range []string{`Type "marvel stop --teardown"`, `Type "tmux -L reel kill-server"`} {
 		if strings.Contains(tail, bad) {
 			t.Errorf("the hidden teardown still types %s with no bound of its own", bad)
 		}
 	}
-	if !regexp.MustCompile(`(?m)^Ctrl\+B\s*\n(?:Sleep \S+\n)?Type "d"\s*$`).MatchString(tail) {
-		t.Error("the hidden teardown does not detach the pane's tmux client with Ctrl+B and d before it runs the cleanup")
+	typed := secops1AllTyped(tail)
+	find := func(sub string) string {
+		for _, l := range typed {
+			if strings.Contains(l, sub) {
+				return l
+			}
+		}
+		return ""
+	}
+	stop := find("marvel stop --teardown")
+	kill := find("tmux -L reel kill-server")
+	for name, re := range map[string]*regexp.Regexp{
+		"marvel stop":      regexp.MustCompile(`\bmarvel\s+stop\b`),
+		"tmux kill-server": regexp.MustCompile(`\btmux\b.*\bkill-server\b`),
+	} {
+		count := 0
+		for _, l := range typed {
+			if re.MatchString(l) {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Errorf("the hidden teardown types %d lines that call %s, want exactly one, so a second unbounded call cannot ride beside the bounded one", count, name)
+		}
+	}
+	if stop == "" || kill == "" {
+		t.Fatalf("the hidden teardown types no stop line (%q) or no kill-server line (%q)", stop, kill)
+	}
+	if secops1IndexOf(typed, "marvel stop --teardown") > secops1IndexOf(typed, "tmux -L reel kill-server") {
+		t.Error("the pane must stop marvel before it ends the tmux server, not after")
+	}
+	dir := t.TempDir()
+	// Each stand-in appends its own name and arguments to the calls file, so a
+	// run proves the typed line made exactly one call. HANG=1 ignores TERM, records
+	// its pid and hangs for 100 s; SLOW=1 answers after 3 s and writes the done
+	// marker just before it exits.
+	stand := `#!/bin/bash
+echo "$(basename "$0") $*" >>"$CALLS"
+if [[ "$HANG" == 1 ]]; then echo $$ >"$PIDFILE"; trap '' TERM; end=$((SECONDS + 100)); while ((SECONDS < end)); do sleep 1 & wait $!; done; fi
+if [[ "$SLOW" == 1 ]]; then sleep 3; echo done >"$DONE"; fi
+exit 0
+`
+	for _, name := range []string{"marvel", "tmux"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(stand), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone := func(pid int) bool {
+		for range 20 {
+			if err := syscall.Kill(pid, 0); err != nil {
+				return true
+			}
+			if b, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output(); err == nil && strings.HasPrefix(strings.TrimSpace(string(b)), "Z") {
+				return true
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		return false
+	}
+	for _, c := range []struct{ name, line string }{
+		{"marvel stop --teardown", stop},
+		{"tmux -L reel kill-server", kill},
+	} {
+		want := c.name
+		run := func(mode string) (out, calls string, took time.Duration, pid int) {
+			tag := strings.NewReplacer(" ", "_", "-", "_").Replace(c.name) + mode
+			calls = filepath.Join(dir, "calls."+tag)
+			done := filepath.Join(dir, "done."+tag)
+			pidf := filepath.Join(dir, "pid."+tag)
+			tail := "; echo reached"
+			if mode == "slow" {
+				tail = "; if [[ -f " + done + " ]]; then echo reached-after-done; else echo reached-early; fi"
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "bash", "-c", c.line+tail, "x")
+			cmd.Env = append(os.Environ(), "PATH="+dir+":/usr/bin:/bin", "CALLS="+calls, "DONE="+done, "PIDFILE="+pidf,
+				"HANG="+onOff(mode == "hang"), "SLOW="+onOff(mode == "slow"))
+			cmd.WaitDelay = 2 * time.Second
+			began := time.Now()
+			b, _ := cmd.CombinedOutput()
+			took = time.Since(began)
+			if raw, err := os.ReadFile(pidf); err == nil {
+				pid, _ = strconv.Atoi(strings.TrimSpace(string(raw)))
+			}
+			rec, _ := os.ReadFile(calls)
+			return string(b), strings.TrimSpace(string(rec)), took, pid
+		}
+		for _, mode := range []string{"fast", "slow", "hang"} {
+			out, calls, took, pid := run(mode)
+			if calls != want {
+				t.Errorf("teardown-call-%s: the typed %s line must make exactly one call %q, recorded %q", mode, c.name, want, calls)
+			}
+			switch mode {
+			case "fast":
+				if !strings.Contains(out, "reached") {
+					t.Errorf("teardown-control: a %s that answers at once must let the line go on, got %q", c.name, out)
+				}
+			case "slow":
+				if !strings.Contains(out, "reached-after-done") || took < 3*time.Second {
+					t.Errorf("teardown-waits: a %s that answers after 3 s must be waited for, so the pane goes on only after its done marker; got %q after %s", c.name, out, took.Round(time.Millisecond))
+				}
+			case "hang":
+				if took > 30*time.Second {
+					t.Errorf("teardown-bound: a %s that ignores TERM and hangs held the typed line for %s, want under 30 s; output %q", c.name, took.Round(time.Second), out)
+				}
+				if !strings.Contains(out, "reached") {
+					t.Errorf("teardown-continue: after the bound a hung %s must let the pane go on to its next line, got %q", c.name, out)
+				}
+				if pid == 0 {
+					t.Errorf("teardown-pid: the hung %s stand-in never recorded a pid", c.name)
+				} else if !gone(pid) {
+					t.Errorf("teardown-gone: the hung %s (pid %d) is still running after the line ended; the bound must end it with KILL", c.name, pid)
+					_ = syscall.Kill(pid, syscall.SIGKILL)
+				}
+			}
+		}
 	}
 }
 
