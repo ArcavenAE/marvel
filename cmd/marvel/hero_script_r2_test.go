@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -153,8 +154,8 @@ func TestHeroBoundedEndsACommandThatIgnoresTerm(t *testing.T) {
 		}
 	})
 	t.Run("control: a command that obeys TERM", func(t *testing.T) {
-		code, _, took := run("1", "sh", "-c", obedient, "sh", marker)
-		if code != 124 || took > 8*time.Second {
+		code, _, took := run("3", "sh", "-c", obedient, "sh", marker)
+		if code != 124 || took > 10*time.Second {
 			t.Errorf("bounded-term: a command that obeys TERM is ended at its limit with 124, got %d after %v", code, took)
 		}
 		if _, err := os.Stat(marker); err != nil {
@@ -162,14 +163,14 @@ func TestHeroBoundedEndsACommandThatIgnoresTerm(t *testing.T) {
 		}
 	})
 	t.Run("a command that ignores TERM", func(t *testing.T) {
-		code, out, took := run("1", "sh", "-c", stubborn, "sh", pidfile)
+		code, out, took := run("3", "sh", "-c", stubborn, "sh", pidfile)
 		if code == -2 {
 			t.Fatalf("bounded-kill: bounded was still waiting for a command that ignores TERM after 20s; output %q", out)
 		}
 		if code != 124 {
 			t.Errorf("bounded-status: want 124 for a miss, got %d: %q", code, out)
 		}
-		if took > 12*time.Second {
+		if took > 14*time.Second {
 			t.Errorf("bounded-grace: want KILL within a few seconds of the limit, took %v", took)
 		}
 		raw, err := os.ReadFile(pidfile)
@@ -264,7 +265,7 @@ func TestHeroBoundedEndsTheTmuxClientAndNotOnlyItsShell(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", "-c", `. "$1"; clean_env=(env); tmux_bin=$2; bounded 1 t -L x list-sessions; echo "rc=$?"`, "x", lib, stub)
+	cmd := exec.CommandContext(ctx, "bash", "-c", `. "$1"; clean_env=(env); tmux_bin=$2; bounded 4 t -L x list-sessions; echo "rc=$?"`, "x", lib, stub)
 	out, _ := cmd.CombinedOutput()
 	if ctx.Err() != nil {
 		t.Fatalf("bounded was still waiting after 20s: %s", out)
@@ -277,5 +278,109 @@ func TestHeroBoundedEndsTheTmuxClientAndNotOnlyItsShell(t *testing.T) {
 	time.Sleep(500 * time.Millisecond)
 	if err := exec.Command("kill", "-0", pid).Run(); err == nil {
 		t.Errorf("the tmux client (pid %s) was still running after bounded returned: t does not exec, so bounded ended its shell and not tmux; output %s", pid, out)
+	}
+}
+
+// The transcript's headings are labels and are not captured from marvel, so
+// they must not drift from what the tape does. The tape's beats name the
+// steps; the script heads each step with the beat's own words, and heads the
+// listing after each step with "the watch view, ...". The transcript carries
+// the same headings in the same order.
+func heroHeadingProblems(tape, script, transcript string) []string {
+	var p []string
+	var beats []string
+	beat := regexp.MustCompile(`(?m)^# Beat [1-9]: (.*?)\.?$`)
+	for _, m := range beat.FindAllStringSubmatch(tape, -1) {
+		b := m[1]
+		beats = append(beats, strings.ToLower(b[:1])+b[1:])
+	}
+	if len(beats) != 3 {
+		p = append(p, "the tape has "+strconv.Itoa(len(beats))+" numbered beats after the first, want 3")
+	}
+	var heads []string
+	head := regexp.MustCompile(`^\s*echo "# (.*)"\s*$`)
+	for _, line := range strings.Split(script, "\n") {
+		if m := head.FindStringSubmatch(line); m != nil {
+			heads = append(heads, m[1])
+		}
+	}
+	var seen []string
+	for _, line := range strings.Split(transcript, "\n") {
+		if strings.HasPrefix(line, "# ") {
+			seen = append(seen, strings.TrimPrefix(line, "# "))
+		}
+	}
+	if strings.Join(heads, "\n") != strings.Join(seen, "\n") {
+		p = append(p, "the script's headings "+strings.Join(heads, " | ")+" differ from the transcript's "+strings.Join(seen, " | "))
+	}
+	var want []string
+	for _, b := range beats {
+		want = append(want, b, "the watch view, ")
+	}
+	if len(heads) != len(want) {
+		p = append(p, "the script has "+strconv.Itoa(len(heads))+" headings, want "+strconv.Itoa(len(want))+": a beat and then a watch view for each of the tape's beats")
+		return p
+	}
+	for i, w := range want {
+		if i%2 == 0 && heads[i] != w {
+			p = append(p, "heading "+strconv.Itoa(i+1)+" is "+strconv.Quote(heads[i])+", want the tape's beat "+strconv.Quote(w))
+		}
+		if i%2 == 1 && !strings.HasPrefix(heads[i], w) {
+			p = append(p, "heading "+strconv.Itoa(i+1)+" is "+strconv.Quote(heads[i])+", want one that starts "+strconv.Quote(w))
+		}
+	}
+	return p
+}
+
+func TestHeroTranscriptHeadingsMatchTheTapesBeats(t *testing.T) {
+	tape, err := os.ReadFile(filepath.Join("..", "..", "docs", "media", "hero.tape"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	transcript, err := os.ReadFile(filepath.Join("..", "..", "docs", "media", "hero.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range heroHeadingProblems(string(tape), heroScriptText(t), string(transcript)) {
+		t.Error(p)
+	}
+}
+
+func TestHeroHeadingReaderReadsWhatItClaims(t *testing.T) {
+	tape := "# Beat 0: open the watch view above the prompt.\n# Beat 1: declare the team and bring it up.\n# Beat 2: a worker dies, and the team replaces it.\n# Beat 3: the team shifts to a fresh generation.\n"
+	heads := []string{"declare the team and bring it up", "the watch view, team up", "a worker dies, and the team replaces it", "the watch view, worker replaced", "the team shifts to a fresh generation", "the watch view, after the shift"}
+	script := func(h []string) string {
+		var b strings.Builder
+		for _, x := range h {
+			b.WriteString("  echo \"# " + x + "\"\n")
+		}
+		return b.String()
+	}
+	transcript := func(h []string) string {
+		var b strings.Builder
+		for _, x := range h {
+			b.WriteString("# " + x + "\n$ marvel x\n\n")
+		}
+		return b.String()
+	}
+	renamed := slices.Clone(heads)
+	renamed[2] = "kill a worker"
+	short := heads[:4]
+	cases := []struct {
+		name                string
+		tape, script, trans string
+		bad                 bool
+	}{
+		{"headings that are the tape's beats", tape, script(heads), transcript(heads), false},
+		{"a beat heading that is not the tape's words", tape, script(renamed), transcript(renamed), true},
+		{"a transcript that differs from the script", tape, script(heads), transcript(renamed), true},
+		{"a missing step", tape, script(short), transcript(short), true},
+		{"a tape with a different beat", strings.Replace(tape, "a worker dies", "a worker is stopped", 1), script(heads), transcript(heads), true},
+	}
+	for _, c := range cases {
+		got := heroHeadingProblems(c.tape, c.script, c.trans)
+		if (c.bad && len(got) == 0) || (!c.bad && len(got) != 0) {
+			t.Errorf("%s: %d problems %q, bad = %v", c.name, len(got), got, c.bad)
+		}
 	}
 }
