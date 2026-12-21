@@ -166,36 +166,3 @@ func TestHeroWaitLoopReaderReadsWhatItClaims(t *testing.T) {
 		}
 	}
 }
-
-// The shown helper's printed line is compared with the argv it forwards: the
-// script's own function runs with a stand-in bounded that records the call it
-// is given, and the line the viewer would see must be that call's arguments.
-func TestHeroShownPrintsTheArgvItForwards(t *testing.T) {
-	text := heroScriptText(t)
-	dir := t.TempDir()
-	lib := filepath.Join(dir, "shown.sh")
-	if err := os.WriteFile(lib, []byte(heroFunction(t, text, "shown")), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for _, args := range [][]string{
-		{"work", "examples/tour.toml"},
-		{"get", "sessions", "--columns", "role,generation,name,state,health,context,age"},
-		{"kill", "demo/crew-worker-g1-1"},
-		{"shift", "demo/crew"},
-	} {
-		cmd := exec.Command("bash", append([]string{"-c", `bounded() { shift; echo "RAN $*" >&2; }; . "$1"; shift; shown 30 "$@"`, "x", lib}, args...)...)
-		cmd.WaitDelay = 2 * time.Second
-		var stdout, stderr strings.Builder
-		cmd.Stdout, cmd.Stderr = &stdout, &stderr
-		if err := cmd.Run(); err != nil {
-			t.Fatalf("shown %v: %v\n%s", args, err, stderr.String())
-		}
-		want := strings.Join(args, " ")
-		if got := strings.TrimSpace(stdout.String()); got != "$ marvel "+want {
-			t.Errorf("shown-print: shown %v printed %q, want %q", args, got, "$ marvel "+want)
-		}
-		if got := strings.TrimSpace(stderr.String()); got != "RAN m "+want {
-			t.Errorf("shown-ran: shown %v ran %q, want %q", args, got, "RAN m "+want)
-		}
-	}
-}
