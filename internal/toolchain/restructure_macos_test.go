@@ -41,13 +41,18 @@ var restructurePackages = []string{
 // internal/procstat reads the process table through ps on darwin, and its
 // table_darwin_test.go, including the test that starts a child with a
 // rewritten argv[0], runs nowhere else; and internal/hostvitals reads the load
-// averages through sysctl on darwin, and its read_darwin tests run nowhere else. They are held to the same gate as
+// averages through sysctl on darwin, and its read_darwin tests run nowhere else.
+// internal/toolchain holds the tests that run the workflow steps' shell under
+// the bash on PATH, which is bash 3.2 on macOS, so a bash 4 spelling in a step
+// fails there and nowhere else; without this job it surfaces only in a
+// developer's pre-push hook. They are held to the same gate as
 // restructurePackages, but do not widen the plan's list, which stays the
 // packages the plan moves code between.
 var extraMacOSPackages = []string{
 	"internal/childproof",
 	"internal/procstat",
 	"internal/hostvitals",
+	"internal/toolchain",
 }
 
 // modulePath prefixes a package directory to give the import path the skip
