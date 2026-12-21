@@ -70,15 +70,20 @@ Sleep 22s
 # the closed incident.
 Sleep 6s
 
-# Teardown, not shown: detach the pane's tmux client with Ctrl+B and d, which
-# returns the outer shell, and run the cleanup there, where each of its calls has
-# a bound of its own. The cleanup clears its EXIT trap when it starts, so the trap
-# does not run it a second time. The marker is built by arithmetic, so the typed
-# text does not spell it: a cleanup that fails leaves the Wait to time out and
-# fails the render.
+# Teardown, not shown: stop the seats and the daemon from the pane, end the
+# scratch tmux server, which returns the outer shell, and run the cleanup there.
+# Each of the pane's two calls is typed through a bound: it runs in the
+# background, the line waits for it up to a limit, and a call still alive at the
+# limit gets TERM and then KILL. A detach with Ctrl+B and d does not render:
+# after it the VHS terminal stops answering once the outer shell runs a marvel
+# or tmux command (CI runs 50865121146, 50866771129 and 50867589073). The
+# cleanup clears its own EXIT trap when it starts, so the trap does not run it a
+# second time, and it covers early exits only. The marker is built by arithmetic,
+# so the typed text does not spell it: a cleanup that fails leaves the Wait to
+# time out and fails the render.
 Hide
-Ctrl+B
-Type "d"
+Type `marvel stop --teardown >/dev/null 2>&1 & s=$!; e=$((SECONDS + 20)); while kill -0 $s 2>/dev/null && ((SECONDS < e)); do sleep 0.2; done; if kill -0 $s 2>/dev/null; then kill -TERM $s 2>/dev/null; sleep 1; kill -KILL $s 2>/dev/null; fi` Enter
+Type `tmux -L reel kill-server >/dev/null 2>&1 & s=$!; e=$((SECONDS + 5)); while kill -0 $s 2>/dev/null && ((SECONDS < e)); do sleep 0.2; done; if kill -0 $s 2>/dev/null; then kill -TERM $s 2>/dev/null; sleep 1; kill -KILL $s 2>/dev/null; fi` Enter
 Sleep 2s
 Type "secops1_cleanup && echo cleanup-ok-$((40+2))" Enter
 Wait+Screen@2m /cleanup-ok-42/
