@@ -1,35 +1,35 @@
-# work
+# declare the team and bring it up
 $ marvel work examples/tour.toml
 workspace/demo ready
 
 # the watch view, team up
 $ marvel get sessions --columns role,generation,name,state,health,context,age
 ROLE        GEN  AGENT NAME            STATE    HEALTH   CTX%  AGE
-supervisor  1    crew-supervisor-g1-0  running  healthy  4%    8s
+supervisor  1    crew-supervisor-g1-0  running  healthy  3%    8s
 worker      1    crew-worker-g1-0      running  healthy  11%   8s
-worker      1    crew-worker-g1-1      running  healthy  7%    8s
-worker      1    crew-worker-g1-2      running  healthy  6%    8s
+worker      1    crew-worker-g1-1      running  healthy  12%   8s
+worker      1    crew-worker-g1-2      running  healthy  9%    8s
 
-# kill a worker
+# a worker dies, and the team replaces it
 $ marvel kill demo/crew-worker-g1-1
 session/demo/crew-worker-g1-1 killed
 
 # the watch view, worker replaced
 $ marvel get sessions --columns role,generation,name,state,health,context,age
 ROLE        GEN  AGENT NAME            STATE    HEALTH   CTX%  AGE
-supervisor  1    crew-supervisor-g1-0  running  healthy  8%    18s
-worker      1    crew-worker-g1-0      running  healthy  24%   18s
-worker      1    crew-worker-g1-2      running  healthy  19%   18s
-worker      1    crew-worker-g1-3      running  healthy  12%   9s
+supervisor  1    crew-supervisor-g1-0  running  healthy  12%   18s
+worker      1    crew-worker-g1-0      running  healthy  23%   18s
+worker      1    crew-worker-g1-2      running  healthy  23%   18s
+worker      1    crew-worker-g1-3      running  healthy  9%    9s
 
-# shift the team to a new generation
+# the team shifts to a fresh generation
 $ marvel shift demo/crew
 shift initiated for team/demo/crew (all roles)
 
 # the watch view, after the shift
 $ marvel get sessions --columns role,generation,name,state,health,context,age
 ROLE        GEN  AGENT NAME            STATE    HEALTH   CTX%  AGE
-supervisor  2    crew-supervisor-g2-0  running  healthy  7%    15s
-worker      2    crew-worker-g2-0      running  healthy  29%   27s
-worker      2    crew-worker-g2-1      running  healthy  32%   27s
-worker      2    crew-worker-g2-2      running  healthy  29%   27s
+supervisor  2    crew-supervisor-g2-0  running  healthy  8%    15s
+worker      2    crew-worker-g2-0      running  healthy  32%   27s
+worker      2    crew-worker-g2-1      running  healthy  19%   27s
+worker      2    crew-worker-g2-2      running  healthy  27%   27s
