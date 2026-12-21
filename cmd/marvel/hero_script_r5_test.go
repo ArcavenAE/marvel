@@ -20,11 +20,15 @@ import (
 // bound, that this run's own -L socket file no longer exists. The script also
 // runs work, kill and shift only through shown.
 
-// runCleanupSocket runs the script's cleanup function with a tmux socket file
-// that is present or absent at the start, and a kill-server that removes it or
-// leaves it. The socket sits where tmux puts it for the run's TMUX_TMPDIR:
-// $scratch/t/tmux-<uid>/<server>.
-func runCleanupSocket(t *testing.T, listRC string, present, killMoves bool) (code int, out, calls string, took time.Duration) {
+// runCleanupFinal runs the script's cleanup function with stand-ins for its
+// tmux calls. The first list-sessions returns listRC. kill-server leaves the
+// socket file where it is or moves it aside (killMoves). The list-sessions that
+// follows kill-server returns finalRC and prints finalMsg to its stderr, which
+// the script must capture and read. A socket file is present at the start when
+// present is set; it sits where tmux puts it for the run's TMUX_TMPDIR,
+// $scratch/t/tmux-<uid>/<server>, and tmux leaves a stale one after a server
+// ends.
+func runCleanupFinal(t *testing.T, listRC string, present, killMoves bool, finalRC, finalMsg string) (code int, out, calls string) {
 	t.Helper()
 	text := heroScriptText(t)
 	dir := t.TempDir()
@@ -42,28 +46,34 @@ func runCleanupSocket(t *testing.T, listRC string, present, killMoves bool) (cod
 			t.Fatal(err)
 		}
 	}
+	// "<sock>" in finalMsg stands for this run's socket path.
+	finalMsg = strings.ReplaceAll(finalMsg, "<sock>", sock)
 	callsFile := filepath.Join(dir, "calls")
-	script := `scratch=$1; calls=$2; sock=$4; tmux_server=hero-x; daemon_pid=""
+	script := `scratch=$1; calls=$2; sock=$4; cnt=$1/count; tmux_server=hero-x; daemon_pid=""
 daemon_alive() { return 1; }
 bounded() { shift; echo "$*" >>"$calls"
-  if [[ "$*" == *list-sessions* ]]; then return "$LIST_RC"; fi
+  if [[ "$*" == *list-sessions* ]]; then
+    n=$(cat "$cnt" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" >"$cnt"
+    if ((n == 1)); then
+      if [[ "$LIST_RC" == 1 ]]; then echo "no server running on $sock" >&2; fi
+      return "$LIST_RC"
+    fi
+    if [[ -n "$FINAL_MSG" ]]; then echo "$FINAL_MSG" >&2; fi
+    return "$FINAL_RC"
+  fi
   if [[ "$*" == *kill-server* && "$KILL_MOVES" == 1 ]]; then mv "$sock" "$sock.gone"; fi
   return 0; }
 . "$3"
 (exit 0)
 cleanup`
-	// The deadline is the test's own: a cleanup that waits without a limit for the
-	// socket is stopped here, and the run is reported as timed out.
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", "-c", script, "x", dir, callsFile, lib, sock)
-	cmd.Env = append(os.Environ(), "LIST_RC="+listRC, "KILL_MOVES="+map[bool]string{true: "1", false: "0"}[killMoves])
+	cmd.Env = append(os.Environ(), "LIST_RC="+listRC, "KILL_MOVES="+map[bool]string{true: "1", false: "0"}[killMoves], "FINAL_RC="+finalRC, "FINAL_MSG="+finalMsg)
 	cmd.WaitDelay = 2 * time.Second
-	start := time.Now()
 	b, err := cmd.CombinedOutput()
-	took = time.Since(start)
 	if ctx.Err() != nil {
-		t.Errorf("cleanup-timeout: cleanup did not end within the test's 20 s deadline, so its wait for the socket has no bound of its own; output %q", string(b))
+		t.Errorf("cleanup-timeout: cleanup did not end within the test's 20 s deadline; output %q", string(b))
 	}
 	if err != nil {
 		code = -1
@@ -72,46 +82,54 @@ cleanup`
 		}
 	}
 	raw, _ := os.ReadFile(callsFile)
-	return code, strings.ReplaceAll(string(b), dir, "<scratch>"), string(raw), took
+	return code, strings.ReplaceAll(string(b), dir, "<scratch>"), string(raw)
 }
 
+// A server counts as gone only when a list-sessions after kill-server returns 1
+// and says "no server running on <this run's socket path>". tmux's client
+// returns 1 for that and for every other failure to connect, so the status
+// alone, or the socket file (which tmux leaves behind), proves nothing.
 func TestHeroCleanupProvesTheTmuxServerIsGone(t *testing.T) {
-	t.Run("a status of 1 with the socket still there is not a clean teardown", func(t *testing.T) {
-		code, out, calls, took := runCleanupSocket(t, "1", true, false)
-		if !strings.Contains(calls, "kill-server") {
-			t.Errorf("cleanup-socket-kill: list-sessions returned 1 while the server's socket is still there, so cleanup must run kill-server; calls %q", calls)
-		}
-		if code == 0 || strings.Contains(out, "clean teardown") {
-			t.Errorf("cleanup-socket-status: a socket that outlives kill-server must fail the run and not read as clean, got exit %d, output %q", code, out)
-		}
-		if !strings.Contains(out, "socket") {
-			t.Errorf("cleanup-socket-message: want a line that names the socket that is still there; output %q", out)
-		}
-		// The wait for the socket is bounded: a socket that never goes away ends
-		// the cleanup in about 3 s and fails it, and no longer than 8 s.
-		if took > 8*time.Second {
-			t.Errorf("cleanup-socket-bound: a socket that never goes away took %s to give up, want the script's own bound of a few seconds", took)
-		}
-	})
-	t.Run("a status of 1 and no socket is clean, and kill-server still runs", func(t *testing.T) {
-		code, out, calls, _ := runCleanupSocket(t, "1", false, false)
+	const gone = "no server running on <sock>"
+	t.Run("a stale socket file and the no-server answer on this run's path is clean", func(t *testing.T) {
+		code, out, calls := runCleanupFinal(t, "1", true, false, "1", gone)
 		if code != 0 || !strings.Contains(out, "clean teardown") || !strings.Contains(calls, "kill-server") {
-			t.Errorf("cleanup-socket-gone: want exit 0, a clean teardown and a kill-server, got %d, %q, calls %q", code, out, calls)
+			t.Errorf("cleanup-final-gone: want exit 0, a clean teardown and a kill-server, got %d, %q, calls %q", code, out, calls)
 		}
 	})
-	t.Run("control: kill-server removes the socket, and the run still fails for the server it found", func(t *testing.T) {
-		code, out, _, _ := runCleanupSocket(t, "0", true, true)
+	t.Run("no socket file and the no-server answer is clean", func(t *testing.T) {
+		code, out, _ := runCleanupFinal(t, "1", false, false, "1", gone)
+		if code != 0 || !strings.Contains(out, "clean teardown") {
+			t.Errorf("cleanup-final-nofile: want exit 0 and a clean teardown, got %d, %q", code, out)
+		}
+	})
+	for _, c := range []struct {
+		name, rc, msg, want string
+	}{
+		{"the no-server answer on a different path", "1", "no server running on /somewhere/else/tmux-0/other", "/somewhere/else"},
+		{"an error connecting", "1", "error connecting to <sock> (Permission denied)", "error connecting to"},
+		{"a status of 0, a server still answering", "0", "", ""},
+		{"a check that times out", "124", "", ""},
+		{"a status of 1 with no message", "1", "", ""},
+		{"another status", "126", "", ""},
+	} {
+		t.Run("the final check says "+c.name+" and the run fails", func(t *testing.T) {
+			code, out, calls := runCleanupFinal(t, "1", true, true, c.rc, c.msg)
+			if code == 0 || strings.Contains(out, "clean teardown") {
+				t.Errorf("cleanup-final-%s: want a non-zero exit and no clean teardown, got %d, %q", c.rc, code, out)
+			}
+			if !strings.Contains(calls, "kill-server") {
+				t.Errorf("cleanup-final-kill: want a kill-server call; calls %q", calls)
+			}
+			if c.want != "" && !strings.Contains(out, c.want) {
+				t.Errorf("cleanup-final-stderr: the failure must print the stderr it read (%q); output %q", c.want, out)
+			}
+		})
+	}
+	t.Run("a server found by the first check fails the run even when the final answer is no server", func(t *testing.T) {
+		code, out, _ := runCleanupFinal(t, "0", true, true, "1", gone)
 		if code == 0 || strings.Contains(out, "clean teardown") {
-			t.Errorf("cleanup-socket-found: a server with sessions fails the run even when kill-server ends it, got %d, %q", code, out)
-		}
-		if strings.Contains(out, "socket is still") {
-			t.Errorf("cleanup-socket-removed: the socket was removed, so no line may say it is still there; output %q", out)
-		}
-	})
-	t.Run("a status of 1, the socket there, and kill-server that removes it, is clean", func(t *testing.T) {
-		code, out, calls, _ := runCleanupSocket(t, "1", true, true)
-		if code != 0 || !strings.Contains(out, "clean teardown") || !strings.Contains(calls, "kill-server") {
-			t.Errorf("cleanup-socket-ended: want exit 0 and a clean teardown once kill-server removed the socket, got %d, %q, calls %q", code, out, calls)
+			t.Errorf("cleanup-found: a server with sessions fails the run even when kill-server ends it, got %d, %q", code, out)
 		}
 	})
 }
