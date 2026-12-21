@@ -250,3 +250,31 @@ func TestSecopsDriverRefusesABareSocketNameWhateverTheKeySpelling(t *testing.T) 
 		})
 	}
 }
+
+// Two more forms that hide a bare socket name from a check that reads tokens
+// (Red Gate on b479ab24). A comment can sit between the key and a value on the
+// next line, and an alias can stand for the key, so the name after either is
+// not the token after the text socket:. The guard must refuse a config.yaml
+// that holds a comment mark, an anchor or an alias, since it cannot tell what
+// they stand for.
+func TestSecopsDriverRefusesACommentOrAliasBetweenASocketKeyAndItsValue(t *testing.T) {
+	inside := func(root string) string { return filepath.Join(root, "s", "h", ".marvel", "run", "marvel.sock") }
+	put := func(text string) func(root string) map[string]string {
+		return func(root string) map[string]string {
+			writeScratchFile(t, filepath.Join(root, "s", "h", ".marvel", "config.yaml"), strings.ReplaceAll(text, "INSIDE", inside(root)))
+			return nil
+		}
+	}
+	cases := []struct{ name, text string }{
+		{"a comment between the key and a bare name on the next line", "clusters:\n  - name: live\n    socket: # note\n      marvel.sock\n"},
+		{"a comment between a spaced key and a bare name on the next line", "clusters:\n  - name: live\n    socket : # note\n      marvel.sock\n"},
+		{"an alias that stands for the socket key", "clusters:\n  - name: &k socket\n    *k : marvel.sock\n"},
+		{"an alias that stands for the socket key, with another key between", "clusters:\n  - name: &k socket\n    other: x\n    *k : marvel.sock\n"},
+		{"an anchor on a socket value inside scratch", "clusters:\n  - name: scratch\n    socket: &s INSIDE\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			runDriverGuard(t, put(c.text)).refused(t, "config.yaml")
+		})
+	}
+}
