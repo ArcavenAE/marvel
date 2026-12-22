@@ -1,0 +1,30 @@
+$ marvel work examples/secops.toml
+workspace/secops ready
+$ scripts/secops-reel.sh 3
+injected 56 bytes and Enter into secops/monitoring-triager-g1-0
+injected 32 bytes and Enter into secops/incident-response-commander-g1-0
+injected 21 bytes and Enter into secops/incident-response-scribe-g1-0
+session/secops/incident-response-commander-g1-0 killed
+injected 53 bytes and Enter into secops/incident-response-commander-g1-0
+injected 56 bytes and Enter into secops/vuln-management-analyst-g1-0
+injected 21 bytes and Enter into secops/security-engineering-fixer-g1-0
+injected 20 bytes and Enter into secops/security-engineering-reviewer-g1-0
+injected 15 bytes and Enter into secops/vuln-management-clerk-g1-0
+injected 30 bytes and Enter into secops/monitoring-tuner-g1-0
+injected 33 bytes and Enter into secops/incident-response-commander-g1-0
+$ marvel capture secops/incident-response-commander-g1-0 -S 0 -E 1
+[incident-response/commander] ready
+[incident-response/commander] resuming: INC-0042 opened, owner commander
+$ marvel events --kind session.deleted
+TIME      SEV   KIND             SESSION                                  MESSAGE
+<time>  info  session.deleted  secops/incident-response-commander-g1-0  session deleted
+[monitoring/triager] escalate alert dock-gw-02 to incident-response/commander
+[incident-response/commander] INC-0042 opened, owner commander
+[incident-response/scribe] stamp INC-0042 opened
+[incident-response/commander] root cause outdated package handed to vuln-management
+[vuln-management/analyst] VULN-114 filed owner security-engineering due 2026-12-31
+[security-engineering/fixer] write dock-gw-02.conf
+[security-engineering/reviewer] PASS dock-gw-02.conf
+[vuln-management/clerk] VULN-114 closed
+[monitoring/tuner] source dock-gw-02 marked quiet
+[incident-response/commander] INC-0042 closed, timeline stamped

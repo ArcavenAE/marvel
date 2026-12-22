@@ -142,18 +142,18 @@ secops_teardown() {
   if declare -F tape_teardown >/dev/null; then
     tape_teardown >/dev/null 2>&1 || true
   fi
-  for sock in "${sockets[@]}"; do
+  for sock in "${sockets[@]+"${sockets[@]}"}"; do
     tmux -L "$sock" kill-server >/dev/null 2>&1 || true
   done
 
   # What is left of the recorded pids: each is ended only if it is still the
   # process recorded.
   local rec
-  for rec in "${recorded[@]}"; do
+  for rec in "${recorded[@]+"${recorded[@]}"}"; do
     IFS='|' read -r pid start sock <<<"$rec"
     secops_end_recorded "$pid" "$start" "$sock" || true
   done
-  secops_report_left "${unproven[@]}"
+  secops_report_left "${unproven[@]+"${unproven[@]}"}"
   return 0
 }
 

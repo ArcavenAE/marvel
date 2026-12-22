@@ -285,6 +285,21 @@ jobs:
             github.com/arcavenae/marvel/internal/hostvitals \
             github.com/arcavenae/marvel/internal/toolchain
 
+      - name: Run the reel helpers' set -u check on bash 3.2
+        # scripts/secops-reel.sh runs in the caller's shell, and macOS ships
+        # bash 3.2, where expanding an empty array under set -u is an error.
+        # The check skips on a bash 4.4 or later, so the Linux job never runs
+        # it, and this step is the one place CI does. The gate is the step's
+        # last command, as in the step above, so a skip, a failure or a run of
+        # nothing fails the job: the check passes only on the bash that needs it.
+        run: |
+          set +e
+          go test -json -count=1 -timeout 20m -run '^TestSecopsReelHelpersSurviveSetUOnBash32$' \
+            ./cmd/marvel \
+            > "${RUNNER_TEMP}/bash32-test.json"
+          scripts/no-skips.sh "${RUNNER_TEMP}/bash32-test.json" \
+            github.com/arcavenae/marvel/cmd/marvel
+
   goreleaser-check:
     # The stable pipeline has never run, so its config is checked here on every
     # pull request, by the same pinned goreleaser release.yml runs. It checks

@@ -25,6 +25,8 @@ secops1_pane_limit() {
   case $1 in
   "marvel work "*) echo 7 ;;
   "scripts/secops-reel.sh "*) echo 27 ;;
+  "marvel capture "*) echo 3 ;;
+  "marvel events "*) echo 5 ;;
   esac
 }
 
