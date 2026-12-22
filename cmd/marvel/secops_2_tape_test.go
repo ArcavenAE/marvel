@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -321,5 +322,159 @@ func TestSecops2ReadersReadWhatTheyClaim(t *testing.T) {
 	}
 	if got := fmt.Sprintf("injected %d bytes and Enter into %s", len(secops2HopTable[1].line), secops2HopTable[1].seat); got != "injected 17 bytes and Enter into secops/detection-engineering-writer-g1-0" {
 		t.Errorf("injection line of hop 2: %q", got)
+	}
+}
+
+// secops2ScriptLines returns the lines of a reel's transcript script that
+// carry code (the whole-line comments and the blank lines are left out), with
+// the reel's own tokens replaced: its number in secops<n>, SECOPS<n>, the
+// scratch name s<n>, the driver call and the expected hop count.
+func secops2ScriptLines(text string, n, hops int) []string {
+	num := strconv.Itoa(n)
+	norm := strings.NewReplacer(
+		"secops"+num, "secops<n>",
+		"SECOPS"+num, "SECOPS<n>",
+		"/s"+num+".XXXXXX", "/s<n>.XXXXXX",
+		"shown_driver 120 "+num, "shown_driver 120 <n>",
+		"expected="+strconv.Itoa(hops), "expected=<hops>",
+	)
+	var out []string
+	for _, line := range strings.Split(text, "\n") {
+		if t := strings.TrimSpace(line); t == "" || strings.HasPrefix(t, "#") {
+			continue
+		}
+		out = append(out, norm.Replace(line))
+	}
+	return out
+}
+
+// secops2ScriptDiffs names where two scripts' code lines differ, at most three
+// places.
+func secops2ScriptDiffs(a, b []string) []string {
+	var out []string
+	for i := 0; i < max(len(a), len(b)); i++ {
+		var x, y string
+		if i < len(a) {
+			x = a[i]
+		}
+		if i < len(b) {
+			y = b[i]
+		}
+		if x != y {
+			out = append(out, fmt.Sprintf("code line %d: reel 1 has %q, reel 2 has %q", i+1, x, y))
+			if len(out) == 3 {
+				break
+			}
+		}
+	}
+	return out
+}
+
+// Reel 1's transcript script is held by the forgery and cleanup tests in
+// secops_1_r2_test.go and secops_1_r3_test.go, which read it by name. Reel 2's
+// script holds that its code is reel 1's, up to the reel's own tokens, so each
+// of those properties carries over, and a script that writes the seven hop lines
+// into secops2.txt without running the reel cannot pass.
+func TestSecops2TranscriptScriptIsReel1sScript(t *testing.T) {
+	one := secops2ScriptLines(secops1Read(t, "scripts", "secops1-transcript.sh"), 1, 10)
+	two := secops2ScriptLines(secops1Read(t, "scripts", "secops2-transcript.sh"), 2, 7)
+	if len(one) == 0 {
+		t.Fatal("scripts/secops1-transcript.sh holds no code to compare against")
+	}
+	if len(two) == 0 {
+		t.Error("scripts/secops2-transcript.sh holds no code, so it cannot be held to reel 1's")
+		return
+	}
+	for _, d := range secops2ScriptDiffs(one, two) {
+		t.Errorf("scripts/secops2-transcript.sh differs from reel 1's script beyond the reel's own tokens: %s", d)
+	}
+}
+
+func TestSecops2ScriptComparisonReadsWhatItClaims(t *testing.T) {
+	base := "#!/bin/bash\n# the ten hops\n\necho \"secops1-transcript: x\"\nscratch=$(mktemp -d \"${SECOPS1_SCRATCH_PARENT:-/tmp}/s1.XXXXXX\")\nshown_driver 120 1\nexpected=10\ncp \"$out\" docs/media/secops1.txt\n"
+	same := "#!/bin/bash\n# the seven hops, said differently\n\necho \"secops2-transcript: x\"\nscratch=$(mktemp -d \"${SECOPS2_SCRATCH_PARENT:-/tmp}/s2.XXXXXX\")\nshown_driver 120 2\nexpected=7\ncp \"$out\" docs/media/secops2.txt\n"
+	if d := secops2ScriptDiffs(secops2ScriptLines(base, 1, 10), secops2ScriptLines(same, 2, 7)); len(d) != 0 {
+		t.Errorf("two scripts that differ only in comments and the reel's tokens read as different: %q", d)
+	}
+	for name, forged := range map[string]string{
+		"an extra line":      same + "printf '%s\\n' forged >docs/media/secops2.txt\n",
+		"a changed command":  strings.Replace(same, "shown_driver 120 2", "shown_driver 30 2", 1),
+		"a wrong hop count":  strings.Replace(same, "expected=7", "expected=6", 1),
+		"reel 1's call left": strings.Replace(same, "shown_driver 120 2", "shown_driver 120 1", 1),
+		"a dropped line":     strings.Replace(same, "shown_driver 120 2\n", "", 1),
+	} {
+		if d := secops2ScriptDiffs(secops2ScriptLines(base, 1, 10), secops2ScriptLines(forged, 2, 7)); len(d) == 0 {
+			t.Errorf("%s reads as reel 1's script", name)
+		}
+	}
+}
+
+// secops2SleepAfter adds up the Sleep lines that follow the line typing cmd in
+// view, up to the next Type or Hide. A tape that does not type cmd fails the
+// test.
+func secops2SleepAfter(t *testing.T, tape, cmd string) time.Duration {
+	t.Helper()
+	_, rest, ok := strings.Cut(tape, `Type "`+cmd+`" Enter`)
+	if !ok {
+		t.Fatalf("secops2.tape does not type %q in view", cmd)
+	}
+	var block []string
+	for _, line := range strings.Split(rest, "\n") {
+		if line == "Hide" || strings.HasPrefix(line, "Type") {
+			break
+		}
+		block = append(block, line)
+	}
+	return secops1SleepTotal(strings.Join(block, "\n"))
+}
+
+// The pane's deadline (scripts/secops1-pane-deadline.sh, shared by both reels)
+// ends a hung command within the Sleep the tape gives it. The deadline is
+// reel 1's, held by secops_1_r4_test.go, so reel 2 holds that its own Sleeps
+// give each command the time the deadline needs, by the same run as reel 1's:
+// a stand-in that ignores TERM, with a child that does too, in a pane started as
+// the tape starts it (the tape's own rc line, which the harness test holds equal
+// to reel 1's).
+func TestSecops2TapeWorkRunsUnderADeadline(t *testing.T) {
+	t.Parallel()
+	const cmd = "marvel work examples/secops.toml"
+	limit := secops2SleepAfter(t, secops1Read(t, "docs", "media", "secops2.tape"), cmd)
+	files := map[string]string{
+		"bin/marvel": secops1HangWithChild,
+		"bin/hang":   secops1Hang,
+	}
+	out, took, dir := secops1Pane(t, files, cmd+"\necho went-on-$((40+2))\nexit\n")
+	if !strings.Contains(out, "went-on-42") || took > limit+2*time.Second {
+		t.Errorf("work-deadline: a %q that never returns held the pane for %s; it must be ended within the %s secops2.tape sleeps after it, output %q", cmd, took.Round(time.Second), limit, out)
+	}
+	if took < limit/2 {
+		t.Errorf("work-waits: marvel work was ended after %s of a %s slot; a healthy call needs time to answer", took.Round(time.Second), limit)
+	}
+	recorded, alive := secops1Alive(t, filepath.Join(dir, "pids"))
+	if recorded != 2 || len(alive) != 0 {
+		t.Errorf("work-gone: want the hung stand-in and its child both ended with KILL; recorded %d, still running %v", recorded, alive)
+	}
+}
+
+func TestSecops2TapeDriverRunsUnderADeadline(t *testing.T) {
+	t.Parallel()
+	const cmd = "scripts/secops-reel.sh 2"
+	limit := secops2SleepAfter(t, secops1Read(t, "docs", "media", "secops2.tape"), cmd)
+	files := map[string]string{
+		"bin/marvel":     "#!/bin/bash\nexit 0\n",
+		"bin/hang":       secops1Hang,
+		cmd[:len(cmd)-2]: secops1HangWithChild,
+	}
+	input := "marvel work examples/secops.toml\n" + cmd + "\necho went-on-$((40+2))\nexit\n"
+	out, took, dir := secops1Pane(t, files, input)
+	if !strings.Contains(out, "went-on-42") || took > limit+2*time.Second {
+		t.Errorf("driver-deadline: a driver that never returns held the pane for %s; it must be ended within the %s secops2.tape sleeps after it, output %q", took.Round(time.Second), limit, out)
+	}
+	if took < limit/2 {
+		t.Errorf("driver-waits: the driver was ended after %s of a %s slot; the deadline of the line before must not carry over", took.Round(time.Second), limit)
+	}
+	recorded, alive := secops1Alive(t, filepath.Join(dir, "pids"))
+	if recorded != 2 || len(alive) != 0 {
+		t.Errorf("driver-gone: want the hung driver and its child both ended with KILL; recorded %d, still running %v", recorded, alive)
 	}
 }
