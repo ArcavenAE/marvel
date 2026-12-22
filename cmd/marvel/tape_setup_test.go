@@ -350,7 +350,7 @@ tape_teardown
 }
 
 // The tape's first visible command must find a daemon that answers, so the
-// setup returns only after `marvel get sessions` succeeds.
+// setup returns only after the daemon has finished adopting.
 // A daemon that answers after the old 3 second window, as one does on a host
 // under load, is waited for: the setup returns once it answers.
 func TestTapeSetupWaitsForASlowDaemon(t *testing.T) {
@@ -373,11 +373,11 @@ if kill -0 "$pid" 2>/dev/null; then echo "daemon-still-up"; fi
 func TestTapeSetupReturnsOnlyOnceTheDaemonAnswers(t *testing.T) {
 	r := newTapeRepo(t, true)
 	out, status := r.run(t, nil, `
-marvel get sessions && echo answered
+marvel reap && echo answered
 tape_teardown
 `)
 	if status != 0 || !strings.Contains(out, "answered") {
-		t.Errorf("get sessions did not answer right after the setup (status %d):\n%s", status, out)
+		t.Errorf("reap did not answer right after the setup (status %d):\n%s", status, out)
 	}
 }
 
@@ -536,8 +536,8 @@ func TestTapeSetupEndsAnUnansweringDaemonByPid(t *testing.T) {
 	if status == 0 || strings.Contains(out, "setup-returned") {
 		t.Errorf("the setup returned 0 for a daemon that never answered:\n%s", out)
 	}
-	if !strings.Contains(out, "did not answer") {
-		t.Errorf("the failure does not say the daemon did not answer:\n%s", out)
+	if !strings.Contains(out, "did not finish adopting") {
+		t.Errorf("the failure does not say the daemon did not finish adopting:\n%s", out)
 	}
 	pid := logPID(r.logText(t), "marvel daemon")
 	if pid == 0 {

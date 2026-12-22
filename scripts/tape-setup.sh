@@ -8,7 +8,8 @@
 #   Type `source scripts/tape-setup.sh || exit 1` Enter
 #
 # It leaves the shell with a scratch HOME, a scratch TMUX_TMPDIR, bin/ first on
-# PATH, and a marvel daemon that answers `marvel get sessions`. The tape's own
+# PATH, and a marvel daemon that has finished adopting tmux state, so it
+# accepts `marvel work` and `marvel run` (it answers `marvel reap`). The tape's own
 # commands then run as they are shown, with no --socket. A tape's hidden
 # teardown calls tape_teardown.
 #
@@ -48,6 +49,29 @@ _tape_wait_gone() {
     ((SECONDS < end)) || return 1
     sleep 0.2
   done
+}
+
+# _tape_bounded runs a command with its output dropped and returns its status,
+# or 124 if it was still running after the given number of seconds and had to be
+# ended. Stock macOS has no timeout. The command is a background job of this
+# shell, so marvel is run directly, with no subshell around it that would take
+# the TERM instead. The job notices are silenced, since this file is sourced
+# into interactive shells.
+_tape_bounded() {
+  local limit=$1 job end
+  shift
+  { "$@" >/dev/null 2>&1 & } 2>/dev/null
+  job=$!
+  end=$((SECONDS + limit))
+  while kill -0 "$job" 2>/dev/null; do
+    if ((SECONDS > end)); then
+      kill -TERM "$job" 2>/dev/null || true
+      { wait "$job"; } 2>/dev/null || true
+      return 124
+    fi
+    sleep 0.2
+  done
+  { wait "$job"; } 2>/dev/null
 }
 
 # _tape_end_daemon ends the daemon this shell started: TERM by pid, KILL by pid
@@ -111,13 +135,17 @@ tape_setup() {
   local limit=${TAPE_SETUP_WAIT:-30} end
   end=$((SECONDS + limit))
   local why=""
-  until marvel get sessions >/dev/null 2>&1; do
+  # The daemon answers `get sessions` while it adopts tmux state, and refuses
+  # `work` and `run` until it is done (marvel#1818). `reap` with no flags only
+  # lists, and it is held until adoption ends, so a reap that answers means the
+  # next `work` is accepted.
+  until _tape_bounded 5 marvel reap; do
     if ! kill -0 "$pid" 2>/dev/null; then
       why="the daemon exited; see $scratch/daemon.out"
       break
     fi
     if ((SECONDS >= end)); then
-      why="the daemon did not answer within ${limit}s; see $scratch/daemon.out"
+      why="the daemon did not finish adopting within ${limit}s; see $scratch/daemon.out"
       break
     fi
     sleep 0.3
