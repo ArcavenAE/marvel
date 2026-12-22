@@ -146,9 +146,11 @@ Reel 3, "Seat down" (`docs/media/secops3.tape`):
    role has one replica, so it comes back as `-g1-0` (see the premises
    table); the reel shows the row go and return, with a new age.
 3. The replacement prints `resuming: INC-0042 opened, owner commander` from
-   its journal.
+   its journal; `marvel capture secops/incident-response-commander-g1-0 -S 0 -E 1`
+   shows that line in the typing pane.
 4. The driver delivers the next hop, and the chain finishes.
-5. `marvel events` closes the reel on the kill and spawn records.
+5. `marvel events --kind session.deleted` closes the reel on the kill record;
+   the spawn is shown by the watch row, which goes and returns with a new age.
 
 Each reel runs under 60 seconds.
 
