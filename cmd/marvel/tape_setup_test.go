@@ -27,7 +27,11 @@ const tapeSetupScript = "tape-setup.sh"
 
 // stubMarvel stands in for bin/marvel. It logs every call with the HOME it was
 // given. `daemon` answers after STUB_UP_DELAY seconds (0.3 by default), unless the run sets STUB_NEVER_UP, and
-// ends when `stop --teardown` is called or after STUB_LIFE seconds (a minute by
+// finishes adopting STUB_ADOPT_DELAY seconds after that (none by default; never
+// with STUB_NEVER_ADOPT). Until then `get sessions` answers and `reap` is
+// refused with the daemon's own text, the way a daemon that is still adopting
+// tmux state does. STUB_REAP_HANG=N makes `reap` sleep N seconds instead of
+// answering. Every reap answer is logged as a reap-result line. The daemon ends when `stop --teardown` is called or after STUB_LIFE seconds (a minute by
 // default). With STUB_IGNORE_STOP set, `stop --teardown` is logged and does
 // nothing, so only a signal to the daemon's pid can end it early.
 const stubMarvel = `#!/usr/bin/env bash
@@ -36,11 +40,24 @@ echo "marvel $* HOME=$HOME TMUX_TMPDIR=${TMUX_TMPDIR:-} PID=$$" >>"$log"
 case "$1 $2" in
 daemon\ *|daemon)
   mkdir -p "$HOME/.marvel/run"
-  [[ -n "${STUB_NEVER_UP:-}" ]] || { sleep "${STUB_UP_DELAY:-0.3}"; touch "$HOME/.marvel/up"; }
+  [[ -n "${STUB_NEVER_UP:-}" ]] || {
+    sleep "${STUB_UP_DELAY:-0.3}"; touch "$HOME/.marvel/up"
+    [[ -n "${STUB_NEVER_ADOPT:-}" ]] || { sleep "${STUB_ADOPT_DELAY:-0}"; touch "$HOME/.marvel/adopted"; }
+  }
   end=$((SECONDS + ${STUB_LIFE:-60}))
   while [[ ! -e "$HOME/.marvel/stopped" ]] && ((SECONDS < end)); do sleep 0.1; done
   ;;
 "get sessions") [[ -e "$HOME/.marvel/up" ]] ;;
+reap\ *|reap)
+  [[ -z "${STUB_REAP_HANG:-}" ]] || exec sleep "$STUB_REAP_HANG"
+  if [[ -e "$HOME/.marvel/adopted" ]]; then
+    echo "reap-result ok" >>"$log"
+  else
+    echo "reap-result refused" >>"$log"
+    echo "Error: daemon is starting: adopting tmux state, retry" >&2
+    exit 1
+  fi
+  ;;
 "stop --teardown") [[ -n "${STUB_IGNORE_STOP:-}" ]] || touch "$HOME/.marvel/stopped" ;;
 esac
 `
@@ -361,6 +378,126 @@ tape_teardown
 `)
 	if status != 0 || !strings.Contains(out, "answered") {
 		t.Errorf("get sessions did not answer right after the setup (status %d):\n%s", status, out)
+	}
+}
+
+// logLines returns the stub log's lines that start with prefix.
+func logLines(log, prefix string) []string {
+	var out []string
+	for _, line := range strings.Split(log, "\n") {
+		if strings.HasPrefix(line, prefix) {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// The daemon answers `get sessions` while it adopts tmux state, and refuses
+// every state-changing verb until it has finished (marvel#1818). `reap` with no
+// flags only lists, and it is held until adoption ends, so the setup waits on it:
+// the first `marvel work` after the setup then meets a daemon that accepts it.
+func TestTapeSetupWaitsForAdoption(t *testing.T) {
+	r := newTapeRepo(t, true)
+	out, status := r.run(t, []string{"STUB_ADOPT_DELAY=2"}, fmt.Sprintf(`
+echo setup-returned >>%q
+marvel reap; echo "reap-first-after-setup=$?"
+tape_teardown
+`, r.log))
+	if status != 0 {
+		t.Fatalf("the setup failed with status %d:\n%s", status, out)
+	}
+	if !strings.Contains(out, "reap-first-after-setup=0") {
+		t.Errorf("the first reap after the setup was refused, so the daemon was still adopting when the setup returned:\n%s", out)
+	}
+	lines := strings.Split(r.logText(t), "\n")
+	ok, returned := -1, -1
+	for i, line := range lines {
+		if line == "reap-result ok" && ok < 0 {
+			ok = i
+		}
+		if line == "setup-returned" && returned < 0 {
+			returned = i
+		}
+	}
+	if ok < 0 || returned < 0 || ok > returned {
+		t.Errorf("the setup returned before a reap succeeded (first ok at log line %d, setup-returned at %d):\n%s", ok, returned, r.logText(t))
+	}
+}
+
+// A daemon that never finishes adopting fails the setup within the wait, says
+// so, and is ended by its pid.
+func TestTapeSetupFailsWhenAdoptionNeverEnds(t *testing.T) {
+	r := newTapeRepo(t, true)
+	began := time.Now()
+	out, status := r.run(t, []string{"TAPE_SETUP_WAIT=3", "STUB_NEVER_ADOPT=1", "STUB_IGNORE_STOP=1", "STUB_LIFE=60"}, "echo setup-returned")
+	if took := time.Since(began); took > 15*time.Second {
+		t.Errorf("the setup took %s to give up on a daemon that never finished adopting (the wait is 3s)", took.Round(time.Second))
+	}
+	if status == 0 || strings.Contains(out, "setup-returned") {
+		t.Errorf("the setup returned 0 for a daemon that never finished adopting:\n%s", out)
+	}
+	if !strings.Contains(out, "did not finish adopting") {
+		t.Errorf("the failure does not say the daemon did not finish adopting:\n%s", out)
+	}
+	pid := logPID(r.logText(t), "marvel daemon")
+	if pid == 0 {
+		t.Fatalf("no daemon pid in the stub log:\n%s", r.logText(t))
+	}
+	if !endedByPid(t, r, pid, 15*time.Second) {
+		t.Errorf("the daemon (pid %d) was still running 15s after the setup failed", pid)
+	}
+}
+
+// A reap that hangs is ended by the setup's own bound, so the setup still
+// returns within its wait plus that bound, fails, and leaves no reap behind.
+func TestTapeSetupBoundsAHangingReap(t *testing.T) {
+	r := newTapeRepo(t, true)
+	began := time.Now()
+	out, status := r.run(t, []string{"TAPE_SETUP_WAIT=3", "STUB_REAP_HANG=30", "STUB_IGNORE_STOP=1", "STUB_LIFE=60"}, "echo setup-returned")
+	// The wait (3s), the call bound (5s) and about 2s to end the call and the daemon.
+	if took := time.Since(began); took > 10*time.Second {
+		t.Errorf("the setup took %s, want it within the 3s wait plus the 5s call bound and about 2s", took.Round(time.Second))
+	}
+	if status == 0 || strings.Contains(out, "setup-returned") {
+		t.Errorf("the setup returned 0 although no reap ever answered:\n%s", out)
+	}
+	calls := logLines(r.logText(t), "marvel reap")
+	if len(calls) == 0 {
+		t.Fatalf("the setup never called marvel reap:\n%s", r.logText(t))
+	}
+	for _, line := range calls {
+		pid := logPID(line, "marvel reap")
+		if pid == 0 {
+			continue
+		}
+		t.Cleanup(func() {
+			if args, _ := procargs.Read(pid); strings.Contains(strings.Join(args, " "), "sleep") {
+				_ = exec.Command("kill", "-TERM", strconv.Itoa(pid)).Run()
+			}
+		})
+		if pidAlive(pid) {
+			t.Errorf("a reap call (pid %d) was still running after the setup failed", pid)
+		}
+	}
+	if pid := logPID(r.logText(t), "marvel daemon"); pid != 0 {
+		endedByPid(t, r, pid, 15*time.Second)
+	}
+}
+
+// A daemon that dies is reported as dead at once, not as slow: the setup does
+// not wait out its 20 seconds.
+func TestTapeSetupFailsFastWhenTheDaemonDies(t *testing.T) {
+	r := newTapeRepo(t, true)
+	began := time.Now()
+	out, status := r.run(t, []string{"TAPE_SETUP_WAIT=20", "STUB_NEVER_UP=1", "STUB_LIFE=1"}, "echo setup-returned")
+	if took := time.Since(began); took > 10*time.Second {
+		t.Errorf("the setup took %s to notice that the daemon had exited (the wait is 20s)", took.Round(time.Second))
+	}
+	if status == 0 || strings.Contains(out, "setup-returned") {
+		t.Errorf("the setup returned 0 for a daemon that had exited:\n%s", out)
+	}
+	if !strings.Contains(out, "the daemon exited") {
+		t.Errorf("the failure does not say the daemon exited:\n%s", out)
 	}
 }
 
