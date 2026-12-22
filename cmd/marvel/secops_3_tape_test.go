@@ -222,6 +222,8 @@ func TestSecops3TranscriptShowsTheResume(t *testing.T) {
 	}
 }
 
+var secops3EventHeader = regexp.MustCompile(`^TIME\s+SEV\s+KIND\s+SESSION\s+MESSAGE$`)
+
 var secops3EventRow = regexp.MustCompile(`^<time>\s+info\s+session\.deleted\s+` + regexp.QuoteMeta(secops3Commander) + `\s+session deleted$`)
 
 // The events block is the header and the one kill record, with the clock in the
@@ -237,8 +239,8 @@ func TestSecops3TranscriptEndsOnTheKillRecordAndTheTenHops(t *testing.T) {
 		t.Errorf("the events block and the log after it hold %d lines, want the header, the kill record and the %d hops: %q", len(block), len(secops1Hops), block)
 		return
 	}
-	if !strings.HasPrefix(block[0], "TIME") || !strings.Contains(block[0], "KIND") {
-		t.Errorf("the first line after the events command is %q, want the table header", block[0])
+	if !secops3EventHeader.MatchString(block[0]) {
+		t.Errorf("the first line after the events command is %q, want the table header TIME, SEV, KIND, SESSION, MESSAGE", block[0])
 	}
 	if !secops3EventRow.MatchString(block[1]) {
 		t.Errorf("the kill record is %q, want <time>, info, session.deleted, %s and \"session deleted\"", block[1], secops3Commander)
@@ -385,9 +387,10 @@ func TestSecopsSeatDownResumes(t *testing.T) {
 	t.Parallel()
 	r := runSecopsReel(t, secops3SeatDownScript())
 	text := r.output()
-	if !strings.Contains(text, "driver-status=0\n") {
-		t.Fatalf("driver-status: scripts/secops-reel.sh 3 must run the reel and exit 0; output:\n%s", text)
-	}
+	// The premise comes before the driver's status: the driver's kill step waits
+	// on the pane of the seat under its known name, so a replacement that comes
+	// back under another name makes it exit nonzero, and the name the replacement
+	// has must be reported in that case, not hidden behind the driver's timeout.
 	names, ok := between(text, "names")
 	if !ok {
 		t.Fatalf("the run never listed the commander seats; output:\n%s", text)
@@ -400,6 +403,9 @@ func TestSecopsSeatDownResumes(t *testing.T) {
 	}
 	if want := []string{"incident-response-commander-g1-0"}; !slices.Equal(seen, want) {
 		t.Fatalf("premise: the replacement comes back as %q, but the premise check found %q; the reel's kill, wait and capture name that seat, so they need the name it has now", seen, want)
+	}
+	if !strings.Contains(text, "driver-status=0\n") {
+		t.Fatalf("driver-status: scripts/secops-reel.sh 3 must run the reel and exit 0; output:\n%s", text)
 	}
 	pane, ok := between(text, "pane")
 	if !ok {
@@ -547,7 +553,7 @@ func TestSecops3DesignMatchesTheReel(t *testing.T) {
 	for _, want := range []string{
 		"marvel capture " + secops3Commander + " -S 0 -E 1",
 		"marvel events --kind session.deleted",
-		"watch",
+		"watch row",
 	} {
 		if !strings.Contains(section, want) {
 			t.Errorf("the Reel 3 section of docs/design/secops-demo-reels.md does not hold %q", want)
@@ -562,7 +568,10 @@ func TestSecops3DesignMatchesTheReel(t *testing.T) {
 // a shell with set -u. macOS ships bash 3.2, where expanding an empty array
 // under set -u is an error, and a teardown with no seat and no tmux server left
 // reads three empty arrays. This runs the teardown under /bin/bash where that
-// bash is older than 4.4; where it is not, the test is skipped and says so.
+// bash is older than 4.4; where it is not, the test is skipped and says so. CI
+// runs it on macOS, where /bin/bash is 3.2, in its own step of the
+// restructure-macos job in .github/workflows/ci.yml, through scripts/no-skips.sh,
+// so a skip there fails the job.
 func TestSecopsReelHelpersSurviveSetUOnBash32(t *testing.T) {
 	const bash = "/bin/bash"
 	out, err := exec.Command(bash, "-c", `echo "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}"`).Output()
