@@ -132,7 +132,7 @@ func TestFreehandStaleWithNoResultLine(t *testing.T) {
 		partial bool
 	}{
 		"no result line": {nil, true},
-		"a result line":  {[]streamStep{{line: freehandResult}}, false},
+		"a result line":  {[]streamStep{freehandEnd(3400, 60)}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
