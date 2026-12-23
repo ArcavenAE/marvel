@@ -75,6 +75,9 @@ type StreamParserConfig struct {
 	AgentID   string
 	Workspace string
 	Clock     func() time.Time
+	// Home is the seat's private harness home, "" when it has none. A parser
+	// that reads its harness's own session store reads only under it.
+	Home string
 }
 
 // NewStreamParser returns the parser for a stream format. Unknown

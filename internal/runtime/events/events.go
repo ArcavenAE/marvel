@@ -171,6 +171,9 @@ type RequestUsage struct {
 	// level. Claude ships the field on every assistant line, null for
 	// the main agent.
 	ParentToolUseID string `json:"parent_tool_use_id,omitempty"`
+	// Level is the context level the harness records itself, else 0. When it
+	// is set the token classes above are the session's running totals.
+	Level int `json:"level,omitempty"`
 }
 
 // Subagent reports a request made inside a tool call rather than by the
