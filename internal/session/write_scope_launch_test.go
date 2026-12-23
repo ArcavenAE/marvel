@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -103,6 +104,18 @@ func TestScopedLaunchHeldWhenUnstaged(t *testing.T) {
 	edit := func(r *sandboxRig, f func(*api.Role)) {
 		_ = r.store.UpdateTeam("w/squad", func(tm *api.Team) error { f(&tm.Roles[0]); return nil })
 	}
+	reasons := map[string]string{
+		"no sandbox-exec":           "the privacy-folder deny cannot be staged",
+		"not darwin":                "works on macOS only",
+		"privacy switch off":        "the privacy-folder deny cannot be staged",
+		"role opted out":            "the privacy-folder deny cannot be staged",
+		"no recorded scope":         "no write scope was recorded",
+		"missing entry":             "does not exist or cannot be opened",
+		"no private home":           "no private harness home",
+		"profile folder unwritable": "the profile cannot be staged",
+		"command not simple":        "the launch command holds",
+		"TMPDIR outside the scope":  "is outside what it may write",
+	}
 	cases := map[string]func(r *sandboxRig, sess *api.Session){
 		"no sandbox-exec":    func(r *sandboxRig, _ *api.Session) { r.mgr.SandboxExec = filepath.Join(r.copies, "absent") },
 		"not darwin":         func(r *sandboxRig, _ *api.Session) { r.mgr.GOOS = "linux" },
@@ -132,8 +145,8 @@ func TestScopedLaunchHeldWhenUnstaged(t *testing.T) {
 			r, sess := scopeLaunch(t, false)
 			breakIt(r, sess)
 			plan, why := started(r, sess)
-			if why == "" {
-				t.Errorf("not held; command %q", plan.command)
+			if want := reasons[name]; want == "" || !strings.Contains(why, want) {
+				t.Errorf("held for %q, want %q; command %q", why, want, plan.command)
 			}
 		})
 	}
@@ -195,8 +208,9 @@ func TestRunSandboxedCarriesWriteBlock(t *testing.T) {
 	if w < 0 || p < w {
 		t.Errorf("the run lacks the seat's block, or it is after the privacy block:\n%s", plan.Composed)
 	}
-	if plan.Prefix[0] == r.exec {
-		t.Errorf("the run does not close inherited descriptors: %v", plan.Prefix[:2])
+	want := append(closeDescriptorsArgv(), r.exec, "-p")
+	if len(plan.Prefix) < len(want) || !slices.Equal(plan.Prefix[:len(want)], want) {
+		t.Errorf("the run does not close inherited descriptors before sandbox-exec: %q", plan.Prefix)
 	}
 }
 

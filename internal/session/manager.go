@@ -1754,6 +1754,7 @@ func commitLaunchRecord(live, sess *api.Session, paneID string, pid int) {
 	live.SystemPromptSha256 = sess.SystemPromptSha256
 	// Why this launch started without the privacy-folder deny, kept for doctor.
 	live.TCCDenyNote = sess.TCCDenyNote
+	live.WriteBlock = sess.WriteBlock
 	// Why this launch started without a secret its role declares, for doctor.
 	live.SecretNote = sess.SecretNote
 }
@@ -2334,6 +2335,8 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 	// The reason a launch started without the privacy-folder deny is the launch's
 	// too, set where the deny is dropped and read by marvel doctor.
 	sess.TCCDenyNote = ""
+	// The write rule is this launch's too: run-sandboxed composes from it.
+	sess.WriteBlock = ""
 	// Look up team and role for full adapter context. Store returns
 	// snapshots — taking addresses of these locals is safe because the
 	// adapter is read-only and the LaunchContext doesn't outlive this
@@ -2422,7 +2425,9 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 		// No profile of its own: the default deny of the privacy folders, staged
 		// alone. It is not handed to the adapter as a profile in force, since it
 		// is not containment.
-		sbPlan = m.stageTCCOnly(sess)
+		if role.WritePaths == nil {
+			sbPlan = m.stageTCCOnly(sess)
+		}
 	} else if lctx.Placement != api.PlacementContainer && m.tccWanted(*role) {
 		// The deny is wanted and sandbox-exec is not there, so the seat starts
 		// without it and says so, the same as a staging failure.
@@ -2481,6 +2486,18 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 		return launchPlan{homeRefusal: hold.why, homeRefusalKind: hold.kind}
 	}
 
+	// A role with write_paths is staged here, after the harness home is made,
+	// since the write block names it and the login link
+	// (docs/design/seat-write-scope.md section 5). Anything missing holds the
+	// launch; it is never started with the privacy deny alone or raw.
+	if role.WritePaths != nil {
+		scoped, fail := m.stageWriteScope(sess, lctx, adapter, team, *role, sbPlan)
+		if fail != nil {
+			return launchPlan{sandboxFail: fail}
+		}
+		sbPlan = scoped
+	}
+
 	// Ask before building: an adapter that never streams (or one asked
 	// for an interactive launch) should cost no filesystem work.
 	if m.streams(adapter, lctx) {
@@ -2514,6 +2531,20 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 	}
 
 	plan := launchPlan{command: result.Command, env: result.Env, firstPrompt: result.FirstPrompt, sandbox: sbPlan}
+	if sbPlan != nil && sbPlan.scoped {
+		if plan.env == nil {
+			plan.env = map[string]string{}
+		}
+		for k, v := range sbPlan.env {
+			if plan.env[k] == "" {
+				plan.env[k] = v
+			}
+		}
+		if why := tmpOutside(plan.env, sbPlan.writable); why != "" {
+			_ = os.Remove(sbPlan.copyPath)
+			return launchPlan{sandboxFail: scopeFailure(sess, why)}
+		}
+	}
 	if byFile && tokenFile == "" {
 		delete(plan.env, api.HeartbeatTokenEnv)
 	}

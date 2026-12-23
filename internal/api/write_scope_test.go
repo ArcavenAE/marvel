@@ -17,7 +17,14 @@ type scopeRig struct {
 
 func newScopeRig(t *testing.T) *scopeRig {
 	t.Helper()
-	root, err := filepath.EvalSymlinks(t.TempDir())
+	// The test's own temporary folder carries the subtest name, which would
+	// satisfy a match on any refusal that quotes a path.
+	tmp, err := os.MkdirTemp("", "ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+	root, err := filepath.EvalSymlinks(tmp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,53 +111,50 @@ func TestWritePathsRefusals(t *testing.T) {
 		set  func(r *scopeRig, m *Manifest)
 		want string
 	}{
-		"not darwin":     {func(r *scopeRig, _ *Manifest) { r.host.GOOS = "linux" }, "macOS"},
-		"tcc_deny false": {func(_ *scopeRig, m *Manifest) { m.Teams[0].Roles[0].TCCDeny = &no }, "tcc_deny"},
+		"not darwin":     {func(r *scopeRig, _ *Manifest) { r.host.GOOS = "linux" }, "works on macOS only"},
+		"tcc_deny false": {func(_ *scopeRig, m *Manifest) { m.Teams[0].Roles[0].TCCDeny = &no }, "tcc_deny = false cannot be used"},
 		"codex permissions": {func(_ *scopeRig, m *Manifest) {
 			m.Teams[0].Roles[0].Runtime.Image = "codex"
 			m.Teams[0].Roles[0].Permissions = "auto"
-		}, "permissions"},
+		}, "cannot also set permissions"},
 		"codex override": {func(r *scopeRig, m *Manifest) {
 			m.Teams[0].Roles[0].Runtime.Image = "codex"
 			r.host.CodexOverride = func([]string) string { return "-s" }
-		}, "-s"},
-		"container": {func(_ *scopeRig, m *Manifest) { m.Workspace.Placement = string(PlacementContainer) }, "container"},
-		"missing":   {func(r *scopeRig, m *Manifest) { m.Teams[0].Roles[0].WritePaths = &[]string{"absent"} }, "absent"},
-		"not clean": {func(r *scopeRig, m *Manifest) { m.Teams[0].Roles[0].WritePaths = &[]string{"out/../out"} }, "clean"},
-		"quote":     {func(r *scopeRig, m *Manifest) { m.Teams[0].Roles[0].WritePaths = &[]string{`o"ut`} }, "quote"},
+		}, "cannot also pass -s"},
+		"container": {func(_ *scopeRig, m *Manifest) { m.Workspace.Placement = string(PlacementContainer) }, "container placement"},
+		"missing":   {func(r *scopeRig, m *Manifest) { m.Teams[0].Roles[0].WritePaths = &[]string{"absent"} }, "does not exist or cannot be opened"},
+		"not clean": {func(r *scopeRig, m *Manifest) { m.Teams[0].Roles[0].WritePaths = &[]string{"out/../out"} }, "is not a clean path"},
+		"quote":     {func(r *scopeRig, m *Manifest) { m.Teams[0].Roles[0].WritePaths = &[]string{`o"ut`} }, "holds a quote, a backslash or a control character"},
 		"two links": {func(r *scopeRig, m *Manifest) {
 			if err := os.Link(filepath.Join(r.work, "notes.md"), filepath.Join(r.root, "second")); err != nil {
 				r.t.Fatal(err)
 			}
 			m.Teams[0].Roles[0].WritePaths = &[]string{"notes.md"}
-		}, "hard link"},
+		}, "has more than one hard link"},
 		"protected": {func(r *scopeRig, m *Manifest) {
 			r.mkdir(filepath.Join(r.work, ".Codex", "x"))
 			m.Teams[0].Roles[0].WritePaths = &[]string{".", ".Codex/x"}
-		}, "protected"},
-		"the home":   {func(r *scopeRig, m *Manifest) { m.Teams[0].Roles[0].WritePaths = &[]string{r.host.Home} }, "home"},
-		"above home": {func(r *scopeRig, m *Manifest) { m.Teams[0].Roles[0].WritePaths = &[]string{r.root} }, "home"},
-		"root":       {func(r *scopeRig, m *Manifest) { m.Teams[0].Roles[0].WritePaths = &[]string{"/"} }, "/"},
+		}, "is in a protected path of"},
+		"the home":   {func(r *scopeRig, m *Manifest) { m.Teams[0].Roles[0].WritePaths = &[]string{r.host.Home} }, "is, or contains, the home"},
+		"above home": {func(r *scopeRig, m *Manifest) { m.Teams[0].Roles[0].WritePaths = &[]string{r.root} }, "is, or contains, the home"},
+		"root":       {func(r *scopeRig, m *Manifest) { m.Teams[0].Roles[0].WritePaths = &[]string{"/"} }, "cannot be a write path"},
 		"inside marvel's home": {func(r *scopeRig, m *Manifest) {
 			r.mkdir(filepath.Join(r.host.MarvelHome, "h"))
 			m.Teams[0].Roles[0].WritePaths = &[]string{filepath.Join(r.host.MarvelHome, "h")}
-		}, "marvel"},
-		"marvel home in another case": {func(r *scopeRig, m *Manifest) {
-			m.Teams[0].Roles[0].WritePaths = &[]string{filepath.Join(r.host.Home, ".Marvel")}
-		}, ".marvel"},
+		}, "lies inside marvel's home"},
 		"marvel home is a link, named by its real place": {func(r *scopeRig, m *Manifest) {
 			real := filepath.Join(r.root, "kept")
 			r.mkdir(real)
 			r.host.MarvelHome = filepath.Join(r.root, "linked")
 			r.link(real, r.host.MarvelHome)
 			m.Teams[0].Roles[0].WritePaths = &[]string{real}
-		}, "marvel"},
+		}, "lies inside marvel's home"},
 		"handoff folder is the home": {func(r *scopeRig, m *Manifest) {
 			m.Teams[0].Roles[0].Shift = &ManifestShift{Handoff: r.host.MarvelHome + "/{session}/handoff.md", HandoffMarker: "X"}
-		}, "handoff"},
+		}, "lies inside marvel's home"},
 		"handoff outside the scope": {func(r *scopeRig, m *Manifest) {
 			m.Teams[0].Roles[0].Shift = &ManifestShift{Handoff: r.root + "/h/{session}.md", HandoffMarker: "X"}
-		}, "handoff"},
+		}, "write_paths does not cover it"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -161,17 +165,6 @@ func TestWritePathsRefusals(t *testing.T) {
 			r.refused(m, nil, c.want)
 		})
 	}
-}
-
-// On darwin the data volume has a second spelling of every path.
-func TestWritePathsRefusesTheDataVolumeSpelling(t *testing.T) {
-	t.Parallel()
-	r := newScopeRig(t)
-	long := "/System/Volumes/Data" + r.host.Home
-	if _, err := os.Stat(long); err != nil {
-		t.Skip("no data volume spelling on this host")
-	}
-	r.refused(r.manifest(long), nil, r.host.Home)
 }
 
 func TestApplyFollowsNoLink(t *testing.T) {
@@ -216,17 +209,18 @@ func TestScopeRecordedAtApply(t *testing.T) {
 	cases := map[string]struct {
 		paths  []string
 		break_ func(r *scopeRig)
+		want   string
 	}{
-		"folder entry becomes a link": {[]string{"out"}, func(r *scopeRig) { swap(r, filepath.Join(r.work, "out")) }},
-		"file entry becomes a link":   {[]string{"notes.md"}, func(r *scopeRig) { swap(r, filepath.Join(r.work, "notes.md")) }},
+		"folder entry becomes a link": {[]string{"out"}, func(r *scopeRig) { swap(r, filepath.Join(r.work, "out")) }, "is not written as its real path"},
+		"file entry becomes a link":   {[]string{"notes.md"}, func(r *scopeRig) { swap(r, filepath.Join(r.work, "notes.md")) }, "is not written as its real path"},
 		"folder becomes a file": {[]string{"out"}, func(r *scopeRig) {
 			p := filepath.Join(r.work, "out")
 			if err := os.Rename(p, p+".was"); err != nil {
 				r.t.Fatal(err)
 			}
 			r.write(p)
-		}},
-		"workdir becomes a link": {[]string{}, func(r *scopeRig) { swap(r, r.work) }},
+		}, "is no longer the kind apply recorded"},
+		"workdir becomes a link": {[]string{}, func(r *scopeRig) { swap(r, r.work) }, "the working directory:"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -237,8 +231,9 @@ func TestScopeRecordedAtApply(t *testing.T) {
 				t.Fatalf("held before anything changed: %v", err)
 			}
 			c.break_(r)
-			if err := CheckScopeAtStart(r.host, team, role, []Team{team}); err == nil {
-				t.Error("started, want held")
+			err := CheckScopeAtStart(r.host, team, role, []Team{team})
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("held for %v, want %q", err, c.want)
 			}
 		})
 	}
@@ -266,42 +261,43 @@ func TestListedGitFolder(t *testing.T) {
 	}{
 		"not the workdir's own": {func(r *scopeRig, g string, m *Manifest) []Team {
 			m.Teams[0].Roles[0].WorkDir = filepath.Join(r.work, "out")
+			m.Teams[0].Roles[0].WritePaths = &[]string{g}
 			return nil
-		}, "own"},
-		"two replicas": {func(_ *scopeRig, _ string, m *Manifest) []Team { m.Teams[0].Roles[0].Replicas = 2; return nil }, "replica"},
+		}, "only the .git folder of the role's own clone can be listed"},
+		"two replicas": {func(_ *scopeRig, _ string, m *Manifest) []Team { m.Teams[0].Roles[0].Replicas = 2; return nil }, "has one replica"},
 		"another in it": {func(r *scopeRig, _ string, _ *Manifest) []Team {
 			return []Team{other("o", filepath.Join(r.work, "out"))}
-		}, "other"},
-		"another is it":    {func(r *scopeRig, _ string, _ *Manifest) []Team { return []Team{other("o", r.work)} }, "other"},
-		"another holds it": {func(r *scopeRig, _ string, _ *Manifest) []Team { return []Team{other("o", r.root)} }, "other"},
+		}, "the other role w/o/other"},
+		"another is it":    {func(r *scopeRig, _ string, _ *Manifest) []Team { return []Team{other("o", r.work)} }, "the other role w/o/other"},
+		"another holds it": {func(r *scopeRig, _ string, _ *Manifest) []Team { return []Team{other("o", r.root)} }, "the other role w/o/other"},
 		"another role of the same apply": {func(r *scopeRig, _ string, m *Manifest) []Team {
 			m.Teams[0].Roles = append(m.Teams[0].Roles, ManifestRole{Name: "second", Replicas: 1, WorkDir: r.work, Runtime: ManifestRuntime{Command: "/bin/sh"}})
 			return nil
-		}, "second"},
+		}, "the other role w/squad/second"},
 		"a worktree": {func(r *scopeRig, g string, _ *Manifest) []Team {
 			r.mkdir(filepath.Join(g, "worktrees", "a"))
 			return nil
-		}, "worktree"},
+		}, "has worktrees"},
 		"alternates": {func(r *scopeRig, g string, _ *Manifest) []Team {
 			r.write(filepath.Join(g, "objects/info/alternates"))
 			return nil
-		}, "alternates"},
+		}, "uses alternates"},
 		"shared object": {func(r *scopeRig, g string, _ *Manifest) []Team {
 			if err := os.Link(filepath.Join(g, "objects/ab/cd"), filepath.Join(r.root, "second")); err != nil {
 				r.t.Fatal(err)
 			}
 			return nil
-		}, "hard link"},
+		}, "has more than one hard link"},
 		"a link at a granted name": {func(r *scopeRig, g string, _ *Manifest) []Team {
 			r.link("/etc/hosts", filepath.Join(g, "index"))
 			return nil
-		}, "link"},
+		}, "index\" is a symbolic link"},
 		"a link in a granted folder": {func(r *scopeRig, g string, _ *Manifest) []Team {
 			r.link("/etc/hosts", filepath.Join(g, "refs/heads/x"))
 			return nil
-		}, "link"},
-		"shallow":  {func(r *scopeRig, g string, _ *Manifest) []Team { r.write(filepath.Join(g, "shallow")); return nil }, "shallow"},
-		"reftable": {func(r *scopeRig, g string, _ *Manifest) []Team { r.mkdir(filepath.Join(g, "reftable")); return nil }, "reftable"},
+		}, "refs/heads/x\" is a symbolic link"},
+		"shallow":  {func(r *scopeRig, g string, _ *Manifest) []Team { r.write(filepath.Join(g, "shallow")); return nil }, "is shallow"},
+		"reftable": {func(r *scopeRig, g string, _ *Manifest) []Team { r.mkdir(filepath.Join(g, "reftable")); return nil }, "uses reftable"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

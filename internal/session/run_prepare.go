@@ -49,7 +49,8 @@ func (m *Manager) PrepareRun(sess api.Session, roleText string, req api.RunSandb
 	if err != nil {
 		return nil, fmt.Errorf("the deny block cannot be built: %w", err)
 	}
-	composed, err := ComposeRunProfile(roleText, req.Profile, block)
+	// The write block the seat started with, not the role as it stands now.
+	composed, err := ComposeRunProfile(roleText, req.Profile, sess.WriteBlock+block)
 	if err != nil {
 		return nil, err
 	}
@@ -66,5 +67,8 @@ func (m *Manager) PrepareRun(sess api.Session, roleText string, req api.RunSandb
 		return nil, err
 	}
 	prefix := append([]string{m.sandboxExecPath(), "-p", composed}, args...)
+	if sess.WriteBlock != "" {
+		prefix = append(closeDescriptorsArgv(), prefix...)
+	}
 	return &RunPlan{Prefix: prefix, Composed: composed}, nil
 }

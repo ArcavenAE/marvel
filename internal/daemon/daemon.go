@@ -1702,6 +1702,12 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 	workDirAdvisories = append(workDirAdvisories, m.LegacyPlacementNotes(d.store)...)
 	workDirAdvisories = append(workDirAdvisories, m.TrustedFolderNotes(d.store)...)
 
+	// Pre-flight: every write_paths refusal, and the record the launch renders
+	// from (docs/design/seat-write-scope.md section 3).
+	if err := m.RecordWriteScopes(d.sessMgr.ScopeHost(), d.store.ListTeams()); err != nil {
+		return daemonrpc.Response{Error: "apply manifest: " + err.Error()}
+	}
+
 	// Pre-flight: refuse to apply if any role's runtime command/script
 	// isn't resolvable. See ArcavenAE/marvel#9 — without this a missing
 	// binary produced no diagnostic, just a silent pane that exited
