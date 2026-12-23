@@ -119,3 +119,130 @@ func TestWakeDoesNotCountAPairWithNoLiveSeat(t *testing.T) {
 		t.Fatal("wake finished with 1 of 2 slots filled")
 	}
 }
+
+// journaled opens the resume journal and records seats in it, as their launch
+// would have.
+func journaled(f *replFixture, seats ...string) {
+	f.t.Helper()
+	if err := f.store.OpenBolt(filepath.Join(f.t.TempDir(), "marvel.db")); err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { _ = f.store.CloseBolt() })
+	for _, k := range seats {
+		if err := f.store.RecordResume(api.ResumeEntry{
+			Session: k, Workspace: f.ws(), Team: "squad", Role: testShiftRole, LaunchedAt: f.clock.Now(),
+		}); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+// predecessorsOfSpawned runs one reconcile pass and returns the predecessor of
+// each seat of the role that the pass added.
+func predecessorsOfSpawned(f *replFixture) []string {
+	f.t.Helper()
+	before := map[string]bool{}
+	for _, s := range f.store.ListSessionsByTeamRole(f.ws(), "squad", testShiftRole) {
+		before[s.Key()] = true
+	}
+	f.ctrl.ReconcileOnce()
+	var preds []string
+	for _, s := range f.store.ListSessionsByTeamRole(f.ws(), "squad", testShiftRole) {
+		if !before[s.Key()] {
+			preds = append(preds, s.Predecessor)
+		}
+	}
+	return preds
+}
+
+// The successor of a standing pair was ended first and is not started again in
+// the wake pass. Its key is the pair's, so the seat spawned for the other slot
+// does not take it.
+func TestWakeGivesNoPairKeyToAnotherSlot(t *testing.T) {
+	f := newReplFixture(t, "hib-pairkey")
+	pred := f.seedSeat(0, 1, 2*time.Hour, 0)
+	other := f.seedSeat(1, 1, time.Hour, 0)
+	f.entry(pred, 2, "operator", true, f.clock.Now())
+	succ := f.ws() + "/squad-" + testShiftRole + "-g1-2"
+	if _, err := f.ctrl.Hibernate(f.teamKey, HibernateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{succ, other.Key()} {
+		if err := f.ctrl.HibernateEnd(f.teamKey, k); err != nil {
+			t.Fatal(err)
+		}
+	}
+	journaled(f, succ, other.Key())
+	if err := f.ctrl.Wake(f.teamKey, WakeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	f.failMake = true
+	if preds := predecessorsOfSpawned(f); len(preds) != 1 || preds[0] != other.Key() {
+		t.Fatalf("spawned seats follow %q, want one seat after %s", preds, other.Key())
+	}
+}
+
+// Either seat of a pair being alive fills the pair's slot.
+func TestWakeCountsAPairByEitherSeat(t *testing.T) {
+	for _, gone := range []string{"predecessor", "successor"} {
+		t.Run(gone+" gone", func(t *testing.T) {
+			f := newReplFixture(t, "hib-one-"+gone)
+			pred := f.seedSeat(0, 1, 2*time.Hour, 0)
+			f.seedSeat(1, 1, time.Hour, 0)
+			f.entry(pred, 2, "operator", true, f.clock.Now())
+			key := pred.Key()
+			if gone == "successor" {
+				key = f.ws() + "/squad-" + testShiftRole + "-g1-2"
+			}
+			if err := f.store.UpdateSession(key, func(s *api.Session) error {
+				s.State = api.SessionFailed
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+				live.Hibernate = &api.HibernateMark{State: api.HibernateWaking, Since: f.clock.Now()}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			tm := f.team()
+			f.ctrl.advanceHibernate(&tm, f.clock.Now())
+			if f.team().Hibernate != nil {
+				t.Fatal("the wake stayed open with both slots filled")
+			}
+		})
+	}
+}
+
+// A seat being retired fills no slot: one seat alive, one retiring and one
+// ended is one of two.
+func TestWakeDoesNotCountARetiringSeat(t *testing.T) {
+	f := newReplFixture(t, "hib-retiring")
+	f.seedSeat(0, 1, 2*time.Hour, 0)
+	leaving := f.seedSeat(1, 1, time.Hour, 0)
+	ended := f.seedSeat(2, 1, time.Hour, 0)
+	if _, err := f.ctrl.Hibernate(f.teamKey, HibernateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ctrl.HibernateEnd(f.teamKey, ended.Key()); err != nil {
+		t.Fatal(err)
+	}
+	journaled(f, ended.Key())
+	if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+		live.Retiring = map[string]api.RetireRequest{leaving.Key(): {
+			Session: leaving.Key(), Role: testShiftRole, RequestedAt: f.clock.Now(), Window: time.Hour,
+		}}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ctrl.Wake(f.teamKey, WakeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	preds := predecessorsOfSpawned(f)
+	if f.team().Hibernate == nil || len(preds) != 1 || preds[0] != ended.Key() {
+		t.Fatalf("mark cleared = %t, spawned seats follow %q, want the wake open and one seat after %s",
+			f.team().Hibernate == nil, preds, ended.Key())
+	}
+}
