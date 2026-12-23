@@ -1162,6 +1162,7 @@ freehand has no permission mode and no sandbox of its own, so marvel starts it o
 
 ```toml
 [team.role.runtime]
+image = "freehand"
 command = "freehand"
 mode = "headless"
 prompt = "..."
@@ -1169,6 +1170,8 @@ prompt = "..."
   [team.role.runtime.freehand]
   guard = "/absolute/path/to/guard"
 ```
+
+`image = "freehand"` picks the adapter. Keep it when `command` is a path: without it, a command such as `/opt/bin/freehand` runs as a plain command and none of the checks below apply.
 
 The guard is an executable that gets each command as JSON on stdin; a non-zero exit blocks the command. It reads the command text only, so it is a check and not containment. It does not see MCP tool calls.
 
@@ -1190,12 +1193,12 @@ A refused launch exits 78 and prints `marvel: freehand launch refused: <reason>`
 | `role-env-conflict` | remove `FREEHAND_HOME` from the env of the role and of any account it fails over to |
 | `command` | make `runtime.command` one plain path or name and put the words after it in `runtime.args` |
 | `no-role` | start freehand from a team role, not as an ad hoc session |
-| `model-route` | name `openai.gpt-oss-*` or GPT 5.4 or later, pass no `--provider`, `--api-base` or `--api-key-env`, and use a region that does not start with `cn-` |
+| `model-route` | name `openai.gpt-oss-*` or GPT 5.4 or later, pass no `--provider`, `--api-base` or `--api-key-env`, and use a region of the commercial or government partitions |
 | `role-args` | pass only `--model` and `--effort`, one value each |
 | `key-source` | with `key_source = "command"`, set a `command` not named `freehand` and leave the key out of `seat_secrets` |
 | `no-credential` | supply the key and its mapping |
 
-The routes were measured in `us-east-1` only. The home is reused across launches of a seat and `config.json` is written again at each one. The review folder stays untrusted, so its `AGENTS.md` and project skills are not loaded.
+The routes were measured in `us-east-1` only. The home is reused across launches of a seat and `config.json` is written again at each one. The seat's work folder stays untrusted, so its `AGENTS.md` and project skills are not loaded.
 
 ## Data directory
 
