@@ -43,7 +43,8 @@
         ],
         "Extensions": [
           "Extensions"
-        ]
+        ],
+        "DirectorCommand": "DirectorCommand"
       },
       "Freehand": {
         "Guard": "Guard"

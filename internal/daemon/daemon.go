@@ -910,7 +910,7 @@ func (d *Daemon) adoptAndRun(ctx context.Context, socketPath, network string) er
 	d.sessMgr.SweepSecretFiles()
 	reconcile, what := d.sessMgr.AdoptOrLeave, "AdoptOrLeave"
 	if d.reclaim {
-		reconcile, what = d.sessMgr.AdoptOrKill, "AdoptOrKill"
+		reconcile, what = d.sessMgr.AdoptOrReclaim, "AdoptOrReclaim"
 	}
 	if _, _, err := reconcile(); err != nil {
 		log.Printf("%s on startup: %v", what, err)
@@ -3748,7 +3748,7 @@ func (d *Daemon) setLeafAttached(attached bool, reason string) daemonrpc.Respons
 			"if the file declares one now, run `marvel daemon reexec` to re-read it, then push the leaf credential again with `marvel credential put bus/leaf --value-file <seed-file>` (a reexec drops it, marvel#339); " +
 			"run both with the same --cluster or --socket you used to reach this daemon, since a bare marvel may resolve to a different one"}
 	}
-	changed, err := d.bus.SetLeafAttached(attached)
+	changed, read, err := d.bus.SetLeafAttachedRead(attached)
 	if err != nil {
 		return daemonrpc.Response{Error: fmt.Sprintf("%s: %v", reason, err)}
 	}
@@ -3756,7 +3756,7 @@ func (d *Daemon) setLeafAttached(attached bool, reason string) daemonrpc.Respons
 	if attached {
 		verb = "connected"
 	}
-	if changed {
+	if changed && read {
 		msg := fmt.Sprintf("leaf %s from %s by config reload; local sessions kept", verb, d.bus.Bus().HubURL)
 		events.Emit(d.events, events.Event{Kind: events.KindBusReloaded, Severity: events.SeverityInfo, Message: msg})
 		log.Printf("%s: %s", events.KindBusReloaded, msg)

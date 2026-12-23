@@ -101,6 +101,9 @@ func (c *Codex) SessionHome(ctx *LaunchContext) (SessionHomeSpec, bool) {
 		LinkIn: []string{codexAuthFile},
 		Seed:   codexSeeder(ctx, source),
 		Socket: codexControlSocket,
+		// A codex home belongs to one login: a server left in it may still
+		// hold the old one.
+		PerLogin: true,
 	}, true
 }
 

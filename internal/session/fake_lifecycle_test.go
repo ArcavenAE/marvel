@@ -17,7 +17,7 @@ import (
 // pin a defect: marvel#1510 landed the TmuxDriver interface and the in-memory
 // fake, and no session test ran the manager on the fake. It runs one lifecycle
 // (create, list, status, delete, then CleanupWorkspace) on fake.Driver through
-// the manager, with no tmux server, and pins which of the thirteen TmuxDriver
+// the manager, with no tmux server, and pins which of the fourteen TmuxDriver
 // methods each phase reaches (aae-orc-6qxr4, I-797 S2). It has no red state; it
 // is judged by what it kills when the code under it changes.
 //
@@ -25,14 +25,16 @@ import (
 // a requirement. A pin that a change breaks is updated in the PR that changes the
 // behaviour, with the reason in that PR.
 
-// thirteenMethods is the TmuxDriver method set: nine declared on the interface
-// and the four runtime.PaneController adds.
-var thirteenMethods = []string{
+// fourteenMethods is the TmuxDriver method set: ten declared on the interface
+// and the four runtime.PaneController adds. SessionAttached joined so an
+// unattended reclaim can leave a session someone is attached to.
+var fourteenMethods = []string{
 	"BearerPresence", "CapturePane", "EnvValue", "KillPane", "KillSession", "ListPanes", "ListSessions",
 	"NewPaneAt", "NewSession", "PanePID", "PaneStatus", "PaneStatuses", "SendKeys",
+	"SessionAttached",
 }
 
-func TestTmuxDriverInterfaceIsTheThirteenMethods(t *testing.T) {
+func TestTmuxDriverInterfaceIsTheFourteenMethods(t *testing.T) {
 	t.Parallel()
 	typ := reflect.TypeOf((*TmuxDriver)(nil)).Elem()
 	var got []string
@@ -40,12 +42,12 @@ func TestTmuxDriverInterfaceIsTheThirteenMethods(t *testing.T) {
 		got = append(got, typ.Method(i).Name)
 	}
 	sort.Strings(got)
-	if !slices.Equal(got, thirteenMethods) {
-		t.Errorf("TmuxDriver methods = %v, want %v", got, thirteenMethods)
+	if !slices.Equal(got, fourteenMethods) {
+		t.Errorf("TmuxDriver methods = %v, want %v", got, fourteenMethods)
 	}
 }
 
-// callLog wraps the fake and counts each of the thirteen methods the manager
+// callLog wraps the fake and counts each of the fourteen methods the manager
 // reaches, so a test can say which ones a phase touches.
 type callLog struct {
 	*fake.Driver
@@ -77,6 +79,11 @@ func (c *callLog) take() []string {
 func (c *callLog) ListSessions() ([]string, error) {
 	c.hit("ListSessions")
 	return c.Driver.ListSessions()
+}
+
+func (c *callLog) SessionAttached(n string) (bool, error) {
+	c.hit("SessionAttached")
+	return c.Driver.SessionAttached(n)
 }
 func (c *callLog) NewSession(n string) error  { c.hit("NewSession"); return c.Driver.NewSession(n) }
 func (c *callLog) KillSession(n string) error { c.hit("KillSession"); return c.Driver.KillSession(n) }
