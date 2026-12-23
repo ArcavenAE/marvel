@@ -1,0 +1,8 @@
+{"type": "session", "schema": 1, "id": "20261223-000000-926fde", "path": "/scratch/fh/sessions/20261223-000000-926fde", "version": "0.1.5", "resumed": false}
+{"type": "model_call", "turn": 1}
+{"type": "retry", "reason": "HTTP 429", "status": 429, "wait_s": 0.0, "attempt": 1, "detail": "fixture rate limit", "layer": "stream", "max_retries": 5, "retry_at": 1797984005.177349, "waiting_for_network": false}
+{"type": "retry", "reason": "HTTP 429", "status": 429, "wait_s": 0.0, "attempt": 2, "detail": "fixture rate limit", "layer": "stream", "max_retries": 5, "retry_at": 1797984005.183178, "waiting_for_network": false}
+{"type": "retry", "reason": "HTTP 429", "status": 429, "wait_s": 0.0, "attempt": 3, "detail": "fixture rate limit", "layer": "stream", "max_retries": 5, "retry_at": 1797984005.188921, "waiting_for_network": false}
+{"type": "retry", "reason": "HTTP 429", "status": 429, "wait_s": 0.0, "attempt": 4, "detail": "fixture rate limit", "layer": "stream", "max_retries": 5, "retry_at": 1797984005.194315, "waiting_for_network": false}
+{"type": "retry", "reason": "HTTP 429", "status": 429, "wait_s": 0.0, "attempt": 5, "detail": "fixture rate limit", "layer": "stream", "max_retries": 5, "retry_at": 1797984005.200589, "waiting_for_network": false}
+{"type": "result", "status": "error", "summary": "127.0.0.1 is limiting requests from this account (HTTP 429): fixture rate limit.", "session": "/scratch/fh/sessions/20261223-000000-926fde", "model": "fake-model", "usage": {"model_calls": 0, "tool_calls": 0, "input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}}
