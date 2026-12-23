@@ -1455,15 +1455,20 @@ fixed; there is no setting for them.
   A bad apply that removes a role for even one reconciliation pass, followed by
   its rollback, therefore deletes that role's kept rows.
 - Scaling a role to 0 is unchanged. It deletes rows oldest first until no row
-  holds a slot, so every finished row older than the last live seat goes at
-  once. For a role without a schedule, a running seat holds a replica slot, and
-  so does a headless run that succeeded or exited 78. While any row still holds
-  a slot, each reconciliation pass deletes the oldest remaining rows, one for
-  each slot held, so a finished run of either kind and every finished row older
-  than it go over the following passes, even with no live seat. Once no row
-  holds a slot, the seven days apply to the finished rows left.
+  holds a slot, so every finished row older than the last live seat is deleted
+  over the following reconciliation passes. For a role without a schedule, a
+  pending, running or crash-loop seat holds a replica slot, and so does a
+  headless run that succeeded or exited 78. While any row still holds a slot,
+  each reconciliation pass deletes the oldest remaining rows, up to one for each
+  counted slot, so a finished run of either kind and every finished row older
+  than it go over the following passes, even with no live seat. A standing
+  replacement counts as a slot too, so while one stands a pass can also delete a
+  finished row newer than the live seats. Once no row holds a slot, the seven
+  days apply to the finished rows left.
 - A scheduled role at `replicas = 0` counts a row's slot by firing, so a past
-  run expires.
+  run expires. For a scheduled role, while a current-firing row holds a slot,
+  the same oldest-first scale-down can delete older finished firings before
+  seven-day expiry.
 - A scheduled role keeps its run history in `describe team`. An unscheduled
   row leaves only the event.
 - Rows made by `marvel run` are yours and are never expired.
