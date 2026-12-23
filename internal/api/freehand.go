@@ -16,10 +16,33 @@ type FreehandRuntime struct {
 	// shell command (its pre_bash hook). The adapter refuses a launch without
 	// one.
 	Guard string `toml:"guard,omitempty" yaml:"guard,omitempty"`
+	// KeySource says who supplies the Bedrock key: marvel from seat_secrets
+	// (absent or FreehandKeySeatSecret) or the role's own command
+	// (FreehandKeyCommand).
+	KeySource string `toml:"key_source,omitempty" yaml:"key_source,omitempty"`
 }
 
+// The values of runtime.freehand.key_source.
+const (
+	FreehandKeySeatSecret = "seat_secret"
+	FreehandKeyCommand    = "command"
+)
+
 // freehandKeys are the keys a runtime.freehand table may carry.
-var freehandKeys = []string{"guard"}
+var freehandKeys = []string{"guard", "key_source"}
+
+// Validate refuses a value the table does not take. A nil table is valid.
+func (f *FreehandRuntime) Validate() error {
+	if f == nil {
+		return nil
+	}
+	switch f.KeySource {
+	case "", FreehandKeySeatSecret, FreehandKeyCommand:
+		return nil
+	}
+	return fmt.Errorf("runtime.freehand.key_source %q is not valid (valid: %q, %q)",
+		f.KeySource, FreehandKeySeatSecret, FreehandKeyCommand)
+}
 
 // unknownFreehandKeyError names a key the freehand table does not take, without
 // echoing a value.

@@ -748,9 +748,28 @@ The seeded file is rewritten at every launch; change the manifest or your
 own config instead of editing it.
 
 The homes live under the marvel home, so a temp cleanup never removes a running
-seat's login. A relaunch that carries the session record keeps the home it names, if that
-home is still private to the user and its socket fits. A seat the reconciler
-deletes and respawns has no record, so it gets a home under the current base.
+seat's login.
+
+A codex home belongs to one seat and one login directory. marvel records each
+home it makes, and a seat that starts again under the same name uses it only if
+that record names it for the same login and it is as marvel left it: the
+directory is there and private, and `auth.json` is still the link marvel made.
+Otherwise the seat starts in a new home and the old one is left alone, with the
+seat's codex conversation history, memories, queued work and any skills it saved.
+This happens when the login directory changes, or the link was removed
+or changed, and once for every seat whose home dates from before marvel kept
+this record. A regular file in place of the link is left alone for now, and the
+home is still used. Old homes stay until a person removes them, and removing one
+ends the way back to that login's history.
+
+marvel always makes the link, also when the login directory has no `auth.json`
+yet. An API key sign-in inside such a seat creates the file in the login
+directory, so every seat on that login is then signed in with that key.
+
+If the home cannot be made private, its record cannot be stored or the link
+cannot be made, the seat is not started and marvel tries again. It removes the
+link and the empty directory it had just made. If that fails too, it tries again
+in the same directory, and `marvel describe` says why.
 
 The home path is kept short on purpose. An interactive codex (0.157 and
 later) opens a control socket inside its home, and a unix socket path has a
@@ -1429,6 +1448,11 @@ marvel reap             # list what this daemon does not own, destroy nothing
 marvel reap --confirm   # destroy it
 marvel daemon --reclaim # kill unrecognised state at startup instead of leaving it
 ```
+
+`--reclaim` runs with nobody watching, so it leaves any session a tmux client
+is attached to, with all its panes, and records a `reconcile.left` warning. It
+also leaves the session when tmux cannot say who is attached. `reap --confirm`
+follows a list you have seen and does not make this exception.
 
 `marvel reap` on its own is a query. The listing warns that candidates may
 belong to another running daemon, which is worth taking literally: check before

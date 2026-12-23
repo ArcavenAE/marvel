@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/arcavenae/marvel/internal/api"
 )
 
@@ -29,7 +31,9 @@ const (
 	freehandRefuseTCCDenyOff      = "tcc-deny-off"
 	freehandRefuseRoleEnvConflict = "role-env-conflict"
 	freehandRefuseModelRoute      = "model-route"
+	freehandRefuseRoleArgs        = "role-args"
 	freehandRefuseNoCredential    = "no-credential"
+	freehandRefuseKeySource       = "key-source"
 )
 
 const (
@@ -43,7 +47,7 @@ var freehandOwnedFlags = []string{"--model", "--provider", "--api-base", "--api-
 
 var (
 	freehandGPTOSS = regexp.MustCompile(`^(us\.)?openai\.gpt-oss-`)
-	freehandGPT    = regexp.MustCompile(`^(us\.)?openai\.gpt-(\d+)(?:\.(\d+))?(-|$)`)
+	freehandGPT    = regexp.MustCompile(`^(us\.)?openai\.gpt-(\d)(?:\.(\d+))?(-|$)`)
 	awsRegion      = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-\d+$`)
 )
 
@@ -95,10 +99,17 @@ func (f *Freehand) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 	result := &LaunchResult{Env: env}
 	headless := rt.Mode == api.RuntimeModeHeadless
 	if headless {
-		args = append(args, "--json", "-p", rt.Prompt)
+		// One argument, so a prompt is read as the task whatever it holds.
+		args = append(args, "--json", "--print="+rt.Prompt)
 		result.FirstPrompt = newFirstPrompt(FirstPromptRole, rt.Prompt)
 	}
-	cmd := buildCommand(binary, args)
+	// The launch is one simple command: a shell that checks the key and then
+	// becomes freehand, with freehand's words as its arguments.
+	script := `exec "$@"`
+	if !freehandCommandSuppliesKey(rt) {
+		script = freehandKeyTest() + script
+	}
+	cmd := "/bin/sh -c " + shellQuote(script) + " sh " + buildCommand(binary, args)
 	if headless {
 		// The task is the last argument, so stdin is never read.
 		cmd += " < " + shellQuote(os.DevNull)
@@ -106,7 +117,7 @@ func (f *Freehand) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 			cmd = redirectStdout(cmd, ctx.StreamPath)
 		}
 	}
-	result.Command = freehandKeyTest() + cmd
+	result.Command = cmd
 	return result, nil
 }
 
@@ -115,7 +126,7 @@ func (f *Freehand) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 func freehandCheck(ctx *LaunchContext) (freehandRoute, string) {
 	rt := ctx.Session.Runtime
 	switch {
-	case rt.Mode == api.RuntimeModeHeadless && rt.Prompt == "":
+	case rt.Mode == api.RuntimeModeHeadless && strings.TrimSpace(rt.Prompt) == "":
 		return freehandRoute{}, freehandRefuseNoPrompt
 	case !filepath.IsAbs(ctx.HarnessHomePath):
 		return freehandRoute{}, freehandRefuseRelativeRoot
@@ -135,17 +146,60 @@ func freehandCheck(ctx *LaunchContext) (freehandRoute, string) {
 	if !ok {
 		return freehandRoute{}, freehandRefuseModelRoute
 	}
+	if !freehandRoleArgsAllowed(rt.Args) {
+		return freehandRoute{}, freehandRefuseRoleArgs
+	}
+	if freehandCommandSuppliesKey(rt) && !freehandHasOwnCommand(rt) {
+		return freehandRoute{}, freehandRefuseKeySource
+	}
 	return route, ""
 }
 
+// freehandCommandSuppliesKey reports whether the role's command, not marvel,
+// puts the key in the environment (runtime.freehand.key_source).
+func freehandCommandSuppliesKey(rt api.Runtime) bool {
+	return rt.Freehand != nil && rt.Freehand.KeySource == api.FreehandKeyCommand
+}
+
+// freehandHasOwnCommand reports whether the role names a command other than
+// freehand itself, which could read no key.
+func freehandHasOwnCommand(rt api.Runtime) bool {
+	words := strings.Fields(rt.Command)
+	return len(words) > 0 && filepath.Base(words[0]) != "freehand"
+}
+
+// freehandRoleArgsAllowed reports whether args hold only what a role may pass:
+// --model and --effort, one value each. Everything else is refused.
+func freehandRoleArgsAllowed(args []string) bool {
+	seen := map[string]bool{}
+	for i := 0; i < len(args); i++ {
+		name, value, joined := strings.Cut(args[i], "=")
+		if (name != "--model" && name != "--effort") || seen[name] {
+			return false
+		}
+		seen[name] = true
+		if !joined {
+			if i+1 == len(args) {
+				return false
+			}
+			i++
+			value = args[i]
+		}
+		if value == "" || strings.HasPrefix(value, "-") {
+			return false
+		}
+	}
+	return true
+}
+
 // isExecutableFile reports whether path is absolute and names a file, through
-// any link, that someone may execute.
+// any link, that the user marvel runs as may execute.
 func isExecutableFile(path string) bool {
 	if !filepath.IsAbs(path) {
 		return false
 	}
 	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
+	return err == nil && info.Mode().IsRegular() && unix.Access(path, unix.X_OK) == nil
 }
 
 type freehandRoute struct {
@@ -211,7 +265,9 @@ func freehandRouteFor(rt api.Runtime) (freehandRoute, bool) {
 	if region == "" {
 		region = freehandDefaultRegion
 	}
-	if !awsRegion.MatchString(region) {
+	// A cn- region is in a partition whose hosts end differently, so it has
+	// no route here.
+	if !awsRegion.MatchString(region) || strings.HasPrefix(region, "cn-") {
 		return freehandRoute{}, false
 	}
 	route.base = freehandBedrockBase(region)

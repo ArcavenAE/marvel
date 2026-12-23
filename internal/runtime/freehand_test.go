@@ -119,6 +119,11 @@ func TestFreehandRefusals(t *testing.T) {
 	if err := os.WriteFile(notExec, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// The owner may not execute this one, though its mode has an execute bit.
+	othersOnly := executable(t, plain, "others-only", "exit 0")
+	if err := os.Chmod(othersOnly, 0o601); err != nil {
+		t.Fatal(err)
+	}
 	guard := func(path string) func(*api.Runtime) {
 		return func(rt *api.Runtime) { rt.Freehand = &api.FreehandRuntime{Guard: path} }
 	}
@@ -135,6 +140,12 @@ func TestFreehandRefusals(t *testing.T) {
 		want   string
 	}{
 		{"no prompt", func(rt *api.Runtime) { rt.Prompt = "" }, nil, "no-prompt"},
+		{"blank prompt", func(rt *api.Runtime) { rt.Prompt = " \n\t " }, nil, "no-prompt"},
+		{"policy with bypassPermissions", nil, func(c *LaunchContext) {
+			c.Role.Permissions, c.Role.Policy = "bypassPermissions", "supervisor-contract"
+		}, "permission-mode"},
+		{"no prompt comes before permissions", func(rt *api.Runtime) { rt.Prompt = "" }, func(c *LaunchContext) { c.Role.Permissions = "plan" }, "no-prompt"},
+		{"permissions come before the guard", guard(""), func(c *LaunchContext) { c.Role.Permissions = "plan" }, "permission-mode"},
 		{"empty home", nil, func(c *LaunchContext) { c.HarnessHomePath = "" }, "relative-root"},
 		{"relative home", nil, func(c *LaunchContext) { c.HarnessHomePath = "rel/home" }, "relative-root"},
 		{"permissions plan", nil, func(c *LaunchContext) { c.Role.Permissions = "plan" }, "permission-mode"},
@@ -145,20 +156,44 @@ func TestFreehandRefusals(t *testing.T) {
 		{"guard relative", guard("guard"), nil, "no-guard"},
 		{"guard missing", guard(filepath.Join(plain, "absent")), nil, "no-guard"},
 		{"guard not executable", guard(notExec), nil, "no-guard"},
+		{"guard executable by others only", guard(othersOnly), nil, "no-guard"},
 		{"guard is a directory", guard(plain), nil, "no-guard"},
 		{"tcc deny off", nil, func(c *LaunchContext) { c.Role.TCCDeny = &off }, "tcc-deny-off"},
 		{"role sets the home", env("FREEHAND_HOME", "/elsewhere"), nil, "role-env-conflict"},
 		{"claude model", args("--model", "us.anthropic.claude-sonnet-4-6"), nil, "model-route"},
 		{"unknown model", args("--model=moonshot.kimi-k3"), nil, "model-route"},
 		{"gpt below 5.4", args("--model", "us.openai.gpt-5.2"), nil, "model-route"},
+		{"gpt 3.5 with a two digit name", args("--model", "openai.gpt-35-turbo"), nil, "model-route"},
 		{"model named twice", args("--model", "openai.gpt-oss-120b-1:0", "--model", "us.openai.gpt-5.6-sol"), nil, "model-route"},
 		{"model flag with no value", args("--model"), nil, "model-route"},
 		{"provider", args("--provider", "anthropic"), nil, "model-route"},
 		{"api base", args("--api-base=https://example.invalid"), nil, "model-route"},
 		{"key variable", args("--api-key-env", "OTHER"), nil, "model-route"},
 		{"shortened provider", args("--prov", "anthropic"), nil, "model-route"},
+		// A role may pass --model and --effort, one value each.
+		{"short flag", args("-c"), nil, "role-args"},
+		{"bundled short flags", args("-cp"), nil, "role-args"},
+		{"long flag", args("--continue"), nil, "role-args"},
+		{"shortened long flag", args("--cont"), nil, "role-args"},
+		{"another long flag", args("--resume"), nil, "role-args"},
+		{"joined value", args("--resume=20261223-000000-abcdef"), nil, "role-args"},
+		{"shortened with a value", args("--res", "20261223"), nil, "role-args"},
+		{"fork", args("--fork"), nil, "role-args"},
+		{"fork long name", args("--fork-session"), nil, "role-args"},
+		{"version", args("--version"), nil, "role-args"},
+		{"help", args("-h"), nil, "role-args"},
+		{"plain word", args("extra"), nil, "role-args"},
+		{"bare dashes", args("--"), nil, "role-args"},
+		{"stream flag", args("--json"), nil, "role-args"},
+		{"task flag", args("-p", "other"), nil, "role-args"},
+		{"effort with no value", args("--effort"), nil, "role-args"},
+		{"effort with a flag for a value", args("--effort", "-c"), nil, "role-args"},
+		{"effort named twice", args("--effort", "low", "--effort=high"), nil, "role-args"},
+		{"shortened effort", args("--eff=high"), nil, "role-args"},
+		{"two values for effort", args("--effort", "low", "high"), nil, "role-args"},
 		{"shortened model", args("--mod=us.openai.gpt-5.6-sol"), nil, "model-route"},
 		{"region that is not a region", env("AWS_REGION", "x.invalid/y"), nil, "model-route"},
+		{"region in another partition", env("AWS_REGION", "cn-north-1"), nil, "model-route"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -177,7 +212,11 @@ func TestFreehandRefusals(t *testing.T) {
 func TestFreehandLaunchesWhatItDoesNotRefuse(t *testing.T) {
 	t.Parallel()
 	for name, adjust := range map[string]func(*LaunchContext){
-		"no permissions":    func(*LaunchContext) {},
+		"no permissions": func(*LaunchContext) {},
+		"effort":         func(c *LaunchContext) { c.Session.Runtime.Args = []string{"--effort", "high"} },
+		"model and effort": func(c *LaunchContext) {
+			c.Session.Runtime.Args = []string{"--model=openai.gpt-oss-120b-1:0", "--effort=low"}
+		},
 		"bypassPermissions": func(c *LaunchContext) { c.Role.Permissions = "bypassPermissions" },
 		"interactive, no prompt": func(c *LaunchContext) {
 			c.Session.Runtime.Mode, c.Session.Runtime.Prompt = "", ""
@@ -203,6 +242,14 @@ func TestFreehandWithoutAKeyNeverStartsTheHarness(t *testing.T) {
 	if v, set := res.Env[bedrockKey]; !set || v != "" {
 		t.Errorf("Env[%s] = %q (set %v), want set and empty", bedrockKey, v, set)
 	}
+	named := prepareFreehand(t, freehandContext(t, func(rt *api.Runtime) { rt.Freehand.KeySource = "seat_secret" }))
+	t.Run("seat_secret named", func(t *testing.T) {
+		t.Parallel()
+		code, stderr, _, ran := runLaunch(t, named.Command)
+		if code != 78 || ran || stderr != "marvel: freehand launch refused: no-credential\n" {
+			t.Errorf("exit %d, ran %v, stderr %q; want 78, no harness, no-credential", code, ran, stderr)
+		}
+	})
 	for name, env := range map[string][]string{"unset": nil, "empty": {bedrockKey + "="}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -266,11 +313,31 @@ func TestFreehandHeadlessLaunchLine(t *testing.T) {
 	if !slices.Contains(args, "--json") {
 		t.Errorf("args = %q, want --json", args)
 	}
-	if got := flagValues(args, "-p"); !slices.Equal(got, []string{"review the change"}) {
-		t.Errorf("-p = %v", got)
+	if n := len(args); n == 0 || args[n-1] != "--print=review the change" || slices.Contains(args, "-p") {
+		t.Errorf("args = %q, want the task last, as one --print= argument", args)
 	}
 	if res.FirstPrompt == (FirstPrompt{}) {
 		t.Error("the launch records no first prompt")
+	}
+}
+
+// A prompt is one argument whatever it holds, so it is always read as the
+// task.
+func TestFreehandPromptIsOneArgument(t *testing.T) {
+	t.Parallel()
+	for name, prompt := range map[string]string{
+		"starts like a flag": "--version of the change, review it",
+		"starts with a dash": "-c is the flag to look at",
+		"holds quotes":       `say it's "done"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := freehandContext(t, func(rt *api.Runtime) { rt.Prompt = prompt })
+			_, _, args, _ := runLaunch(t, prepareFreehand(t, ctx).Command, bedrockKey+"=stand-in")
+			if n := len(args); n == 0 || args[n-1] != "--print="+prompt {
+				t.Errorf("args = %q, want the prompt last, as one --print= argument", args)
+			}
+		})
 	}
 }
 
@@ -285,7 +352,44 @@ func TestFreehandBaseAddressCanBeSetByAGoTest(t *testing.T) {
 	if got := flagValues(args, "--api-base"); !slices.Equal(got, []string{"http://127.0.0.1:1/eu-west-2"}) {
 		t.Errorf("--api-base = %v, want the address the test set", got)
 	}
-	if n := len(args); n < 2 || args[n-2] != "-p" || args[n-1] != ctx.Session.Runtime.Prompt {
-		t.Errorf("args = %q, want the task last, directly after -p", args)
+	if n := len(args); n == 0 || args[n-1] != "--print="+ctx.Session.Runtime.Prompt {
+		t.Errorf("args = %q, want the task last, as one --print= argument", args)
+	}
+}
+
+// Not parallel: it sets the key in this process's own environment.
+func TestFreehandKeySourceCommandSkipsTheKeyTest(t *testing.T) {
+	t.Setenv(bedrockKey, "inherited")
+	dir := t.TempDir()
+	record := filepath.Join(dir, "key")
+	wrapper := executable(t, dir, "freehand-wrapper", `printf '[%s]' "$`+bedrockKey+`" > `+shellQuote(record))
+	res := prepareFreehand(t, freehandContext(t, func(rt *api.Runtime) {
+		rt.Command = wrapper
+		rt.Freehand.KeySource = "command"
+	}))
+	if v, set := res.Env[bedrockKey]; !set || v != "" {
+		t.Errorf("Env[%s] = %q (set %v), want set and empty", bedrockKey, v, set)
+	}
+	code, stderr, _, _ := runLaunch(t, res.Command, bedrockKey+"=")
+	got, err := os.ReadFile(record)
+	if code != 0 || err != nil || string(got) != "[]" {
+		t.Errorf("exit %d, stderr %q, key seen %q (%v); want the command to run with the key blank", code, stderr, got, err)
+	}
+}
+
+func TestFreehandKeySourceCommandNeedsACommand(t *testing.T) {
+	t.Parallel()
+	for name, command := range map[string]string{
+		"no command": "", "freehand": "freehand", "freehand by path": "/opt/bin/freehand",
+		"freehand with a flag": "freehand --effort low",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := freehandContext(t, func(rt *api.Runtime) {
+				rt.Command = command
+				rt.Freehand.KeySource = "command"
+			})
+			assertRefused(t, ctx, "key-source")
+		})
 	}
 }

@@ -327,11 +327,10 @@ const (
 	// session's projected file is left as it was, never replaced by an empty
 	// policy. Error severity; emitted once per change of failure.
 	KindPolicyProjectionFailed Kind = "policy.projection-failed"
-	// KindSessionHomeLinkFailed records a credential or state entry that marvel
-	// found under the operator's harness home but could not symlink into the
-	// seat's private home. The seat still starts, without that entry. One event
-	// per failed link per launch; the message names the entry and the error.
-	// Warning severity.
+	// KindSessionHomeLinkFailed records that marvel could not link a login entry
+	// into a seat's private home. The seat is held and tried again. Reported as
+	// a standing refusal, so at its low cadence and not once per try; the
+	// message names the entry and the error. Warning severity.
 	KindSessionHomeLinkFailed Kind = "session.home-link-failed"
 	// KindStoreRowSkipped records a stored workspace, team or endpoint row that
 	// daemon start left out because its name is outside the name class. One
@@ -544,10 +543,13 @@ const (
 	KindExposureVoided   Kind = "exposure.voided" // a record was voided over the local socket; the gate stops counting it
 	KindBusReloaded      Kind = "bus.reloaded"
 	// KindBusReloadRefused is a reload the broker declined (aae-orc-mqvn5).
-	KindBusReloadRefused  Kind = "bus.reload-refused"
-	KindBusLeafUp         Kind = "bus.leaf.up"
-	KindBusLeafDown       Kind = "bus.leaf.down"
-	KindBusLeafUnenrolled Kind = "bus.leaf.unenrolled"
+	KindBusReloadRefused Kind = "bus.reload-refused"
+	// KindBusReloadUnanswered is a reload signal whose answer was not read,
+	// so neither outcome is claimed.
+	KindBusReloadUnanswered Kind = "bus.reload-unanswered"
+	KindBusLeafUp           Kind = "bus.leaf.up"
+	KindBusLeafDown         Kind = "bus.leaf.down"
+	KindBusLeafUnenrolled   Kind = "bus.leaf.unenrolled"
 	// KindBusLeafDropped reports a hub leaf credential that did not survive a
 	// daemon change: the running broker was started with a leaf seed and this
 	// daemon's store holds none, or holds a different one. The link is gone or
@@ -754,6 +756,7 @@ var allKinds = []Kind{
 	KindBusStoreLow,
 	KindBusReloaded,
 	KindBusReloadRefused,
+	KindBusReloadUnanswered,
 	KindBusLeafUp,
 	KindBusLeafDown,
 	KindBusLeafUnenrolled,

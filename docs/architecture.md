@@ -69,15 +69,18 @@ When marvel launches a session, it resolves a runtime adapter based on the
 `image` field in the manifest. Each adapter knows how to construct the
 execution environment for its runtime type.
 
-Six adapters are registered. `claude`, `codex`, and `opencode` are the live
-harness targets; `generic` is the fallback; `simulator` serves load tests;
-`forestage` is frozen as the deep-integration reference.
+Seven adapters are registered. `claude`, `codex`, and `opencode` are the live
+harness targets; `goose` has its adapter core and stream parser; `generic` is
+the fallback; `simulator` serves load tests; `forestage` is frozen as the
+deep-integration reference. freehand has no adapter yet, so marvel runs it
+through `generic` (proposed design: `docs/design/freehand-adapter-v1.md`).
 
 | Adapter | Triggered by | What it does | Stream | Projection |
 |---------|-------------|--------------|--------|------------|
 | **claude** | `image: claude` | Injects --settings for the projected policy, --permission-mode from the role, and --append-system-prompt with the session identity unless the manifest already supplies one or the role command is a wrapper around the harness (claude keeps only the last prompt flag). Headless adds --print --output-format stream-json --verbose and the prompt as the positional argument. | headless only | yes |
 | **codex** | `image: codex` | Env-var identity only. Headless becomes `codex exec --json --skip-git-repo-check <prompt>` with stdin from /dev/null, since codex appends piped stdin to its prompt and would otherwise hang on the pane tty. | headless only | no |
 | **opencode** | `image: opencode` | Env-var identity only. Headless becomes `opencode run --format json <message>`, stdin likewise closed. | headless only | no |
+| **goose** | `image: goose` | Gives each seat a private `GOOSE_PATH_ROOT` with a seeded config and permission file, and sets `GOOSE_MODE` from `runtime.goose.posture`. A seat with no posture, among other cases, is refused with an exit-78 stub and goose never runs. A headless seat needs posture `auto` and a sandbox profile: `approve`, `smart_approve`, unsandboxed `auto` and container placement are refused. Headless becomes `goose run --output-format stream-json -q -t <prompt>` under the `marvel goose-watch` wall-clock and idle limits. | headless only | no |
 | **forestage** | `image: forestage` | The deepest surface: --persona, --identity, --role, --name, --workspace, --team, --socket, --permission-mode, --dangerously-skip-permissions, --script, then --settings and --append-system-prompt after the `--` claude passthrough. Retired to reference; the adapter stays as the deep-integration contract's reference implementation. | no | yes |
 | **simulator** | `image: simulator` | Injects the identity flags the simulator's heartbeat path needs (--name, --workspace, --team, --role, --socket, --script). Without them a simulator launched through the generic fallback never heartbeats and restart-loops under `restart_policy = always`. | no | no |
 | **generic** | Any other image | Passes command + args through unchanged. Env vars only (MARVEL_SESSION, MARVEL_ROLE, and the rest). Pane content is read on demand with `marvel capture`; `GenericScraper` (a capture-pane history scrape with a per-session high-water mark) is written and unit-tested but has no production call site yet. | no | no |
@@ -90,10 +93,14 @@ Projection is `ProjectionFor(ctx, dir).Supported`.
 
 ### Three permission mechanisms, not one
 
-1. **`Role.Permissions`** maps to the harness's `--permission-mode` and
-   selects how it prompts within its cooperative permission model. The
-   claude and forestage adapters inject it; codex, opencode, simulator,
-   and generic ignore it.
+1. **`Role.Permissions`** selects how a harness prompts within its
+   cooperative permission model. The claude and forestage adapters inject it
+   as `--permission-mode`. codex maps `plan` to a read-only sandbox, `auto`
+   to workspace-write, and `workspaceNetwork` to workspace-write plus
+   network, each with approval `never`; unset adds nothing, and apply refuses
+   any other mode. opencode, goose, simulator, and generic ignore it, and
+   apply refuses `workspaceNetwork` on every harness but codex. goose takes
+   its mode from `runtime.goose.posture` instead.
 2. **`Role.DangerousPermissions`** appends
    `--dangerously-skip-permissions`, removing that model. Orthogonal to
    the first: an operator picks one, the other, or both. Only the
@@ -107,7 +114,7 @@ Projection is `ProjectionFor(ctx, dir).Supported`.
    emitting a `policy.projected` event. The file is rewritten live, but its
    permissions take effect on the next spawn; a running session keeps the
    permissions it started with (marvel#313). Harnesses that support no projection (codex,
-   opencode, simulator, generic) have the referenced policy logged as
+   opencode, goose, simulator, generic) have the referenced policy logged as
    advisory rather than silently dropped.
 
 Enforcement is spawn-time environment construction. Real containment
@@ -154,7 +161,8 @@ Panes matching the rehydrated intent are adopted. Anything else under the
 warning naming the acting daemon. Killing it is a deliberate act:
 `marvel daemon --reclaim` at startup, or `marvel reap --confirm` against a
 running daemon. `marvel reap` on its own lists the candidates and destroys
-nothing.
+nothing. `--reclaim` runs unattended, so it leaves any session a tmux client is
+attached to; `reap --confirm` does not.
 
 Kill used to be the default, so an ordinary `marvel daemon` destroyed the
 entire running fleet of any other daemon sharing the tmux server. Reversed
@@ -309,7 +317,8 @@ internal/
                             bolt.go (L2 bbolt durable record, optional via OpenBolt)
   config/                   Client cluster configuration (~/.marvel/config.yaml)
   daemon/                   Daemon, RPC handlers, embedded SSH server
-  runtime/                  Runtime adapter framework (six adapters + parsers)
+  runtime/                  Runtime adapter framework (seven adapters + parsers)
+  goosewatch/               Watchdog behind `marvel goose-watch`
   session/                  Session lifecycle (create, delete, reap, policy projection)
   team/                     Team controller (reconciler, shifts, health, crash-loop)
   tmux/                     tmux driver (subprocess, capture, send-keys)
