@@ -107,6 +107,8 @@ type homeSweeper struct {
 	// before a confirmed sweep acts on a home, keeps another from being chosen.
 	starting func() []string
 	hold     func() (release func())
+	// removeAll replaces os.RemoveAll, so a test can hold a removal open.
+	removeAll func(path string) error
 	// owned reports whether a file belongs to this user. Nil means ownedByMe;
 	// a test sets it to reach a directory owned by another user, which a test
 	// cannot create without privilege.
@@ -372,7 +374,11 @@ func (s homeSweeper) sweepHome(home string, fi os.FileInfo, recorded []os.FileIn
 		e.Why += "; kept because it changed during the sweep"
 		return e
 	}
-	if err := os.RemoveAll(home); err != nil {
+	removeAll := s.removeAll
+	if removeAll == nil {
+		removeAll = os.RemoveAll
+	}
+	if err := removeAll(home); err != nil {
 		e.Why += fmt.Sprintf("; removal failed: %v", err)
 		return e
 	}

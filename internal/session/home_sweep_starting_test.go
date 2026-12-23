@@ -3,6 +3,8 @@ package session
 import (
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,12 +63,16 @@ func listedLive(t *testing.T, got HomeSweep, home string) {
 	t.Errorf("the sweep did not list %s: %+v", home, got.Homes)
 }
 
-// The home sweep leaves a home alone while its seat is starting.
+// A sweep that reaches the lock while the home is being prepared lists it as
+// live. The guard for the mark itself is the pane spawn case below: without the
+// mark this one can still pass, when the record is committed first.
 func TestSweepLeavesTheHomeOfAStartingSeat(t *testing.T) {
 	// No t.Parallel: it sets CODEX_HOME for the process.
 	mgr, sess := startingManager(t, fake.New())
 
-	swept := make(chan struct{})
+	// trying is closed just before the sweep tries the lock, so the launch does
+	// not go on before the sweep is there.
+	swept, trying := make(chan struct{}), make(chan struct{})
 	var got HomeSweep
 	linked := false
 	mgr.homeLinked = func() {
@@ -74,12 +80,17 @@ func TestSweepLeavesTheHomeOfAStartingSeat(t *testing.T) {
 		go func() {
 			defer close(swept)
 			s := ownSweeper(mgr)
+			hold := s.hold
+			s.hold = func() func() {
+				close(trying)
+				return hold()
+			}
 			got = s.sweep(true)
 		}()
-		// Give the sweep the chance to finish while the seat is still starting.
 		select {
-		case <-swept:
-		case <-time.After(500 * time.Millisecond):
+		case <-trying:
+		case <-time.After(10 * time.Second):
+			t.Error("the sweep never reached the home")
 		}
 	}
 
@@ -205,5 +216,92 @@ func TestSweepChecksTheStartingHomesBeforeItRemoves(t *testing.T) {
 	s.sweep(true)
 	if _, err := os.Lstat(home); err != nil {
 		t.Errorf("a home listed as starting at the last check was removed: %v", err)
+	}
+}
+
+// heldRemoval starts a confirmed sweep that stops inside the removal of the one
+// home there is to remove, and returns what lets it finish.
+func heldRemoval(t *testing.T, mgr *Manager) (release func()) {
+	t.Helper()
+	s := ownSweeper(mgr)
+	entered, gate, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	enter := sync.OnceFunc(func() { close(entered) })
+	s.removeAll = func(path string) error {
+		enter()
+		<-gate
+		return os.RemoveAll(path)
+	}
+	go func() {
+		defer close(done)
+		s.sweep(true)
+	}()
+	release = sync.OnceFunc(func() { close(gate); <-done })
+	t.Cleanup(release)
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the sweep removed nothing")
+	}
+	return release
+}
+
+// launchDuringRemoval plans a launch and fails if it waits for the removal.
+func launchDuringRemoval(t *testing.T, mgr *Manager, sess *api.Session) launchPlan {
+	t.Helper()
+	got := make(chan launchPlan, 1)
+	go func() { got <- mgr.planLaunch(sess) }()
+	select {
+	case plan := <-got:
+		return plan
+	case <-time.After(5 * time.Second):
+		t.Fatal("the launch waited for the removal")
+		return launchPlan{}
+	}
+}
+
+func TestLaunchGetsThroughWhileAHomeIsRemoved(t *testing.T) {
+	// No t.Parallel: it sets CODEX_HOME for the process.
+	mgr, sess, _ := markedHome(t) // an orphan: nothing marks it here
+	heldRemoval(t, mgr)
+
+	if plan := launchDuringRemoval(t, mgr, sess); plan.homeRefusal != "" || sess.HarnessHome == "" {
+		t.Errorf("refusal %q, home %q", plan.homeRefusal, sess.HarnessHome)
+	}
+}
+
+func TestLaunchDoesNotTakeAHomeBeingRemoved(t *testing.T) {
+	// No t.Parallel: it sets CODEX_HOME for the process.
+	mgr, sess, home := markedHome(t)
+	login := os.Getenv("CODEX_HOME")
+	if err := os.Symlink(filepath.Join(login, "auth.json"), filepath.Join(home, "auth.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.store.PutCodexHome(api.CodexHome{Session: sess.Key(), Login: login, Path: home}); err != nil {
+		t.Fatal(err)
+	}
+	heldRemoval(t, mgr)
+
+	if plan := launchDuringRemoval(t, mgr, sess); plan.homeRefusal != "" || sess.HarnessHome == home {
+		t.Errorf("refusal %q, home %q, want another home than %q", plan.homeRefusal, sess.HarnessHome, home)
+	}
+}
+
+// A goose home is named from the seat, so there is no other to give it: the
+// seat is held, without waiting, and starts once the removal is over.
+func TestLaunchIsHeldWhileItsNamedHomeIsRemoved(t *testing.T) {
+	// No t.Parallel: it sets CODEX_HOME for the process.
+	mgr, _ := startingManager(t, fake.New())
+	sess := sessionFor("coder", "goose")
+	home := mgr.harnessHomeFor(sess.Key())
+	mkPrivate(t, home)
+	release := heldRemoval(t, mgr)
+
+	if plan := launchDuringRemoval(t, mgr, sess); !strings.Contains(plan.homeRefusal, "being removed") {
+		t.Errorf("refusal = %q, want the seat held while its home is removed", plan.homeRefusal)
+	}
+	release()
+	sess = sessionFor("coder", "goose")
+	if plan := mgr.planLaunch(sess); plan.homeRefusal != "" || sess.HarnessHome != home {
+		t.Errorf("after the removal: refusal %q, home %q", plan.homeRefusal, sess.HarnessHome)
 	}
 }
