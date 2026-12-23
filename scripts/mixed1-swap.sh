@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Copy a manifest, swapping each role's harness for marvel-simulator: image,
-# command and args change, and nothing else does. The mixed1 tape and its
+# command and args change, and nothing else does. A manifest it cannot swap in
+# every role, it refuses. The mixed1 tape and its
 # transcript run examples/mixed-team.toml this way, so they need no login.
 #
 #   scripts/mixed1-swap.sh <manifest.toml> <out.toml>
@@ -12,13 +13,27 @@ set -euo pipefail
 }
 
 awk '
-  # Inside an args array that runs over several lines.
+  # The line without its quoted strings and its comment.
+  function bare(line) {
+    gsub(/"([^"\\]|\\.)*"/, "", line)
+    gsub(/\047[^\047]*\047/, "", line)
+    sub(/#.*/, "", line)
+    return line
+  }
+  # Inside an args array that runs over several lines. It closes on the line
+  # whose last character outside strings and comments is its bracket.
   skipping {
-    if ($0 ~ /^[[:space:]]*\][[:space:]]*(#.*)?$/) skipping = 0
+    if (bare($0) ~ /\][[:space:]]*$/) skipping = 0
     next
   }
   /^[[:space:]]*\[/ {
-    in_runtime = ($0 ~ /^[[:space:]]*\[team\.role\.runtime\][[:space:]]*(#.*)?$/)
+    header = $0
+    sub(/#.*/, "", header)
+    # A quoted key would hide a role from the count below.
+    if (header ~ /["\047]/) quoted = 1
+    gsub(/[[:space:]]/, "", header)
+    if (header == "[[team.role]]") roles++
+    in_runtime = (header == "[team.role.runtime]")
     print
     if (in_runtime) {
       swapped++
@@ -30,13 +45,13 @@ awk '
   }
   in_runtime && /^[[:space:]]*(image|command)[[:space:]]*=/ { next }
   in_runtime && /^[[:space:]]*args[[:space:]]*=/ {
-    if ($0 !~ /\][[:space:]]*(#.*)?$/) skipping = 1
+    if (bare($0) !~ /\][[:space:]]*$/) skipping = 1
     next
   }
   { print }
   END {
-    if (!swapped || skipping) {
-      print "mixed1-swap: no [team.role.runtime] table to swap, or an args array never closed" > "/dev/stderr"
+    if (!swapped || swapped != roles || skipping || quoted) {
+      print "mixed1-swap: not every role has a [team.role.runtime] table to swap, a table header is quoted, or an args array never closed" > "/dev/stderr"
       exit 1
     }
   }
