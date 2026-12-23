@@ -43,7 +43,7 @@ func (m *Manager) loginHome(key string, spec runtime.SessionHomeSpec) (string, *
 	k := api.CodexHome{Session: key, Login: spec.Source}.Key()
 	dir := m.pendingHome(k)
 	if dir != "" {
-		if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) || m.beingRemoved(dir) {
 			dir = ""
 		}
 	}
@@ -78,6 +78,9 @@ func (m *Manager) loginHome(key string, spec runtime.SessionHomeSpec) (string, *
 // or "" when it is. A file where a link was is left alone and the home is still
 // used.
 func (m *Manager) recordedLoginHomeRefusal(key, dir string, spec runtime.SessionHomeSpec) string {
+	if m.beingRemoved(dir) {
+		return "a sweep is removing it"
+	}
 	// The socket length decides against a recorded home only when a new one
 	// would fit: otherwise every restart would make another.
 	socket := spec.Socket
