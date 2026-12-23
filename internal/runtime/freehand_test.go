@@ -343,7 +343,7 @@ func TestFreehandBaseAddressCanBeSetByAGoTest(t *testing.T) {
 	if got := flagValues(args, "--api-base"); !slices.Equal(got, []string{"http://127.0.0.1:1/eu-west-2"}) {
 		t.Errorf("--api-base = %v, want the address the test set", got)
 	}
-	if n := len(args); n < 2 || args[n-2] != "-p" || args[n-1] != ctx.Session.Runtime.Prompt {
-		t.Errorf("args = %q, want the task last, directly after -p", args)
+	if n := len(args); n == 0 || args[n-1] != "--print="+ctx.Session.Runtime.Prompt {
+		t.Errorf("args = %q, want the task last, as one --print= argument", args)
 	}
 }
