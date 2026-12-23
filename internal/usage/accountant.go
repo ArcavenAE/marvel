@@ -460,15 +460,19 @@ func (a *Accountant) fold(c Coords, ev rtevents.Event, prof profile) foldResult 
 	// left untouched so CTX% renders absence.
 	if s.Cumulation == CumulationSession {
 		a.stats.CumulativeSamples++
-		a.setSpendLocked(st, s)
-		// A harness that records its level says it beside the totals.
-		if s.Level > 0 {
-			a.stats.SamplesObserved++
-			a.levelLocked(st, c, s.Level, &res)
+		if st.profile.recordsTotals {
+			if a.raiseSpendLocked(st, s) {
+				a.sayTotalsOnceLocked(st, &res, "a lower reading of its running totals was not taken")
+			}
+			if s.Level > 0 {
+				a.stats.SamplesObserved++
+				a.levelLocked(st, c, s.Level, &res)
+			}
 			sp := st.spendReading()
 			res.spend = &sp
 			return res
 		}
+		a.setSpendLocked(st, s)
 		// The tokens are real spend, so the session shows them; the occupancy
 		// fields and their source stay as they were, which is absent.
 		sp := st.spendReading()
@@ -610,13 +614,19 @@ func (a *Accountant) foldTerminalLocked(st *sessionState, s Sample, res *foldRes
 	}
 
 	// A running-total feed has no per-request sum to check. Its totals stand
-	// where no reading recorded any.
+	// where no reading recorded any, and where the harness records its own,
+	// a higher session-end total corrects a reading that fell behind.
 	if st.profile.cumulation == CumulationSession {
-		if st.spend.Requests == 0 {
+		switch {
+		case st.spend.Requests == 0:
 			a.setSpendLocked(st, s)
-			sp := st.spendReading()
-			res.spend = &sp
+		case st.profile.recordsTotals && a.correctSpendLocked(st, s):
+			a.sayTotalsOnceLocked(st, res, "the session-end totals were higher than the last reading, and were taken")
+		default:
+			return
 		}
+		sp := st.spendReading()
+		res.spend = &sp
 		return
 	}
 
@@ -705,6 +715,65 @@ func (a *Accountant) setSpendLocked(st *sessionState, s Sample) {
 	st.spend.ObservedAt = now
 }
 
+// raiseSpendLocked records a reading of running totals that never go down:
+// each figure is the higher of the recorded one and the reading's. It reports
+// whether the reading had a total below the recorded one.
+func (a *Accountant) raiseSpendLocked(st *sessionState, s Sample) bool {
+	if st.spend.Requests == 0 {
+		a.setSpendLocked(st, s)
+		return false
+	}
+	lower := s.In < st.spend.In || s.Out < st.spend.Out ||
+		(s.CostUSD != nil && *s.CostUSD < st.spend.CostUSD)
+	now := a.clock()
+	st.noteOutLocked(max(s.Out-st.spend.Out, 0), now)
+	st.spend.In = max(st.spend.In, s.In)
+	st.spend.Out = max(st.spend.Out, s.Out)
+	st.spend.PromptTokens = max(st.spend.PromptTokens, s.Occupancy())
+	st.spend.CacheReadIn = max(st.spend.CacheReadIn, s.CacheRead())
+	st.spend.CacheCreationIn = max(st.spend.CacheCreationIn, s.CacheCreationIn)
+	st.spend.FreshIn = max(st.spend.FreshIn, s.Fresh())
+	st.spend.ReasoningOut = max(st.spend.ReasoningOut, s.ReasoningOut)
+	if s.CostUSD != nil {
+		st.spend.CostUSD = max(st.spend.CostUSD, *s.CostUSD)
+		st.spend.CostReported = true
+	}
+	st.spend.Requests++
+	st.spend.ObservedAt = now
+	return lower
+}
+
+// correctSpendLocked takes the session-end totals where they are higher, and
+// reports whether any was. The session-end line has no cache split, so the
+// cached and fresh counts stay those of the last reading: each is then a floor,
+// and together they can be less than the input.
+func (a *Accountant) correctSpendLocked(st *sessionState, s Sample) bool {
+	higher := s.In > st.spend.In || s.Out > st.spend.Out ||
+		(s.CostUSD != nil && *s.CostUSD > st.spend.CostUSD)
+	if !higher {
+		return false
+	}
+	now := a.clock()
+	st.noteOutLocked(max(s.Out-st.spend.Out, 0), now)
+	st.spend.In = max(st.spend.In, s.In)
+	st.spend.Out = max(st.spend.Out, s.Out)
+	st.spend.PromptTokens = max(st.spend.PromptTokens, s.In)
+	if s.CostUSD != nil {
+		st.spend.CostUSD = max(st.spend.CostUSD, *s.CostUSD)
+		st.spend.CostReported = true
+	}
+	st.spend.ObservedAt = now
+	return true
+}
+
+// sayTotalsOnceLocked warns, once for a session, that its recorded totals and
+// what it reported disagreed.
+func (a *Accountant) sayTotalsOnceLocked(st *sessionState, res *foldResult, what string) {
+	if a.warnOnceLocked("totals:" + st.agentID) {
+		res.warnings = append(res.warnings, fmt.Sprintf("session %s: %s", st.agentID, what))
+	}
+}
+
 func (a *Accountant) hysteresis(tokens int) int {
 	return api.CompactionBand(tokens, a.hystAbs, a.hystFrac)
 }
@@ -756,6 +825,7 @@ func (a *Accountant) forgetLocked(agentID string) {
 	delete(a.state, agentID)
 	delete(a.warned, "unresolved:"+agentID)
 	delete(a.warned, "nonprimary:"+agentID)
+	delete(a.warned, "totals:"+agentID)
 
 	key := st.workspace + "/" + st.team
 	ts, ok := a.teams[key]

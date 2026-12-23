@@ -3,7 +3,7 @@ package freehand
 // freehand's stream carries no context level. The level and the session's
 // running token totals are in .state/meta.json under the session folder, which
 // freehand rewrites as the run goes. The folder is named by the seat's own
-// stream, so the file is read only under the seat's private home.
+// stream, so the file is read only under the seat's private home directory.
 
 import (
 	"encoding/json"
@@ -30,8 +30,9 @@ type sessionMeta struct {
 }
 
 // readMeta reads the meta.json of the session folder dir, which must be a
-// folder directly under home/sessions. os.Root refuses a link that leads out
-// of the home, and O_NONBLOCK keeps a FIFO from holding the stream.
+// folder directly under home/sessions. home must be a private directory of this
+// user. os.Root refuses a link that leads out of it, and O_NONBLOCK keeps a
+// FIFO from holding the stream.
 func readMeta(home, dir string) (sessionMeta, bool) {
 	var m sessionMeta
 	if home == "" || dir == "" {
@@ -41,8 +42,8 @@ func readMeta(home, dir string) (sessionMeta, bool) {
 	if !ok {
 		return m, false
 	}
-	root, err := os.OpenRoot(home)
-	if err != nil {
+	root, ok := openPrivate(home)
+	if !ok {
 		return m, false
 	}
 	defer func() { _ = root.Close() }()
@@ -59,6 +60,25 @@ func readMeta(home, dir string) (sessionMeta, bool) {
 		return sessionMeta{}, false
 	}
 	return m, true
+}
+
+// openPrivate opens home when it is a directory, not a link, that this user
+// alone can enter. The opened root is compared with what was checked, so
+// nothing can be swapped in between.
+func openPrivate(home string) (*os.Root, bool) {
+	before, err := os.Lstat(home)
+	if err != nil || !before.IsDir() || before.Mode().Perm() != 0o700 || !ownedByMe(before) {
+		return nil, false
+	}
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return nil, false
+	}
+	if after, err := root.Stat("."); err != nil || !os.SameFile(before, after) {
+		_ = root.Close()
+		return nil, false
+	}
+	return root, true
 }
 
 // sessionRel is dir relative to home when it is home/sessions/<one name>.

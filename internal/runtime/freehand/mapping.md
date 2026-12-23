@@ -36,7 +36,11 @@ For the parser:
   folder, only when that folder is directly under the seat's own
   `FREEHAND_HOME/sessions`. A new reading emits `turn.completed`, at the next
   `model_call`, at `result` or at the end of the stream. A model with no price
-  has `cost_known` false, and its cost stays unknown.
+  has `cost_known` false, and its cost stays unknown. It is read only under a
+  private home directory.
+- **A recorded total never goes down.** Where `result.usage` is higher than the
+  last reading, it is taken. It has no cache split, so the cached counts stay
+  those of the last reading.
 - **`text` is a piece of a reply.** A `done` run's `summary` is the whole
   reply. For another status `summary` is why the run stopped.
 - **A `bash` result ends with freehand's own line**, `[exit N, S.Ss]` or
