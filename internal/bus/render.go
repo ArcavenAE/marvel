@@ -55,7 +55,9 @@ type Spec struct {
 	MaxFileStore, MaxMemoryStore int64
 	HubURL                       string // empty for a local-only cluster
 	// HubURLs is every hub address the leaf remote lists; empty means just HubURL.
-	HubURLs   []string
+	HubURLs []string
+	// LeafClass is the class of this cluster's hub leaf, or empty.
+	LeafClass string
 	HubCAFile string // trusts a TLS hub from the leaf remote; empty for plaintext
 	LeafSeed  bool   // a bus/leaf credential is in the Store; the leaf block renders only then
 	// LeafAttached is the operator's connect/disconnect decision. The leaf
@@ -166,6 +168,15 @@ func RenderConf(s Spec) (string, error) {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "# Rendered by marvel for cluster %s. Edit the bus section of\n", s.Domain)
 	fmt.Fprintf(&b, "# ~/.marvel/config.yaml instead; this file is regenerated.\n\n")
+	// A cluster with a hub says which leaf class it renders, so a forgotten
+	// leaf_class key can be seen.
+	if s.HubURL != "" {
+		class := s.LeafClass
+		if class == "" {
+			class = "none"
+		}
+		fmt.Fprintf(&b, "# leaf_class: %s\n\n", class)
+	}
 	// The broker's name is the cluster's, so a hub lists its leaves by name.
 	// Left out, the name is the server id, new on every start. Domain is a
 	// validated subject token, so it needs no quoting.

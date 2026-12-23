@@ -428,6 +428,7 @@ func (m *Manager) Render() (bool, error) {
 		MaxFileStore: m.bus.MaxFileStore, MaxMemoryStore: m.bus.MaxMemoryStore,
 		HubURL:       m.bus.HubURL,
 		HubURLs:      m.bus.HubURLs,
+		LeafClass:    m.bus.LeafClass,
 		HubCAFile:    m.bus.HubCAFile,
 		LeafSeed:     m.hasLeafSeed != nil && m.hasLeafSeed(),
 		LeafAttached: m.leafAttached.Load(),
