@@ -47,6 +47,13 @@ var (
 	awsRegion      = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-\d+$`)
 )
 
+// freehandBedrockBase is the OpenAI-compatible Bedrock endpoint of a region. It
+// is a variable so that a Go test, and nothing else, can point a launch at a
+// stand-in address.
+var freehandBedrockBase = func(region string) string {
+	return "https://bedrock-runtime." + region + ".amazonaws.com/openai/v1"
+}
+
 // Freehand is the adapter for the freehand CLI
 // (docs/design/freehand-posture-f3.md). freehand has no permission mode, so the
 // adapter refuses every role that relies on one.

@@ -267,3 +267,19 @@ func TestFreehandHeadlessLaunchLine(t *testing.T) {
 		t.Error("the launch records no first prompt")
 	}
 }
+
+// The adapter owns --api-base, so a test sets the address here and no role can.
+// Not parallel: it swaps a package variable.
+func TestFreehandBaseAddressCanBeSetByAGoTest(t *testing.T) {
+	was := freehandBedrockBase
+	t.Cleanup(func() { freehandBedrockBase = was })
+	freehandBedrockBase = func(region string) string { return "http://127.0.0.1:1/" + region }
+	ctx := freehandContext(t, func(rt *api.Runtime) { rt.Env = map[string]string{"AWS_REGION": "eu-west-2"} })
+	_, _, args, _ := runLaunch(t, prepareFreehand(t, ctx).Command, bedrockKey+"=stand-in")
+	if got := flagValues(args, "--api-base"); !slices.Equal(got, []string{"http://127.0.0.1:1/eu-west-2"}) {
+		t.Errorf("--api-base = %v, want the address the test set", got)
+	}
+	if n := len(args); n < 2 || args[n-2] != "-p" || args[n-1] != ctx.Session.Runtime.Prompt {
+		t.Errorf("args = %q, want the task last, directly after -p", args)
+	}
+}
