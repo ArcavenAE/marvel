@@ -231,3 +231,25 @@ func TestFreehandHeadlessLaunchStreams(t *testing.T) {
 		t.Errorf("Stream = %+v, want the freehand format at the sink", res.Stream)
 	}
 }
+
+// Three line types are in freehand's source and in no fixture, so these lines
+// carry the type and nothing else. reasoning is an ordinary event that may come
+// often, so it is dropped, as goose's thinking is: a warning for each would push
+// real events out of the ring. The other two are reported, one per line.
+func TestFreehandLinesWithNoMapping(t *testing.T) {
+	t.Parallel()
+	stream := `{"type": "reasoning"}` + "\n" + `{"type": "context_edit"}` + "\n" +
+		`{"type": "reasoning"}` + "\n" + `{"type": "transport_fallback"}` + "\n"
+	_, evs := freehandParse(t, "reasoning is dropped and other unmapped lines are reported", strings.NewReader(stream))
+	var got []string
+	for _, e := range evs {
+		d, ok := e.Data.(events.ErrorData)
+		if !ok || d.Kind != events.ErrKindUnmapped {
+			t.Fatalf("event %s carries %#v, want an unmapped error", e.Event, e.Data)
+		}
+		got = append(got, d.Message)
+	}
+	if len(got) != 2 || !strings.Contains(got[0], "context_edit") || !strings.Contains(got[1], "transport_fallback") {
+		t.Errorf("unmapped = %q, want context_edit then transport_fallback and nothing for reasoning", got)
+	}
+}

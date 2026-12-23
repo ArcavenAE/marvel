@@ -386,6 +386,9 @@ func freehandRefusalCommand(reason string) string {
 
 var _ Adapter = (*Freehand)(nil)
 
+// SupportsStream is a stub.
+func (f *Freehand) SupportsStream(*LaunchContext) bool { return false }
+
 // SessionHome gives every freehand seat a private home. Nothing is linked into
 // it from the operator's own, and the seed carries the guard, so a seed that
 // fails holds the launch.
