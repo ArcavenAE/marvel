@@ -242,6 +242,14 @@ func TestFreehandWithoutAKeyNeverStartsTheHarness(t *testing.T) {
 	if v, set := res.Env[bedrockKey]; !set || v != "" {
 		t.Errorf("Env[%s] = %q (set %v), want set and empty", bedrockKey, v, set)
 	}
+	named := prepareFreehand(t, freehandContext(t, func(rt *api.Runtime) { rt.Freehand.KeySource = "seat_secret" }))
+	t.Run("seat_secret named", func(t *testing.T) {
+		t.Parallel()
+		code, stderr, _, ran := runLaunch(t, named.Command)
+		if code != 78 || ran || stderr != "marvel: freehand launch refused: no-credential\n" {
+			t.Errorf("exit %d, ran %v, stderr %q; want 78, no harness, no-credential", code, ran, stderr)
+		}
+	})
 	for name, env := range map[string][]string{"unset": nil, "empty": {bedrockKey + "="}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -346,5 +354,42 @@ func TestFreehandBaseAddressCanBeSetByAGoTest(t *testing.T) {
 	}
 	if n := len(args); n == 0 || args[n-1] != "--print="+ctx.Session.Runtime.Prompt {
 		t.Errorf("args = %q, want the task last, as one --print= argument", args)
+	}
+}
+
+// Not parallel: it sets the key in this process's own environment.
+func TestFreehandKeySourceCommandSkipsTheKeyTest(t *testing.T) {
+	t.Setenv(bedrockKey, "inherited")
+	dir := t.TempDir()
+	record := filepath.Join(dir, "key")
+	wrapper := executable(t, dir, "freehand-wrapper", `printf '[%s]' "$`+bedrockKey+`" > `+shellQuote(record))
+	res := prepareFreehand(t, freehandContext(t, func(rt *api.Runtime) {
+		rt.Command = wrapper
+		rt.Freehand.KeySource = "command"
+	}))
+	if v, set := res.Env[bedrockKey]; !set || v != "" {
+		t.Errorf("Env[%s] = %q (set %v), want set and empty", bedrockKey, v, set)
+	}
+	code, stderr, _, _ := runLaunch(t, res.Command, bedrockKey+"=")
+	got, err := os.ReadFile(record)
+	if code != 0 || err != nil || string(got) != "[]" {
+		t.Errorf("exit %d, stderr %q, key seen %q (%v); want the command to run with the key blank", code, stderr, got, err)
+	}
+}
+
+func TestFreehandKeySourceCommandNeedsACommand(t *testing.T) {
+	t.Parallel()
+	for name, command := range map[string]string{
+		"no command": "", "freehand": "freehand", "freehand by path": "/opt/bin/freehand",
+		"freehand with a flag": "freehand --effort low",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := freehandContext(t, func(rt *api.Runtime) {
+				rt.Command = command
+				rt.Freehand.KeySource = "command"
+			})
+			assertRefused(t, ctx, "key-source")
+		})
 	}
 }

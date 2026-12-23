@@ -16,6 +16,8 @@ type FreehandRuntime struct {
 	// shell command (its pre_bash hook). The adapter refuses a launch without
 	// one.
 	Guard string `toml:"guard,omitempty" yaml:"guard,omitempty"`
+	// KeySource says who supplies the Bedrock key.
+	KeySource string `toml:"key_source,omitempty" yaml:"key_source,omitempty"`
 }
 
 // freehandKeys are the keys a runtime.freehand table may carry.

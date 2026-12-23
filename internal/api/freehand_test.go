@@ -67,3 +67,31 @@ func TestFreehandTableChangeIsRuntimeDrift(t *testing.T) {
 		t.Errorf("an empty table against none drifts: %v", got)
 	}
 }
+
+func TestFreehandKeySourceUnknownIsRefused(t *testing.T) {
+	t.Parallel()
+	for name, parse := range map[string]func(source string) (*Manifest, error){
+		"toml": func(source string) (*Manifest, error) {
+			return freehandManifest(t, `key_source = "`+source+`"`)
+		},
+		"yaml": func(source string) (*Manifest, error) {
+			return ParseManifestBytes([]byte("workspace:\n  name: w\nteams:\n  - name: t\n    roles:\n      - name: r\n        replicas: 1\n        runtime:\n          command: freehand\n          freehand:\n            key_source: " + source + "\n"))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, source := range []string{"seat_secret", "command"} {
+				m, err := parse(source)
+				if err != nil {
+					t.Fatalf("key_source %q: %v", source, err)
+				}
+				if got := m.Teams[0].Roles[0].Runtime.Freehand.KeySource; got != source {
+					t.Errorf("key_source = %q, want %q", got, source)
+				}
+			}
+			if _, err := parse("vault"); err == nil || !strings.Contains(err.Error(), "runtime.freehand.key_source") {
+				t.Errorf("err = %v, want the value of runtime.freehand.key_source refused", err)
+			}
+		})
+	}
+}
