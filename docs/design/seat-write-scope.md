@@ -181,6 +181,8 @@ A seat under the default deny cannot start `sandbox-exec`, so these need a shell
 | M8 | Does a login helper that reads the Keychain through `/usr/bin/security` still work? | the first role that uses one |
 | M9 | Do `git status`, `git fetch`, `git commit`, `git commit -- <file>`, `git pull --ff-only`, `git switch` and `git push` work in the role's own clone with its git folder listed, with no more than a warning about `gc.pid` or `gc.log`? What does a pull that must merge or rebase print, and does it leave the clone usable? | the first role that lists one |
 
+Call 80 fails with no profile at all on macOS 26.5.2 (`ESTALE`, whatever its argument), so M2 cannot show the profile refusing it. That refusal stays unmeasured.
+
 ## 10. Red tests
 
 **W1, key and rule**
