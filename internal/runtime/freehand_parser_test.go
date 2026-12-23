@@ -130,7 +130,7 @@ func TestFreehandMapsStreamLinesToEvents(t *testing.T) {
 	_, evs := freehandParse(t, "stream lines map to events", freehandFixture(t, "denial"))
 	want := []events.Kind{
 		events.KindSessionStarted, events.KindTurnStarted, events.KindToolCall, events.KindToolResult,
-		events.KindTurnStarted, events.KindMessageDelta, events.KindSessionEnded,
+		events.KindTurnStarted, events.KindMessageDelta, events.KindMessageCompleted, events.KindSessionEnded,
 	}
 	if got := freehandKinds(evs); !reflect.DeepEqual(got, want) {
 		t.Fatalf("kinds = %v, want %v", got, want)
@@ -165,13 +165,13 @@ func TestFreehandDiagnosticLinesMakeNoEvent(t *testing.T) {
 	t.Parallel()
 	for fixture, want := range map[string][]events.Kind{
 		"http-429-then-ok": {
-			events.KindSessionStarted, events.KindTurnStarted, events.KindMessageDelta, events.KindSessionEnded,
+			events.KindSessionStarted, events.KindTurnStarted, events.KindMessageDelta, events.KindMessageCompleted, events.KindSessionEnded,
 		},
 		"compaction": {
 			events.KindSessionStarted,
 			events.KindTurnStarted, events.KindToolCall, events.KindToolResult,
 			events.KindTurnStarted, events.KindToolCall, events.KindToolResult,
-			events.KindTurnStarted, events.KindMessageDelta, events.KindSessionEnded,
+			events.KindTurnStarted, events.KindMessageDelta, events.KindMessageCompleted, events.KindSessionEnded,
 		},
 	} {
 		t.Run(fixture, func(t *testing.T) {
@@ -284,8 +284,8 @@ func TestFreehandDenialIsTheExactStartOfABashResult(t *testing.T) {
 			`{"type": "tool_end", "name": "` + tool + `", "result": "` + result + `"}` + "\n"
 	}
 	stream := line("bash", "bash: blocked by hook: one") +
-		line("bash", "said bash: blocked by hook: quoted") +
-		line("bash", "bash: blocked by hook:nospace") +
+		line("bash", `said bash: blocked by hook: quoted\n[exit 0, 0.1s]`) +
+		line("bash", `bash: blocked by hook:nospace\n[exit 0, 0.1s]`) +
 		line("read_file", "bash: blocked by hook: a file's text") +
 		line("bash", "bash: blocked by hook: two") +
 		`{"type": "result", "status": "done", "usage": {}}` + "\n"
@@ -304,5 +304,91 @@ func TestFreehandDenialIsTheExactStartOfABashResult(t *testing.T) {
 	want := []events.PermissionDenial{{Tool: "bash", CallID: "1"}, {Tool: "bash", CallID: "5"}}
 	if end.Metering == nil || !reflect.DeepEqual(end.Metering.PermissionDenials, want) {
 		t.Errorf("a denial is the exact start of a bash result: metering = %+v, want denials %+v", end.Metering, want)
+	}
+}
+
+// freehand writes one text line per piece of a reply, and a run record keeps
+// the last message. So a done run says its whole reply, the result line's
+// summary, before it ends. Another status's summary is why it stopped.
+func TestFreehandDoneRunSaysItsWholeReply(t *testing.T) {
+	t.Parallel()
+	pieces := `{"type": "text", "delta": "Two files"}` + "\n" + `{"type": "text", "delta": " changed"}` + "\n" +
+		`{"type": "text", "delta": "."}` + "\n"
+	said := func(status string) (last events.Event) {
+		stream := pieces + `{"type": "result", "status": "` + status + `", "summary": "Two files changed.", "usage": {}}` + "\n"
+		_, evs := freehandParse(t, "a done run says its whole reply", strings.NewReader(stream))
+		for _, e := range evs {
+			if _, ok := e.Data.(events.MessageData); ok {
+				last = e
+			}
+		}
+		if evs[len(evs)-1].Event != events.KindSessionEnded {
+			t.Errorf("%s: last event = %s, want session.ended", status, evs[len(evs)-1].Event)
+		}
+		return last
+	}
+	want := events.MessageData{Role: "assistant", Text: "Two files changed."}
+	if e := said("done"); e.Event != events.KindMessageCompleted || e.Data != want {
+		t.Errorf("done: last message = %s %+v, want message.completed %+v", e.Event, e.Data, want)
+	}
+	if e := said("context_full"); e.Event != events.KindMessageDelta {
+		t.Errorf("context_full: last message = %s %+v, want the last delta", e.Event, e.Data)
+	}
+}
+
+// freehand ends a bash result with its own last line. Only exit 0 there is a
+// command that ran and succeeded.
+func TestFreehandBashResultIsOKOnlyOnExitZero(t *testing.T) {
+	t.Parallel()
+	var stream strings.Builder
+	for _, result := range []string{
+		`out\n[exit 0, 0.1s]`,
+		`out\n[exit 1, 0.1s]`,
+		`out\n[killed after 120s timeout]`,
+		`bash: no such command`,
+		`[exit 0, 0.1s]\n[exit 2, 0.3s]`,
+		`bash: blocked by hook: no`,
+	} {
+		stream.WriteString(`{"type": "tool_start", "name": "bash", "args": {}}` + "\n" +
+			`{"type": "tool_end", "name": "bash", "result": "` + result + `"}` + "\n")
+	}
+	stream.WriteString(`{"type": "result", "status": "done", "usage": {}}` + "\n")
+	_, evs := freehandParse(t, "a bash result is ok only on exit 0", strings.NewReader(stream.String()))
+	var ok []bool
+	for _, e := range evs {
+		if d, isResult := e.Data.(events.ToolResultData); isResult {
+			ok = append(ok, d.OK)
+		}
+	}
+	if want := []bool{true, false, false, false, false, false}; !reflect.DeepEqual(ok, want) {
+		t.Errorf("tool results ok = %v, want %v", ok, want)
+	}
+	if end := freehandEnd(t, evs); end.Metering == nil || len(end.Metering.PermissionDenials) != 1 {
+		t.Errorf("metering = %+v, want the one denial only", end.Metering)
+	}
+}
+
+// A call whose result never came does not take the next call's result.
+func TestFreehandNewCallDropsAnOpenOne(t *testing.T) {
+	t.Parallel()
+	start := `{"type": "tool_start", "name": "read_file", "args": {}}` + "\n"
+	stream := start + start + `{"type": "tool_end", "name": "read_file", "result": "x"}` + "\n"
+	_, evs := freehandParse(t, "a new call drops an open one", strings.NewReader(stream))
+	d, ok := evs[len(evs)-1].Data.(events.ToolResultData)
+	if !ok || d.CallID != "2" {
+		t.Errorf("result = %+v, want the second call's", evs[len(evs)-1].Data)
+	}
+}
+
+// A usage field of another type costs the usage, not the end of the run.
+func TestFreehandBadUsageKeepsTheEnd(t *testing.T) {
+	t.Parallel()
+	stream := `{"type": "result", "status": "done", "usage": {"input_tokens": "many"}}` + "\n"
+	_, evs := freehandParse(t, "a bad usage field keeps the end", strings.NewReader(stream))
+	if end := freehandEnd(t, evs); end.Reason != "done" || end.ExitCode != 0 {
+		t.Errorf("end = %q exit %d, want a clean done", end.Reason, end.ExitCode)
+	}
+	if d, ok := evs[0].Data.(events.ErrorData); !ok || d.Kind != events.ErrKindParse {
+		t.Errorf("first event = %+v, want a parse error for the usage", evs[0].Data)
 	}
 }
