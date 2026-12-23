@@ -1,6 +1,11 @@
 package session
 
-import "os"
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+)
 
 // A seat's home exists before the session record names it, so the home sweep
 // cannot learn of it from the records yet. homePrepMu covers the choosing and
@@ -39,6 +44,16 @@ func (m *Manager) starting() []string {
 	return out
 }
 
+// pathKey is the one spelling of a home's path used to compare it: links in the
+// parent are followed, so it holds when the home itself is gone.
+func pathKey(home string) string {
+	parent, err := filepath.EvalSymlinks(filepath.Dir(home))
+	if err != nil {
+		parent = filepath.Dir(home)
+	}
+	return filepath.Join(parent, filepath.Base(home))
+}
+
 // markRemoving lists home as being removed. The caller holds homePrepMu.
 func (m *Manager) markRemoving(home string) (done func()) {
 	m.homeMu.Lock()
@@ -46,11 +61,12 @@ func (m *Manager) markRemoving(home string) (done func()) {
 	if m.removingHomes == nil {
 		m.removingHomes = map[string]bool{}
 	}
-	m.removingHomes[home] = true
+	key := pathKey(home) // while the directory is still there
+	m.removingHomes[key] = true
 	return func() {
 		m.homeMu.Lock()
 		defer m.homeMu.Unlock()
-		delete(m.removingHomes, home)
+		delete(m.removingHomes, key)
 	}
 }
 
@@ -65,9 +81,19 @@ func (m *Manager) removing() []string {
 	return out
 }
 
-// beingRemoved reports whether a sweep is removing the directory at dir. The
-// caller holds homePrepMu, so no removal can start while it decides.
+// beingRemoved reports whether a sweep is removing the home at dir, by its
+// path, or by its directory while there is one. The caller holds homePrepMu, so
+// no removal can start while it decides, or until it lets go.
 func (m *Manager) beingRemoved(dir string) bool {
+	removing := m.removing()
+	if slices.Contains(removing, pathKey(dir)) {
+		return true
+	}
 	fi, err := os.Stat(dir)
-	return err == nil && isRecorded(fi, statAll(m.removing()))
+	return err == nil && isRecorded(fi, statAll(removing))
+}
+
+// removalRefusal says why a home being removed is not used yet.
+func removalRefusal(home string) string {
+	return fmt.Sprintf("harness home %s is being removed; the seat starts on a later pass", home)
 }

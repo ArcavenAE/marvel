@@ -998,7 +998,9 @@ func privateLeafRefusal(path string, mine func(os.FileInfo) bool) (why string, v
 // the base that passed. If the base vanishes between the check and the home,
 // the selection runs once more; if it vanishes again the spawn is refused. A
 // refusal is returned for every validation failure; ok is false with no refusal
-// only for an ordinary error, which the caller also turns into a refusal.
+// only for an ordinary error, which the caller also turns into a refusal. A
+// home a sweep is removing is refused too, before anything is made at its path.
+// The caller holds homePrepMu.
 func (m *Manager) homeUnderVerifiedBase(key, dir string) (home string, ok bool, refusal string) {
 	base := filepath.Dir(dir)
 	leaf := filepath.Base(m.harnessHomeFor(key))
@@ -1016,6 +1018,9 @@ func (m *Manager) homeUnderVerifiedBase(key, dir string) (home string, ok bool, 
 		home = dir
 		if use != base {
 			home = filepath.Join(use, leaf)
+		}
+		if m.beingRemoved(home) {
+			return "", false, removalRefusal(home)
 		}
 		why, validation, vanished := privateLeafRefusal(home, m.mine)
 		switch {
@@ -2114,6 +2119,8 @@ func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtim
 				return held("private %s is unavailable and the seat would share the operator's home", spec.EnvVar)
 			}
 			dir = home
+		} else if m.beingRemoved(dir) {
+			return held("%s", removalRefusal(dir))
 		} else if err := os.MkdirAll(dir, 0o700); err != nil {
 			return held("private %s is unavailable and the seat would share the operator's home: %v", spec.EnvVar, err)
 		}
@@ -2133,11 +2140,6 @@ func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtim
 	}
 	if spec.Socket != "" {
 		checkHomeSocket(lctx.Session.Key(), dir, spec.Socket)
-	}
-	// A codex home being removed was passed over above. Any other is named
-	// from the seat, so the seat waits for a later pass, not for the removal.
-	if m.beingRemoved(dir) {
-		return held("harness home %s is being removed; the seat starts on a later pass", dir)
 	}
 	m.markStarting(lctx.Session.Key(), dir) // Create drops the mark when it returns
 	lctx.HarnessHomePath = dir
