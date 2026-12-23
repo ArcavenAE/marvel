@@ -117,7 +117,7 @@ Failback and `marvel failover clear` need nothing extra. The next launch asks fo
 **`CODEX_ACCESS_TOKEN`, for every role, with or without failover.** A seat with this token in its env could sign in with it, whatever the link says. A check made only under an override would lapse on `clear` or failback. So this design relies on aae-orc-aggye, which adds the name to marvel's refused credentials. It works in two places:
 
 - **At `apply` and `marvel run --env`, it is refused.** Nothing is stored, and the error names the key.
-- **At every launch, it is dropped.** A seat stored with the token earlier still starts, without the token, and the daemon logs a warning. The spawn is not held. The one exception is a role with a backend overlay, which is refused, as it is for the other literal credentials. The seat then signs in with the login its link points to, or stops at sign-in if there is none.
+- **At every launch, it is dropped.** A seat stored with the token earlier still starts, without the token, and the daemon logs a warning. The spawn is not held. The seat then signs in with the login its link points to, or stops at sign-in if there is none. The one exception is a role with a backend overlay, which is refused, as it is for the other literal credentials.
 
 So `clear`, failback, a restart and a respawn cannot bring the token back. CX3 depends on that ticket.
 
@@ -167,7 +167,7 @@ CX3 lands the refusals and the acceptance together so that no commit accepts a c
 ## 6. Rulings needed
 
 1. **The account picks the login source, and the private home never moves.** Recommended: yes.
-2. **Refuse any codex seat that has something other than a link at `auth.json`, with or without failover.** Recommended: yes. It can hold a seat that starts today. The operator then removes the file and the seat starts on the next pass. Yes also covers the report when a seat ends: marvel keeps that home and names the file, and a person has to remove it. The narrower choice is to refuse only under an override and warn otherwise.
+2. **Refuse any codex seat that has something other than a link at `auth.json`, with or without failover.** Recommended: yes. It can hold a seat that starts today. The operator then removes the file and the seat starts on the next pass. Either choice keeps the report when a seat ends: marvel keeps that home and names the file, and a person has to remove it. The narrower choice is to refuse only under an override and warn otherwise.
 3. **No codex seat moves to another account until the probe (CX5) passes.** Recommended: yes. Policies are accepted in `dry-run` only, and `marvel failover move` by hand is refused too. The looser choice is to let a person move a seat by hand before the probe. It risks a login file landing in marvel's home when codex refreshes its token, which is what the probe is for.
 
    The probe has a limit that this ruling should weigh. It changes the daemon's login, so it never tests an override or a changed link with a real codex. Made-up files cover those in tests. The first real move should therefore be one seat, watched by a person.
