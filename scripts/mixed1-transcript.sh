@@ -35,6 +35,8 @@ tmux_bin=$(command -v tmux) || die "tmux is not on PATH"
 scratch=$(mktemp -d "${MIXED1_SCRATCH_PARENT:-/tmp}/m1.XXXXXX")
 mkdir -p "$scratch/h" "$scratch/t" "$scratch/tmp" "$scratch/bin" "$scratch/w"
 cp "$repo/bin/marvel" "$repo/bin/marvel-simulator" "$scratch/bin/"
+mkdir -p "$scratch/w/examples"
+cp "$repo/examples/mixed-team.toml" "$scratch/w/examples/mixed-team.toml"
 "$repo/scripts/mixed1-swap.sh" "$repo/examples/mixed-team.toml" "$scratch/w/mixed-team.toml"
 sock="$scratch/h/.marvel/run/marvel.sock"
 mkdir -p "$(dirname "$sock")"
@@ -219,13 +221,13 @@ trim() {
 listing() {
   local text end=$((SECONDS + 60))
   until
-    text=$(bounded 30 m get sessions)
-    (($(printf '%s\n' "$text" | awk '$1 == "mixed" && / running /' | wc -l) == 2))
+    text=$(bounded 30 m get sessions --columns name,role,state,age)
+    (($(printf '%s\n' "$text" | awk '$1 ~ /^crew-/ && / running /' | wc -l) == 2))
   do
     ((SECONDS < end)) || die "the team does not read two running seats: $text"
     sleep 1
   done
-  show 'marvel get sessions'
+  show 'marvel get sessions --columns name,role,state,age'
   printf '%s\n' "$text"
 }
 
@@ -253,6 +255,9 @@ echo "mixed1-transcript: bringing the team up" >&2
   banner="SIMULATED: each seat is marvel-simulator; no model answers, CTX% is made up"
   show "echo \"$banner\""
   echo "$banner"
+  echo
+  show "grep 'command =' examples/mixed-team.toml"
+  (cd "$scratch/w" && grep 'command =' examples/mixed-team.toml)
   echo
   show 'marvel work $MIXED/mixed-team.toml'
   work_out=$(bounded 30 m work mixed-team.toml) || die "marvel work failed"

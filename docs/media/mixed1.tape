@@ -42,9 +42,11 @@ Show
 # Beat 1: say what this is, then declare the team.
 Type `echo "SIMULATED: each seat is marvel-simulator; no model answers, CTX% is made up"` Enter
 Sleep 3s
+Type `grep 'command =' examples/mixed-team.toml` Enter
+Sleep 4s
 Type "marvel work $MIXED/mixed-team.toml" Enter
 Sleep 8s
-Type "marvel get sessions" Enter
+Type "marvel get sessions --columns name,role,state,age" Enter
 Sleep 5s
 Hide
 Type "clear" Enter
@@ -72,7 +74,7 @@ Show
 # Beat 3: a seat ends, marvel replaces it, and the replacement takes work.
 Type "marvel kill mixed/crew-opencode-g1-0" Enter
 Sleep 10s
-Type "marvel get sessions" Enter
+Type "marvel get sessions --columns name,role,state,age" Enter
 Sleep 5s
 Type `marvel inject mixed/crew-opencode-g1-0 "say again" -e` Enter
 Sleep 2s
