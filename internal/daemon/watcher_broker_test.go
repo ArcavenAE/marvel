@@ -21,6 +21,7 @@ import (
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/bus"
 	"github.com/arcavenae/marvel/internal/register"
+	"github.com/arcavenae/marvel/internal/testport"
 )
 
 const (
@@ -250,9 +251,12 @@ func scratchHub(t *testing.T) (leafURL, monitor string) {
 	if err != nil {
 		t.Skip("nats-server not on PATH")
 	}
-	_, client := freeBrokerPort(t)
-	_, leaf := freeBrokerPort(t)
-	_, mon := freeBrokerPort(t)
+	// One server, three ports, none derived from another: taken together.
+	ports, err := testport.Take(testport.Loopback, 3, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, leaf, mon := ports[0], ports[1], ports[2]
 	conf := filepath.Join(t.TempDir(), "hub.conf")
 	body := fmt.Sprintf("host: 127.0.0.1\nport: %d\nhttp: 127.0.0.1:%d\njetstream {\n  store_dir: %q\n  domain: global\n}\nleafnodes {\n  host: 127.0.0.1\n  port: %d\n}\n", client, mon, t.TempDir(), leaf)
 	if err := os.WriteFile(conf, []byte(body), 0o600); err != nil {

@@ -207,8 +207,8 @@ func TestStructuralAuthMissReloadsOnceThenHolds(t *testing.T) {
 // honestly.
 func TestCheckStructureReadsABareBroker(t *testing.T) {
 	ns := requiretool.Path(t, "nats-server")
-	port := freePort(t)
-	mon := freePort(t)
+	ports := freePorts(t, 2)
+	port, mon := ports[0], ports[1]
 	store := filepath.Join(t.TempDir(), "js")
 	cmd := exec.Command(ns, "-a", "127.0.0.1", "-p", strconv.Itoa(port), "-m", strconv.Itoa(mon), "-js", "-sd", store)
 	cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
