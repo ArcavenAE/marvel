@@ -100,8 +100,13 @@ func TestDoctorLoginStatePerHarness(t *testing.T) {
 			fakeHarness(t, dir, tc.harness, tc.body)
 			out, failed := loginDoctor(t, dir, tc.harness)
 			l := lineWith(out, "login "+tc.harness)
-			if !strings.HasPrefix(l, tc.status) || !strings.Contains(l, tc.want) {
-				t.Errorf("login line = %q, want %s containing %q\n%s", l, tc.status, tc.want, out)
+			// A failure's hint is on the fix line under it, not on the line.
+			where := l
+			if tc.status == "FAIL" {
+				where = lineWith(out, "fix: log in with")
+			}
+			if !strings.HasPrefix(l, tc.status) || !strings.Contains(where, tc.want) {
+				t.Errorf("login line = %q, want %s with %q\n%s", l, tc.status, tc.want, out)
 			}
 			wantFailed := 0
 			if tc.status == "FAIL" {

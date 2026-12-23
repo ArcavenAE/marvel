@@ -240,13 +240,6 @@ func roleOnly(line string) string {
 	return "a role's program does not resolve"
 }
 
-// harnessStatusCommands maps a harness program to its own login status command.
-// doctor asks only that command and never reads a credential file. A harness
-// absent from the map has no status command doctor knows, and reads as skipped.
-var harnessStatusCommands = map[string][]string{
-	"claude": {"auth", "status"},
-}
-
 // harnessOf reads the program a role's command starts, past `env`, its flags and
 // leading NAME=value assignments, and returns its path as written and its base
 // name. It reports ok=false when no program can be read. It returns the path so
@@ -329,7 +322,7 @@ func checkLogins(r *doctorReport, in doctorInput) {
 	for _, t := range in.Manifest.Teams {
 		for _, role := range t.Roles {
 			path, base, ok := harnessOf(role.Runtime.Command)
-			args, known := harnessStatusCommands[base]
+			h, known := harnessLogins[base]
 			if !ok || !known {
 				other++
 				continue
@@ -345,21 +338,16 @@ func checkLogins(r *doctorReport, in doctorInput) {
 				}
 				continue
 			}
-			name := "login " + base
 			prog := path
 			if !filepath.IsAbs(path) {
 				found, err := in.LookPath(path)
 				if err != nil {
-					r.line(statSkip, name, "not found on PATH, so its login was not asked", "")
+					r.line(statSkip, "login "+base, loginNotFound, "")
 					continue
 				}
 				prog = found
 			}
-			if _, err := in.Run(prog, args...); err != nil {
-				r.line(statFail, name, "not logged in, or its status command failed", "log in with `"+base+" auth login`")
-				continue
-			}
-			r.line(statPass, name, "logged in", "")
+			askLogin(r, in, base, prog, h)
 		}
 	}
 	if other > 0 {
@@ -704,12 +692,9 @@ func hostDoctorInput(args []string, remote bool) (doctorInput, error) {
 	}
 	in := doctorInput{
 		LookPath: exec.LookPath,
-		Run: func(name string, a ...string) (string, error) {
-			out, err := exec.Command(name, a...).CombinedOutput()
-			return string(out), err
-		},
-		Home:   layout,
-		Socket: layout.RuntimeSocket(),
+		Run:      runBounded,
+		Home:     layout,
+		Socket:   layout.RuntimeSocket(),
 	}
 	addr := ""
 	if a, _, derr := resolveDaemonAddr(); derr == nil && a != "" {
