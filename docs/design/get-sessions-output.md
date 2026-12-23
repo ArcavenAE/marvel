@@ -237,7 +237,10 @@ TEAM stays reachable through `--columns` and `describe`.
   by director as option 1; the operator may overrule it at review).
 - **TIN, CR, CW and HIT% (I-477 slice 2, card i477c1113-1).** TIN is fresh
   input, beside CR (cache read) and CW (cache write), so that
-  TIN + CR + CW = PROMPT on every harness. This replaces the earlier "no Tin
+  TIN + CR + CW = PROMPT on every harness, with one exception: when a
+  freehand session-end total is higher than the last `meta.json` reading, it
+  has no cache split, so TIN, CR and CW stay as last read and can sum to less
+  than PROMPT (HIT% is then taken over the corrected PROMPT). This replaces the earlier "no Tin
   column": raw input still never becomes a column, because codex counts cached
   input inside input while claude and opencode report it separately, but fresh
   input is comparable. For codex, TIN is input less cached input, and CW is

@@ -37,3 +37,18 @@ func TestCodexFreshInputIsUnchanged(t *testing.T) {
 		t.Errorf("codex fresh %d of prompt %d, want 2000 of 3000", sp.FreshIn, sp.PromptTokens)
 	}
 }
+
+// The one exception: a higher session-end total has no cache split, so the
+// columns stay as last read and sum to less than the prompt.
+func TestFreehandColumnsAfterACorrectedTotal(t *testing.T) {
+	t.Parallel()
+	a, _, _ := newTestAccountant(t, Table{})
+	freehandSteps(t, a, func(string) []streamStep {
+		return []streamStep{{line: freehandHigherResult}}
+	})
+	sp, _ := a.SessionSpend(testCoords.AgentID)
+	if sp.FreshIn != 1235 || sp.CacheReadIn != 2100 || sp.CacheCreationIn != 65 || sp.PromptTokens != 5000 {
+		t.Errorf("fresh %d, read %d, write %d, prompt %d; want 1235, 2100, 65 and 5000",
+			sp.FreshIn, sp.CacheReadIn, sp.CacheCreationIn, sp.PromptTokens)
+	}
+}
