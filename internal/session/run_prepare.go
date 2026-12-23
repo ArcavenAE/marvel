@@ -49,6 +49,15 @@ func (m *Manager) PrepareRun(sess api.Session, roleText string, req api.RunSandb
 	if role, ok := m.roleOf(&sess); ok && role.WritePaths != nil && sess.WriteBlock == "" {
 		return nil, errors.New("the role has write_paths and this seat holds no write rule; restart the seat")
 	}
+	// A run uses the profile the seat started with. With none on record, the
+	// one it is given is held to what a start allows.
+	if sess.WriteBlock != "" {
+		if sess.Started != nil && sess.Started.Scope != nil {
+			roleText = sess.Started.Profile
+		} else if opensByName(roleText) {
+			return nil, errors.New(ownProfileRefusal)
+		}
+	}
 	block, err := m.tccBlock(&sess)
 	if err != nil {
 		return nil, fmt.Errorf("the deny block cannot be built: %w", err)

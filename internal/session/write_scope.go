@@ -6,7 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -30,6 +30,8 @@ func closeDescriptorsArgv() []string {
 
 // closeDescriptors is the same as the text of a pane command.
 var closeDescriptors = "/bin/bash -p -c " + shellQuote(closeScript) + " marvel-scope "
+
+const ownProfileRefusal = "a role's own profile cannot use import or a narrower file-write allow with write_paths"
 
 func scopeFailure(sess *api.Session, why string) *sandboxFailure {
 	return &sandboxFailure{reason: RefusalSandboxProfile, msg: fmt.Sprintf("not started: %s/%s declares write_paths and %s; nothing is started without the write rule", sess.Team, sess.Role, why)}
@@ -158,6 +160,9 @@ func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext
 			return fail("its handoff folder cannot be made: %v", err)
 		}
 	}
+	if err := api.CheckProfileFiles(role.WriteScope.Entries, rule.HandoffDir, api.StoredProfiles(m.store.ListTeams(), nil)); err != nil {
+		return fail("its scope: %v", err)
+	}
 	if login, err := loginFile(lctx, adapter, home); err != nil {
 		return fail("its login file: %v", err)
 	} else {
@@ -183,7 +188,7 @@ func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext
 			return fail("the role's staged profile: %v", err)
 		}
 		if opensByName(string(base)) {
-			return fail("a role's own profile cannot use import or a narrower file-write allow with write_paths")
+			return fail("%s", ownProfileRefusal)
 		}
 	}
 	src := string(base) + "\n" + block + privacy
@@ -228,6 +233,9 @@ func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext
 	scope := *role.WriteScope
 	sess.Started.Scope = &scope
 	sess.Started.HandoffDir = rule.HandoffDir
+	if own != nil {
+		sess.Started.Profile = string(base)
+	}
 	plan.homeUnchanged = func() bool { return samePreparedHome(dir, prepared) }
 	return plan, nil
 }
@@ -294,17 +302,31 @@ func samePreparedHome(home string, prepared *preparedHome) bool {
 	return err == nil && now.real == prepared.real && os.SameFile(prepared.info, now.info)
 }
 
-var (
-	// A quoted string or a comment, whichever starts first: a ";" inside a
-	// string starts no comment, and neither holds a rule.
-	sbplNotCode = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|;[^\n]*`)
-	// An import, or an allow that names one file-write operation: a later deny
-	// of the whole class may not take it back.
-	sbplByName = regexp.MustCompile(`\(\s*import\b|\(\s*allow\s[^()]*\bfile-write-`)
-)
-
 // opensByName reports whether a role's own profile holds something the write
-// block cannot be judged against.
+// block cannot be judged against: an import, or an allow that names one
+// file-write operation, at any depth, since a later deny of the whole class may
+// not take it back. A profile that cannot be read as forms counts as one.
 func opensByName(profile string) bool {
-	return sbplByName.MatchString(sbplNotCode.ReplaceAllString(profile, " "))
+	forms, err := readForms(profile)
+	if err != nil {
+		return true
+	}
+	var names func(n sexp) bool
+	names = func(n sexp) bool {
+		return strings.HasPrefix(n.atom, "file-write-") || slices.ContainsFunc(n.list, names)
+	}
+	var opens func(n sexp) bool
+	opens = func(n sexp) bool {
+		return n.head() == "import" || (n.head() == "allow" && names(n)) || slices.ContainsFunc(n.list, opens)
+	}
+	return slices.ContainsFunc(forms, opens)
+}
+
+// RunProfileText is the profile text a run of sess is composed from: what a
+// scoped seat was started with, and else the role's file as it is now.
+func RunProfileText(sess api.Session, role api.Role) (string, error) {
+	if sess.Started != nil && sess.Started.Scope != nil {
+		return sess.Started.Profile, nil
+	}
+	return RoleProfileText(role)
 }

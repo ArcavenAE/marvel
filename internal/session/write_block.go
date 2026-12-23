@@ -59,43 +59,59 @@ func anyCase(name string) string {
 
 // linkIntoScope reports why a protected path that is a link cannot be held by a
 // deny rule: it does not resolve, or its target or a link on the way is where
-// the seat may write. roots are the seat's writable folders.
+// the seat may write. roots are the seat's writable folders. Links are resolved
+// one part at a time, so a folder link is seen and ".." is taken from where the
+// link before it leads.
 func linkIntoScope(p string, roots []string) error {
 	inScope := func(q string) bool {
 		return slices.ContainsFunc(roots, func(r string) bool { return within(q, r) })
 	}
-	at := p
-	for hops := 0; ; hops++ {
-		fi, err := os.Lstat(at)
+	// real is the volume's own spelling of q, or q when it cannot be opened.
+	real := func(q string) string {
+		if r, err := api.RealPath(q); err == nil {
+			return r
+		}
+		return q
+	}
+	sep := string(filepath.Separator)
+	at, rest, hops := sep, strings.Split(p, sep), 0
+	for len(rest) > 0 {
+		part := rest[0]
+		rest = rest[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			at = filepath.Dir(at)
+			continue
+		}
+		next := filepath.Join(at, part)
+		fi, err := os.Lstat(next)
 		if err != nil {
-			if at == p {
+			if hops == 0 {
 				return nil // absent: the name itself is denied
 			}
 			return fmt.Errorf("%q is a link that does not resolve", p)
 		}
 		if fi.Mode()&os.ModeSymlink == 0 {
-			break
+			at = next
+			continue
 		}
-		to, err := os.Readlink(at)
-		if err != nil || hops > 16 {
+		// p's own link is named by the deny rule; any later one is not.
+		if hops > 0 && inScope(filepath.Join(real(at), part)) {
+			return fmt.Errorf("%q is a link through %q, which the seat may write", p, next)
+		}
+		to, err := os.Readlink(next)
+		if hops++; err != nil || hops > 16 {
 			return fmt.Errorf("%q is a link that does not resolve", p)
 		}
-		if !filepath.IsAbs(to) {
-			to = filepath.Join(filepath.Dir(at), to)
+		if filepath.IsAbs(to) {
+			at = sep
 		}
-		at = to
-		if fi, err := os.Lstat(at); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-			if real, err := filepath.EvalSymlinks(filepath.Dir(at)); err != nil || inScope(filepath.Join(real, filepath.Base(at))) {
-				return fmt.Errorf("%q is a link through %q, which the seat may write", p, at)
-			}
-		}
+		rest = append(strings.Split(to, sep), rest...)
 	}
-	if at == p {
-		return nil
-	}
-	real, err := filepath.EvalSymlinks(at)
-	if err != nil || inScope(real) {
-		return fmt.Errorf("%q is a link to %q, which the seat may write or cannot be resolved", p, at)
+	if hops > 0 && inScope(real(at)) {
+		return fmt.Errorf("%q is a link to %q, which the seat may write", p, at)
 	}
 	return nil
 }

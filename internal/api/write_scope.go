@@ -37,6 +37,9 @@ type WriteScope struct {
 type StartRecord struct {
 	Scope      *WriteScope `json:"scope,omitempty" toml:"scope,omitempty"`
 	HandoffDir string      `json:"handoff_dir,omitempty" toml:"handoff_dir,omitempty"`
+	// Profile is the role's own profile text as a scoped start staged it,
+	// empty when the role named none. A run of the seat is composed from it.
+	Profile string `json:"profile,omitempty" toml:"profile,omitempty"`
 }
 
 // ScopeHost is what the scope checks need to know about the host.
@@ -112,7 +115,7 @@ func CheckLiveGit(h ScopeHost, paths []string, self string) error {
 		}
 		for _, p := range paths {
 			if real := realOr(p); p != "" && (pathWithin(real, scope.WorkDir) || pathWithin(scope.WorkDir, real)) {
-				return fmt.Errorf("%q is in the clone of live session %s/%s, which holds its git folder, is that clone or contains it", real, s.Workspace, s.Name)
+				return fmt.Errorf("%q is in the clone of live session %s/%s, which holds its git folder, is that clone or contains it; stop it, then apply", real, s.Workspace, s.Name)
 			}
 		}
 	}
@@ -124,12 +127,23 @@ func pathWithin(path, dir string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// realOr is the real path of p, or p when it cannot be opened.
+// realOr is the real path of p. Where p cannot be opened, the longest part
+// that can is resolved and the rest is added as written.
 func realOr(p string) string {
-	if r, err := RealPath(p); err == nil {
-		return r
+	clean := filepath.Clean(p)
+	if p == "" {
+		return clean
 	}
-	return filepath.Clean(p)
+	rest := ""
+	for at := clean; ; at = filepath.Dir(at) {
+		if r, err := RealPath(at); err == nil {
+			return filepath.Join(r, rest)
+		}
+		if filepath.Dir(at) == at {
+			return clean
+		}
+		rest = filepath.Join(filepath.Base(at), rest)
+	}
 }
 
 func cleanBytes(p string) bool {
@@ -185,12 +199,7 @@ func linkCount(fi fs.FileInfo) uint64 {
 // the daemon already holds. Nothing is followed, so a scope moves only when
 // somebody writes another path in the manifest.
 func (m *Manifest) RecordWriteScopes(h ScopeHost, existing []Team) error {
-	replaced := map[string]bool{}
-	for _, t := range m.Teams {
-		for _, r := range t.Roles {
-			replaced[m.Workspace.Name+"/"+t.Name+"/"+r.Name] = true
-		}
-	}
+	replaced := m.replacedTeams()
 	for _, t := range m.Teams {
 		for _, r := range t.Roles {
 			paths := []string{m.workDirOf(t, r)}
@@ -219,6 +228,86 @@ func (m *Manifest) RecordWriteScopes(h ScopeHost, existing []Team) error {
 				return fmt.Errorf("team %q role %q: write_paths: %w", m.Teams[i].Name, r.Name, err)
 			}
 			r.writeScope = scope
+		}
+	}
+	return m.checkProfileFiles(h, existing)
+}
+
+// replacedTeams are the stored teams this apply replaces. An apply replaces a
+// team's whole role list, so none of its stored roles outlives it.
+func (m *Manifest) replacedTeams() map[string]bool {
+	out := map[string]bool{}
+	for _, t := range m.Teams {
+		out[m.Workspace.Name+"/"+t.Name] = true
+	}
+	return out
+}
+
+// RoleProfile is a role and the sandbox profile file it names.
+type RoleProfile struct{ Role, Path string }
+
+// StoredProfiles are the profile files of the stored roles, skip holding the
+// teams being replaced.
+func StoredProfiles(teams []Team, skip map[string]bool) []RoleProfile {
+	var out []RoleProfile
+	for _, t := range teams {
+		for _, r := range t.Roles {
+			if r.SandboxProfile != "" && !skip[t.Workspace+"/"+t.Name] {
+				out = append(out, RoleProfile{t.Workspace + "/" + t.Name + "/" + r.Name, r.SandboxProfile})
+			}
+		}
+	}
+	return out
+}
+
+// CheckProfileFiles refuses an entry or a handoff folder that covers a role's
+// own profile file, by the path the role names or by where it leads.
+func CheckProfileFiles(entries []ScopeEntry, handoffDir string, profiles []RoleProfile) error {
+	for _, p := range profiles {
+		for _, at := range []string{realOr(p.Path), filepath.Join(realOr(filepath.Dir(p.Path)), filepath.Base(p.Path))} {
+			covered := handoffDir != "" && pathWithin(at, realOr(handoffDir))
+			for _, e := range entries {
+				covered = covered || at == e.Path || (e.Folder && pathWithin(at, e.Path))
+			}
+			if covered {
+				return fmt.Errorf("the seat could write the sandbox profile of %s, %q", p.Role, p.Path)
+			}
+		}
+	}
+	return nil
+}
+
+// checkProfileFiles is that rule at apply: every scope that will stand beside
+// every profile that will.
+func (m *Manifest) checkProfileFiles(h ScopeHost, existing []Team) error {
+	replaced := m.replacedTeams()
+	profiles := StoredProfiles(existing, replaced)
+	var scopes []*WriteScope
+	for _, t := range m.Teams {
+		for _, r := range t.Roles {
+			if r.SandboxProfile != "" {
+				profiles = append(profiles, RoleProfile{m.Workspace.Name + "/" + t.Name + "/" + r.Name, r.SandboxProfile})
+			}
+			if r.writeScope != nil {
+				scopes = append(scopes, r.writeScope)
+			}
+		}
+	}
+	for _, t := range existing {
+		for _, r := range t.Roles {
+			if r.WriteScope != nil && !replaced[t.Workspace+"/"+t.Name] {
+				scopes = append(scopes, r.WriteScope)
+			}
+		}
+	}
+	for _, s := range h.started() {
+		if s.Started.Scope != nil {
+			scopes = append(scopes, s.Started.Scope)
+		}
+	}
+	for _, scope := range scopes {
+		if err := CheckProfileFiles(scope.Entries, "", profiles); err != nil {
+			return fmt.Errorf("write_paths: %w", err)
 		}
 	}
 	return nil
@@ -413,12 +502,12 @@ func inProtectedName(p string) bool {
 
 // CheckStoredGit refuses a working directory or write path that reaches a clone
 // whose git folder a stored role lists, or a live seat was started with. skip
-// holds the stored roles being replaced; it does not reach live seats.
+// holds the stored teams being replaced; it does not reach live seats.
 func CheckStoredGit(h ScopeHost, paths []string, teams []Team, skip map[string]bool) error {
 	for _, t := range teams {
 		for _, r := range t.Roles {
 			owner := t.Workspace + "/" + t.Name + "/" + r.Name
-			if skip[owner] || r.WriteScope == nil || r.WriteScope.GitDir == "" {
+			if skip[t.Workspace+"/"+t.Name] || r.WriteScope == nil || r.WriteScope.GitDir == "" {
 				continue
 			}
 			clone := r.WriteScope.WorkDir
@@ -571,11 +660,10 @@ func checkGitFolder(git, work string, replicas int, self string, roles []scopeRo
 		}
 		for _, p := range r.paths {
 			if real := realOr(p); pathWithin(real, work) || pathWithin(work, real) {
-				who := "the other role " + r.name
 				if r.live != "" {
-					who = "live session " + r.live
+					return fmt.Errorf("live session %s has %q, which is in the clone, is the clone or contains it; stop it, then apply", r.live, real)
 				}
-				return fmt.Errorf("%s has %q, which is in the clone, is the clone or contains it", who, real)
+				return fmt.Errorf("the other role %s has %q, which is in the clone, is the clone or contains it", r.name, real)
 			}
 		}
 	}
