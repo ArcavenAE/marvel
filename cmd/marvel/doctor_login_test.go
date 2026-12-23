@@ -3,11 +3,14 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/config"
 	"github.com/arcavenae/marvel/internal/paths"
 )
 
@@ -78,19 +81,18 @@ func TestDoctorLoginStatePerHarness(t *testing.T) {
 	cases := []struct {
 		harness, args, name, body, status, want string
 	}{
-		{"claude", "auth status", "in", say(`{\"loggedIn\": true, \"email\": \"`+loginSecret+`\"}`, "0"), "PASS", "logged in"},
+		{"claude", "auth status", "in", say(`{\"loggedIn\": true, \"email\": \"`+loginSecret+`\"}`, "0"), "PASS", "not checked with the vendor"},
 		{"claude", "auth status", "out", say(`{\"loggedIn\": false}`, "1"), "FAIL", "claude auth login"},
 		{"claude", "auth status", "crashed", say("panic: "+loginSecret, "1"), "WARN", "unknown"},
 		{"claude", "auth status", "garbage on exit 0", say("hello "+loginSecret, "0"), "WARN", "unknown"},
-		{"codex", "login status", "in", say("Logged in using ChatGPT "+loginSecret, "0"), "PASS", "logged in"},
+		{"codex", "login status", "in", say("Logged in using ChatGPT "+loginSecret, "0"), "PASS", "not checked with the vendor"},
 		{"codex", "login status", "out", say("Not logged in", "1"), "FAIL", "codex login"},
 		{"codex", "login status", "error", say("Error checking login status: "+loginSecret, "1"), "WARN", "unknown"},
 		{"codex", "login status", "garbage on exit 0", say("hello", "0"), "WARN", "unknown"},
-		{"opencode", "auth list", "in", say(loginSecret+" api\n2 credentials", "0"), "PASS", "logged in"},
-		{"opencode", "auth list", "out", say("0 credentials", "0"), "FAIL", "opencode auth login"},
-		{"opencode", "auth list", "env only", say("0 credentials\n1 environment variable", "0"), "WARN", "unknown"},
-		{"opencode", "auth list", "garbage", say("hello "+loginSecret, "0"), "WARN", "unknown"},
-		{"freehand", "status", "in", say("Signed in with ChatGPT as "+loginSecret, "0"), "PASS", "logged in"},
+		{"freehand", "status", "in", say("Signed in with ChatGPT as "+loginSecret, "0"), "PASS", "not checked with the vendor"},
+		{"freehand", "status", "saved key", say("Not signed in with ChatGPT.\nAPI key OPENAI_API_KEY: saved", "0"), "PASS", "not checked with the vendor"},
+		{"freehand", "status", "key only in the environment", say("Not signed in with ChatGPT.\nAPI key OPENAI_API_KEY: environment", "0"), "WARN", "unknown"},
+		{"freehand", "status", "copilot only", say("Not signed in with ChatGPT.\nNo API keys.\nGitHub Copilot: configured", "0"), "WARN", "unknown"},
 		{"freehand", "status", "out", say("Not signed in with ChatGPT.\nNo API keys.", "1"), "FAIL", "freehand login"},
 		{"freehand", "status", "crashed", say("Traceback "+loginSecret, "1"), "WARN", "unknown"},
 	}
@@ -164,5 +166,69 @@ func TestDoctorLoginRunsNothingWithoutAStatusCommand(t *testing.T) {
 	}
 	if l := lineWith(out, "no known status command"); !strings.HasPrefix(l, "SKIP") {
 		t.Errorf("login line = %q, want a SKIP\n%s", l, out)
+	}
+}
+
+// opencode writes to disk on every command, and doctor writes nothing, so it is
+// never run.
+func TestDoctorLoginDoesNotRunOpencode(t *testing.T) {
+	dir := t.TempDir()
+	fakeHarness(t, dir, "opencode", "echo '2 credentials'")
+	out, failed := loginDoctor(t, dir, "opencode")
+	if got := askedWith(t, dir, "opencode"); got != "" {
+		t.Errorf("opencode was run with %q, want not run", got)
+	}
+	if l := lineWith(out, "login opencode"); !strings.HasPrefix(l, "SKIP") || !strings.Contains(l, "not checked") || failed != 0 {
+		t.Errorf("login line = %q, failed = %d, want a SKIP that says not checked\n%s", l, failed, out)
+	}
+}
+
+// A slow tmux or nats-server is named as slow, not as broken.
+func TestDoctorTimeoutOnAHostProgramNamesTheTimeout(t *testing.T) {
+	for _, prog := range []string{"tmux", "nats-server"} {
+		in := fakeHost(t)
+		in.Clusters = []config.Cluster{{Name: "c", Bus: &config.Bus{Managed: true, Listen: "127.0.0.1:1"}}}
+		rest := in.Run
+		in.Run = func(name string, args ...string) (string, error) {
+			if name == prog {
+				return "", errDoctorTimeout
+			}
+			return rest(name, args...)
+		}
+		out, _ := doctorRun(in)
+		if !strings.Contains(out, "did not answer within 10s") || strings.Contains(out, "reinstall") {
+			t.Errorf("%s timed out, and doctor said:\n%s", prog, out)
+		}
+	}
+}
+
+// A status command that times out leaves no child of its own running.
+func TestDoctorTimeoutKillsTheCommandsChildren(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "child.pid")
+	fakeHarness(t, dir, "codex", "sleep 30 &\necho $! >'"+pidFile+"'\nwait")
+	loginDoctor(t, dir, "codex")
+	b, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for syscall.Kill(pid, 0) == nil {
+		if time.Now().After(deadline) {
+			t.Fatalf("the command's child %d outlived the timeout", pid)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// The help says what an unknown login does to the exit code.
+func TestDoctorHelpSaysUnknownDoesNotFail(t *testing.T) {
+	long := strings.Join(strings.Fields(doctorCmd().Long), " ")
+	if !strings.Contains(long, "An unknown login does not fail") {
+		t.Errorf("the help does not say that an unknown login does not fail:\n%s", long)
 	}
 }
