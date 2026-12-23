@@ -1,11 +1,239 @@
 package runtime
 
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/arcavenae/marvel/internal/api"
+)
+
+// The environment variables of a freehand launch. FREEHAND_HOME relocates
+// freehand's config, sessions and credential file; the Bedrock key is read by
+// name, and marvel never holds it in the launch.
+const (
+	freehandHomeEnv = "FREEHAND_HOME"
+	freehandKeyEnv  = "AWS_BEARER_TOKEN_BEDROCK"
+)
+
+// The refusal reasons of a freehand launch (docs/design/freehand-posture-f3.md
+// section 5). Each is the slug the exit-78 stub prints.
+const (
+	freehandRefuseNoPrompt        = "no-prompt"
+	freehandRefuseRelativeRoot    = "relative-root"
+	freehandRefusePermissionMode  = "permission-mode"
+	freehandRefuseNoGuard         = "no-guard"
+	freehandRefuseTCCDenyOff      = "tcc-deny-off"
+	freehandRefuseRoleEnvConflict = "role-env-conflict"
+	freehandRefuseModelRoute      = "model-route"
+	freehandRefuseNoCredential    = "no-credential"
+)
+
+const (
+	freehandDefaultModel  = "openai.gpt-oss-120b-1:0"
+	freehandDefaultRegion = "us-east-1"
+)
+
+// freehandOwnedFlags pick the route and the key, which follow from the model.
+// A role may name the model and none of the others.
+var freehandOwnedFlags = []string{"--model", "--provider", "--api-base", "--api-key-env"}
+
+var (
+	freehandGPTOSS = regexp.MustCompile(`^(us\.)?openai\.gpt-oss-`)
+	freehandGPT    = regexp.MustCompile(`^(us\.)?openai\.gpt-(\d+)(?:\.(\d+))?(-|$)`)
+	awsRegion      = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-\d+$`)
+)
+
 // Freehand is the adapter for the freehand CLI
-// (docs/design/freehand-posture-f3.md).
+// (docs/design/freehand-posture-f3.md). freehand has no permission mode, so the
+// adapter refuses every role that relies on one.
 type Freehand struct{}
 
 func (f *Freehand) Name() string { return "freehand" }
 
-func (f *Freehand) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
-	return &LaunchResult{Command: resolveCommand(&ctx.Session.Runtime), Env: baseEnv(ctx)}, nil
+// ProjectionFor reports no projection surface: freehand takes no settings-path
+// flag.
+func (f *Freehand) ProjectionFor(_ *LaunchContext, _ string) ProjectionTarget {
+	return ProjectionTarget{Supported: false}
 }
+
+// Prepare builds the launch, or the refusal stub. It returns no error for a
+// refusal, because the manager answers a Prepare error with the raw command.
+func (f *Freehand) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
+	rt := ctx.Session.Runtime
+	binary := resolveCommand(&rt)
+	if binary == "" {
+		return nil, ErrNoCommand
+	}
+	env := baseEnv(ctx)
+	// The pane starts with the key blank, so a value inherited from the
+	// daemon's own environment is gone. A delivered seat secret is exported
+	// after this, and the launch command checks what is left.
+	env[freehandKeyEnv] = ""
+
+	route, reason := freehandCheck(ctx)
+	if reason != "" {
+		return &LaunchResult{Command: freehandRefusalCommand(reason), Env: env}, nil
+	}
+	env[freehandHomeEnv] = ctx.HarnessHomePath
+
+	args := append([]string(nil), rt.Args...)
+	if route.addModel {
+		args = append(args, "--model", route.model)
+	}
+	args = append(args, "--provider", route.provider, "--api-base", route.base, "--api-key-env", freehandKeyEnv)
+	result := &LaunchResult{Env: env}
+	headless := rt.Mode == api.RuntimeModeHeadless
+	if headless {
+		args = append(args, "--json", "-p", rt.Prompt)
+		result.FirstPrompt = newFirstPrompt(FirstPromptRole, rt.Prompt)
+	}
+	cmd := buildCommand(binary, args)
+	if headless {
+		// The task is the last argument, so stdin is never read.
+		cmd += " < " + shellQuote(os.DevNull)
+		if ctx.StreamPath != "" {
+			cmd = redirectStdout(cmd, ctx.StreamPath)
+		}
+	}
+	result.Command = freehandKeyTest() + cmd
+	return result, nil
+}
+
+// freehandCheck returns the route of a launch that may start, or the first
+// reason it may not, in a fixed order.
+func freehandCheck(ctx *LaunchContext) (freehandRoute, string) {
+	rt := ctx.Session.Runtime
+	switch {
+	case rt.Mode == api.RuntimeModeHeadless && rt.Prompt == "":
+		return freehandRoute{}, freehandRefuseNoPrompt
+	case !filepath.IsAbs(ctx.HarnessHomePath):
+		return freehandRoute{}, freehandRefuseRelativeRoot
+	// A policy is a settings fragment only the claude harness reads, so a role
+	// that holds its limits through one is refused like a restrictive mode.
+	case ctx.Role.Permissions != "" && ctx.Role.Permissions != "bypassPermissions", ctx.Role.Policy != "":
+		return freehandRoute{}, freehandRefusePermissionMode
+	case rt.Freehand == nil || !isExecutableFile(rt.Freehand.Guard):
+		return freehandRoute{}, freehandRefuseNoGuard
+	case !ctx.Role.TCCDenied():
+		return freehandRoute{}, freehandRefuseTCCDenyOff
+	}
+	if _, set := rt.Env[freehandHomeEnv]; set {
+		return freehandRoute{}, freehandRefuseRoleEnvConflict
+	}
+	route, ok := freehandRouteFor(rt)
+	if !ok {
+		return freehandRoute{}, freehandRefuseModelRoute
+	}
+	return route, ""
+}
+
+// isExecutableFile reports whether path is absolute and names a file, through
+// any link, that someone may execute.
+func isExecutableFile(path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
+}
+
+type freehandRoute struct {
+	model, provider, base string
+	// addModel is set when the role named no model, so the adapter passes one.
+	addModel bool
+}
+
+// freehandModel reads the role's --model from its args. ok is false when the
+// args set a route or key flag, shorten any of the four (freehand's parser takes
+// a shortened flag and a later value wins), or name a model twice or not at all
+// after the flag.
+func freehandModel(args []string) (model string, ok bool) {
+	for i := 0; i < len(args); i++ {
+		if !strings.HasPrefix(args[i], "--") || len(args[i]) == 2 {
+			continue
+		}
+		name, value, joined := strings.Cut(args[i], "=")
+		for _, owned := range freehandOwnedFlags {
+			if !strings.HasPrefix(owned, name) {
+				continue
+			}
+			if name != "--model" || model != "" {
+				return "", false
+			}
+			if !joined && i+1 < len(args) {
+				i++
+				value = args[i]
+			}
+			if value == "" || strings.HasPrefix(value, "-") {
+				return "", false
+			}
+			model = value
+			break
+		}
+	}
+	return model, true
+}
+
+// freehandRouteFor picks the Bedrock route from the model id. A model with no
+// route here is refused and never swapped for another.
+func freehandRouteFor(rt api.Runtime) (freehandRoute, bool) {
+	model, ok := freehandModel(rt.Args)
+	if !ok {
+		return freehandRoute{}, false
+	}
+	route := freehandRoute{model: model, addModel: model == ""}
+	if route.addModel {
+		route.model = freehandDefaultModel
+	}
+	switch gpt := freehandGPT.FindStringSubmatch(route.model); {
+	case freehandGPTOSS.MatchString(route.model):
+		route.provider = "openai-chat"
+	case gpt != nil && atLeast54(gpt[2], gpt[3]):
+		route.provider = "openai-responses"
+	default:
+		return freehandRoute{}, false
+	}
+	region := rt.Env["AWS_REGION"]
+	if region == "" {
+		region = os.Getenv("AWS_REGION")
+	}
+	if region == "" {
+		region = freehandDefaultRegion
+	}
+	if !awsRegion.MatchString(region) {
+		return freehandRoute{}, false
+	}
+	route.base = "https://bedrock-runtime." + region + ".amazonaws.com/openai/v1"
+	return route, true
+}
+
+func atLeast54(major, minor string) bool {
+	maj, err := strconv.Atoi(major)
+	if err != nil {
+		return false
+	}
+	mnr, _ := strconv.Atoi(minor) // no minor reads as 0
+	return maj > 5 || (maj == 5 && mnr >= 4)
+}
+
+// freehandKeyTest refuses, before freehand starts, a launch whose key is
+// missing: freehand does not check it before its first request on Bedrock.
+func freehandKeyTest() string {
+	return `[ -n "${` + freehandKeyEnv + `:-}" ] || { ` + freehandRefusalLine(freehandRefuseNoCredential) + `; }; `
+}
+
+func freehandRefusalLine(reason string) string {
+	return fmt.Sprintf("printf 'marvel: freehand launch refused: %%s\\n' %s >&2; exit 78", shellQuote(reason))
+}
+
+// freehandRefusalCommand is the stub of a refused launch. It never names
+// freehand and exits marvel's reserved refusal code.
+func freehandRefusalCommand(reason string) string {
+	return "/bin/sh -c " + shellQuote(freehandRefusalLine(reason))
+}
+
+var _ Adapter = (*Freehand)(nil)

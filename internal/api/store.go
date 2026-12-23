@@ -186,6 +186,7 @@ func cloneRuntime(r Runtime) Runtime {
 		out.Args = slices.Clone(r.Args)
 	}
 	out.Goose = r.Goose.clone()
+	out.Freehand = r.Freehand.clone()
 	return out
 }
 

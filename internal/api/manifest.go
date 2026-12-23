@@ -432,6 +432,9 @@ func unmarshalManifestTOML(data []byte) (*Manifest, error) {
 		if len(k) > 4 && k[0] == "team" && k[1] == "role" && k[2] == "runtime" && k[3] == "goose" {
 			return nil, fmt.Errorf("parse toml manifest: %w", unknownGooseKeyError(k[4]))
 		}
+		if len(k) > 4 && k[0] == "team" && k[1] == "role" && k[2] == "runtime" && k[3] == "freehand" {
+			return nil, fmt.Errorf("parse toml manifest: %w", unknownFreehandKeyError(k[4]))
+		}
 	}
 	var probe replicasProbe
 	if err := toml.Unmarshal(data, &probe); err == nil {
@@ -1352,6 +1355,7 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 				Backend:              mr.Runtime.Backend,
 				AccountLabel:         cmp.Or(mr.Runtime.AccountLabel, mt.AccountLabel),
 				Goose:                mr.Runtime.Goose.clone(),
+				Freehand:             mr.Runtime.Freehand.clone(),
 			}
 			rt.Name = mr.Runtime.AdapterName()
 			role := Role{
