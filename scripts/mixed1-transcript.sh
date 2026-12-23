@@ -52,9 +52,10 @@ daemon_pid=""
 tmux_server=""
 
 # bounded runs a command with a limit in seconds and stops it by pid at the
-# limit, so no step of the recording can hang.
+# limit, so no step of the recording can hang: TERM first, a short poll for it
+# to go, then KILL, and then the wait that reaps it.
 bounded() {
-  local limit=$1 pid end
+  local limit=$1 pid end grace
   shift
   "$@" &
   pid=$!
@@ -62,6 +63,9 @@ bounded() {
   while kill -0 "$pid" 2>/dev/null; do
     if ((SECONDS >= end)); then
       kill -TERM "$pid" 2>/dev/null || true
+      grace=$((SECONDS + 3))
+      while kill -0 "$pid" 2>/dev/null && ((SECONDS < grace)); do sleep 0.2; done
+      kill -KILL "$pid" 2>/dev/null || true
       wait "$pid" 2>/dev/null || true
       echo "mixed1-transcript: no answer within ${limit}s: $*" >&2
       return 124
@@ -77,8 +81,10 @@ m() {
   cd "$scratch/w" && exec "${clean_env[@]}" "$scratch/bin/marvel" --socket "$sock" "$@"
 }
 
+# t replaces the shell that calls it, like m, so that a stop by pid reaches
+# tmux itself. Call it only through bounded.
 t() {
-  "${clean_env[@]}" "$tmux_bin" "$@"
+  exec "${clean_env[@]}" "$tmux_bin" "$@"
 }
 
 daemon_alive() {
@@ -98,29 +104,75 @@ report() {
 }
 
 cleanup() {
-  local rc=$? end
+  local rc=$? end tmux_rc=0 kill_rc=0 tmux_bad=0 final_rc tmux_dir tmux_sock tmux_err tmux_said
   trap - EXIT
   if daemon_alive; then
     report >&2 || true
-  fi
-  if ((rc != 0)) && [[ -s "$scratch/mixed1.txt" ]]; then
-    echo "mixed1-transcript: the unfinished transcript, not written to docs/media:" >&2
-    no_token <"$scratch/mixed1.txt" >&2
   fi
   if daemon_alive; then
     bounded 30 m stop --teardown >&2 || true
     end=$((SECONDS + 15))
     while daemon_alive && ((SECONDS < end)); do sleep 0.2; done
     if daemon_alive; then
+      # TERM, a bounded wait, then KILL, then the check that the daemon is gone.
       echo "mixed1-transcript: the daemon (pid $daemon_pid) did not stop; ending it by pid" >&2
       kill -TERM "$daemon_pid" 2>/dev/null || true
+      end=$((SECONDS + 5))
+      while daemon_alive && ((SECONDS < end)); do sleep 0.2; done
+      if daemon_alive; then
+        kill -KILL "$daemon_pid" 2>/dev/null || true
+      fi
+      end=$((SECONDS + 3))
+      while daemon_alive && ((SECONDS < end)); do sleep 0.2; done
+      if daemon_alive; then
+        echo "mixed1-transcript: the daemon (pid $daemon_pid) is still running after KILL" >&2
+      fi
       rc=1
     fi
   fi
-  if [[ -n "$tmux_server" ]] && t -L "$tmux_server" list-sessions >/dev/null 2>&1; then
-    echo "mixed1-transcript: tmux server $tmux_server still had sessions; ending it" >&2
-    t -L "$tmux_server" kill-server >/dev/null 2>&1 || true
-    rc=1
+  if [[ -n "$tmux_server" ]]; then
+    # A reachable server with no sessions returns 0 from list-sessions, and 1 is
+    # any failure to connect, so a status of 1 alone does not prove the server is
+    # gone, and the socket file, which tmux leaves behind, proves nothing either.
+    # So kill-server always runs, and a second list-sessions then says what tmux
+    # found. The server is gone only on status 1 with exactly "no server running
+    # on <P>" (a refused connection) or "error connecting to <P> (No such file or
+    # directory)" (no socket file), where <P> is this run's socket path. tmux
+    # resolves TMUX_TMPDIR with realpath(), so <P> is built from the physical
+    # path of $scratch/t. Any other text or status, or a timeout, fails the run
+    # and prints what tmux said. A first check that found a server, or that did
+    # not answer 1, fails the run as well.
+    bounded 10 t -L "$tmux_server" list-sessions >/dev/null 2>&1 || tmux_rc=$?
+    case "$tmux_rc" in
+      1) ;;
+      0) echo "mixed1-transcript: the first check of tmux server $tmux_server answered with status 0, so a server was reachable; ending it" >&2 ;;
+      124) echo "mixed1-transcript: teardown timed out: the check of tmux server $tmux_server did not answer; ending it" >&2 ;;
+      *) echo "mixed1-transcript: the check of tmux server $tmux_server ended with status $tmux_rc; ending it" >&2 ;;
+    esac
+    bounded 10 t -L "$tmux_server" kill-server >/dev/null 2>&1 || kill_rc=$?
+    tmux_dir=$(cd -P "$scratch/t" 2>/dev/null && pwd -P) || tmux_dir="$scratch/t"
+    tmux_sock="$tmux_dir/tmux-$(id -u)/$tmux_server"
+    tmux_err="$scratch/tmux-final.err"
+    final_rc=0
+    bounded 10 t -L "$tmux_server" list-sessions >/dev/null 2>"$tmux_err" || final_rc=$?
+    tmux_said=$(cat "$tmux_err" 2>/dev/null || true)
+    if ((final_rc != 1)) || [[ "$tmux_said" != "no server running on $tmux_sock" && "$tmux_said" != "error connecting to $tmux_sock (No such file or directory)" ]]; then
+      tmux_bad=1
+      echo "mixed1-transcript: tmux server $tmux_server is not shown to be gone (status $final_rc); tmux said: $tmux_said" >&2
+    fi
+    if ((tmux_rc != 1)); then
+      tmux_bad=1
+    fi
+    # The final check decides, and a kill-server status alone does not fail the
+    # run: tmux returns 1 from kill-server when no server is there to end. The
+    # status is named only when the run fails for a tmux reason, so the log
+    # carries the cause.
+    if ((tmux_bad != 0)); then
+      if ((kill_rc != 0)); then
+        echo "mixed1-transcript: kill-server of tmux server $tmux_server failed with status $kill_rc" >&2
+      fi
+      rc=1
+    fi
   fi
   if ((rc == 0)); then
     echo "mixed1-transcript: clean teardown; scratch left at $scratch" >&2

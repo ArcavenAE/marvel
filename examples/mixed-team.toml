@@ -1,10 +1,14 @@
 # One team across harnesses: a claude supervisor and an opencode seat.
 #
+#   export PATH="$PWD/bin:$PATH"
 #   ./bin/marvel daemon &
 #   ./bin/marvel work examples/mixed-team.toml
 #   ./bin/marvel inject mixed/crew-supervisor-g1-0 \
 #     "Run marvel get sessions, then ask mixed/crew-opencode-g1-0 to reply with one line." -e
 #   ./bin/marvel capture mixed/crew-supervisor-g1-0
+#
+# The supervisor runs marvel by name, so marvel must be on PATH when the daemon
+# starts; the export above does that for a build in this checkout.
 #
 # The supervisor may run marvel get, inject, capture and kill, and nothing else
 # that needs permission. The opencode seat may run no tool. codex and goose are
@@ -50,5 +54,5 @@ name = "crew"
 
       [team.role.runtime.env]
       OPENCODE_PERMISSION = '{"*":"deny"}'
-      OPENCODE_CONFIG_CONTENT = '{"mcp":{"director":{"enabled":false}},"share":"disabled"}'
+      OPENCODE_CONFIG_CONTENT = '{"share":"disabled"}'
       OPENCODE_DISABLE_CLAUDE_CODE = "1"

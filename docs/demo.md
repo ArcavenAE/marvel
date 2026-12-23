@@ -593,9 +593,11 @@ thinking block has no mapped v1 event kind), not a session failure.
 supervisor and an opencode seat. The supervisor reaches the seat with the same
 commands an operator uses, `marvel inject` to send a task and `marvel capture`
 to read the answer, and it may run `marvel get`, `inject`, `capture` and `kill`
-and nothing else.
+and nothing else that needs permission. It runs `marvel` by name, so `marvel`
+must be on `PATH` when the daemon starts.
 
 ```sh
+export PATH="$PWD/bin:$PATH"   # before ./bin/marvel daemon
 ./bin/marvel work examples/mixed-team.toml
 ./bin/marvel get sessions
 ./bin/marvel inject mixed/crew-supervisor-g1-0 "Run marvel get sessions, then ask mixed/crew-opencode-g1-0 to reply with one line." -e
