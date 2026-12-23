@@ -165,6 +165,31 @@ func sbplNames(code, param string) bool {
 	return regexp.MustCompile(`\(\s*param\s+"` + regexp.QuoteMeta(param) + `"\s*\)`).MatchString(code)
 }
 
+// sbplAllowStartRE finds the start of an allow and captures its operations,
+// which come before the first filter.
+var sbplAllowStartRE = regexp.MustCompile(`\(\s*allow\s+([^()"]*)`)
+
+// sbplExecAllows reports whether an allow of running a program names the
+// parameter. Naming it in a deny, in a read rule or inside a string literal
+// does not let the program run. Forms are found in the text with its literals
+// blanked, so an allow written inside a string is not an allow.
+func sbplExecAllows(text []byte, param string) bool {
+	code, shape := sbplCode(text), sbplCodeBlanked(text)
+	for _, loc := range sbplAllowStartRE.FindAllStringSubmatchIndex(shape, -1) {
+		ops := strings.Fields(shape[loc[2]:loc[3]])
+		if !slices.ContainsFunc(ops, func(op string) bool {
+			return op == "process-exec" || op == "process-exec*" || op == "process*"
+		}) {
+			continue
+		}
+		end := loc[0] + len(sbplFormAt(shape, loc[0]))
+		if sbplNames(code[loc[0]:end], param) {
+			return true
+		}
+	}
+	return false
+}
+
 var sbplDenyPortRE = regexp.MustCompile(`\(\s*deny\s+network(?:-outbound|\*)\s*\(\s*remote\s+ip\s+"localhost:(\d+)"\s*\)\s*\)`)
 
 // sbplDeniedPorts returns the localhost ports the profile's code denies for
@@ -402,6 +427,9 @@ func (m *Manager) resolveSandbox(sess *api.Session) (*sandboxLaunch, *sandboxFai
 	}
 	launch := &sandboxLaunch{profile: profile, harnessBin: harness, marvelBin: marvelBin}
 	director := m.gooseDirectorCommand(sess)
+	if director != "" && !sbplExecAllows(profileText, sandboxShimParam) {
+		return fail(RefusalSandboxHarness, "its profile does not name %s in an allow of process-exec, so the program in runtime.goose.director_command could not run and the seat would be off the bus", sandboxShimParam)
+	}
 	if sbplNames(sbplCode(profileText), sandboxShimParam) {
 		word := shimWord(director)
 		shim, err := m.resolveBinary(word)
@@ -409,8 +437,6 @@ func (m *Manager) resolveSandbox(sess *api.Session) (*sandboxLaunch, *sandboxFai
 			return fail(RefusalSandboxHarness, "its profile names %s and %s cannot be resolved: %v", sandboxShimParam, word, err)
 		}
 		launch.shimBin = shim
-	} else if director != "" {
-		return fail(RefusalSandboxHarness, "its profile does not name %s, so the program in runtime.goose.director_command could not run and the seat would be off the bus", sandboxShimParam)
 	}
 	return launch, nil
 }
