@@ -291,3 +291,22 @@ func TestHomeWithNoSnapshotIsNotTheSame(t *testing.T) {
 		t.Error("a home with no snapshot passed the check")
 	}
 }
+
+// A seat's record is stored before it starts.
+func TestTheRecordIsStoredBeforeTheSeatStarts(t *testing.T) {
+	r := liveRig(t)
+	s := r.session()
+	var at *api.StartRecord
+	r.mgr.SpawnGate = func() string {
+		if got, err := r.store.GetSession(s.Key()); err == nil {
+			at = got.Started
+		}
+		return ""
+	}
+	if err := r.mgr.Create(s); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if at == nil || at.Scope == nil || at.Scope.WorkDir != r.work {
+		t.Errorf("record before the start = %+v, want the staged scope", at)
+	}
+}
