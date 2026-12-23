@@ -1450,9 +1450,13 @@ fixed; there is no setting for them.
 - The seven days start when the controller first sees the finished row, not
   when the run ended. A row that had already finished at an upgrade counts from
   the first sight after it.
-- A removed role's finished rows stay listed for the seven days. The one
-  exception: declaring the role again deletes them at once, so it starts clean.
-  A bad apply that removes a role for even one reconciliation pass, followed by
+- A removed role's finished rows stay listed until seven days after they were
+  first seen, so a row first seen longer ago than that goes on the next pass.
+  The same holds when a role is set to 0. Besides the scale-down below, three
+  things delete them sooner: declaring a removed role again; a newer crash in
+  the same role, because marvel keeps one crashed row per role; and, for a role
+  set to 0, raising it again, which drops its crashed rows when marvel attempts
+  to start a seat. A bad apply that removes a role for even one reconciliation pass, followed by
   its rollback, therefore deletes that role's kept rows.
 - Scaling a role to 0 is unchanged. It deletes rows oldest first until no row
   holds a slot, so every finished row older than the last live seat is deleted
@@ -1468,12 +1472,15 @@ fixed; there is no setting for them.
 - A scheduled role at `replicas = 0` counts a row's slot by firing, so a past
   run expires. For a scheduled role, while a current-firing row holds a slot,
   the same oldest-first scale-down can delete older finished firings before
-  seven-day expiry. When the next firing's run starts, marvel also drops the
-  role's earlier finished rows at any age; the run history in `describe team`
-  keeps their runs, up to its limit.
-- A scheduled role keeps its run history in `describe team`. An unscheduled
-  row leaves only the event.
-- Rows made by `marvel run` are yours and are never expired.
+  seven-day expiry. When marvel attempts to start the next firing, it first
+  drops the role's earlier finished rows at any age; the run history in
+  `describe team` keeps their runs, up to its limit.
+- A scheduled role keeps its run history in `describe team` while it is
+  declared with a schedule. Removing the role or its schedule drops the
+  history. An unscheduled row leaves only the event.
+- Rows made by `marvel run` never expire. One that names a declared role is
+  still counted with that role, so a scale-down or the next firing can delete
+  it, and a scale-down can end one that is still running.
 - The time `session.expired` gives after "ended" is when the controller first
   saw the row finished.
 - Age is read from the wall clock, so a forward jump of that clock can expire a
