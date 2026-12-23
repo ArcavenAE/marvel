@@ -34,6 +34,9 @@ type GooseRuntime struct {
 	// Extensions are the extensions the seat loads; they go to config.yaml and
 	// to --with-builtin.
 	Extensions []string `toml:"extensions,omitempty" yaml:"extensions,omitempty"`
+	// DirectorCommand is the absolute path of the program that serves the
+	// director MCP tools to the seat. Empty leaves the seat off the bus.
+	DirectorCommand string `toml:"director_command,omitempty" yaml:"director_command,omitempty"`
 }
 
 // gooseKeys are the keys a runtime.goose table may carry.
