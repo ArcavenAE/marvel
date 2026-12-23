@@ -11,7 +11,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -195,7 +197,7 @@ func operatorDirector(source string) *codexMCPServer {
 
 // seedCodexHome writes the session's config.toml, then asks codex which of
 // its hooks it would skip and records the trust codex itself reports for
-// them.
+// them. The hook question is asked in a fresh home (listHooksInFreshHome).
 //
 // Codex keeps an accepted hook as `[hooks.state."<key>"] trusted_hash`,
 // where the key is the resolved config path plus the event and position.
@@ -208,27 +210,67 @@ func operatorDirector(source string) *codexMCPServer {
 //
 // If the codex call fails, the config stays without trust records and the
 // error is returned for the log: the session still runs, and CTX% reads
-// `-` as it did before.
+// `-` as it did before. The hooks feed that reading and protect nothing, so
+// a seat without them is less visible and no less safe.
 func seedCodexHome(dir, codexBin string, seed codexSeed) error {
 	path := filepath.Join(dir, codexConfigFile)
 	seed.Trusted = nil
 	if err := writeSeedFile(path, seed); err != nil {
 		return err
 	}
-	hooks, err := codexListHooks(codexBin, dir)
+	trusted, err := listHooksInFreshHome(codexBin, dir, seed)
 	if err != nil {
 		return fmt.Errorf("hook trust not recorded: %w", err)
 	}
-	seed.Trusted = map[string]string{}
-	for _, h := range hooks {
-		if h.Command == seed.HookCommand && h.CurrentHash != "" {
-			seed.Trusted[h.Key] = h.CurrentHash
-		}
-	}
+	seed.Trusted = trusted
 	if len(seed.Trusted) != len(codexHookEvents) {
 		return fmt.Errorf("hook trust not recorded: codex listed %d of marvel's %d hooks", len(seed.Trusted), len(codexHookEvents))
 	}
 	return writeSeedFile(path, seed)
+}
+
+// codexHookPlace is what follows the config path in a hook's key:
+// "<event>:<group index>:<hook index>".
+var codexHookPlace = regexp.MustCompile(`^[a-z_]+:[0-9]+:[0-9]+$`)
+
+// listHooksInFreshHome asks codex about marvel's hooks in a new home, beside
+// dir, that holds only the config.toml marvel writes, and returns the trust
+// records for dir's config. codex's hash covers a hook's definition and not
+// where it is configured (finding-023 names the key; codex rust-v0.154.0,
+// hooks/src/engine/discovery.rs, hook_hash), while the key starts with the
+// config's resolved path. So the hash is kept as reported and only that path
+// is exchanged. A key that does not name the asked config is an error, and
+// nothing is recorded.
+func listHooksInFreshHome(codexBin, dir string, seed codexSeed) (map[string]string, error) {
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve %s: %w", dir, err)
+	}
+	fresh, err := os.MkdirTemp(filepath.Dir(resolved), "hookq-*")
+	if err != nil {
+		return nil, fmt.Errorf("make a fresh home: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(fresh) }()
+	if err := writeSeedFile(filepath.Join(fresh, codexConfigFile), seed); err != nil {
+		return nil, err
+	}
+	hooks, err := codexListHooks(codexBin, fresh)
+	if err != nil {
+		return nil, err
+	}
+	asked := filepath.Join(fresh, codexConfigFile) + ":"
+	trusted := map[string]string{}
+	for _, h := range hooks {
+		if h.Command != seed.HookCommand || h.CurrentHash == "" {
+			continue
+		}
+		place, ok := strings.CutPrefix(h.Key, asked)
+		if !ok || !codexHookPlace.MatchString(place) {
+			return nil, fmt.Errorf("codex listed a hook under %q, which is not the config it was asked about", h.Key)
+		}
+		trusted[filepath.Join(resolved, codexConfigFile)+":"+place] = h.CurrentHash
+	}
+	return trusted, nil
 }
 
 // writeSeedFile renders and replaces path, owner-only, through a rename so

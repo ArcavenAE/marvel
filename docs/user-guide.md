@@ -730,6 +730,8 @@ The seeded file is an allowlist, not a copy of yours. It carries:
   `codex exec` or in a pane nobody watches. Marvel asks the installed
   codex (`codex app-server`, `hooks/list`) for each hook's key and hash
   and records them, so no `--dangerously-bypass-hook-trust` is needed.
+  The hook question is asked in a fresh home, and the records name the
+  seat's own `config.toml`.
 - Your `[mcp_servers.director]` entry's `command` and `args`, if you
   have one, with `env_vars` naming the values marvel constructs for the
   session and `default_tools_approval_mode = "approve"`. Codex does not
