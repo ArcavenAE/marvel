@@ -1,6 +1,8 @@
 package session
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/runtime"
 	"github.com/arcavenae/marvel/internal/tmux/tmuxtest/fake"
 )
 
@@ -223,10 +226,20 @@ func TestSweepChecksTheStartingHomesBeforeItRemoves(t *testing.T) {
 // home there is to remove, and returns what lets it finish.
 func heldRemoval(t *testing.T, mgr *Manager) (release func()) {
 	t.Helper()
+	return heldRemovalAfter(t, mgr, nil)
+}
+
+// heldRemovalAfter is heldRemoval with first, when set, run on the home before
+// the removal stops, so a test can hold a removal that is halfway.
+func heldRemovalAfter(t *testing.T, mgr *Manager, first func(path string)) (release func()) {
+	t.Helper()
 	s := ownSweeper(mgr)
 	entered, gate, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	enter := sync.OnceFunc(func() { close(entered) })
 	s.removeAll = func(path string) error {
+		if first != nil {
+			first(path)
+		}
 		enter()
 		<-gate
 		return os.RemoveAll(path)
@@ -303,5 +316,99 @@ func TestLaunchIsHeldWhileItsNamedHomeIsRemoved(t *testing.T) {
 	sess = sessionFor("coder", "goose")
 	if plan := mgr.planLaunch(sess); plan.homeRefusal != "" || sess.HarnessHome != home {
 		t.Errorf("after the removal: refusal %q, home %q", plan.homeRefusal, sess.HarnessHome)
+	}
+}
+
+// The removal has taken the directory and has not finished. The launch is held,
+// and nothing is made where the home was.
+func TestLaunchTouchesNoNamedHomeBeingRemoved(t *testing.T) {
+	// No t.Parallel: it sets CODEX_HOME for the process.
+	for name, skipBaseCheck := range map[string]bool{"base check": false, "no base check": true} {
+		t.Run(name, func(t *testing.T) {
+			mgr, _ := startingManager(t, fake.New())
+			mgr.skipBaseCheck = skipBaseCheck
+			sess := sessionFor("coder", "goose")
+			home := mgr.harnessHomeFor(sess.Key())
+			mkPrivate(t, home)
+			heldRemovalAfter(t, mgr, func(path string) {
+				if err := os.RemoveAll(path); err != nil {
+					t.Error(err)
+				}
+			})
+
+			if plan := launchDuringRemoval(t, mgr, sess); !strings.Contains(plan.homeRefusal, "being removed") {
+				t.Errorf("refusal = %q, want the seat held while its home is removed", plan.homeRefusal)
+			}
+			if _, err := os.Lstat(home); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the launch made the home again while it was being removed: %v", err)
+			}
+		})
+	}
+}
+
+// seedingAdapter asks for a home named from the seat and runs seed on it.
+type seedingAdapter struct {
+	runtime.Adapter
+	seed func(dir string) error
+}
+
+func (a seedingAdapter) SessionHome(*runtime.LaunchContext) (runtime.SessionHomeSpec, bool) {
+	return runtime.SessionHomeSpec{EnvVar: "SEAT_HOME", Seed: a.seed}, true
+}
+
+// The removal ends while the home is being prepared. The launch is held, or the
+// home it takes is there.
+func TestLaunchWhoseHomesRemovalEndsWhileItIsPrepared(t *testing.T) {
+	// No t.Parallel: it sets CODEX_HOME for the process.
+	mgr, _ := startingManager(t, fake.New())
+	sess := sessionFor("coder", "goose")
+	home := mgr.harnessHomeFor(sess.Key())
+	mkPrivate(t, home)
+	release := heldRemoval(t, mgr)
+	adapter := seedingAdapter{seed: func(string) error { release(); return nil }}
+
+	lctx := &runtime.LaunchContext{Session: sess}
+	if hold := mgr.prepareSessionHome(lctx, adapter); hold == nil {
+		if _, err := os.Stat(lctx.HarnessHomePath); err != nil {
+			t.Errorf("the launch takes a home that is not there: %v", err)
+		}
+	}
+}
+
+// A home listed as being removed still matches once its directory is gone,
+// however the path to it is spelled.
+func TestBeingRemovedMatchesAHomeThatIsGone(t *testing.T) {
+	t.Parallel()
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	for name, spelling := range map[string]struct{ marked, asked string }{
+		"same":                {real, real},
+		"marked through link": {link, real},
+		"asked through link":  {real, link},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mgr := NewManager(api.NewStore(), fake.New())
+			marked := filepath.Join(spelling.marked, strings.ReplaceAll(name, " ", "-"))
+			asked := filepath.Join(spelling.asked, filepath.Base(marked))
+			mkPrivate(t, marked)
+			done := mgr.markRemoving(marked)
+			if err := os.Remove(marked); err != nil {
+				t.Fatal(err)
+			}
+
+			if !mgr.beingRemoved(asked) {
+				t.Errorf("%s is listed, and %s is not matched", marked, asked)
+			}
+			if mgr.beingRemoved(asked + "-other") {
+				t.Error("another home is matched")
+			}
+			done()
+			if mgr.beingRemoved(asked) {
+				t.Error("still matched after the removal ended")
+			}
+		})
 	}
 }
