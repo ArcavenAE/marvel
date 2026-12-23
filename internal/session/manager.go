@@ -1158,8 +1158,9 @@ func tmuxSessionName(workspace string) string {
 }
 
 // AdoptOrKill reconciles marvel-* tmux state against the recorded
-// intent in the store. Called at daemon startup. For each marvel-*
-// tmux session:
+// intent in the store. It is the attended form, behind `marvel reap
+// --confirm`; a daemon start uses AdoptOrReclaim or AdoptOrLeave. For each
+// marvel-* tmux session:
 //
 //   - If the workspace is NOT in the store, the whole tmux session is
 //     killed (the pre-L2 clean-slate behavior for unrecorded workspaces).

@@ -59,8 +59,10 @@ func callSites(t *testing.T, dir, method string) []string {
 func TestOnlyTerminalStopsReapAHome(t *testing.T) {
 	reaping := map[string][]string{
 		// scale-down, a role the manifest dropped, and a prune retire a seat;
-		// a team delete or prune deletes its sessions.
-		".": {"prune.go:deleteSessionsLocked", "retire.go:advanceRetirement", "retire.go:killRetired", "retire.go:retireSession", "retire.go:retireSession"},
+		// a team delete or prune deletes its sessions. A finished row kept from
+		// a removed role goes when it ages out or the role returns, and a
+		// finished row of a role at 0 when it ages out.
+		".": {"expire.go:expireFinishedRows", "expire.go:expireFinishedRows", "prune.go:deleteSessionsLocked", "retire.go:advanceRetirement", "retire.go:killRetired", "retire.go:retireSession", "retire.go:retireSession"},
 		// an operator delete of a session, and the workspace cascade.
 		"../daemon": {"daemon.go:handleDelete", "daemon.go:handleDelete"},
 	}
