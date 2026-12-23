@@ -65,3 +65,45 @@ func TestSandboxGooseRefusesAProfileThatCannotRunTheDirector(t *testing.T) {
 		t.Errorf("resolveSandbox failure = %+v, want a refusal naming DIRECTOR_MCP_BIN and director_command", fail)
 	}
 }
+
+// Naming the parameter is not enough: it has to be in a rule that lets the
+// program run.
+func TestSandboxGooseRefusesAParameterNotInAnExecAllow(t *testing.T) {
+	t.Parallel()
+	const head = "(version 1)\n(deny default)\n"
+	for name, rule := range map[string]string{
+		"only in a deny":         `(deny process-exec (literal (param "DIRECTOR_MCP_BIN")))`,
+		"only in a read allow":   `(allow file-read* (literal (param "DIRECTOR_MCP_BIN")))`,
+		"only inside a string":   `(allow process-exec (literal "(param \"DIRECTOR_MCP_BIN\")"))`,
+		"only in a comment":      `; (allow process-exec (literal (param "DIRECTOR_MCP_BIN")))`,
+		"an allow inside a text": `(deny file-write* (literal "(allow process-exec") (literal (param "DIRECTOR_MCP_BIN")))`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, sess, _ := gooseDirectorRig(t, head+rule+"\n")
+			_, fail := r.mgr.resolveSandbox(sess)
+			if fail == nil || !strings.Contains(fail.msg, "director_command") {
+				t.Errorf("resolveSandbox failure = %+v, want a refusal naming director_command", fail)
+			}
+		})
+	}
+}
+
+// The forms a profile may use to let the director run.
+func TestSandboxGooseAcceptsAnExecAllowOfTheParameter(t *testing.T) {
+	t.Parallel()
+	const head = "(version 1)\n(deny default)\n"
+	for name, rule := range map[string]string{
+		"among other literals": `(allow process-exec (literal "/bin/a") (literal (param "DIRECTOR_MCP_BIN")))`,
+		"with two operations":  "(allow file-read* process-exec\n  (literal (param \"DIRECTOR_MCP_BIN\")))",
+		"after a read allow":   "(allow file-read* (literal (param \"DIRECTOR_MCP_BIN\")))\n(allow process-exec* (literal (param \"DIRECTOR_MCP_BIN\")))",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, sess, _ := gooseDirectorRig(t, head+rule+"\n")
+			if _, fail := r.mgr.resolveSandbox(sess); fail != nil {
+				t.Errorf("resolveSandbox refused: %s", fail.msg)
+			}
+		})
+	}
+}
