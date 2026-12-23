@@ -736,10 +736,13 @@ func (a *Accountant) setSpendLocked(st *sessionState, s Sample) {
 }
 
 // noteProgressLocked marks the totals stale when the run moves past them: a
-// second model call begins with no good reading since the one before, or the
-// stream ends with no result line. The next good reading clears it.
+// second model call begins with no good reading since the one before, the run
+// ends before the last call's reading came, or the stream ends with no result
+// line. A good reading clears it, as does a session-end total that covers.
 func (st *sessionState) noteProgressLocked(ev rtevents.Event) {
 	switch d := ev.Data.(type) {
+	case rtevents.SessionEndedData:
+		st.stale = st.stale || st.callsSince > 0
 	case rtevents.TurnData:
 		if ev.Event == rtevents.KindTurnStarted {
 			st.callsSince++
