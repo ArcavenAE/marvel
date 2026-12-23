@@ -1479,8 +1479,10 @@ fixed; there is no setting for them.
   declared with a schedule. Removing the role or its schedule drops the
   history. An unscheduled row leaves only the event.
 - Rows made by `marvel run` never expire. One that names a declared role is
-  still counted with that role, so a scale-down or the next firing can delete
-  it, and a scale-down can end one that is still running.
+  still counted with that role, so a scale-down, a shift, a health restart or
+  the next firing can delete it, and a new seat or a newer crash in that role
+  drops it if it has crashed. A scale-down, a shift or a health restart can end
+  one that is still running.
 - The time `session.expired` gives after "ended" is when the controller first
   saw the row finished.
 - Age is read from the wall clock, so a forward jump of that clock can expire a
