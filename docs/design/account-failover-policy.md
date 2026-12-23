@@ -56,7 +56,8 @@ failovers:
   scope:
     team: alpha      # one team; roles: [supervisor, builder] narrows it
   accounts: [ultra-a, enterprise]   # ordered: primary first
-  action: relogin    # relogin | swap-team
+  action: swap-team  # swap-team (the default) | relogin
+  mirror: alpha-ent  # the second team; swap-team only
   trigger:
     window: seven_day
     at_or_above: 90
@@ -80,7 +81,7 @@ failovers:
 | `mode` | `dry-run`: evaluate and report what would happen, change nothing. `enabled`: act. A new policy should start in `dry-run`. |
 | `scope` | A team, optionally narrowed to roles. One team per policy, so two policies can never move the same role. Apply refuses a second policy whose scope overlaps. |
 | `accounts` (in the policy) | Ordered list, primary first. Failover goes to the next eligible account after the current one; failback goes to the primary. A pair is a list of two. |
-| `action` | How the move is made; section 3. |
+| `action` | How the move is made; section 3. Left out, it is `swap-team`, and the policy must then name `mirror`. |
 | `trigger` | Failover fires when a reading of the current account that is fresh by `fresh_within` shows `window` at or above `at_or_above` and its reset is more than `reset_more_than` away. |
 | `failback` | Section 6. |
 | `cooldown` | Minimum time between any two moves of this scope. |
@@ -135,15 +136,17 @@ Alerting only is `mode: dry-run`. A policy in this mode is evaluated as if enabl
 
 **What marvel never does on its own under alerting only** (a person's `marvel failover move` or `back` is the one exception, and it acts once): no shift, scale, hibernate or wake; no account override; no change to any seat's env; no handoff asked of any seat; no manifest edit; no move record (only proposal log lines); and no proposal from a stale or missing reading of a metered account.
 
-## 3. Two ways to move: `relogin` and `swap-team`
+## 3. Two ways to move: `swap-team` and `relogin`
 
-**`relogin` (recommended).** The team stays the same team. marvel records an account override for the scope, then shifts each role with its handoff. The successor seat spawns with the next account's `env` over its own. Seat names keep their team and role; only the generation moves. Mail named for the seat still reaches it; the successor resumes from its predecessor as every shift does; posting identity comes from the role's launch, so it does not change.
+`swap-team` is the default (operator ruling fo1204-1, 2026-12-23). `relogin` is an action a policy names. A policy that leaves `action` out and names no `mirror` is refused at parse, and never falls back to `relogin`. A policy stored before this change keeps the action it was stored with until it is applied again; an apply of a manifest that left `action` out and names no `mirror` then fails until the manifest names one of the two.
 
-**`swap-team`.** Two teams, as the runbook runs them: the primary team is wound down and scaled to 0, a mirror team is scaled up. It is kept for a mirror that must differ in more than its login (another host, another runtime, another cast). The policy names the mirror: `action: swap-team` with `mirror: alpha-ent`, and per-account `env_on_move` overlays (section 7).
+**`relogin`.** The team stays the same team. marvel records an account override for the scope, then shifts each role with its handoff. The successor seat spawns with the next account's `env` over its own. Seat names keep their team and role; only the generation moves. Mail named for the seat still reaches it; the successor resumes from its predecessor as every shift does; posting identity comes from the role's launch, so it does not change.
 
-Why `relogin` is the default: the three problems the runbook needs extra work for come from there being two teams. Mail named for the ultra seat is dropped by the mirror unless a stand-in seat answers mail named for the seat it replaces; a returning seat replays mail the mirror already handled unless it starts at the stream head; and the mirror posts under another identity. In `relogin` there is one line of seats, so none of the three arises. It also needs no stand-by seats idling on the other account.
+**`swap-team` (the default).** Two teams, as the runbook runs them: the primary team is wound down and scaled to 0, a mirror team is scaled up. It also allows a mirror that differs in more than its login (another host, another runtime, another cast). The policy names the mirror: `action: swap-team` with `mirror: alpha-ent`, and per-account `env_on_move` overlays (section 7).
 
-What `relogin` does not remove: the config directory carries the harness's settings, plugins and MCP servers as well as the login. A role moved to another `CLAUDE_CONFIG_DIR` runs with that directory's settings. The same is true of a mirror team, so it is not a reason to prefer `swap-team`, but it is a check for the user: keep the two directories' settings aligned.
+What `swap-team` costs and `relogin` does not: the three problems the runbook needs extra work for come from there being two teams. Mail named for the ultra seat is dropped by the mirror unless a stand-in seat answers mail named for the seat it replaces; a returning seat replays mail the mirror already handled unless it starts at the stream head; and the mirror posts under another identity. In `relogin` there is one line of seats, so none of the three arises. It also needs no stand-by seats idling on the other account.
+
+What `relogin` does not remove: the config directory carries the harness's settings, plugins and MCP servers as well as the login. A role moved to another `CLAUDE_CONFIG_DIR` runs with that directory's settings. The same is true of a mirror team, so it is no reason to prefer either, but it is a check for the user: keep the two directories' settings aligned.
 
 ## 4. When a policy may act
 
@@ -284,7 +287,7 @@ FO1 and FO3 have no edges between them and can be built side by side.
 
 ## 11. Rulings needed
 
-1. **`relogin` as the default action, `swap-team` kept for mirrors that differ in more than the login.** Recommended: yes, for the reasons in section 3. Valid until 2026-12-02; the arcaven architect re-checks it then, or when FO6 lands, whichever comes first.
+1. **The default action.** Ruled: `swap-team` (operator, fo1204-1, 2026-12-23), over the earlier recommendation of `relogin`.
 2. **Where a policy that marvel enables sits next to the runbook's "only director moves a team".** Recommended: for a scope under an `enabled` policy, marvel's move replaces runbook steps 1 to 9 and director is told by the events; elsewhere the runbook stands. Same expiry.
 3. **Whether an Enterprise account is ever metered.** Recommended: model it as `metered: false` until a reading source exists. Not measured: whether Enterprise has a limit that applies (the study, section 9).
 

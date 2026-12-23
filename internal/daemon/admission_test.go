@@ -559,6 +559,7 @@ failovers:
 - name: alpha-off-ultra
   scope: {team: alpha}
   accounts: [ultra-a, enterprise]
+  action: relogin
 `
 	if resp := applyManifest(t, d, manifest); resp.Error != "" {
 		t.Fatalf("apply: %s", resp.Error)

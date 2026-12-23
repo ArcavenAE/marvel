@@ -187,13 +187,17 @@ func resolveFailover(at, workspace string, mf ManifestFailover) (Failover, error
 	if f.Mode != FailoverModeDryRun && f.Mode != FailoverModeEnabled {
 		return f, fmt.Errorf("%s.mode %q is not valid (%s or %s)", at, f.Mode, FailoverModeDryRun, FailoverModeEnabled)
 	}
-	if f.Action == "" {
-		f.Action = FailoverActionRelogin
+	defaulted := f.Action == ""
+	if defaulted {
+		f.Action = FailoverActionSwapTeam
 	}
 	if f.Action != FailoverActionRelogin && f.Action != FailoverActionSwapTeam {
 		return f, fmt.Errorf("%s.action %q is not valid (%s or %s)", at, f.Action, FailoverActionRelogin, FailoverActionSwapTeam)
 	}
 	if f.Action == FailoverActionSwapTeam && f.Mirror == "" {
+		if defaulted {
+			return f, fmt.Errorf("%s.mirror is required: action is not set, so it is %s; name the second team in mirror, or set action: %s", at, FailoverActionSwapTeam, FailoverActionRelogin)
+		}
 		return f, fmt.Errorf("%s.mirror is required when action is %s: name the second team", at, FailoverActionSwapTeam)
 	}
 	if f.Action == FailoverActionRelogin && f.Mirror != "" {

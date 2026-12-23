@@ -318,13 +318,13 @@ Not yet measurable: that a real goose seat starts the extension and calls its to
 
 ### A director_command that cannot run
 
-goose logs "Failed to start extension" to the seat's stderr file and runs on without it. So marvel refuses the launch with the exit-78 stub (`director-command`) when the path is not an executable regular file. It is not checked in a container placement, where the path is the image's. The check does not prove the program connects.
+goose logs "Failed to start extension" to the seat's stderr file and runs on without it. So marvel refuses the launch with the exit-78 stub (`director-command`) when the path is not a regular file the daemon's user may execute. It is not checked in a container placement, where the path is the image's. The check does not prove the program connects.
 
 ### What a sandbox profile must allow
 
 A headless goose seat needs a profile, and `examples/sandbox/goose-ollama.sb` does not admit the director. A profile for a seat with `director_command` must:
 
-- name the `DIRECTOR_MCP_BIN` parameter in a `process-exec` and a `file-read*` allow. marvel fills it from `director_command`, links resolved, and refuses the launch when the profile does not name it;
+- name the `DIRECTOR_MCP_BIN` parameter in a `process-exec` and a `file-read*` allow. marvel fills it from `director_command`, links resolved, and refuses the launch when no `process-exec` allow names it (a deny, a read rule or a string does not count). marvel reads one shape of rule: the operation straight after `allow` and the parameter written in the rule, as in `(allow process-exec (literal (param "DIRECTOR_MCP_BIN")))`. A modifier before the operation, or a name set with `define`, is refused although `sandbox-exec` accepts it. The check does not prove the program can run: a later deny with a filter that covers its path still stops it, as does a `require-not` inside the allow;
 - allow the bus: name `BUS_PORT`, allow outbound to that localhost port, and carry no deny of it (the example denies 4222);
 - name `BUS_PASS_FILE` and allow reading it, where the cluster's bus uses a password file.
 
