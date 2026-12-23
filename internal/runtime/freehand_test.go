@@ -193,6 +193,7 @@ func TestFreehandRefusals(t *testing.T) {
 		{"two values for effort", args("--effort", "low", "high"), nil, "role-args"},
 		{"shortened model", args("--mod=us.openai.gpt-5.6-sol"), nil, "model-route"},
 		{"region that is not a region", env("AWS_REGION", "x.invalid/y"), nil, "model-route"},
+		{"region in another partition", env("AWS_REGION", "cn-north-1"), nil, "model-route"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
