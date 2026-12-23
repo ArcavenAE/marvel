@@ -181,3 +181,36 @@ func TestRealAttachOfAMissingDeskReportsAndCloses(t *testing.T) {
 		t.Errorf("clients after attaching a missing desk = %q, want none", got)
 	}
 }
+
+// A terminal the real tmux refuses ends the attach with tmux's own line and
+// then what to type. A made-up name has no entry; "dumb" has one that cannot
+// clear the screen.
+func TestRealAttachOfARefusedTerminalSaysWhatToType(t *testing.T) {
+	for term, refusal := range map[string]string{
+		"marvel-no-such-term": "missing or unsuitable terminal: marvel-no-such-term",
+		"dumb":                "open terminal failed: terminal does not support clear",
+	} {
+		t.Run(term, func(t *testing.T) {
+			_, desk, socket := realTmux(t)
+			r := realAttachRig(t, socket)
+			ch, reqs, err := openAttach(r.client, desk)
+			if err != nil {
+				t.Fatalf("open attach channel: %v", err)
+			}
+			go ssh.DiscardRequests(reqs)
+			t.Cleanup(func() { _ = ch.Close() })
+			ok, err := ch.SendRequest("pty-req", true, ssh.Marshal(ptyReq{Term: term, Cols: 80, Rows: 24}))
+			if err != nil || !ok {
+				t.Fatalf("pty-req: ok=%v err=%v", ok, err)
+			}
+			ok, err = ch.SendRequest("shell", true, nil)
+			if err != nil || !ok {
+				t.Fatalf("shell: ok=%v err=%v", ok, err)
+			}
+			readUntil(t, ch, refusal+"\r\n"+
+				"marvel: tmux on this host could not use terminal "+term+".\r\n"+
+				"marvel: to attach with a generic terminal: TERM=xterm-256color marvel attach ...\r\n",
+				10*time.Second)
+		})
+	}
+}

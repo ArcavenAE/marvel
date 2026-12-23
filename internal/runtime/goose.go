@@ -140,9 +140,7 @@ func (g *Goose) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 
 	// No `--resume`: every launch is a new goose session (v1.1 C2).
 	full := []string{"run", "--output-format", "stream-json", "-q"}
-	if b := gooseBuiltins(ctx.Session.Runtime.Goose); b != "" {
-		full = append(full, "--no-profile", "--with-builtin", b)
-	}
+	full = append(full, gooseExtensionArgs(ctx.Session.Runtime.Goose)...)
 	full = append(full, args...)
 	full = append(full, "-t", ctx.Session.Runtime.Prompt)
 	cmd := redirectStdin(gooseWatchCommand(ctx, watchExe, binary, full, stderrFile), os.DevNull)

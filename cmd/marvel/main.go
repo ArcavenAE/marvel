@@ -552,7 +552,7 @@ Examples:
 	cmd.Flags().StringVar(&listenSocket, "socket", "",
 		"Unix socket path (default "+config.DefaultSocket()+", or $"+config.SocketEnv+")")
 	cmd.Flags().BoolVar(&reclaim, "reclaim", false,
-		"destroy marvel tmux state this daemon does not own, instead of leaving it running")
+		"destroy marvel tmux state this daemon does not own, instead of leaving it running; a session with a client attached is still left")
 	cmd.Flags().StringVar(&logFilePath, "log-file", defaultLog,
 		"tee daemon stderr to this file (empty string disables)")
 	cmd.Flags().StringVar(&pidFilePath, "pidfile", defaultPid,

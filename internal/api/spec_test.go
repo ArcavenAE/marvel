@@ -17,6 +17,7 @@ func fullRuntime() Runtime {
 		Env: map[string]string{"K": "v"}, Backend: "bedrock", AccountLabel: "ultra",
 		PromptArtifactSha256: strings.Repeat("a", 64),
 		Goose:                &GooseRuntime{Posture: GoosePostureApprove, ToolsDeny: []string{"fetch"}},
+		Freehand:             &FreehandRuntime{Guard: "/opt/guard"},
 	}
 }
 

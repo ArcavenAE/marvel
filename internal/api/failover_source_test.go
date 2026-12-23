@@ -14,8 +14,8 @@ const (
 	sourceA = "kinu:/etc/marvel/a.yaml"
 	sourceB = "kinu:/etc/marvel/b.yaml"
 
-	policyA = "failovers:\n- name: alpha-off-ultra\n  scope: {team: alpha}\n  accounts: [ultra-a, enterprise]\n"
-	policyB = "failovers:\n- name: second\n  scope: {team: alpha-ent}\n  accounts: [ultra-b, enterprise]\n"
+	policyA = "failovers:\n- name: alpha-off-ultra\n  scope: {team: alpha}\n  accounts: [ultra-a, enterprise]\n  action: relogin\n"
+	policyB = "failovers:\n- name: second\n  scope: {team: alpha-ent}\n  accounts: [ultra-b, enterprise]\n  action: relogin\n"
 )
 
 func applySrc(t *testing.T, s *Store, source, failovers string) error {
@@ -98,7 +98,7 @@ func TestAPolicyNameTwoSourcesDeclareIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	// B declares the same name, over a scope of its own.
-	clash := "failovers:\n- name: alpha-off-ultra\n  scope: {team: alpha-ent}\n  accounts: [ultra-b, enterprise]\n"
+	clash := "failovers:\n- name: alpha-off-ultra\n  scope: {team: alpha-ent}\n  accounts: [ultra-b, enterprise]\n  action: relogin\n"
 	err := applySrc(t, s, sourceB, clash)
 	if err == nil {
 		t.Fatal("a name declared by two sources was accepted")
@@ -118,7 +118,7 @@ func TestARefusedApplyWritesNothingElse(t *testing.T) {
 	if err := applySrc(t, s, sourceA, policyA); err != nil {
 		t.Fatal(err)
 	}
-	both := policyB + "- name: alpha-off-ultra\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n"
+	both := policyB + "- name: alpha-off-ultra\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n  action: relogin\n"
 	_ = applySrc(t, s, sourceB, both)
 	if got := policyStatuses(s); len(got) != 1 {
 		t.Errorf("policies after a refused apply = %v, want only A's", got)
@@ -172,7 +172,7 @@ func TestAPolicyOverAnotherSourcesScopeIsRefused(t *testing.T) {
 	if err := applySrc(t, s, sourceA, policyA); err != nil { // team alpha, every role
 		t.Fatal(err)
 	}
-	narrower := "failovers:\n- name: other\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n"
+	narrower := "failovers:\n- name: other\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n  action: relogin\n"
 	err := applySrc(t, s, sourceB, narrower)
 	if err == nil {
 		t.Fatal("a policy over a scope another source's enabled policy holds was accepted")
@@ -194,7 +194,7 @@ func TestAPolicyOverADisabledPolicysScopeIsAccepted(t *testing.T) {
 	if err := applySrc(t, s, sourceA, ""); err != nil { // A omits it: disabled, holds no scope
 		t.Fatal(err)
 	}
-	narrower := "failovers:\n- name: other\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n"
+	narrower := "failovers:\n- name: other\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n  action: relogin\n"
 	if err := applySrc(t, s, sourceB, narrower); err != nil {
 		t.Fatalf("a policy over a disabled policy's scope was refused: %v", err)
 	}
@@ -211,7 +211,7 @@ func TestASourceMayRedeclareItsOwnScopeUnderANewName(t *testing.T) {
 	if err := applySrc(t, s, sourceA, policyA); err != nil {
 		t.Fatal(err)
 	}
-	renamed := "failovers:\n- name: renamed\n  scope: {team: alpha}\n  accounts: [ultra-a, enterprise]\n"
+	renamed := "failovers:\n- name: renamed\n  scope: {team: alpha}\n  accounts: [ultra-a, enterprise]\n  action: relogin\n"
 	if err := applySrc(t, s, sourceA, renamed); err != nil {
 		t.Fatalf("a source was refused its own scope under a new name: %v", err)
 	}
@@ -226,8 +226,8 @@ func TestASourceMayRedeclareItsOwnScopeUnderANewName(t *testing.T) {
 func TestARefusedApplyDoesNotSweepTheSourcesOwnPolicies(t *testing.T) {
 	t.Parallel()
 	for name, refused := range map[string]string{
-		"a name another source declares": "failovers:\n- name: alpha-off-ultra\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n",
-		"a scope another source holds":   "failovers:\n- name: other\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n",
+		"a name another source declares": "failovers:\n- name: alpha-off-ultra\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n  action: relogin\n",
+		"a scope another source holds":   "failovers:\n- name: other\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n  action: relogin\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -285,7 +285,7 @@ func TestTheSourceCheckHoldsTheStoreLockUntilThePoliciesAreWritten(t *testing.T)
 // runs after the first and is refused.
 func TestTwoSourcesRacingOverOneScopeLeaveOneStanding(t *testing.T) {
 	t.Parallel()
-	rival := "failovers:\n- name: rival\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n"
+	rival := "failovers:\n- name: rival\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n  action: relogin\n"
 	s := NewStore()
 	var rivalErr error
 	rivalRan := false
@@ -314,7 +314,7 @@ func TestTwoSourcesRacingOverOneScopeLeaveOneStanding(t *testing.T) {
 
 func TestTwoSourcesRacingOverOneNameLeaveTheFirstsPolicyAlone(t *testing.T) {
 	t.Parallel()
-	clash := "failovers:\n- name: alpha-off-ultra\n  scope: {team: alpha-ent}\n  accounts: [ultra-b, enterprise]\n"
+	clash := "failovers:\n- name: alpha-off-ultra\n  scope: {team: alpha-ent}\n  accounts: [ultra-b, enterprise]\n  action: relogin\n"
 	s := NewStore()
 	var rivalErr error
 	rivalRan := false
@@ -353,7 +353,7 @@ func TestAStoredPolicyWithNoSourceNeverConflictsWithASourcedApply(t *testing.T) 
 	if err := applySrc(t, s, sourceA, policyA); err != nil {
 		t.Fatalf("a sourced apply was refused a name a sourceless policy holds: %v", err)
 	}
-	other := "failovers:\n- name: other\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n"
+	other := "failovers:\n- name: other\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n  action: relogin\n"
 	s2 := NewStore()
 	if err := applySrc(t, s2, "", policyA); err != nil {
 		t.Fatal(err)
