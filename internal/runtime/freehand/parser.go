@@ -103,18 +103,29 @@ func (p *Parser) Parse(ctx context.Context, r io.Reader, emit func(events.Event)
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				// A run with no result line still has its last reading.
-				p.readUsage(emit)
-				if p.started && !p.ended {
-					emit(p.newEvent(events.KindError, events.ErrorData{
-						Kind:    events.ErrKindNoResult,
-						Message: "the stream ended with no result line",
-					}, nil))
-				}
+				p.finish(emit)
 				return nil
+			}
+			// A stream that can no longer be read says no more of the run. A
+			// cancelled context is marvel taking the seat down, which marks the
+			// total when the seat is forgotten.
+			if ctx.Err() == nil {
+				p.finish(emit)
 			}
 			return fmt.Errorf("read stream: %w", err)
 		}
+	}
+}
+
+// finish takes the last reading, and says so when a run that started gave no
+// result line.
+func (p *Parser) finish(emit func(events.Event)) {
+	p.readUsage(emit)
+	if p.started && !p.ended {
+		emit(p.newEvent(events.KindError, events.ErrorData{
+			Kind:    events.ErrKindNoResult,
+			Message: "the stream ended with no result line",
+		}, nil))
 	}
 }
 

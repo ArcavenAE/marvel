@@ -1646,7 +1646,8 @@ fan-out's cost is mostly in sessions that already exited. Killing sessions
 does not un-spend tokens. Raise `max_tokens` and re-apply.
 
 Two notes in the table matter for trust. `partial` means some contributing
-session was never observed, so the figure is a floor rather than a small
+session was never observed, or that a freehand session's count fell behind its
+run or got no result line. Either way the figure is a floor rather than a small
 number, which is why a refusal against it is still sound while an admission
 carries a caveat. `suspect` means the meter caught a cumulation violation
 and the figure may be inflated, so check `marvel daemon logs` before raising

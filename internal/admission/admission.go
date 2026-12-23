@@ -31,8 +31,9 @@ type Snapshot struct {
 	TokensObserved int
 	// TokensMetered is false when no Reader was available at all.
 	TokensMetered bool
-	// TokensPartial marks an incomplete total: some contributing session
-	// was never observed, so the figure is a floor.
+	// TokensPartial marks an incomplete total: some contributing session was
+	// never observed, or its count fell behind its run, so the figure is a
+	// floor.
 	TokensPartial bool
 	// TokensSeen is how many sessions (live plus ended) the meter knows
 	// about for this team. Zero with a zero Since means nothing has been
