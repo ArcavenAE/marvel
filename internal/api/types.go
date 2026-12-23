@@ -61,6 +61,15 @@ func (s SessionState) CountsAsAlive() bool {
 	return false
 }
 
+// Finished reports a state nothing restarts in place: the row is a record.
+func (s SessionState) Finished() bool {
+	switch s {
+	case SessionSucceeded, SessionFailed, SessionCrashed:
+		return true
+	}
+	return false
+}
+
 // HealthState represents the health of a session.
 type HealthState string
 
@@ -339,6 +348,12 @@ type Session struct {
 	PaneID        string       `toml:"-"`
 	PID           int          `toml:"-"`
 	LastHeartbeat time.Time    `toml:"-"`
+	// EndedAt is when the controller first saw the row finished. Rows already
+	// finished at an upgrade take that first sight, not their real end.
+	EndedAt time.Time `json:"ended_at,omitzero" toml:"-"`
+	// RoleRemoved marks a finished row kept after its role left the manifest.
+	// If the role is declared again the row is deleted.
+	RoleRemoved bool `json:"role_removed,omitempty" toml:"-"`
 	// ClockTolerance is the round trip of the read that produced this row, the
 	// slack the client allows a daemon stamp past its own clock before the
 	// stamp reads as a future one. The client sets it per read and per cluster;
