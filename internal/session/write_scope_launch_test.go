@@ -154,12 +154,21 @@ func TestScopedLaunchHeldWhenUnstaged(t *testing.T) {
 
 func TestScopedRoleGoneHoldsLaunch(t *testing.T) {
 	t.Parallel()
-	r, sess := scopeLaunch(t, false)
-	profiled := r.mgr.roleNamesSandbox(sess)
-	sess.Team = "gone"
-	plan := r.mgr.planLaunch(sess)
-	if r.mgr.unwrappedProfiledLaunch(sess, profiled, plan) == nil && plan.sandboxFail == nil {
-		t.Error("the team went between the check and the launch and the seat was not held")
+	for name, gone := range map[string]func(s *api.Session){
+		"team":      func(s *api.Session) { s.Team = "gone" },
+		"role":      func(s *api.Session) { s.Role = "gone" },
+		"workspace": func(s *api.Session) { s.Workspace = "gone" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r, sess := scopeLaunch(t, false)
+			profiled := r.mgr.roleNamesSandbox(sess)
+			gone(sess)
+			plan := r.mgr.planLaunch(sess)
+			if r.mgr.unwrappedProfiledLaunch(sess, profiled, plan) == nil && plan.sandboxFail == nil {
+				t.Error("it went between the check and the launch and the seat was not held")
+			}
+		})
 	}
 }
 

@@ -1,6 +1,6 @@
 # A seat's write scope: codex runs without its own sandbox, and marvel's profile limits writes
 
-- **Status:** design, 2026-12-23. Nothing here is built. It answers marvel#1787 and piece 3 of marvel#1725 for writes only.
+- **Status:** design, 2026-12-23. The key and its profile block (W1) are built in marvel#1848; the codex launch change (W2) is not. It answers marvel#1787 and piece 3 of marvel#1725 for writes only.
 - **Scope:** darwin seats. The key is generic; codex is the only harness whose launch changes.
 - **Read at:** marvel 76b1de36; codex 0.154.0 and 0.160.1 source (`openai/codex`, tags `rust-v0.154.0` and `rust-v0.160.1`). Nothing was run under `sandbox-exec` for this note. Section 9 lists what must be measured.
 
