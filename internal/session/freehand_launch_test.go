@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -73,6 +74,18 @@ func runPane(t *testing.T, plan launchPlan) (code int, stderr, seen string, ran 
 	}
 	var errOut strings.Builder
 	cmd.Stderr = &errOut
+	// A headless launch writes its stream to a pipe, which the daemon reads
+	// from the start of the pane. Without a reader the redirect would block.
+	if plan.stream != nil {
+		go func() {
+			if f, err := plan.stream.FIFO.Open(); err == nil {
+				_, _ = io.Copy(io.Discard, f)
+				_ = f.Close()
+			}
+		}()
+		// Releases the reader if the command never opened the pipe.
+		defer plan.stream.FIFO.Poke()
+	}
 	var exit *exec.ExitError
 	if err := cmd.Run(); errors.As(err, &exit) {
 		code = exit.ExitCode()

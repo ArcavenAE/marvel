@@ -10,7 +10,7 @@ The request
 bodies hold freehand's own system prompt and tool description (MIT licence,
 microsoft/FreeHand).
 
-No parser exists yet. The mapping below is a proposal for it.
+`parser.go` follows the mapping below.
 
 ## Stream lines
 
@@ -28,10 +28,16 @@ every `--json` fixture parsed.
 | `compaction_start` | `tokens_before`, `reason` | none; a diagnostic |
 | `compaction` | `tokens_before`, `estimated_tokens_after`, `old_items`, `new_items`, `archive`, `reason`, `fallback` | none; a diagnostic |
 | `compaction_failed` | `error` (from source; no fixture has this line) | none; a diagnostic |
-| `result` | `status`, `summary`, `session`, `model`, `usage` | `session.ended` |
+| `result` | `status`, `summary`, `session`, `model`, `usage` | `message.completed` with `summary` when `status` is `done`, then `session.ended` |
 
 For the parser:
 
+- **`text` is a piece of a reply.** A `done` run's `summary` is the whole
+  reply. For another status `summary` is why the run stopped.
+- **A `bash` result ends with freehand's own line**, `[exit N, S.Ss]` or
+  `[killed after Ns timeout]`, added after the output is cut. A `bash` result
+  is OK only when it ends with `[exit 0, ...]`. The denial count goes by the
+  denial's start alone.
 - **`status` has two types:** a number on `retry`, a string on `result`.
 - **No call id.** `tool_start` and `tool_end` carry only the tool's name, so a
   result is paired with its call by order.
@@ -42,7 +48,9 @@ For the parser:
 - **A run can end with no `result` line:** an unexpected exception, SIGINT,
   SIGTERM or SIGKILL. The parser must not wait for one.
 - `reasoning`, `context_edit` and `transport_fallback` are in freehand's source
-  and were not produced by any case here.
+  and were not produced by any case here. From that source, `reasoning` may come
+  often, so the parser drops it; the other two are reported as unmapped, one
+  error per line.
 
 ## Exit status
 
@@ -107,7 +115,7 @@ the level fold. A resumed run that succeeds reports `replied`, not `done`.
 | Key | Holds |
 |---|---|
 | `model_calls` | model requests that were answered, compaction requests included |
-| `tool_calls` | tool calls run |
+| `tool_calls` | tool calls made, ones the hook refused included |
 | `input_tokens` | input tokens, cached ones included |
 | `cached_tokens` | the part of the input read from cache |
 | `cache_write_tokens` | tokens reported as written to cache |
@@ -129,6 +137,9 @@ list is in `testdata/results.json` under `session-folder`.
 
 - A `pre_bash` denial is a `tool_end` whose `result` is
   `bash: blocked by hook: <reason>`; the run goes on and can exit 0 (`denial`).
+  The parser marks such a `bash` result not OK and lists it in `session.ended`
+  permission denials. A command can print the same text, so the list is a count
+  and not evidence.
 - The hook's **process cwd** is the run's working directory, while the `cwd`
   field on its stdin reads `/app` (`denial.hook-input.jsonl`). A hook must not
   trust that field.
