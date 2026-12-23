@@ -310,3 +310,23 @@ func TestTheRecordIsStoredBeforeTheSeatStarts(t *testing.T) {
 		t.Errorf("record before the start = %+v, want the staged scope", at)
 	}
 }
+
+// When the record cannot be written, the start stops and no seat runs.
+func TestAFailedRecordWriteStopsTheStart(t *testing.T) {
+	r := liveRig(t)
+	s := r.session()
+	// The seat's row goes while the start is staged, so the write has nowhere
+	// to land.
+	r.mgr.NetMounts = func() []string {
+		_ = r.store.DeleteSession(s.Key())
+		return nil
+	}
+	if err := r.mgr.Create(s); err == nil || !strings.Contains(err.Error(), "record") {
+		t.Errorf("Create = %v, want the failed record write", err)
+	}
+	// Long enough that a pane made anyway would have run.
+	time.Sleep(700 * time.Millisecond)
+	if _, err := os.Stat(filepath.Join(r.out, "ran")); err == nil {
+		t.Error("the seat ran")
+	}
+}
