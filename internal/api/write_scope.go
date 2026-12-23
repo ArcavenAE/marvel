@@ -144,6 +144,8 @@ func (m *Manifest) workDirOf(t ManifestTeam, r ManifestRole) string {
 func (m *Manifest) recordScope(h ScopeHost, t ManifestTeam, r ManifestRole, existing []Team) (*WriteScope, error) {
 	codex := r.Runtime.AdapterName() == "codex"
 	switch {
+	case h.Home == "" || h.MarvelHome == "":
+		return nil, errors.New("the user's home or marvel's home is not known, so no path can be checked against it")
 	case h.GOOS != "darwin":
 		return nil, errors.New("the key works on macOS only")
 	case r.TCCDeny != nil && !*r.TCCDeny:
@@ -225,6 +227,29 @@ func (m *Manifest) recordScope(h ScopeHost, t ManifestTeam, r ManifestRole, exis
 	return scope, nil
 }
 
+// seatsFolder is the folder of marvel's home that seats own; marvel keeps
+// nothing of its own in it.
+const seatsFolder = "seats"
+
+// CheckSeatsHandoff holds a start whose handoff folder is in marvel's home and
+// is not this session's own, or is also another live session's. sessions are
+// every session of the daemon.
+func CheckSeatsHandoff(h ScopeHost, folder string, sess Session, sessions []Session) error {
+	if h.MarvelHome == "" || !pathWithin(folder, realOr(h.MarvelHome)) {
+		return nil
+	}
+	if folder != filepath.Join(realOr(h.MarvelHome), seatsFolder, sess.Name) {
+		return fmt.Errorf("%q is not this session's folder under %s/", folder, seatsFolder)
+	}
+	// The path holds no workspace, so two workspaces can share a session name.
+	for _, o := range sessions {
+		if o.Name == sess.Name && o.Workspace != sess.Workspace && o.State.CountsAsAlive() {
+			return fmt.Errorf("another live session has the same handoff folder, %s/%s", o.Workspace, o.Name)
+		}
+	}
+	return nil
+}
+
 // recordHandoff applies section 4's rule for the handoff path: with {session}
 // in its folder part the folder is the seat's own and is refused as an entry
 // would be; any other path must be covered by write_paths.
@@ -239,6 +264,13 @@ func (h ScopeHost) recordHandoff(t ManifestTeam, r ManifestRole, scope *WriteSco
 	}
 	if !cleanBytes(path) {
 		return errors.New("it holds a quote, a backslash or a control character")
+	}
+	// Inside marvel's home, one folder is allowed and no other.
+	inMarvel := h.MarvelHome != "" && (pathWithin(path, h.MarvelHome) || pathWithin(path, realOr(h.MarvelHome)))
+	if inMarvel {
+		if filepath.Dir(path) != filepath.Join(realOr(h.MarvelHome), seatsFolder, "{session}") {
+			return fmt.Errorf("%q lies inside marvel's home: only %s/{session}/ may hold a handoff there", path, seatsFolder)
+		}
 	}
 	before, _, perSeat := strings.Cut(filepath.Dir(path), "{session}")
 	if !perSeat {
@@ -263,9 +295,6 @@ func (h ScopeHost) recordHandoff(t ManifestTeam, r ManifestRole, scope *WriteSco
 			return err
 		}
 		break
-	}
-	if h.MarvelHome != "" && pathWithin(fixed, realOr(h.MarvelHome)) {
-		return fmt.Errorf("%q lies inside marvel's home", path)
 	}
 	// The folder itself is one level or more below fixed, so fixed may hold
 	// neither home only when it is not above them.
@@ -418,6 +447,9 @@ func checkGitFolder(git, work string, replicas int, self string, roles []scopeRo
 // CheckScopeAtStart holds a launch whose recorded scope is no longer what apply
 // recorded. all are the daemon's teams.
 func CheckScopeAtStart(h ScopeHost, team Team, role Role, all []Team) error {
+	if h.Home == "" || h.MarvelHome == "" {
+		return errors.New("the user's home or marvel's home is not known")
+	}
 	s := role.WriteScope
 	if s == nil {
 		return errors.New("no write scope was recorded at apply; apply the manifest again")

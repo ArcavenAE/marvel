@@ -124,7 +124,13 @@ for a listed `.git` folder are in `docs/design/seat-write-scope.md`, sections 3
 and 4. Apply records each entry. A start that finds a path changed holds the
 seat and says why, as it does when the profile cannot be staged.
 
-A seat with no private harness home, such as a claude seat, is held. Codex's
+The one place in marvel's home a handoff may be is
+`<marvel home>/seats/{session}/<file>`; marvel makes that folder, and holds a
+seat whose folder another live session has. A handoff path with `{session}` in
+its folder part needs no entry; any other must be covered by `write_paths`.
+
+The key is for codex seats. A seat with no private harness home, such as a
+claude seat, is held. Codex's
 own sandbox is not yet switched off by this key, so do not add it to a codex
 role until marvel does.
 

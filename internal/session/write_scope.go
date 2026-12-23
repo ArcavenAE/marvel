@@ -136,6 +136,9 @@ func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext
 			return fail("its handoff path: %v", err)
 		}
 		rule.HandoffDir = filepath.Dir(path)
+		if err := api.CheckSeatsHandoff(m.ScopeHost(), rule.HandoffDir, *sess, m.store.ListSessions()); err != nil {
+			return fail("its handoff folder: %v", err)
+		}
 		if err := makeNoLink(rule.HandoffDir); err != nil {
 			return fail("its handoff folder cannot be made: %v", err)
 		}

@@ -111,8 +111,9 @@ func TestWritePathsRefusals(t *testing.T) {
 		set  func(r *scopeRig, m *Manifest)
 		want string
 	}{
-		"not darwin":     {func(r *scopeRig, _ *Manifest) { r.host.GOOS = "linux" }, "works on macOS only"},
-		"tcc_deny false": {func(_ *scopeRig, m *Manifest) { m.Teams[0].Roles[0].TCCDeny = &no }, "tcc_deny = false cannot be used"},
+		"not darwin":          {func(r *scopeRig, _ *Manifest) { r.host.GOOS = "linux" }, "works on macOS only"},
+		"marvel home unknown": {func(r *scopeRig, _ *Manifest) { r.host.MarvelHome = "" }, "is not known"},
+		"tcc_deny false":      {func(_ *scopeRig, m *Manifest) { m.Teams[0].Roles[0].TCCDeny = &no }, "tcc_deny = false cannot be used"},
 		"codex permissions": {func(_ *scopeRig, m *Manifest) {
 			m.Teams[0].Roles[0].Runtime.Image = "codex"
 			m.Teams[0].Roles[0].Permissions = "auto"

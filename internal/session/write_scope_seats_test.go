@@ -14,7 +14,13 @@ import (
 // seatsLaunch is a scoped seat whose handoff is in marvel's home.
 func seatsLaunch(t *testing.T) (*sandboxRig, *api.Session, string) {
 	t.Helper()
-	marvelHome, err := filepath.EvalSymlinks(t.TempDir())
+	// Short, because a marvel home too long for its socket is not accepted.
+	tmp, err := os.MkdirTemp("", "mh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmp) })
+	marvelHome, err := filepath.EvalSymlinks(tmp)
 	if err != nil {
 		t.Fatal(err)
 	}
