@@ -17,12 +17,16 @@ import (
 // failingReader serves its steps and then fails, as a broken pipe read does.
 type failingReader struct {
 	stepReader
-	err error
+	err  error
+	fail func()
 }
 
 func (r *failingReader) Read(p []byte) (int, error) {
 	n, err := r.stepReader.Read(p)
 	if errors.Is(err, io.EOF) {
+		if r.fail != nil {
+			r.fail()
+		}
 		return n, r.err
 	}
 	return n, err
@@ -48,11 +52,13 @@ func parseFailing(t *testing.T, a *Accountant, cancel bool) error {
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	last := streamStep{line: freehandCall}
-	if cancel {
-		last.before = stop
+	r := &failingReader{
+		stepReader: stepReader{[]streamStep{{line: string(line) + "\n"}, {line: freehandCall}}},
+		err:        errors.New("read failed"),
 	}
-	r := &failingReader{stepReader{[]streamStep{{line: string(line) + "\n"}, last}}, errors.New("read failed")}
+	if cancel {
+		r.fail = stop
+	}
 	return p.Parse(ctx, r, func(e rtevents.Event) { a.Observe(testCoords, e) })
 }
 
@@ -99,29 +105,46 @@ func TestFreehandResultMustCoverTheRun(t *testing.T) {
 		{line: `{"type": "tool_end", "name": "bash", "result": "bash: blocked by hook: no"}` + "\n"},
 		freehandEnd(0, 0),
 	}
+	noUsage := []streamStep{{line: `{"type": "result", "status": "done"}` + "\n"}}
+	// A row that is not caughtUp ends with the last call's reading missing; a
+	// stale row has also begun a call past it.
 	for name, tt := range map[string]struct {
-		stale         bool
-		end           []streamStep
-		live, forgets bool
+		stale, caughtUp bool
+		end             []streamStep
+		live, forgets   bool
 	}{
-		"a lower total on a stale run":        {true, []streamStep{freehandEnd(100, 5)}, true, true},
-		"a lower output on a stale run":       {true, []streamStep{freehandEnd(3400, 5)}, true, true},
-		"a zero total with a denial":          {true, denial, true, true},
-		"a higher input with a lower output":  {true, []streamStep{freehandEnd(5000, 5)}, true, true},
-		"an equal total on a stale run":       {true, []streamStep{freehandEnd(3400, 60)}, false, false},
-		"a lower total on a run that kept up": {false, []streamStep{freehandEnd(100, 5)}, false, true},
-		"a zero total with a denial, kept up": {false, denial, false, true},
+		"a lower total on a stale run":         {end: []streamStep{freehandEnd(100, 5)}, stale: true, live: true, forgets: true},
+		"a lower output on a stale run":        {end: []streamStep{freehandEnd(3400, 5)}, stale: true, live: true, forgets: true},
+		"a lower input, the output not lower":  {end: []streamStep{freehandEnd(100, 60)}, stale: true, live: true, forgets: true},
+		"a zero total with a denial":           {end: denial, stale: true, live: true, forgets: true},
+		"a higher input with a lower output":   {end: []streamStep{freehandEnd(5000, 5)}, stale: true, live: true, forgets: true},
+		"an equal total on a stale run":        {end: []streamStep{freehandEnd(3400, 60)}, stale: true},
+		"a lower total, last reading missed":   {end: []streamStep{freehandEnd(100, 5)}, live: true, forgets: true},
+		"a zero with a denial, reading missed": {end: denial, live: true, forgets: true},
+		"no usage, last reading missed":        {end: noUsage, live: true, forgets: true},
+		"an equal total, last reading missed":  {end: []streamStep{freehandEnd(3400, 60)}},
+		"a lower total on a run that kept up":  {caughtUp: true, end: []streamStep{freehandEnd(100, 5)}, forgets: true},
+		"a zero total with a denial, kept up":  {caughtUp: true, end: denial, forgets: true},
+		"no usage on a run that kept up":       {caughtUp: true, end: noUsage, forgets: true},
+		"an equal total on a run that kept up": {caughtUp: true, end: []streamStep{freehandEnd(3400, 60)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			a, _, _ := newTestAccountant(t, Table{})
-			freehandSteps(t, a, func(string) []streamStep {
+			freehandSteps(t, a, func(dir string) []streamStep {
 				var rest []streamStep
 				if tt.stale {
 					// The second call starts with nothing new saved.
 					rest = append(rest, streamStep{line: freehandCall})
 				}
-				return append(rest, tt.end...)
+				end := append([]streamStep(nil), tt.end...)
+				if tt.caughtUp {
+					// The call's reading is saved before the run's last lines.
+					end[0].before = func() {
+						freehandMeta(t, dir, map[string]any{"model_calls": 9, "cost_known": true, "cost_usd": 0.25})
+					}
+				}
+				return append(rest, end...)
 			})
 			if got := teamPartial(a); got != tt.live {
 				t.Errorf("live seat: partial = %v, want %v", got, tt.live)
