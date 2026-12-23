@@ -469,6 +469,7 @@ func TestRemovingACodexHomeRemovesItsRecord(t *testing.T) {
 		t.Fatalf("record = %q, %v, want the home %q", path, ok, sess.HarnessHome)
 	}
 
+	mgr.doneStarting(sess.Key()) // as Create does once the seat is running
 	mgr.reapSeatHome(sess.Key(), sess.HarnessHome)
 
 	if _, err := os.Lstat(sess.HarnessHome); err == nil {

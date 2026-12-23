@@ -406,14 +406,36 @@ func (m *Manager) resolveSandbox(sess *api.Session) (*sandboxLaunch, *sandboxFai
 		return fail(RefusalSandboxHarness, "the marvel binary cannot be resolved")
 	}
 	launch := &sandboxLaunch{profile: profile, harnessBin: harness, marvelBin: marvelBin}
+	director := m.gooseDirectorCommand(sess)
 	if sbplNames(sbplCode(profileText), sandboxShimParam) {
-		shim, err := m.resolveBinary(sandboxShimCommand)
+		word := shimWord(director)
+		shim, err := m.resolveBinary(word)
 		if err != nil {
-			return fail(RefusalSandboxHarness, "its profile names %s and %s cannot be resolved: %v", sandboxShimParam, sandboxShimCommand, err)
+			return fail(RefusalSandboxHarness, "its profile names %s and %s cannot be resolved: %v", sandboxShimParam, word, err)
 		}
 		launch.shimBin = shim
+	} else if director != "" {
+		return fail(RefusalSandboxHarness, "its profile does not name %s, so the program in runtime.goose.director_command could not run and the seat would be off the bus", sandboxShimParam)
 	}
 	return launch, nil
+}
+
+// gooseDirectorCommand is the role's runtime.goose.director_command when the
+// seat runs goose, and empty otherwise.
+func (m *Manager) gooseDirectorCommand(sess *api.Session) string {
+	if sess.Runtime.Goose == nil || m.adapters.Resolve(sess.Runtime.Name).Name() != "goose" {
+		return ""
+	}
+	return sess.Runtime.Goose.DirectorCommand
+}
+
+// shimWord is what the DIRECTOR_MCP_BIN parameter is filled from: a goose
+// seat's own director command, else director-mcp on PATH.
+func shimWord(director string) string {
+	if director != "" {
+		return director
+	}
+	return sandboxShimCommand
 }
 
 // resolveBinary turns a command word into the absolute, symlink-free path of an
@@ -591,8 +613,9 @@ func (m *Manager) wrapInSandbox(sess *api.Session, plan *launchPlan) *sandboxFai
 		shim := sb.launch.shimBin
 		if shim == "" {
 			var err error
-			if shim, err = m.resolveBinary(sandboxShimCommand); err != nil {
-				return f(RefusalSandboxHarness, "its profile names %s and %s cannot be resolved: %v", sandboxShimParam, sandboxShimCommand, err)
+			word := shimWord(m.gooseDirectorCommand(sess))
+			if shim, err = m.resolveBinary(word); err != nil {
+				return f(RefusalSandboxHarness, "its profile names %s and %s cannot be resolved: %v", sandboxShimParam, word, err)
 			}
 		}
 		if sess.HarnessHome == "" {

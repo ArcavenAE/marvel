@@ -23,6 +23,7 @@ type Driver struct {
 	mu       sync.Mutex
 	sessions map[string]bool
 	panes    map[string]*pane
+	attached map[string]bool
 	next     int
 }
 
@@ -41,7 +42,7 @@ type pane struct {
 
 // New returns an empty driver: no sessions, no panes.
 func New() *Driver {
-	return &Driver{sessions: map[string]bool{}, panes: map[string]*pane{}}
+	return &Driver{sessions: map[string]bool{}, panes: map[string]*pane{}, attached: map[string]bool{}}
 }
 
 func (d *Driver) ListSessions() ([]string, error) {
@@ -53,6 +54,23 @@ func (d *Driver) ListSessions() ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// Attach marks a client as attached to the session, for a test.
+func (d *Driver) Attach(name string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.attached[name] = true
+}
+
+// SessionAttached reports whether Attach was called for the session.
+func (d *Driver) SessionAttached(name string) (bool, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.sessions[name] {
+		return false, fmt.Errorf("can't find session: %s", name)
+	}
+	return d.attached[name], nil
 }
 
 func (d *Driver) NewSession(name string) error {

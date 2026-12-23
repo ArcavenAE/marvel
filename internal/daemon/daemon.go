@@ -910,7 +910,7 @@ func (d *Daemon) adoptAndRun(ctx context.Context, socketPath, network string) er
 	d.sessMgr.SweepSecretFiles()
 	reconcile, what := d.sessMgr.AdoptOrLeave, "AdoptOrLeave"
 	if d.reclaim {
-		reconcile, what = d.sessMgr.AdoptOrKill, "AdoptOrKill"
+		reconcile, what = d.sessMgr.AdoptOrReclaim, "AdoptOrReclaim"
 	}
 	if _, _, err := reconcile(); err != nil {
 		log.Printf("%s on startup: %v", what, err)

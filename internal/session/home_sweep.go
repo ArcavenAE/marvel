@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"syscall"
 
 	"github.com/arcavenae/marvel/internal/childproof"
@@ -103,6 +104,16 @@ type homeSweeper struct {
 	prober      *childproof.Prober
 	// removed, when set, is told of each home the sweep removes.
 	removed func(path string)
+	// starting lists the homes of seats that are starting, and hold, taken
+	// before a confirmed sweep acts on a home, keeps another from being chosen.
+	starting func() []string
+	hold     func() (release func())
+	// removeAll replaces os.RemoveAll, so a test can hold a removal open.
+	removeAll func(path string) error
+	// removing lists the homes a sweep is removing, and markRemoving, called
+	// under the hold, adds one until done is called.
+	removing     func() []string
+	markRemoving func(path string) (done func())
 	// owned reports whether a file belongs to this user. Nil means ownedByMe;
 	// a test sets it to reach a directory owned by another user, which a test
 	// cannot create without privilege.
@@ -145,6 +156,13 @@ func (m *Manager) homeSweeper() homeSweeper {
 		return out
 	}
 	s.recorded = s.recordedNow()
+	s.starting = m.starting
+	s.removing = m.removing
+	s.markRemoving = m.markRemoving
+	s.hold = func() func() {
+		m.homePrepMu.Lock()
+		return m.homePrepMu.Unlock
+	}
 	s.removed = func(home string) {
 		if err := m.store.DeleteCodexHomesAt(home); err != nil {
 			log.Printf("harness home %s: record not removed: %v", home, err)
@@ -321,8 +339,42 @@ func isRecorded(fi os.FileInfo, recorded []os.FileInfo) bool {
 	return false
 }
 
+// startingNames reports whether fi is the home of a seat that is starting.
+func (s homeSweeper) startingNames(fi os.FileInfo) bool {
+	return s.starting != nil && isRecorded(fi, statAll(s.starting()))
+}
+
 func (s homeSweeper) sweepHome(home string, fi os.FileInfo, recorded []os.FileInfo, confirm bool) HomeEntry {
 	e := HomeEntry{Path: home}
+	// The hold covers the checks and the daemon signals, and is released
+	// before anything is removed.
+	release := func() {}
+	if confirm && s.hold != nil {
+		release = sync.OnceFunc(s.hold())
+		defer release()
+		// Stat again: the home at this path may have changed while it waited.
+		now, err := os.Lstat(home)
+		if err != nil || !now.IsDir() || !s.mine(now) {
+			e.State, e.Why = HomeOrphan, "it changed while the sweep waited, left as it is"
+			return e
+		}
+		fi = now
+	}
+	if s.removing != nil && isRecorded(fi, statAll(s.removing())) {
+		e.State, e.Why = HomeOrphan, "a sweep is already removing it"
+		return e
+	}
+	// The starting list is read before the records: a seat that finishes
+	// starting between the two is then in at least one.
+	if s.startingNames(fi) {
+		e.State = HomeLive
+		e.Why = "its seat is starting"
+		return e
+	}
+	if confirm && s.hold != nil {
+		// Read again: the listing's records may be older than the hold.
+		recorded = statAll(s.recordedPaths())
+	}
 	if isRecorded(fi, recorded) {
 		e.State = HomeLive
 		e.Why = "a session record names it"
@@ -349,11 +401,19 @@ func (s homeSweeper) sweepHome(home string, fi os.FileInfo, recorded []os.FileIn
 	// Re-read just before removing: a record may have named the home, or
 	// history may have appeared, since the listing was built.
 	now, err := os.Lstat(home)
-	if err != nil || !now.IsDir() || isRecorded(now, statAll(s.recordedPaths())) || historyReason(home) != "" {
+	if err != nil || !now.IsDir() || s.startingNames(now) || isRecorded(now, statAll(s.recordedPaths())) || historyReason(home) != "" {
 		e.Why += "; kept because it changed during the sweep"
 		return e
 	}
-	if err := os.RemoveAll(home); err != nil {
+	if s.markRemoving != nil {
+		defer s.markRemoving(home)()
+	}
+	release()
+	removeAll := s.removeAll
+	if removeAll == nil {
+		removeAll = os.RemoveAll
+	}
+	if err := removeAll(home); err != nil {
 		e.Why += fmt.Sprintf("; removal failed: %v", err)
 		return e
 	}
