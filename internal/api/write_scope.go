@@ -105,6 +105,9 @@ func liveReach(h ScopeHost) []scopeRole {
 	return out
 }
 
+// throughTheOldSeat is the way past a live seat's claim.
+const throughTheOldSeat = "apply without the old role (or scale it to 0), wait for the seat to end, then apply again"
+
 // CheckLiveGit refuses a path that reaches a clone whose git folder a live
 // seat of another role than self was started with.
 func CheckLiveGit(h ScopeHost, paths []string, self string) error {
@@ -115,7 +118,7 @@ func CheckLiveGit(h ScopeHost, paths []string, self string) error {
 		}
 		for _, p := range paths {
 			if real := realOr(p); p != "" && (pathWithin(real, scope.WorkDir) || pathWithin(scope.WorkDir, real)) {
-				return fmt.Errorf("%q is in the clone of live session %s/%s, which holds its git folder, is that clone or contains it; stop it, then apply", real, s.Workspace, s.Name)
+				return fmt.Errorf("%q is in the clone of live session %s/%s, which holds its git folder, is that clone or contains it; "+throughTheOldSeat, real, s.Workspace, s.Name)
 			}
 		}
 	}
@@ -243,6 +246,67 @@ func (m *Manifest) replacedTeams() map[string]bool {
 	return out
 }
 
+// WalkPath resolves p one part at a time from the root, following every link,
+// so ".." is taken from where the link before it leads. visit is called for
+// each part passed, with its place in the volume's own spelling, whether it is
+// a link, and how many links were followed before it; an error from visit ends
+// the walk and is returned. end and hops say where the walk got to and how many
+// links it followed. A part that is not there, or too many links, is an error
+// that wraps fs.ErrNotExist.
+func WalkPath(p string, visit func(place string, link bool, hops int) error) (end string, hops int, err error) {
+	sep := string(filepath.Separator)
+	at, rest := sep, strings.Split(p, sep)
+	for len(rest) > 0 {
+		part := rest[0]
+		rest = rest[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			at = filepath.Dir(at)
+			continue
+		}
+		next := filepath.Join(at, part)
+		fi, lerr := os.Lstat(next)
+		if lerr != nil {
+			return at, hops, fmt.Errorf("%q: %w", next, fs.ErrNotExist)
+		}
+		link := fi.Mode()&fs.ModeSymlink != 0
+		if err := visit(filepath.Join(realOr(at), part), link, hops); err != nil {
+			return at, hops, err
+		}
+		if !link {
+			at = next
+			continue
+		}
+		to, rerr := os.Readlink(next)
+		if hops++; rerr != nil || hops > 16 {
+			return at, hops, fmt.Errorf("%q: %w", next, fs.ErrNotExist)
+		}
+		if filepath.IsAbs(to) {
+			at = sep
+		}
+		rest = append(strings.Split(to, sep), rest...)
+	}
+	return realOr(at), hops, nil
+}
+
+// placesOnTheWay are where path leads, and every link on the way there with
+// whatever is passed after the first.
+func placesOnTheWay(path string) []string {
+	out := []string{realOr(path), filepath.Join(realOr(filepath.Dir(path)), filepath.Base(path))}
+	end, _, err := WalkPath(path, func(place string, link bool, hops int) error {
+		if link || hops > 0 {
+			out = append(out, place)
+		}
+		return nil
+	})
+	if err == nil {
+		out = append(out, end)
+	}
+	return out
+}
+
 // RoleProfile is a role and the sandbox profile file it names.
 type RoleProfile struct{ Role, Path string }
 
@@ -261,16 +325,18 @@ func StoredProfiles(teams []Team, skip map[string]bool) []RoleProfile {
 }
 
 // CheckProfileFiles refuses an entry or a handoff folder that covers a role's
-// own profile file, by the path the role names or by where it leads.
+// own profile file, or any link on the way to it from the path the role names.
 func CheckProfileFiles(entries []ScopeEntry, handoffDir string, profiles []RoleProfile) error {
+	// A folder covers what is beneath it; the folder itself is not on the way.
+	under := func(at, folder string) bool { return at != folder && pathWithin(at, folder) }
 	for _, p := range profiles {
-		for _, at := range []string{realOr(p.Path), filepath.Join(realOr(filepath.Dir(p.Path)), filepath.Base(p.Path))} {
-			covered := handoffDir != "" && pathWithin(at, realOr(handoffDir))
+		for _, at := range placesOnTheWay(p.Path) {
+			covered := handoffDir != "" && under(at, realOr(handoffDir))
 			for _, e := range entries {
-				covered = covered || at == e.Path || (e.Folder && pathWithin(at, e.Path))
+				covered = covered || (e.Folder && under(at, e.Path)) || (!e.Folder && at == e.Path)
 			}
 			if covered {
-				return fmt.Errorf("the seat could write the sandbox profile of %s, %q", p.Role, p.Path)
+				return fmt.Errorf("the seat could write the sandbox profile of %s, %q, or a link on the way to it", p.Role, p.Path)
 			}
 		}
 	}
@@ -661,7 +727,7 @@ func checkGitFolder(git, work string, replicas int, self string, roles []scopeRo
 		for _, p := range r.paths {
 			if real := realOr(p); pathWithin(real, work) || pathWithin(work, real) {
 				if r.live != "" {
-					return fmt.Errorf("live session %s has %q, which is in the clone, is the clone or contains it; stop it, then apply", r.live, real)
+					return fmt.Errorf("live session %s has %q, which is in the clone, is the clone or contains it; "+throughTheOldSeat, r.live, real)
 				}
 				return fmt.Errorf("the other role %s has %q, which is in the clone, is the clone or contains it", r.name, real)
 			}

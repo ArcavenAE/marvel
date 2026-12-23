@@ -1619,6 +1619,21 @@ func (m *Manager) Create(sess *api.Session) error {
 	}
 	m.clearSeatDirRefusal(sess)
 
+	// A seat's record is stored before it starts: on the pending row, ahead of
+	// the wait and the pane, so a later apply or start sees it from here on and
+	// a daemon that stops in between still has it. No record, no start.
+	if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
+		live.Started = sess.Started
+		return nil
+	}); err != nil {
+		_ = m.store.DeleteSession(sess.Key())
+		m.teardownViews(sess.Key())
+		if plan.sandbox != nil {
+			_ = os.Remove(plan.sandbox.copyPath)
+		}
+		return fmt.Errorf("create session %s: store the start record: %w", sess.Key(), err)
+	}
+
 	// Layer A: write the per-session backend overlay for a role that declared a
 	// non-default backend, and stamp its path so cast-launch.sh passes it as
 	// claude --settings (design BT3). A build or write failure fails the launch

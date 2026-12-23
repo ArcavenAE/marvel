@@ -1,8 +1,9 @@
 package session
 
 import (
+	"errors"
 	"fmt"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -58,60 +59,31 @@ func anyCase(name string) string {
 }
 
 // linkIntoScope reports why a protected path that is a link cannot be held by a
-// deny rule: it does not resolve, or its target or a link on the way is where
-// the seat may write. roots are the seat's writable folders. Links are resolved
-// one part at a time, so a folder link is seen and ".." is taken from where the
-// link before it leads.
+// deny rule: it does not resolve, or its target, a link on the way, or anything
+// passed after the first link is where the seat may write. roots are the seat's
+// writable folders.
 func linkIntoScope(p string, roots []string) error {
-	inScope := func(q string) bool {
-		return slices.ContainsFunc(roots, func(r string) bool { return within(q, r) })
+	// A root itself is kept by the rule that names it, so passing it is nothing.
+	passes := func(q string) bool {
+		return slices.ContainsFunc(roots, func(r string) bool { return q != r && within(q, r) })
 	}
-	// real is the volume's own spelling of q, or q when it cannot be opened.
-	real := func(q string) string {
-		if r, err := api.RealPath(q); err == nil {
-			return r
+	end, hops, err := api.WalkPath(p, func(place string, _ bool, hops int) error {
+		// p's own link, and what leads to it, is named by the deny rule.
+		if hops > 0 && passes(place) {
+			return fmt.Errorf("%q is a link through %q, which the seat may write", p, place)
 		}
-		return q
-	}
-	sep := string(filepath.Separator)
-	at, rest, hops := sep, strings.Split(p, sep), 0
-	for len(rest) > 0 {
-		part := rest[0]
-		rest = rest[1:]
-		switch part {
-		case "", ".":
-			continue
-		case "..":
-			at = filepath.Dir(at)
-			continue
+		return nil
+	})
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		if hops == 0 {
+			return nil // absent: the name itself is denied
 		}
-		next := filepath.Join(at, part)
-		fi, err := os.Lstat(next)
-		if err != nil {
-			if hops == 0 {
-				return nil // absent: the name itself is denied
-			}
-			return fmt.Errorf("%q is a link that does not resolve", p)
-		}
-		if fi.Mode()&os.ModeSymlink == 0 {
-			at = next
-			continue
-		}
-		// p's own link is named by the deny rule; any later one is not.
-		if hops > 0 && inScope(filepath.Join(real(at), part)) {
-			return fmt.Errorf("%q is a link through %q, which the seat may write", p, next)
-		}
-		to, err := os.Readlink(next)
-		if hops++; err != nil || hops > 16 {
-			return fmt.Errorf("%q is a link that does not resolve", p)
-		}
-		if filepath.IsAbs(to) {
-			at = sep
-		}
-		rest = append(strings.Split(to, sep), rest...)
-	}
-	if hops > 0 && inScope(real(at)) {
-		return fmt.Errorf("%q is a link to %q, which the seat may write", p, at)
+		return fmt.Errorf("%q is a link that does not resolve", p)
+	case err != nil:
+		return err
+	case hops > 0 && slices.ContainsFunc(roots, func(r string) bool { return within(end, r) }):
+		return fmt.Errorf("%q is a link to %q, which the seat may write", p, end)
 	}
 	return nil
 }
