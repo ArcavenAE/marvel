@@ -105,7 +105,7 @@ For a codex account this value is the **login directory**. It is never copied in
 
    **When a step keeps failing.** If the directory does not come out private, the record cannot be stored or the link cannot be made, the seat is not started, and marvel tries again. First it removes its own link, if it made one. Then it removes the directory, only if that is empty and never as a tree. Once the directory is gone, it removes the record. Nothing ran there. So a fault that lasts does not leave a new directory at every pass.
 
-   If it cannot remove the directory, the same daemon process tries again in it, and repeats every check before launch: this process made the directory, it is private and holds nothing but marvel's own link, the record is stored, and the link is the right one. A daemon restart keeps no such retry state, so it makes a new home.
+   If it cannot remove the directory, the same daemon process tries again in it, and repeats every check before launch: this process made the directory, it is private and holds nothing but marvel's own link, the record is stored, and the link is the right one. A daemon restart keeps no such retry state, so it applies the rule above.
 
    **When the state store is lost or restored from an older copy.** With no record, the seat gets a new home. An older copy may name a home that marvel has since rejected. The rule still catches it: marvel rejects a home only for what it sees on disk, and it never repairs one. So a rejected home fails the same check again. The exception is a home that a person repaired by hand (section 7).
 
@@ -231,7 +231,7 @@ CX3 lands the refusals and the acceptance together so that no commit accepts a c
 
 ## 6. Rulings
 
-The operator ruled on all three on 2026-12-23 at 03:48Z (I-1325), verbatim: "1-3: yes, as recommended". They ruled on director's plain-text summary of the three, not on this section. The text below is the full version, with each ruling recorded under it. The other choices stay here as the ones not taken.
+The operator ruled on all three on 2026-12-23 at 03:48Z (I-1325), verbatim: "1-3: yes, as recommended". They ruled on director's plain-text summary of the three. The text below is the design's own, with each ruling recorded under it. The other choices stay here as the ones not taken.
 
 Words used here. marvel gives each codex seat a private folder, its codex home. In it marvel puts a link named `auth.json`, which points to the login file in the account's login directory. codex can leave a background server running in a home after its seat has ended.
 
