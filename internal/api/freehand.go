@@ -12,9 +12,8 @@ import (
 // adapter. It is read only by that adapter, and an unknown key inside the table
 // is refused at apply, as in runtime.goose.
 type FreehandRuntime struct {
-	// Guard is the absolute path of the executable freehand runs before every
-	// shell command (its pre_bash hook). The adapter refuses a launch without
-	// one.
+	// Guard is the absolute path of the executable freehand asks about shell
+	// commands (its pre_bash hook). The adapter refuses a launch without one.
 	Guard string `toml:"guard,omitempty" yaml:"guard,omitempty"`
 	// KeySource says who supplies the Bedrock key: marvel from seat_secrets
 	// (absent or FreehandKeySeatSecret) or the role's own command
