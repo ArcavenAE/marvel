@@ -157,6 +157,17 @@ func TestFreehandRefusals(t *testing.T) {
 		{"api base", args("--api-base=https://example.invalid"), nil, "model-route"},
 		{"key variable", args("--api-key-env", "OTHER"), nil, "model-route"},
 		{"shortened provider", args("--prov", "anthropic"), nil, "model-route"},
+		// A resumed session keeps the API it was started with: freehand
+		// ignores --provider, --api-base and --api-key-env for it.
+		{"continue", args("--continue"), nil, "resume"},
+		{"continue short", args("-c"), nil, "resume"},
+		{"continue bundled", args("-cp"), nil, "resume"},
+		{"continue shortened", args("--cont"), nil, "resume"},
+		{"resume", args("--resume"), nil, "resume"},
+		{"resume joined", args("--resume=20261223-000000-abcdef"), nil, "resume"},
+		{"resume shortened", args("--res", "20261223"), nil, "resume"},
+		{"fork", args("--fork"), nil, "resume"},
+		{"fork long name", args("--fork-session"), nil, "resume"},
 		{"shortened model", args("--mod=us.openai.gpt-5.6-sol"), nil, "model-route"},
 		{"region that is not a region", env("AWS_REGION", "x.invalid/y"), nil, "model-route"},
 	}
