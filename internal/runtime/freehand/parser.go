@@ -29,7 +29,9 @@ const Harness = "freehand"
 const statusDone = "done"
 
 // hookDenialPrefix starts the result of a command the pre_bash guard blocked.
-const hookDenialPrefix = "bash: blocked by hook:"
+// A command can print the same text at the start of its own output, so what
+// this finds is a count and not evidence that the guard acted.
+const hookDenialPrefix = "bash: blocked by hook: "
 
 // Config carries the marvel-side context every emitted event needs. Clock
 // defaults to time.Now().UTC() when nil; override it for tests.
@@ -51,6 +53,8 @@ type Parser struct {
 	// the oldest open one.
 	calls int
 	open  []string
+	// denied lists the calls the guard blocked, in stream order.
+	denied []events.PermissionDenial
 }
 
 // NewParser constructs a parser with an internal SeqAssigner.
@@ -153,9 +157,14 @@ func (p *Parser) handleLine(line []byte, emit func(events.Event)) {
 		// A result that is not a string leaves text empty.
 		var text string
 		_ = json.Unmarshal(l.Result, &text)
+		// The guard is a pre_bash hook, so only a bash result is a denial.
+		denied := l.Name == "bash" && strings.HasPrefix(text, hookDenialPrefix)
+		if denied {
+			p.denied = append(p.denied, events.PermissionDenial{Tool: l.Name, CallID: id})
+		}
 		emit(p.newEvent(events.KindToolResult, events.ToolResultData{
 			CallID: id,
-			OK:     !strings.HasPrefix(text, hookDenialPrefix),
+			OK:     !denied,
 			Output: bounded(l.Result),
 		}, nil))
 	case "result":
@@ -188,8 +197,12 @@ func (p *Parser) handleResult(raw json.RawMessage, emit func(events.Event)) {
 		Reason: res.Status,
 		Usage:  events.Usage{In: res.Usage.InputTokens, Out: res.Usage.OutputTokens},
 	}
+	// A denial does not make a done run unclean, as with goose.
 	if res.Status != statusDone {
 		data.ExitCode = 1
+	}
+	if len(p.denied) > 0 {
+		data.Metering = &events.Metering{PermissionDenials: append([]events.PermissionDenial(nil), p.denied...)}
 	}
 	// freehand writes 0 for a model it has no price for: unknown, not free.
 	if cost := res.Usage.CostUSD; cost != 0 {

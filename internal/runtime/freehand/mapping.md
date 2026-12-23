@@ -131,6 +131,9 @@ list is in `testdata/results.json` under `session-folder`.
 
 - A `pre_bash` denial is a `tool_end` whose `result` is
   `bash: blocked by hook: <reason>`; the run goes on and can exit 0 (`denial`).
+  The parser marks such a `bash` result not OK and lists it in `session.ended`
+  permission denials. A command can print the same text, so the list is a count
+  and not evidence.
 - The hook's **process cwd** is the run's working directory, while the `cwd`
   field on its stdin reads `/app` (`denial.hook-input.jsonl`). A hook must not
   trust that field.
