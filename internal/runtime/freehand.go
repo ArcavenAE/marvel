@@ -214,7 +214,7 @@ func freehandRouteFor(rt api.Runtime) (freehandRoute, bool) {
 	if !awsRegion.MatchString(region) {
 		return freehandRoute{}, false
 	}
-	route.base = "https://bedrock-runtime." + region + ".amazonaws.com/openai/v1"
+	route.base = freehandBedrockBase(region)
 	return route, true
 }
 
@@ -233,8 +233,20 @@ func freehandKeyTest() string {
 	return `[ -n "${` + freehandKeyEnv + `:-}" ] || { ` + freehandRefusalLine(freehandRefuseNoCredential) + `; }; `
 }
 
+// freehandRouteHint tells whoever sets up a seat what a model-route refusal
+// will take.
+const freehandRouteHint = "models with a route: openai.gpt-oss-*, openai.gpt-5.4 and later (each may start with us.); " +
+	"the adapter sets --provider, --api-base and --api-key-env itself"
+
 func freehandRefusalLine(reason string) string {
-	return fmt.Sprintf("printf 'marvel: freehand launch refused: %%s\\n' %s >&2; exit 78", shellQuote(reason))
+	lines := []string{"marvel: freehand launch refused: " + reason}
+	if reason == freehandRefuseModelRoute {
+		lines = append(lines, freehandRouteHint)
+	}
+	for i, l := range lines {
+		lines[i] = shellQuote(l)
+	}
+	return fmt.Sprintf("printf '%%s\\n' %s >&2; exit 78", strings.Join(lines, " "))
 }
 
 // freehandRefusalCommand is the stub of a refused launch. It never names
