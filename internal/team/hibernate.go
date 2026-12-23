@@ -561,11 +561,13 @@ func (c *Controller) Wake(teamKey string, opt WakeOptions) error {
 	return nil
 }
 
-// startedSeats counts the role's seats that are running: the two seats of a
-// standing replacement hold one slot together (D3), so they count once
-// (marvel#1858). Unlike planRole, an entry with neither seat running counts
-// nothing, because a wake reports only seats that have started.
-func startedSeats(t *api.Team, role string, rows []api.Session) int {
+// aliveSeats counts the role's seats that count as alive, a pending row
+// included: the two seats of a standing replacement hold one slot together
+// (D3), so they count once (marvel#1858). Unlike planRole, an entry with
+// neither seat alive counts nothing, because a wake must not report a slot
+// that no row fills. A seat being retired fills no slot.
+func aliveSeats(t *api.Team, role string, rows []api.Session) int {
+	rows = withoutRetiring(t, rows)
 	unpaired, _ := collapseReplacements(t, role, rows)
 	n := api.CountAlive(unpaired)
 	for _, e := range replacementsOfRole(t, role) {
@@ -578,7 +580,7 @@ func startedSeats(t *api.Team, role string, rows []api.Session) int {
 	return n
 }
 
-// advanceWake clears the mark once every covered role has its replicas started,
+// advanceWake clears the mark once every covered role has its replicas alive,
 // and says what the wake did. Caller holds c.mu.
 func (c *Controller) advanceWake(t *api.Team) {
 	var notUp []string
@@ -587,7 +589,7 @@ func (c *Controller) advanceWake(t *api.Team) {
 		if !t.Hibernate.Covers(role.Name) {
 			continue
 		}
-		if startedSeats(t, role.Name, c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role.Name)) < t.DesiredReplicas(role) {
+		if aliveSeats(t, role.Name, c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role.Name)) < t.DesiredReplicas(role) {
 			return
 		}
 	}
@@ -701,6 +703,11 @@ func (c *Controller) wakePredecessors(t *api.Team, role string) []string {
 		if s.State.CountsAsAlive() && s.Predecessor != "" {
 			named[s.Predecessor] = true
 		}
+	}
+	// Both keys of a standing replacement belong to its one slot, so neither is
+	// handed to a seat spawned for another slot (marvel#1858).
+	for _, e := range replacementsOfRole(t, role) {
+		named[e.Predecessor], named[e.Successor] = true, true
 	}
 	var out []string
 	for _, key := range t.Hibernate.Seats {
