@@ -78,7 +78,7 @@ func TestFreehandSeed(t *testing.T) {
 		t.Errorf("unbounded_connection_retries %v, want false", cfg["unbounded_connection_retries"])
 	}
 	// Only the key is excluded, by name: freehand's default excludes would
-	// also drop MARVEL_HEARTBEAT_TOKEN.
+	// also drop marvel's heartbeat token variables.
 	policy := map[string]any{
 		"inherit": "all", "ignore_default_excludes": true, "exclude": []any{bedrockKey},
 	}
@@ -153,5 +153,16 @@ func TestFreehandTaskIsLastArg(t *testing.T) {
 	_, _, args, _ := runLaunch(t, prepareFreehand(t, ctx).Command, bedrockKey+"=stand-in")
 	if n := len(args); n == 0 || args[n-1] != "--print="+ctx.Session.Runtime.Prompt {
 		t.Errorf("args = %q, want the task last, as one --print= argument", args)
+	}
+}
+
+// A guard that is named is seeded, whether or not it can run at the moment of
+// the seed: the launch test is what refuses a guard that cannot.
+func TestFreehandSeedsWheneverAGuardIsNamed(t *testing.T) {
+	t.Parallel()
+	guard := filepath.Join(t.TempDir(), "not-there-yet")
+	_, cfg := seedFreehand(t, func(rt *api.Runtime) { rt.Freehand = &api.FreehandRuntime{Guard: guard} })
+	if cfg["hooks"] == nil {
+		t.Error("no hook seeded for a named guard")
 	}
 }

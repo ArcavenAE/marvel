@@ -167,9 +167,14 @@ func TestFreehandSeatsDoNotShareAHome(t *testing.T) {
 // A seed that fails holds the launch: the seed carries the guard.
 func TestFreehandSeedFailureHoldsTheLaunch(t *testing.T) {
 	mgr, plan := freehandLaunch(t, fakeSecrets{}, time.Second)
-	// A directory where config.json goes, so the seed cannot write it.
-	if err := os.MkdirAll(filepath.Join(mgr.harnessHomeFor("w/seat-g1-0"), "config.json"), 0o700); err != nil {
-		t.Fatal(err)
+	// A directory where config.json goes, so the seed cannot write it. The
+	// home is new at each launch, so its name is fixed here and the obstacle
+	// is made once the base is checked.
+	mgr.newHomeName = func() string { return "0123456789ab" }
+	mgr.baseChecked = func(base string) {
+		if err := os.MkdirAll(filepath.Join(base, "0123456789ab", "config.json"), 0o700); err != nil {
+			t.Error(err)
+		}
 	}
 	p := plan("seat-g1-0")
 	if !strings.Contains(p.homeRefusal, "seeding the private FREEHAND_HOME failed") {
@@ -209,6 +214,10 @@ func TestFreehandSessionWithoutARoleIsRefused(t *testing.T) {
 		"by path": func(s *api.Session) {
 			s.Team, s.Runtime.Name, s.Runtime.Command = "nope", "/opt/bin/freehand", "/opt/bin/freehand"
 		},
+		"with a flag":           namedRuntime("nope", "freehand --continue"),
+		"with a trailing blank": namedRuntime("nope", "freehand "),
+		"in quotes":             namedRuntime("nope", "'freehand'"),
+		"a quoted path":         namedRuntime("nope", `"/opt/my dir/freehand" --continue`),
 	} {
 		t.Run(name, func(t *testing.T) {
 			mgr, _ := freehandLaunch(t, fakeSecrets{}, time.Second)
@@ -219,5 +228,69 @@ func TestFreehandSessionWithoutARoleIsRefused(t *testing.T) {
 			edit(sess)
 			refusedPane(t, mgr.planLaunch(sess), "no-role")
 		})
+	}
+}
+
+// namedRuntime is a session of this team whose runtime is the command as
+// marvel run gives it, with no image.
+func namedRuntime(team, command string) func(*api.Session) {
+	return func(s *api.Session) { s.Team, s.Runtime.Name, s.Runtime.Command = team, command, command }
+}
+
+// A command that names freehand but does not resolve to its adapter would run
+// with none of the adapter's checks.
+func TestFreehandByNameWithoutItsAdapterIsRefused(t *testing.T) {
+	for name, command := range map[string]string{
+		"by path": "/opt/bin/freehand", "with a flag": "freehand --continue", "in quotes": "'freehand'",
+	} {
+		t.Run(name, func(t *testing.T) {
+			mgr, _ := freehandLaunch(t, fakeSecrets{}, time.Second)
+			sess := &api.Session{
+				Name: "seat-g1-0", Workspace: "w", Team: "squad", Role: "seat", WorkDir: t.TempDir(),
+				Runtime: api.Runtime{Mode: api.RuntimeModeHeadless, Prompt: "review"},
+			}
+			namedRuntime("squad", command)(sess)
+			refusedPane(t, mgr.planLaunch(sess), "no-adapter")
+		})
+	}
+}
+
+// What an earlier launch left in a home is not in the next one's.
+func TestFreehandEachLaunchStartsInANewHome(t *testing.T) {
+	mgr, plan := freehandLaunch(t, fakeSecrets{}, time.Second)
+	first := plan("seat-g1-0").env["FREEHAND_HOME"]
+	left := []string{"AGENTS.md", "skills/x/SKILL.md", "commands/review.md", "auth.json"}
+	for _, f := range left {
+		p := filepath.Join(first, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, p, "earlier", 0o600)
+	}
+	team, err := mgr.store.GetTeam("w/squad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The same seat again, carrying the recorded home, as a restart does.
+	next := mgr.planLaunch(&api.Session{
+		Name: "seat-g1-0", Workspace: "w", Team: "squad", Role: "seat", Generation: 1,
+		WorkDir: t.TempDir(), Runtime: team.Roles[0].Runtime, HarnessHome: first,
+	}).env["FREEHAND_HOME"]
+	if next == "" || next == first {
+		t.Fatalf("home of the second launch = %q, want one that is not %q", next, first)
+	}
+	if !homeNameRE.MatchString(filepath.Base(next)) {
+		t.Errorf("home name %q is not one the home sweep knows", filepath.Base(next))
+	}
+	for _, f := range left {
+		if _, err := os.Lstat(filepath.Join(next, filepath.FromSlash(f))); err == nil {
+			t.Errorf("%s from the earlier launch is in the new home", f)
+		}
+		if _, err := os.Lstat(filepath.Join(first, filepath.FromSlash(f))); err != nil {
+			t.Errorf("%s was removed from the earlier home: %v", f, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(next, "config.json")); err != nil {
+		t.Errorf("no seeded config.json in the new home: %v", err)
 	}
 }

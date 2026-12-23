@@ -174,6 +174,10 @@ type SessionHomeSpec struct {
 	// session manager uses it again only as long as it is as marvel left it,
 	// and always makes the LinkIn links.
 	PerLogin bool
+	// Fresh gives every launch a new home that nothing earlier has written to.
+	// The home recorded for the session is not used again; it stays until a
+	// home sweep takes it.
+	Fresh bool
 	// EnvVar is the environment variable that relocates the state tree,
 	// e.g. CODEX_HOME. The adapter sets it in Prepare; naming it here lets
 	// the manager report which lever it is honouring.
