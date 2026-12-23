@@ -55,13 +55,19 @@ func TestApplyRPCRefusesALiteralBearerInEnv(t *testing.T) {
 
 // An ad-hoc run takes its env from the caller, so it is refused on its own.
 func TestRunRefusesALiteralBearerInEnv(t *testing.T) {
+	for _, key := range []string{"OPENAI_API_KEY", "CODEX_ACCESS_TOKEN"} {
+		t.Run(key, func(t *testing.T) { runRefusesBearer(t, key) })
+	}
+}
+
+func runRefusesBearer(t *testing.T, key string) {
 	d := newHandlerDaemon(t)
 	logs := captureLog(t)
 	resp := d.handleRun(mustMarshal(t, daemonrpc.RunParams{
 		RuntimeCommand: "/nonexistent/claude",
-		Env:            map[string]string{"OPENAI_API_KEY": bearerEnvSentinel},
+		Env:            map[string]string{key: bearerEnvSentinel},
 	}))
-	if !strings.Contains(resp.Error, "run refused") || !strings.Contains(resp.Error, "OPENAI_API_KEY") {
+	if !strings.Contains(resp.Error, "run refused") || !strings.Contains(resp.Error, key) {
 		t.Errorf("run error = %q, want a refusal naming the key", resp.Error)
 	}
 	if strings.Contains(resp.Error, bearerEnvSentinel) || strings.Contains(logs.String(), bearerEnvSentinel) {

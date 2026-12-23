@@ -41,7 +41,7 @@ func refusedEnv(t *testing.T, label string, manifest []byte, want ...string) {
 // refuses it by key name, listed names and suffixes alike.
 func TestApplyRefusesALiteralBearerInRoleEnv(t *testing.T) {
 	t.Parallel()
-	for _, key := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "AWS_SECRET_ACCESS_KEY", "OPENAI_API_KEY", "VENDOR_SESSION_TOKEN"} {
+	for _, key := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "AWS_SECRET_ACCESS_KEY", "OPENAI_API_KEY", "VENDOR_SESSION_TOKEN", "CODEX_ACCESS_TOKEN"} {
 		refusedEnv(t, "yaml "+key, roleEnvYAML(key, secretSentinel), "crew", "worker", key)
 		refusedEnv(t, "toml "+key, roleEnvTOML(key, secretSentinel), "crew", "worker", key)
 	}
@@ -50,7 +50,7 @@ func TestApplyRefusesALiteralBearerInRoleEnv(t *testing.T) {
 // An account's env is stored too, and is merged into a seat on failover.
 func TestApplyRefusesALiteralBearerInAccountEnv(t *testing.T) {
 	t.Parallel()
-	for _, key := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY"} {
+	for _, key := range []string{"ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_ACCESS_TOKEN"} {
 		refusedEnv(t, key, accountEnvTOML(key, secretSentinel), `account "spare"`, key)
 	}
 }
@@ -66,5 +66,14 @@ func TestApplyRefusesAnEmptyBearerValueAndKeepsHelperPointers(t *testing.T) {
 	for _, value := range []string{"", "  "} {
 		refusedEnv(t, fmt.Sprintf("role %q", value), roleEnvTOML("ANTHROPIC_API_KEY", value), "ANTHROPIC_API_KEY")
 		refusedEnv(t, fmt.Sprintf("account %q", value), accountEnvTOML("ANTHROPIC_API_KEY", value), "ANTHROPIC_API_KEY")
+	}
+}
+
+// A codex account names its login home in env, which is a path and not a
+// credential.
+func TestApplyAcceptsCodexHomeInAccountEnv(t *testing.T) {
+	t.Parallel()
+	if _, err := ParseManifestBytes(accountEnvTOML("CODEX_HOME", "/logins/cx")); err != nil {
+		t.Errorf("CODEX_HOME refused: %v", err)
 	}
 }

@@ -103,6 +103,7 @@ var backendBearerEnv = []string{
 	"AWS_SECRET_ACCESS_KEY",
 	"AWS_SESSION_TOKEN",
 	"CLAUDE_CODE_OAUTH_TOKEN",
+	"CODEX_ACCESS_TOKEN",
 }
 
 // backendBearerSuffixes catch the bearer a hand list has not named yet: a

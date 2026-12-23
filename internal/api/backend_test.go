@@ -231,6 +231,8 @@ func TestBackendBearerEnv(t *testing.T) {
 		{"AWS_SECRET_ACCESS_KEY", true},
 		{"AWS_SESSION_TOKEN", true},
 		{"OPENAI_API_KEY", true},
+		{"CODEX_ACCESS_TOKEN", true},
+		{"CODEX_HOME", false},
 		{"SOME_ROUTER_AUTH_TOKEN", true},
 		{"MARVEL_BACKEND_API_KEY_HELPER", false},
 		{"AWS_PROFILE", false},
