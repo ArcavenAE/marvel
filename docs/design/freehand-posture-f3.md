@@ -30,10 +30,10 @@ What follows limits a freehand seat. It does not contain one: a command the guar
 ## 4. What limits a freehand seat
 
 1. **The role's scope.** Freehand runs only for a role whose CANNOT does not need a wall: a role that already runs with full access in its own folder, and whose limits are its credentials, the repos it can push to and its bus grants. The first seat is a headless reviewer (Q6): it is handed no GitHub credential and no bus access, and what it produces is a reply that others decide whether to post. A role whose CANNOT rests on a permission mode or a projected policy is refused at launch (section 5).
-2. **A private `FREEHAND_HOME`.** The adapter gives each seat its own `FREEHAND_HOME` under the seat's private leaf, never the user's `~/.freehand`. Freehand keeps its config, sessions and `auth.json` there (`runtime/auth.py:8`), so no seat reads another's. marvel seeds `config.json` there, with the guard in it, and a seed that fails holds the launch.
-3. **No secrets in the folder.** The seat's workdir and `FREEHAND_HOME` hold no credential file. The Bedrock key reaches freehand only as an environment variable (section 6), from `seat_secrets` or from the role's own command, and `auth.json` is never written.
+2. **A private `FREEHAND_HOME`.** The adapter gives each seat its own `FREEHAND_HOME` under the seat's private leaf, never the user's `~/.freehand`. Freehand keeps its config, sessions and `auth.json` there (`runtime/auth.py:8`), so no seat reads another's. Each launch starts in a new home. marvel seeds `config.json` there, with the guard in it, and a seed that fails holds the launch.
+3. **No secrets in the folder.** The seat's workdir and `FREEHAND_HOME` hold no credential file. The Bedrock key reaches freehand only as an environment variable (section 6), from `seat_secrets` or from the role's own command, and `auth.json` is never written. The key is left out of the environment of freehand's commands; that is not a security boundary.
 4. **Read-only where the role allows.** The adapter does not make a checkout read-only. A role that needs only to read a tree gets that from whoever prepares its workdir, and a role's own command can check after the run that the tree is unchanged.
-5. **The `pre_bash` guard.** The role names an executable in `runtime.freehand.guard`, and the adapter seeds its path into the seat's `config.json`. What is refused is the guard's to decide, not the adapter's: a guard can list the commands a role may not run, or list the few it may and refuse the rest. A refusal returns its reason to the model. It reads the command text only, so a write made through a script, a variable or a `cd` passes it. It is a second line that turns an obvious violation into a readable refusal. It sees `bash` only, never an MCP tool call.
+5. **The `pre_bash` guard.** The role names an executable in `runtime.freehand.guard`, and the adapter seeds its path into the seat's `config.json`. What is refused is the guard's to decide, not the adapter's: a guard can list the commands a role may not run, or list the few it may and refuse the rest. A refusal returns its reason to the model. It reads the command text only, so a write made through a script, a variable or a `cd` passes it. It is a second line that turns an obvious violation into a readable refusal. It sees `bash` only, never an MCP tool call. The guard is a check, not containment: a command it lets through can change freehand's settings for the rest of the run, so a guard should allow a short list.
 6. **The TCC deny.** Kept on, as for every seat.
 
 ## 5. Launch refusals
@@ -48,6 +48,7 @@ Each goes through the refusal stub, which never runs the harness and exits marve
 - **`command`.** `runtime.command` is one plain path or name; words after it go in `runtime.args`. A role with its own sandbox profile must allow `/bin/sh`.
 - **`key-source`.** `key_source = "command"` needs a `runtime.command` of its own, one not named `freehand`. A role names one source for the key, not two: the same key in `seat_secrets` is refused too.
 - **`no-role`.** A freehand session with no team or role to check it against.
+- **`no-adapter`.** A runtime that names freehand and resolves to another adapter. It goes by the command's name.
 - **`role-env-conflict`.** The role sets `FREEHAND_HOME` in its environment, or an account laid over the seat does.
 - **`no-prompt`.** A headless role has no prompt, or only `-`, which freehand reads from stdin.
 - **`relative-root`.** The seat's private home is not an absolute path.
@@ -93,6 +94,7 @@ The reserved code stays clear of freehand's own exits (kit line 29). At 0.1.5 a 
   Every launched case asserts the `--provider` and `--api-base` of its route, `--api-key-env AWS_BEARER_TOKEN_BEDROCK`, and the variable in the environment.
 - Private home: a session test asserts that two seats get different `FREEHAND_HOME` folders under marvel's folder for seat homes, each with a seeded `config.json` and no `auth.json`, and another that a failed seed holds the launch.
 - `role-env-conflict`, `no-role`, `no-prompt`, `relative-root`: one test row each asserts exit 78 with that reason and that `freehand` never ran. The account case of `role-env-conflict` and `no-role` are session tests.
+- `no-adapter` and the new home: session tests assert the refusal for a command that names freehand under another adapter, and that a second launch gets another home with nothing from the first.
 - The live check that the TCC deny reaches freehand's MCP daemon is F4's. Not yet measurable here.
 
 Re-checked and revised on 2026-12-23, after Q6 was ruled. This design is valid until 2027-01-06, or until the operator rules whether seats run Claude on this key, or until marvel moves to a freehand later than 0.1.5, whichever comes first; the architect seat re-checks it then.

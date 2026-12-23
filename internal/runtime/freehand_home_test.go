@@ -78,7 +78,7 @@ func TestFreehandSeed(t *testing.T) {
 		t.Errorf("unbounded_connection_retries %v, want false", cfg["unbounded_connection_retries"])
 	}
 	// Only the key is excluded, by name: freehand's default excludes would
-	// also drop MARVEL_HEARTBEAT_TOKEN.
+	// also drop marvel's heartbeat token variables.
 	policy := map[string]any{
 		"inherit": "all", "ignore_default_excludes": true, "exclude": []any{bedrockKey},
 	}

@@ -1171,13 +1171,15 @@ prompt = "..."
   guard = "/absolute/path/to/guard"
 ```
 
-`image = "freehand"` picks the adapter. Keep it when `command` is a path: without it, a command such as `/opt/bin/freehand` runs as a plain command and none of the checks below apply.
+`image = "freehand"` picks the adapter. Set it when `command` is a path: a role that names freehand and resolves to another adapter is refused with `no-adapter`, and a `runtime.freehand` table on such a role is refused at apply. That refusal goes by the command's name, so a link or a wrapper under another name is not caught.
 
-The guard is an executable that gets a shell command as JSON on stdin; a non-zero exit blocks the command. It reads the command text only, so it is a check and not containment. It does not see MCP tool calls.
+The guard is an executable that gets a shell command as JSON on stdin; a non-zero exit blocks the command. It reads the command text only. The guard is a check, not containment: a command it lets through can change freehand's settings for the rest of the run, so a guard should allow a short list. It does not see MCP tool calls.
 
 The role declares the Bedrock key by name (`seat_secrets = ["bedrock"]`), and the cluster's `seat_env.secrets` maps that name to `AWS_BEARER_TOKEN_BEDROCK`. Naming `seat_env.secrets` replaces marvel's default mapping, so keep the `bd` entry beside it if seats use bd.
 
 A role whose command reads its own key, from an operator's keychain for example, sets `key_source = "command"` in `[team.role.runtime.freehand]`. marvel then never holds the key, and `command` must name something other than `freehand`.
+
+The key is left out of the environment of freehand's commands; that is not a security boundary.
 
 A role may pass `--model` and `--effort` in `args`; everything else is refused. The task goes last, as `--print=<prompt>`.
 
@@ -1193,12 +1195,13 @@ A refused launch exits 78 and prints `marvel: freehand launch refused: <reason>`
 | `role-env-conflict` | remove `FREEHAND_HOME` from the env of the role and of any account it fails over to |
 | `command` | make `runtime.command` one plain path or name and put the words after it in `runtime.args` |
 | `no-role` | start freehand from a team role, not as an ad hoc session |
+| `no-adapter` | set `image = "freehand"` |
 | `model-route` | name `openai.gpt-oss-*` or GPT 5.4 or later, pass no `--provider`, `--api-base` or `--api-key-env`, and use a region of the commercial or government partitions. The check reads only the shape of the name, so a name that is no real region, such as `us-north-1`, passes and the seat fails after it starts |
 | `role-args` | pass only `--model` and `--effort`, one value each |
 | `key-source` | with `key_source = "command"`, set a `command` not named `freehand` and leave the key out of `seat_secrets` |
 | `no-credential` | supply the key and its mapping |
 
-The routes were measured in `us-east-1` only. The home is reused across launches of a seat and `config.json` is written again at each one. The seat's work folder stays untrusted, so its `AGENTS.md` and project skills are not loaded.
+The routes were measured in `us-east-1` only. Each launch starts in a new home. The seat's work folder stays untrusted, so its `AGENTS.md` and project skills are not loaded.
 
 ## Data directory
 
