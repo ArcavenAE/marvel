@@ -114,3 +114,22 @@ func TestReclaimLeavesASessionWhenAttachmentIsUnknown(t *testing.T) {
 		t.Errorf("reclaim killed %d, sessions = %v, want marvel-unknown left", killed, names)
 	}
 }
+
+// The same for a pane of a recorded workspace: the pane-by-pane path asks too.
+func TestReclaimLeavesAPaneWhenAttachmentIsUnknown(t *testing.T) {
+	d := fake.New()
+	id := newUnrecorded(t, d, "marvel-beta")
+	store := api.NewStore()
+	if err := store.CreateWorkspace(&api.Workspace{Name: "beta"}); err != nil {
+		t.Fatal(err)
+	}
+
+	_, killed, err := NewManager(store, attachUnknown{d}).AdoptOrReclaim()
+	if err != nil {
+		t.Fatalf("AdoptOrReclaim: %v", err)
+	}
+	if !hasPane(d, "marvel-beta", id) || killed != 0 {
+		t.Errorf("reclaim killed %d and left pane present = %v, want the pane left",
+			killed, hasPane(d, "marvel-beta", id))
+	}
+}
