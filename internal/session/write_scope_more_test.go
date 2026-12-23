@@ -50,6 +50,15 @@ func TestLinkedProtectedPath(t *testing.T) {
 			}
 			mustLink(t, rel+"/hop/../target", filepath.Join(work, ".codex"))
 		}, true},
+		"dot-dot after a plain folder": {func(t *testing.T, work, away string) {
+			mustDir(t, filepath.Join(work, "sub"))
+			mustDir(t, filepath.Join(away, "codex"))
+			rel, err := filepath.Rel(work, away)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustLink(t, "sub/../"+rel+"/codex", filepath.Join(work, ".codex"))
+		}, true},
 		"elsewhere": {func(t *testing.T, work, away string) {
 			mustLink(t, away, filepath.Join(work, ".codex"))
 		}, false},

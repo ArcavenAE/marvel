@@ -95,3 +95,23 @@ func TestFreehandKeySourceUnknownIsRefused(t *testing.T) {
 		})
 	}
 }
+
+// The table is read only by the freehand adapter, so a role that resolves to
+// another one would keep a guard nothing asks. A command path without
+// image = "freehand" is such a role.
+func TestFreehandTableNeedsTheFreehandAdapter(t *testing.T) {
+	t.Parallel()
+	for name, runtime := range map[string]string{
+		"command by path": `command = "/opt/bin/freehand"`,
+		"another image":   "image = \"claude\"\ncommand = \"claude\"",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := ParseManifestBytes([]byte("[workspace]\nname = \"w\"\n[[team]]\nname = \"t\"\n[[team.role]]\nname = \"r\"\nreplicas = 1\n[team.role.runtime]\n" +
+				runtime + "\n[team.role.runtime.freehand]\nguard = \"/opt/guard\"\n"))
+			if err == nil || !strings.Contains(err.Error(), "runtime.freehand is read only by the freehand adapter") {
+				t.Fatalf("err = %v, want the table refused", err)
+			}
+		})
+	}
+}

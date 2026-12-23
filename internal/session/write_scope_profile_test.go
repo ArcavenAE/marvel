@@ -98,3 +98,35 @@ func TestLoginFileCannotBeLinked(t *testing.T) {
 		t.Errorf("a link rule with no login file:\n%s", without)
 	}
 }
+
+// The same walk holds a start.
+func TestLinkOnTheWayToAProfileFileHoldsTheStart(t *testing.T) {
+	for name, place := range map[string]func(t *testing.T, r *sandboxRig, away string) string{
+		"a folder link in the entry": func(t *testing.T, r *sandboxRig, away string) string {
+			mustLink(t, away, filepath.Join(r.work, "profiles"))
+			return filepath.Join(r.work, "profiles", "p.sb")
+		},
+		"a link outside, through a link in the entry": func(t *testing.T, r *sandboxRig, away string) string {
+			mustLink(t, away, filepath.Join(r.work, "mid"))
+			first := filepath.Join(away, "first")
+			mustLink(t, filepath.Join(r.work, "mid"), first)
+			return filepath.Join(first, "p.sb")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, sess := scopeLaunch(t, false)
+			away, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, filepath.Join(away, "p.sb"), "(version 1)\n(allow default)\n", 0o644)
+			at := place(t, r, away)
+			if err := r.store.CreateTeam(&api.Team{Workspace: "other", Name: "squad", Roles: []api.Role{{Name: "seat", SandboxProfile: at}}}); err != nil {
+				t.Fatal(err)
+			}
+			if _, why := started(r, sess); !strings.Contains(why, "sandbox profile") || !strings.Contains(why, "other/squad/seat") {
+				t.Errorf("held for %q, want the role's profile file named", why)
+			}
+		})
+	}
+}

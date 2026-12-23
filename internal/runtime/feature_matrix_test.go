@@ -43,7 +43,7 @@ const (
 
 // matrixAdapters is the column order of the document. A registered adapter that
 // is not listed here fails TestFeatureMatrixNamesEveryRegisteredAdapter.
-var matrixAdapters = []string{"claude", "codex", "opencode", "forestage", "simulator", "generic", "goose"}
+var matrixAdapters = []string{"claude", "codex", "opencode", "forestage", "simulator", "generic", "goose", "freehand"}
 
 type matrixCapability struct {
 	name string

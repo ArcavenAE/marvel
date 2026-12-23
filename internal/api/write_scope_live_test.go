@@ -73,6 +73,37 @@ func TestReplacedRolesAreOneRule(t *testing.T) {
 			Started: &StartRecord{Scope: listed(r)[0].Roles[0].WriteScope},
 		}}
 		r.refused(r.manifest(".", ".git"), listed(r), "w/squad-before-g1-0")
-		r.refused(r.manifest(".", ".git"), listed(r), "stop it, then apply")
+		r.refused(r.manifest(".", ".git"), listed(r), "apply without the old role (or scale it to 0), wait for the seat to end, then apply again")
 	})
+}
+
+// Every link on the way to a role's profile file is checked.
+func TestLinkOnTheWayToAProfileFileIsRefused(t *testing.T) {
+	t.Parallel()
+	for name, place := range profileLinks {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newScopeRig(t)
+			away := filepath.Join(r.root, "away")
+			r.write(filepath.Join(away, "p.sb"))
+			at := place(r, filepath.Join(r.work, "out"), away)
+			m := r.manifest("out")
+			m.Teams[0].Roles[0].SandboxProfile = at
+			r.refused(m, nil, "sandbox profile")
+		})
+	}
+}
+
+// profileLinks are two ways a link in an entry can stand on the way to a
+// profile file that lies outside it. Each returns the path a role names.
+var profileLinks = map[string]func(r *scopeRig, entry, away string) string{
+	"a folder link in the entry": func(r *scopeRig, entry, away string) string {
+		r.link(away, filepath.Join(entry, "profiles"))
+		return filepath.Join(entry, "profiles", "p.sb")
+	},
+	"a link outside, through a link in the entry": func(r *scopeRig, entry, away string) string {
+		r.link(away, filepath.Join(entry, "mid"))
+		r.link(filepath.Join(entry, "mid"), filepath.Join(r.root, "first"))
+		return filepath.Join(r.root, "first", "p.sb")
+	},
 }

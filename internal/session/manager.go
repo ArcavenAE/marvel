@@ -1001,9 +1001,8 @@ func privateLeafRefusal(path string, mine func(os.FileInfo) bool) (why string, v
 // only for an ordinary error, which the caller also turns into a refusal. A
 // home a sweep is removing is refused too, before anything is made at its path.
 // The caller holds homePrepMu.
-func (m *Manager) homeUnderVerifiedBase(key, dir string) (home string, ok bool, refusal string) {
+func (m *Manager) homeUnderVerifiedBase(key, dir, leaf string) (home string, ok bool, refusal string) {
 	base := filepath.Dir(dir)
-	leaf := filepath.Base(m.harnessHomeFor(key))
 	for attempt := 0; attempt < 2; attempt++ {
 		use, good, why := m.verifiedHomeBase(key, base)
 		if why != "" {
@@ -1095,6 +1094,19 @@ func (m *Manager) harnessHomeFor(key string) string {
 	return filepath.Join(m.HarnessHomeDir, hex.EncodeToString(sum[:6]))
 }
 
+// unusedHomeName is a random home name that nothing is at, for a home that must
+// be new. It is random, not derived from the session key, so two launches under
+// one key, as two firings of a scheduled role are, get different homes.
+func (m *Manager) unusedHomeName() (string, bool) {
+	for range 4 {
+		name := m.homeName()
+		if _, err := os.Lstat(filepath.Join(m.HarnessHomeDir, name)); errors.Is(err, fs.ErrNotExist) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
 // defaultBackendOverlayDir keeps one daemon's backend overlays away from
 // another's, or honors MARVEL_BACKEND_OVERLAY_DIR so a shakedown can point at
 // the design's on-repo location (.session/backend-swaps/overlays).
@@ -1158,8 +1170,9 @@ func tmuxSessionName(workspace string) string {
 }
 
 // AdoptOrKill reconciles marvel-* tmux state against the recorded
-// intent in the store. Called at daemon startup. For each marvel-*
-// tmux session:
+// intent in the store. It is the attended form, behind `marvel reap
+// --confirm`; a daemon start uses AdoptOrReclaim or AdoptOrLeave. For each
+// marvel-* tmux session:
 //
 //   - If the workspace is NOT in the store, the whole tmux session is
 //     killed (the pre-L2 clean-slate behavior for unrecorded workspaces).
@@ -1618,6 +1631,21 @@ func (m *Manager) Create(sess *api.Session) error {
 		return m.refuseSeatDir(sess, plan.dirRefusal)
 	}
 	m.clearSeatDirRefusal(sess)
+
+	// A seat's record is stored before it starts: on the pending row, ahead of
+	// the wait and the pane, so a later apply or start sees it from here on and
+	// a daemon that stops in between still has it. No record, no start.
+	if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
+		live.Started = sess.Started
+		return nil
+	}); err != nil {
+		_ = m.store.DeleteSession(sess.Key())
+		m.teardownViews(sess.Key())
+		if plan.sandbox != nil {
+			_ = os.Remove(plan.sandbox.copyPath)
+		}
+		return fmt.Errorf("create session %s: store the start record: %w", sess.Key(), err)
+	}
 
 	// Layer A: write the per-session backend overlay for a role that declared a
 	// non-default backend, and stamp its path so cast-launch.sh passes it as
@@ -2174,7 +2202,17 @@ func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtim
 		dir = home
 	} else {
 		dir = m.harnessHomeFor(lctx.Session.Key())
-		if rec := lctx.Session.HarnessHome; rec != "" {
+		leaf := filepath.Base(dir)
+		rec := lctx.Session.HarnessHome
+		if spec.Fresh {
+			name, ok := m.unusedHomeName()
+			if !ok {
+				return held("no unused name for a new %s", spec.EnvVar)
+			}
+			leaf, rec = name, ""
+			dir = filepath.Join(m.HarnessHomeDir, leaf)
+		}
+		if rec != "" {
 			if why := recordedHomeRefusal(rec, spec.Socket, m.socketLimit()); why == "" {
 				dir = rec
 			} else {
@@ -2183,7 +2221,7 @@ func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtim
 			}
 		}
 		if !m.skipBaseCheck {
-			home, ok, why := m.homeUnderVerifiedBase(lctx.Session.Key(), dir)
+			home, ok, why := m.homeUnderVerifiedBase(lctx.Session.Key(), dir, leaf)
 			if why != "" {
 				return held("%s", why)
 			}
@@ -2410,6 +2448,11 @@ func (m *Manager) applyAccountOverride(sess *api.Session, plan *launchPlan) (con
 	if plan.env == nil {
 		plan.env = make(map[string]string, len(env))
 	}
+	// Checked before the merge: an account may not move a freehand seat's home.
+	if stub := runtime.FreehandAccountEnvRefusal(sess.Runtime, env); stub != "" {
+		plan.command = stub
+		return "", false
+	}
 	runtime.MergeDeclaredEnv(plan.env, sess.Name, "account env", env)
 	configHome, set = env[claudeConfigDirName]
 	return configHome, set
@@ -2480,6 +2523,12 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 	}
 
 	adapter := m.adapters.Resolve(sess.Runtime.Name)
+	// freehand by name under another adapter would run with none of its checks.
+	if stub := runtime.FreehandNamedElsewhere(sess.Runtime, adapter.Name()); stub != "" {
+		refused := m.directPlan(sess)
+		refused.command = stub
+		return refused
+	}
 	// A harness that may publish its environment gets the token by file.
 	// When the file cannot be written the launch carries no token at all:
 	// falling back to the environment would hand the secret to the very
@@ -3092,6 +3141,10 @@ func backendEnvLookup(env map[string]string) func(string) string {
 // used for ad-hoc sessions or when the adapter can't resolve.
 func (m *Manager) directPlan(sess *api.Session) launchPlan {
 	cmd, env := m.directCommand(sess)
+	// freehand is started only for a role marvel can check it against.
+	if stub := runtime.FreehandWithoutRole(sess.Runtime); stub != "" {
+		cmd = stub
+	}
 	return launchPlan{command: cmd, env: env}
 }
 
