@@ -419,6 +419,54 @@
       "requests.jsonl"
     ]
   },
+  "trusted-folder": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call",
+      "text",
+      "result"
+    ],
+    "exit": 0,
+    "meta_status": "done",
+    "requests": 1,
+    "result_status": "done",
+    "result_usage": {
+      "cache_write_tokens": 0,
+      "cached_tokens": 0,
+      "cost_usd": 0.0,
+      "input_tokens": 100,
+      "model_calls": 1,
+      "output_tokens": 5,
+      "tool_calls": 0
+    },
+    "stdout_lines": 4,
+    "stdout_lines_not_json": 0
+  },
+  "untrusted-folder": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call",
+      "text",
+      "result"
+    ],
+    "exit": 0,
+    "meta_status": "done",
+    "requests": 1,
+    "result_status": "done",
+    "result_usage": {
+      "cache_write_tokens": 0,
+      "cached_tokens": 0,
+      "cost_usd": 0.0,
+      "input_tokens": 100,
+      "model_calls": 1,
+      "output_tokens": 5,
+      "tool_calls": 0
+    },
+    "stdout_lines": 4,
+    "stdout_lines_not_json": 0
+  },
   "usage-first": {
     "auth_json_in_home": false,
     "event_types": [
