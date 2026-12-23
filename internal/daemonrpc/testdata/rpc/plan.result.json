@@ -53,6 +53,10 @@
                 "Extensions"
               ],
               "DirectorCommand": "DirectorCommand"
+            },
+            "Freehand": {
+              "Guard": "Guard",
+              "KeySource": "KeySource"
             }
           },
           "State": "State",

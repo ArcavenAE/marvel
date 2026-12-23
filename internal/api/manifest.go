@@ -322,6 +322,9 @@ type ManifestRuntime struct {
 	// Goose is the runtime.goose table for a role on the goose adapter. See
 	// api.GooseRuntime.
 	Goose *GooseRuntime `toml:"goose,omitempty" yaml:"goose,omitempty"`
+	// Freehand is the runtime.freehand table for a role on the freehand
+	// adapter. See api.FreehandRuntime.
+	Freehand *FreehandRuntime `toml:"freehand,omitempty" yaml:"freehand,omitempty"`
 }
 
 // ManifestEndpoint is an endpoint section of a manifest.
@@ -428,6 +431,9 @@ func unmarshalManifestTOML(data []byte) (*Manifest, error) {
 	for _, k := range md.Undecoded() {
 		if len(k) > 4 && k[0] == "team" && k[1] == "role" && k[2] == "runtime" && k[3] == "goose" {
 			return nil, fmt.Errorf("parse toml manifest: %w", unknownGooseKeyError(k[4]))
+		}
+		if len(k) > 4 && k[0] == "team" && k[1] == "role" && k[2] == "runtime" && k[3] == "freehand" {
+			return nil, fmt.Errorf("parse toml manifest: %w", unknownFreehandKeyError(k[4]))
 		}
 	}
 	var probe replicasProbe
@@ -575,6 +581,9 @@ func validateManifest(m *Manifest) (*Manifest, error) {
 				return nil, fmt.Errorf("parse manifest: team[%d].role[%d].runtime.context_feed %q is not valid (valid: %q)", i, j, r.Runtime.ContextFeed, ContextFeedStatusline)
 			}
 			if err := r.Runtime.Goose.Validate(); err != nil {
+				return nil, fmt.Errorf("parse manifest: team[%d].role[%d].%w", i, j, err)
+			}
+			if err := r.Runtime.Freehand.Validate(); err != nil {
 				return nil, fmt.Errorf("parse manifest: team[%d].role[%d].%w", i, j, err)
 			}
 			if err := r.Runtime.validateGooseHeadlessPrompt(); err != nil {
@@ -1349,6 +1358,7 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 				Backend:              mr.Runtime.Backend,
 				AccountLabel:         cmp.Or(mr.Runtime.AccountLabel, mt.AccountLabel),
 				Goose:                mr.Runtime.Goose.clone(),
+				Freehand:             mr.Runtime.Freehand.clone(),
 			}
 			rt.Name = mr.Runtime.AdapterName()
 			role := Role{

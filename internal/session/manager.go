@@ -2285,6 +2285,9 @@ func (m *Manager) assignSessionID(lctx *runtime.LaunchContext, adapter runtime.A
 // daemon. ok is false when the cluster maps no such need or holds no value.
 type SeatSecretSource interface {
 	SeatSecret(need string) (name string, value []byte, ok bool)
+	// SeatSecretName says which variable a need is delivered as, without
+	// reading the value.
+	SeatSecretName(need string) (name string, ok bool)
 }
 
 // wrapSeatSecrets wraps the launch command so the pane reads each secret its
@@ -2301,6 +2304,14 @@ func (m *Manager) wrapSeatSecrets(sess *api.Session, role api.Role, plan *launch
 	}
 	if m.SeatSecrets == nil {
 		fail(role.SeatSecrets[0], "", "this daemon holds no seat secrets")
+		return
+	}
+	// A role names one source for the key, not two. Refused before any value
+	// is read.
+	if stub := runtime.FreehandKeySourceRefusal(sess.Runtime, role.SeatSecrets, m.SeatSecrets.SeatSecretName); stub != "" {
+		plan.command = stub
+		sess.SecretNote = "freehand launch refused: key-source (key_source is \"command\" and seat_secrets maps the same key)"
+		log.Printf("session %s: %s", sess.Key(), sess.SecretNote)
 		return
 	}
 	wait := m.SeatSecretWait
