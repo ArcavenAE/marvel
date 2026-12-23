@@ -1617,7 +1617,7 @@ message. `marvel get budgets` gives the standing picture:
 ```
 WORKSPACE  TEAM  DIMENSION     LIMIT    OBSERVED  HEADROOM  STATE       WINDOW  NOTE
 fanout     crew  max_sessions  6        6         0         at-ceiling  -       -
-fanout     crew  max_tokens    2000000  412118    1587882   ok          14m3s   partial: some sessions unobserved, so this is a floor
+fanout     crew  max_tokens    2000000  412118    1587882   ok          14m3s   partial: some sessions unobserved or behind, so this is a floor
 ```
 
 Read the STATE column carefully, because two of its values look alike and

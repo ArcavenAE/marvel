@@ -315,7 +315,7 @@ func TestRenderBudgetTable(t *testing.T) {
 			Workspace: "fanout", Team: "crew", Dimension: api.DimMaxTokens,
 			Limit: 2000000, Observed: 412118, Headroom: 1587882,
 			State: admission.RowOK, Window: time.Now().UTC().Add(-14 * time.Minute),
-			Note: "partial: some sessions unobserved, so this is a floor",
+			Note: "partial: some sessions unobserved or behind, so this is a floor",
 		},
 		{
 			Workspace: "fanout", Team: "crew", Dimension: api.DimMaxSessions,

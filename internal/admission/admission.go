@@ -412,7 +412,7 @@ func tokenClause(limit int, s Snapshot) ClauseResult {
 	}
 	var notes []string
 	if s.TokensPartial {
-		notes = append(notes, "partial: some sessions unobserved, so this is a floor")
+		notes = append(notes, "partial: some sessions unobserved or behind, so this is a floor")
 	}
 	if s.TokensSuspect {
 		notes = append(notes, "suspect: the meter reported a cumulation violation, so this may be inflated")
