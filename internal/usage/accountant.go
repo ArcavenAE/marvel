@@ -219,6 +219,14 @@ type sessionState struct {
 	// cumulative feed's first total is output from before this accountant
 	// existed.
 	started bool
+
+	// For a harness that records its own totals: callsSince counts the model
+	// calls begun since the last good reading, stale is set when the run went
+	// on past a reading or ended with no result line, and resulted once the
+	// session-end totals have been folded.
+	callsSince int
+	stale      bool
+	resulted   bool
 }
 
 type teamState struct {
@@ -416,6 +424,9 @@ func (a *Accountant) fold(c Coords, ev rtevents.Event, prof profile) foldResult 
 	defer a.mu.Unlock()
 
 	st := a.stateLocked(c, ev.Harness, prof)
+	if st.profile.recordsTotals {
+		st.noteProgressLocked(ev)
+	}
 	s, ok := sampleFromEvent(c, ev, prof, st.rawModel)
 	if !ok {
 		a.stats.SamplesIgnored++
@@ -465,6 +476,8 @@ func (a *Accountant) fold(c Coords, ev rtevents.Event, prof profile) foldResult 
 		if st.profile.recordsTotals {
 			if a.raiseSpendLocked(st, s) {
 				a.sayTotalsOnceLocked(st, &res, "a lower reading of its running totals was not taken")
+			} else {
+				st.callsSince, st.stale = 0, false
 			}
 			if s.Level > 0 {
 				a.stats.SamplesObserved++
@@ -619,6 +632,7 @@ func (a *Accountant) foldTerminalLocked(st *sessionState, s Sample, res *foldRes
 	// where no reading recorded any, and where the harness records its own,
 	// a higher session-end total corrects a reading that fell behind.
 	if st.profile.cumulation == CumulationSession {
+		st.callsSince, st.stale, st.resulted = 0, false, true
 		switch {
 		case st.spend.Requests == 0:
 			a.setSpendLocked(st, s)
@@ -715,6 +729,23 @@ func (a *Accountant) setSpendLocked(st *sessionState, s Sample) {
 		st.spend.CostReported = true
 	}
 	st.spend.ObservedAt = now
+}
+
+// noteProgressLocked marks the totals stale when the run moves past them: a
+// second model call begins with no good reading since the one before, or the
+// stream ends with no result line. The next good reading clears it.
+func (st *sessionState) noteProgressLocked(ev rtevents.Event) {
+	switch d := ev.Data.(type) {
+	case rtevents.TurnData:
+		if ev.Event == rtevents.KindTurnStarted {
+			st.callsSince++
+			st.stale = st.stale || st.callsSince > 1
+		}
+	case rtevents.ErrorData:
+		if d.Kind == rtevents.ErrKindNoResult {
+			st.stale = true
+		}
+	}
 }
 
 // raiseSpendLocked records a reading of running totals that never go down:
@@ -848,7 +879,7 @@ func (a *Accountant) forgetLocked(agentID string) {
 	if st.spend.CostReported {
 		ts.retired.CostReported = true
 	}
-	if st.requests == 0 {
+	if st.requests == 0 || (st.profile.recordsTotals && !st.resulted) {
 		ts.partial = true
 	}
 }
@@ -1038,7 +1069,7 @@ func (a *Accountant) TeamSpend(workspace, team string) TeamTotals {
 		if st.spend.CostReported {
 			out.CostReported = true
 		}
-		if st.requests == 0 {
+		if st.requests == 0 || st.stale {
 			out.Partial = true
 		}
 		if st.spend.ObservedAt.After(out.ObservedAt) {

@@ -54,6 +54,9 @@ For the parser:
   only to carry a `meta.json` reading.
 - **No per-turn context level.** `compaction_start` and `compaction` carry
   `tokens_before`, but no line carries the level on every turn.
+- **A stale total is marked.** The team total shows as partial when a second
+  model call begins with no good reading since the one before, or the run ends
+  with no `result` line (`error{kind:"no_result"}`). The number is unchanged.
 - **A run can end with no `result` line:** an unexpected exception, SIGINT,
   SIGTERM or SIGKILL. The parser must not wait for one.
 - `reasoning`, `context_edit` and `transport_fallback` are in freehand's source

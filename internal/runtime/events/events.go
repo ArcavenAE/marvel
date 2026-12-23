@@ -376,6 +376,8 @@ const (
 	ErrKindUnmapped  = "unmapped"
 	ErrKindParse     = "parse"
 	ErrKindTransport = "transport"
+	// ErrKindNoResult is a stream that ended without the harness's result line.
+	ErrKindNoResult = "no_result"
 )
 
 // SeqAssigner hands out monotonic sequence numbers for a single stream.

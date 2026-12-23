@@ -36,26 +36,26 @@ func TestFreehandStaleWhenCallsGoOn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			a, _, _ := newTestAccountant(t, Table{})
-			var atOneCall, atTwoCalls bool
+			var beforeStop, afterUnsaved bool
 			var total int
 			freehandSteps(t, a, func(dir string) []streamStep {
 				return []streamStep{
 					// The first call took a good reading. freehand saves
 					// meta.json as a call ends, and here it no longer does.
 					{line: freehandCall, before: func() {
-						atOneCall = teamPartial(a)
+						beforeStop = teamPartial(a)
 						stop(t, dir)
 					}},
 					{line: freehandCall, before: func() {
-						atTwoCalls = teamPartial(a)
+						afterUnsaved = teamPartial(a)
 						total = a.TeamSpend(testCoords.Workspace, testCoords.Team).PromptTokens
 					}},
 				}
 			})
-			if atOneCall {
-				t.Error("partial while the first call after the reading was still running")
+			if beforeStop {
+				t.Error("partial before any call went unsaved")
 			}
-			if !atTwoCalls {
+			if !afterUnsaved {
 				t.Error("not partial after model calls went on past the last good reading")
 			}
 			if total != 3400 {
