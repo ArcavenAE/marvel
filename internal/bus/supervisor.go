@@ -415,7 +415,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 			// are the ones the broker knows. Connected clients are kept.
 			// A refusal is reported and the broker is still adopted: it
 			// serves what it already had.
-			if err := s.signalReload(v.child, v.pid); err != nil {
+			if _, err := s.signalReload(v.child, v.pid); err != nil {
 				log.Printf("bus: reload adopted nats-server pid %d: %v", v.pid, err)
 			}
 			return proc.Adopt(ctx, v.child)
@@ -650,13 +650,20 @@ func (s *Supervisor) terminate(c childproof.Child) {
 // child from Snapshot and signals it; Process has no Reload, so the Manager's
 // reload never re-enters the driver through Process.
 func (s *Supervisor) Reload() error {
+	_, err := s.ReloadRead()
+	return err
+}
+
+// ReloadRead is Reload, also reporting whether the broker's answer was read.
+func (s *Supervisor) ReloadRead() (bool, error) {
 	snap := s.snapshot()
 	if snap.Pid == 0 || !snap.Ready {
 		log.Printf("bus: conf rewritten while no broker is running; the next start reads it")
-		return nil
+		return false, nil
 	}
-	if err := s.signalReload(snap.Child, snap.Pid); err != nil {
-		return err
+	read, err := s.signalReload(snap.Child, snap.Pid)
+	if err != nil {
+		return false, err
 	}
 	// A reload is asynchronous in the broker; read the structure once it
 	// has had the auth retry window to land, off the caller's path (the
@@ -675,16 +682,17 @@ func (s *Supervisor) Reload() error {
 		}
 		s.checkStructure(ctx)
 	}()
-	return nil
+	return read, nil
 }
 
 // signalReload sends the broker one SIGHUP and reads what it did with it. A
 // refusal is raised as bus.reload-refused and returned as ErrReloadRefused.
-// With no answer read it raises bus.reload-unanswered and returns nil.
-func (s *Supervisor) signalReload(child childproof.Child, pid int) error {
+// With no answer read it raises bus.reload-unanswered and returns no error.
+// read is true when the broker's answer was read.
+func (s *Supervisor) signalReload(child childproof.Child, pid int) (read bool, err error) {
 	offset := s.logSize()
 	if err := s.prober.Signal(child, syscall.SIGHUP, false); err != nil {
-		return fmt.Errorf("bus: SIGHUP pid %d: %w", pid, err)
+		return false, fmt.Errorf("bus: SIGHUP pid %d: %w", pid, err)
 	}
 	// The broker answers in its log, and a refusal applies none of the conf:
 	// nats-server declines a whole reload when one setting that cannot be
@@ -695,14 +703,14 @@ func (s *Supervisor) signalReload(child childproof.Child, pid int) error {
 	if refused {
 		msg := fmt.Sprintf("nats-server pid %d refused the reload and kept its old configuration: %s", pid, reason)
 		s.emit(events.KindBusReloadRefused, events.SeverityError, msg)
-		return fmt.Errorf("bus: %s: %w", msg, ErrReloadRefused)
+		return false, fmt.Errorf("bus: %s: %w", msg, ErrReloadRefused)
 	}
 	if !answered {
 		s.emit(events.KindBusReloadUnanswered, events.SeverityWarning, fmt.Sprintf("nats-server pid %d was signalled to reload and no answer was read from %s", pid, s.logPath))
-		return nil
+		return false, nil
 	}
 	s.emit(events.KindBusReloaded, events.SeverityInfo, fmt.Sprintf("nats-server pid %d reloaded authorization", pid))
-	return nil
+	return true, nil
 }
 
 // ErrReloadRefused marks a reload the broker declined. Callers match it with

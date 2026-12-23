@@ -35,6 +35,9 @@ func (l *Lifecycle) Restart(reason string) error { return l.s.Restart(reason) }
 // Reload asks the running broker to re-read its configuration.
 func (l *Lifecycle) Reload() error { return l.s.Reload() }
 
+// ReloadRead is Reload, also reporting whether the broker's answer was read.
+func (l *Lifecycle) ReloadRead() (bool, error) { return l.s.ReloadRead() }
+
 // Status is one reading in plain values. A broker with no pid reads as down, one
 // waiting out a restart delay as backoff, any other as up. The detail the
 // status RPC serves stays behind BusStatus until the as-of cells land
