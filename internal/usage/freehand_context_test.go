@@ -21,6 +21,16 @@ const (
 	freehandResult   = `{"type": "result", "status": "done", "usage": {"input_tokens": 100, "output_tokens": 5, "cost_usd": 0.0}}` + "\n"
 )
 
+// privateDir is a directory as a seat's own home is made: this user's alone.
+func privateDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 // freehandMeta writes the recorded meta.json, with over laid on it, as the
 // session folder dir would hold it.
 func freehandMeta(t *testing.T, dir string, over map[string]any) {
@@ -97,7 +107,7 @@ func TestFreehandContextFromMeta(t *testing.T) {
 	// A model with no price is recorded with cost_known false and cost 0.0.
 	t.Run("level, totals and unknown cost", func(t *testing.T) {
 		t.Parallel()
-		home := t.TempDir()
+		home := privateDir(t)
 		dir := filepath.Join(home, "sessions", "s1")
 		freehandMeta(t, dir, nil)
 		a, sink := freehandRun(t, home, dir, freehandResult)
@@ -112,7 +122,7 @@ func TestFreehandContextFromMeta(t *testing.T) {
 
 	t.Run("known cost", func(t *testing.T) {
 		t.Parallel()
-		home := t.TempDir()
+		home := privateDir(t)
 		dir := filepath.Join(home, "sessions", "s1")
 		freehandMeta(t, dir, map[string]any{"cost_known": true, "cost_usd": 0.25})
 		a, _ := freehandRun(t, home, dir, freehandResult)
@@ -123,7 +133,7 @@ func TestFreehandContextFromMeta(t *testing.T) {
 
 	t.Run("a run with no result line", func(t *testing.T) {
 		t.Parallel()
-		home := t.TempDir()
+		home := privateDir(t)
 		dir := filepath.Join(home, "sessions", "s1")
 		freehandMeta(t, dir, nil)
 		a, sink := freehandRun(t, home, dir, "")
@@ -134,7 +144,7 @@ func TestFreehandContextFromMeta(t *testing.T) {
 	// home is read. The first run is the control that shows reading works.
 	t.Run("only under the home", func(t *testing.T) {
 		t.Parallel()
-		home, outside := t.TempDir(), t.TempDir()
+		home, outside := privateDir(t), t.TempDir()
 		inside := filepath.Join(home, "sessions", "s1")
 		freehandMeta(t, inside, nil)
 		_, sink := freehandRun(t, home, inside, "")
@@ -161,7 +171,7 @@ func TestFreehandContextFromMeta(t *testing.T) {
 	// With no store to read, the result line's totals are still the run's.
 	t.Run("no meta.json", func(t *testing.T) {
 		t.Parallel()
-		home := t.TempDir()
+		home := privateDir(t)
 		a, sink := freehandRun(t, home, filepath.Join(home, "sessions", "s1"), freehandResult)
 		sp, _ := a.SessionSpend(testCoords.AgentID)
 		if sp.In != 100 || sp.Out != 5 || sp.CostReported {
