@@ -136,7 +136,7 @@ func (s *SSHServer) startAttach(ch ssh.Channel, run *attachRun, socket, desk str
 	outDone := make(chan struct{})
 	go func() {
 		defer close(outDone)
-		_, _ = io.Copy(ch, run.pty.Master)
+		_, _ = io.Copy(&attachRefusal{out: ch}, run.pty.Master)
 	}()
 	go func() {
 		_, _ = io.Copy(run.pty.Master, ch)
