@@ -1452,16 +1452,25 @@ fixed; there is no setting for them.
   the first sight after it.
 - A removed role's finished rows stay listed for the seven days. The one
   exception: declaring the role again deletes them at once, so it starts clean.
-  A bad apply that removes a role for even one pass, followed by its rollback,
-  therefore deletes that role's kept rows.
-- Scaling a role to 0 is unchanged. It deletes rows oldest first until no seat
-  is left, so every finished row older than the last live seat goes at once. The
-  seven days apply to the rows it leaves.
+  A bad apply that removes a role for even one reconciliation pass, followed by
+  its rollback, therefore deletes that role's kept rows.
+- Scaling a role to 0 is unchanged. It deletes rows oldest first until no row
+  holds a slot, so every finished row older than the last live seat goes at
+  once. For a role without a schedule, a running seat holds a replica slot, and
+  so does a headless run that succeeded or exited 78. While any row still holds
+  a slot, each reconciliation pass deletes the oldest remaining rows, one for
+  each slot held, so a finished run of either kind and every finished row older
+  than it go over the following passes, even with no live seat. Once no row
+  holds a slot, the seven days apply to the finished rows left.
 - A scheduled role at `replicas = 0` counts a row's slot by firing, so a past
   run expires.
 - A scheduled role keeps its run history in `describe team`. An unscheduled
   row leaves only the event.
 - Rows made by `marvel run` are yours and are never expired.
+- The time `session.expired` gives after "ended" is when the controller first
+  saw the row finished.
+- Age is read from the wall clock, so a forward jump of that clock can expire a
+  row first seen shortly before it.
 
 ## Reclaiming leftover tmux state
 
