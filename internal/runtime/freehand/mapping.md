@@ -5,7 +5,8 @@ as a tool on macOS (Python 3.13), with `testdata/capture/capture.py`. The model
 was a fake server on localhost, so no real key, login or paid call was used, and
 every token count in the fixtures is one the fake server invented. The time of
 day in session ids and timestamps, the UTC offset and the macOS release are
-zeroed. The request
+zeroed, and timestamps written as seconds count from midnight UTC of that day.
+The request
 bodies hold freehand's own system prompt and tool description (MIT licence,
 microsoft/FreeHand).
 
@@ -36,7 +37,8 @@ For the parser:
   result is paired with its call by order.
 - **No turn end.** Nothing marks the end of a turn, so `turn.completed` is not
   emitted.
-- **No context level.** No line carries it.
+- **No per-turn context level.** `compaction_start` and `compaction` carry
+  `tokens_before`, but no line carries the level on every turn.
 - **A run can end with no `result` line:** an unexpected exception, SIGINT,
   SIGTERM or SIGKILL. The parser must not wait for one.
 - `reasoning`, `context_edit` and `transport_fallback` are in freehand's source
@@ -56,6 +58,7 @@ For the parser:
 | unknown flag (`exit-bad-flag`) | 2 | no line | no file |
 | SIGINT (`exit-sigint`) | 130 | no line | `interrupted` |
 | SIGTERM (`exit-sigterm`) | killed by signal 15 | no line | no file (first turn; a later turn was not captured) |
+| SIGKILL (`child-sigkill`) | killed by signal 9 | no line | no file (first turn; a later turn was not captured) |
 | resumed run, success (`usage-resumed`) | 0 | `replied` | `idle` |
 | 429 once, then success (`http-429-then-ok`) | 0 | `done` | `done` |
 | 429 every time (`http-429-always`) | 1 | `error` | `error` |
@@ -74,7 +77,7 @@ shown by the `usage-resumed` fixture. A caller that never resumes takes only
 
 | `result.status` | Success | Exit | Seen in |
 |---|---|---|---|
-| `done` | yes | 0 | `exit-ok`, `denial`, `usage-first`, `compaction`, `http-429-then-ok` |
+| `done` | yes | 0 | `exit-ok`, `denial`, `usage-first`, `compaction`, `http-429-then-ok`, `broken-config` |
 | `replied` | yes | 0 | `usage-resumed` |
 | `context_full` | no | 0 | `context-full` |
 | `stopped_max_turns` | no | 0 | from source |
@@ -100,6 +103,21 @@ that finds no credentials also prints an `error` result, and exits 2.
 (`usage-first`, `usage-resumed`): the resumed run's totals are the first run's
 plus its own one request. It also counts compaction requests. Keep it out of
 the level fold. A resumed run that succeeds reports `replied`, not `done`.
+
+| Key | Holds |
+|---|---|
+| `model_calls` | model requests that were answered, compaction requests included |
+| `tool_calls` | tool calls run |
+| `input_tokens` | input tokens, cached ones included |
+| `cached_tokens` | the part of the input read from cache |
+| `cache_write_tokens` | tokens reported as written to cache |
+| `output_tokens` | output tokens |
+| `cost_usd` | cost; 0.0 in every fixture, since the fake model has no price |
+
+`input_tokens` already includes the cached ones: the last request reports input
+1300, cached 1000, and `last_context_tokens` is 1300, not 2300. Only the
+OpenAI-style chat route (`openai-chat`) was run; other providers may count
+differently.
 
 The level is `last_context_tokens` in `sessions/<id>/.state/meta.json` (the
 latest request's input tokens). `testdata/session/` is one session folder after

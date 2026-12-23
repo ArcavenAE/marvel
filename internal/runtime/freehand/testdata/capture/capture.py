@@ -80,6 +80,11 @@ def zero_host_facts(s):
     return re.sub(r"\b(\d{8})-\d{6}-([0-9a-f]{6})\b", r"\1-000000-\2", s)
 
 
+def shift_timestamps(s, offset):
+    """Count the timestamps written as seconds from midnight UTC."""
+    return re.sub(r'("(?:retry_at|ts|t0)": ?)(\d+)', lambda m: m[1] + str(int(m[2]) - offset), s)
+
+
 class Fake:
     """Serves a script of replies, one per request; the last one repeats."""
 
@@ -222,6 +227,8 @@ class Run:
         self.scratch = Path(scratch).resolve()
         self.out.mkdir(parents=True, exist_ok=True)
         self.facts = {}
+        # Seconds since midnight UTC at the start, taken off every timestamp.
+        self.offset = int(time.time()) % 86400
 
     def scrub(self, case, s):
         roots = [(str(case.root), "/scratch"), (str(self.scratch), "/scratch-root")]
@@ -236,6 +243,7 @@ class Run:
             s = re.sub(re.escape(real), fake, s, flags=re.I)
         s = re.sub(r"fh-mcp-\d+-", "fh-mcp-0-", s)
         s = zero_host_facts(s)
+        s = shift_timestamps(s, self.offset)
         return s.replace("127.0.0.1:%d" % case.fake.port, "127.0.0.1:PORT")
 
     def save(self, case, name, content):
