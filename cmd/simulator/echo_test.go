@@ -10,10 +10,9 @@ import (
 	"time"
 )
 
-// runSimulator starts the built simulator with args, types line into it and
-// returns what it printed in the wait that follows. It stops early once a
-// received line shows.
-func runSimulator(t *testing.T, bin, line string, wait time.Duration, args ...string) string {
+// runSimulator starts the built simulator with args, types the lines into it
+// and returns what it printed until done says enough or wait runs out.
+func runSimulator(t *testing.T, bin string, typed []string, wait time.Duration, done func(string) bool, args ...string) string {
 	t.Helper()
 	cmd := exec.Command(bin, append([]string{"--name", "seat"}, args...)...)
 	in, err := cmd.StdinPipe()
@@ -47,7 +46,9 @@ func runSimulator(t *testing.T, bin, line string, wait time.Duration, args ...st
 		}
 	})
 	// A simulator that refused its flags has already closed its input.
-	_, _ = io.WriteString(in, line+"\n")
+	for _, line := range typed {
+		_, _ = io.WriteString(in, line+"\n")
+	}
 
 	var out strings.Builder
 	deadline := time.After(wait)
@@ -58,7 +59,7 @@ func runSimulator(t *testing.T, bin, line string, wait time.Duration, args ...st
 				return out.String()
 			}
 			out.WriteString(l + "\n")
-			if strings.Contains(l, "received: ") {
+			if done(out.String()) {
 				return out.String()
 			}
 		case <-deadline:
@@ -75,12 +76,27 @@ func TestSimulatorPrintsAReceivedLineOnlyWithTheEchoFlag(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build the simulator: %v\n%s", err, out)
 	}
-	quiet := runSimulator(t, bin, "say ready", 2*time.Second)
-	if strings.Contains(quiet, "received:") {
-		t.Errorf("without --echo the simulator printed what it was sent:\n%s", quiet)
+
+	// The first tick comes at 3 s, so in 2 s the start line is all there is.
+	quiet := runSimulator(t, bin, []string{"say ready"}, 2*time.Second, func(string) bool { return false })
+	const start = "[agent seat] starting | workspace=default team=default role= tick=3000ms\n"
+	if quiet != start {
+		t.Errorf("without --echo the output changed:\ngot  %q\nwant %q", quiet, start)
 	}
-	echoed := runSimulator(t, bin, "say ready", 10*time.Second, "--echo")
-	if want := "[agent seat] received: say ready"; !strings.Contains(echoed, want) {
-		t.Errorf("with --echo the simulator did not print %q; it printed:\n%s", want, echoed)
+
+	const first, second = "[agent seat] received: say ready", "[agent seat] received: say again"
+	// Both lines are printed, and ticks keep coming after the first one.
+	enough := func(out string) bool {
+		_, after, ok := strings.Cut(out, first)
+		return ok && strings.Contains(out, second) && strings.Contains(after, "context:")
+	}
+	echoed := runSimulator(t, bin, []string{"say ready", "say again"}, 10*time.Second, enough, "--echo", "--tick", "100")
+	for _, want := range []string{first, second} {
+		if !strings.Contains(echoed, want) {
+			t.Errorf("with --echo the simulator did not print %q; it printed:\n%s", want, echoed)
+		}
+	}
+	if _, after, ok := strings.Cut(echoed, first); !ok || !strings.Contains(after, "context:") {
+		t.Errorf("with --echo no tick line follows the received line, so the seat stopped working; it printed:\n%s", echoed)
 	}
 }
