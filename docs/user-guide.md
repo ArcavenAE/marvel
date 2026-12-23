@@ -1469,7 +1469,9 @@ marvel daemon --reclaim # kill unrecognised state at startup instead of leaving 
 `--reclaim` runs with nobody watching, so it leaves any session a tmux client
 is attached to, with all its panes, and records a `reconcile.left` warning. It
 also leaves the session when tmux cannot say who is attached. `reap --confirm`
-follows a list you have seen and does not make this exception.
+follows a list you have seen and does not make this exception. A client attached
+to a grouped session does not count for the marvel session it shares windows
+with, so `--reclaim` can still destroy that one.
 
 `marvel reap` on its own is a query. The listing warns that candidates may
 belong to another running daemon, which is worth taking literally: check before
