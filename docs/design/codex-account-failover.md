@@ -97,7 +97,7 @@ Failback and `marvel failover clear` need nothing extra. The next launch asks fo
 | `action: swap-team` | A mirror team's codex seats sign in from the same daemon home, so the swap would not change the account |
 | `mode: enabled`, until CX6 lands | Section 5 and ruling 3. `dry-run` is accepted |
 
-**When an override is stored, until CX6 lands,** marvel refuses one that names a codex account. Every move stores an override first, by policy or by hand, so `marvel failover move` cannot move a codex seat whichever ticket lands first. The refusal names the probe.
+**When an override is stored, until CX6 lands,** marvel refuses one that names a codex account. A move to another account stores an override first, by policy or by hand, so `marvel failover move` cannot move a codex seat whichever ticket lands first. The refusal names the probe.
 
 **At spawn, only for a codex seat under an override.** The seat is held and retried, through the refusal marvel already uses for an unusable home. During a shift the old seat keeps running.
 
@@ -126,7 +126,7 @@ So `clear`, failback, a restart and a respawn cannot bring the token back. CX3 d
 
 **Whenever a seat ends,** marvel makes the same check for something other than a link, and reports it with the event `bootstrap.link-replaced`, naming the path. A seat ends when `ReapDead` finds it exited, or when `Delete` removes it, which shifts, restarts and retirement all use. The check deletes nothing. Today the reap and the home sweep remove a home with no codex history, so both must also keep a home that has something other than a link at `auth.json`. A shift gives the successor a new home, and an old home with codex history is kept, so a check only at spawn would miss a file left in the old one.
 
-An app-server can outlive its seat and could replace the link after that check. So the home sweep's listing also names every home that has something other than a link at `auth.json`. The listing reads the disk, so it still shows the file after the event is gone from memory. seat-bootstrap.md already designs this check; it is not built.
+An app-server can outlive its seat and could replace the link after that check. So the home sweep's listing, which a person reads with `marvel reap`, also names every home that has something other than a link at `auth.json`. The listing reads the disk, so it still shows the file after the event is gone from memory. seat-bootstrap.md already designs this check; it is not built.
 
 marvel checks that `auth.json` exists and never reads it. It cannot tell a live login from an expired one, or that two directories hold the same account.
 
