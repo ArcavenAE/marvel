@@ -100,7 +100,13 @@ func assertRefused(t *testing.T, ctx *LaunchContext, reason string) {
 	if code != 78 || ran {
 		t.Errorf("exit %d, harness ran %v; want exit 78 and no harness", code, ran)
 	}
-	if want := "marvel: freehand launch refused: " + reason + "\n"; stderr != want {
+	want := "marvel: freehand launch refused: " + reason + "\n"
+	// A refused route also says which models have one.
+	if reason == "model-route" {
+		want += "models with a route: openai.gpt-oss-*, openai.gpt-5.4 and later (each may start with us.); " +
+			"the adapter sets --provider, --api-base and --api-key-env itself\n"
+	}
+	if stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
 }
