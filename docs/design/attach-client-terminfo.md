@@ -57,9 +57,16 @@ host knows the terminal, the attach goes on and the line is seen after detach.
 
 They reach two programs. ncurses parses the entry in the `tmux` client of that
 one attach. The capability strings it holds then go to the `tmux` **server**,
-which expands them while drawing. One server holds every desk on the daemon.
-So a damaged entry could end not only its own attach but every seat's terminal
-on that host.
+which expands them while drawing. One server holds every desk on the daemon,
+and every agent the daemon runs is a process inside it. So if a damaged entry
+brings the server down, **every agent on that host stops**, and what it was
+doing is lost except for what it had already written down: a handoff, or files
+and commits on disk. marvel then notices the lost panes and, for roles whose
+`restart_policy` is `always` (the default), starts new seats after a backoff.
+Those are new agents, not the old ones resumed. A role set to `never`, or one
+that has used up `max_restarts`, stays stopped until someone acts.
+
+Whether bad strings can in fact crash a current tmux has not been tested.
 
 An admin key could already do that on purpose: attach needs an admin key and
 `allow_remote_attach`, and an admin key can apply a manifest that runs a
@@ -156,8 +163,7 @@ pause, no list of terminfo directories and no change to the order in which
 `shell` is answered. Lines end in a carriage return and a newline, since the
 client's terminal is in raw mode.
 
-The alternative, an automatic fallback announced in a line, is choice F in
-section 13.
+An automatic fallback was considered and not taken (section 13, F).
 
 ## 7. What each client sends
 
@@ -249,26 +255,28 @@ re-checks it then.
 ### For the operator
 
 **R1. May a person with an admin key send their terminal's description file to
-the daemon's host?** A damaged file could crash the terminal server that all
-seats on that host share. Without this, their terminal cannot attach unless the
-host already knows it. Recommendation: yes, with the checks of section 3.3.
+the daemon's host?** If a damaged file brought down the terminal server, every
+agent on that host would stop and lose what it had not written down. marvel
+would start new ones for roles set to restart, which is the default. Whether a
+damaged file can do this to a current tmux has not been tested. Without the
+file, that person's terminal cannot attach unless the host already knows it.
+Recommendation: yes, with the checks of section 3.3.
 
 **R2. If the host has its own description of that terminal, use the host's or
 the person's?** The host's is safer, since the sent file is then never parsed,
 but it can be older and lack features the person's terminal has.
 Recommendation: the host's.
 
-### For director
+### Decided: F, end the attach and do not switch the terminal
 
-**F. When there is no usable description, end the attach, or switch the
-terminal?** Director's direction was a fallback said aloud.
+Director chose F1 on 2026-12-23 at 04:31Z (I-1327). The stop message names the
+cause and gives the `TERM=` command to type. The cost: the first try fails.
 
-| | what the user gets | cost |
-|---|---|---|
-| F1, end with the message of section 6 (recommended) | nothing changes without their say; one command to type | the first try fails |
-| F2, start `tmux` once more with `xterm-256color` and say so | the first try attaches | their terminal is swapped unasked, and one that is not xterm-compatible can get wrong keys or a garbled screen; the daemon has to hold back output and restart on the same terminal; the line is hidden by `tmux` until detach unless it also pauses |
-
-F2 would keep the one exec call, run twice, and needs no list of directories.
+Not taken, F2: run `tmux` once more with `xterm-256color` and say so. The first
+try would attach, but the terminal is swapped unasked, one that is not
+xterm-compatible can get wrong keys or a garbled screen, the daemon would have
+to hold back output and restart on the same terminal, and the line would be
+hidden by `tmux` until detach unless it also paused.
 
 Not measured: the Linux search order and layout, a macOS client attaching to a
 Linux daemon, ncurses older than 6.1 under `tmux`, and whether bad strings can
