@@ -145,3 +145,26 @@ func TestFreehandStaleWithNoResultLine(t *testing.T) {
 		})
 	}
 }
+
+// A seat forgotten in the middle of a run never said its result.
+func TestFreehandStaleWhenForgottenMidRun(t *testing.T) {
+	t.Parallel()
+	a, _, _ := newTestAccountant(t, Table{})
+	var before, after bool
+	freehandSteps(t, a, func(string) []streamStep {
+		return []streamStep{
+			{line: freehandCall},
+			{line: "\n", before: func() {
+				before = teamPartial(a)
+				a.Forget(testCoords.AgentID)
+				after = teamPartial(a)
+			}},
+		}
+	})
+	if before {
+		t.Error("control: partial before the seat was forgotten")
+	}
+	if !after {
+		t.Error("a seat forgotten with no result line left a total not marked partial")
+	}
+}
