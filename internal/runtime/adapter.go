@@ -743,6 +743,9 @@ func mergeRoleEnv(ctx *LaunchContext, env map[string]string) map[string]string {
 func MergeDeclaredEnv(env map[string]string, session, what string, declared map[string]string) {
 	for k, v := range declared {
 		switch {
+		case !api.IsEnvName(k):
+			log.Printf("warning: session %s: %s key starting %q refused, it is not a variable name", session, what, api.EnvNameLead(k))
+			continue
 		case roleEnvRefused(k):
 			log.Printf("warning: session %s: %s %q refused, marvel owns the credentials that prove a session's identity", session, what, k)
 			continue
