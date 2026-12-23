@@ -10,7 +10,8 @@ import (
 )
 
 // finishedRowRetention is how long a finished row of a role out of service is
-// kept after it ended (docs/design/reap-and-finished-seats.md, R4).
+// kept after the controller first sees it finished
+// (docs/design/reap-and-finished-seats.md, R4).
 const finishedRowRetention = 7 * 24 * time.Hour
 
 // finishedRow reports whether the row is only a record. A failed row can still
@@ -20,13 +21,14 @@ func finishedRow(s api.Session) bool {
 	return s.State.Finished() && s.PaneID == ""
 }
 
-// expireFinishedRows records when each finished row of the team ended, and
-// deletes those past finishedRowRetention whose role is out of service: gone
+// expireFinishedRows records when it first sees each finished row of the team,
+// which is not when the run ended, and deletes those past finishedRowRetention whose role is out of service: gone
 // from the manifest, or declared at replicas 0 with the row holding no slot.
 // A role declared above 0 never loses a row to age. A role declared again
 // after a removal loses the rows kept from it, so it starts clean. Sessions
-// made by `marvel run` carry no generation and are the operator's. Caller
-// holds c.mu.
+// made by `marvel run` carry no generation and are the operator's. Age is read
+// from the wall clock, so a forward jump of that clock can expire a row first
+// seen shortly before it. Caller holds c.mu.
 func (c *Controller) expireFinishedRows(t *api.Team) {
 	now := c.nowUTC()
 	for _, sess := range c.store.ListSessionsByTeam(t.Workspace, t.Name) {
