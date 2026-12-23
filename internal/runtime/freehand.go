@@ -121,6 +121,7 @@ func (f *Freehand) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 		cmd += " < " + shellQuote(os.DevNull)
 		if ctx.StreamPath != "" {
 			cmd = redirectStdout(cmd, ctx.StreamPath)
+			result.Stream = &StreamSpec{Format: StreamFormatFreehandJSON, Path: ctx.StreamPath}
 		}
 	}
 	result.Command = cmd
@@ -386,8 +387,11 @@ func freehandRefusalCommand(reason string) string {
 
 var _ Adapter = (*Freehand)(nil)
 
-// SupportsStream is a stub.
-func (f *Freehand) SupportsStream(*LaunchContext) bool { return false }
+// SupportsStream reports whether this launch produces a parseable stream: a
+// headless launch prints --json, and an interactive one draws a terminal UI.
+func (f *Freehand) SupportsStream(ctx *LaunchContext) bool {
+	return ctx.Session.Runtime.Mode == api.RuntimeModeHeadless
+}
 
 // SessionHome gives every freehand seat a private home. Nothing is linked into
 // it from the operator's own, and the seed carries the guard, so a seed that

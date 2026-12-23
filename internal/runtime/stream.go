@@ -108,7 +108,11 @@ func NewStreamParser(format StreamFormat, cfg StreamParserConfig) (StreamParser,
 			Clock:     cfg.Clock,
 		}), nil
 	case StreamFormatFreehandJSON:
-		return &freehand.Parser{}, nil
+		return freehand.NewParser(freehand.Config{
+			AgentID:   cfg.AgentID,
+			Workspace: cfg.Workspace,
+			Clock:     cfg.Clock,
+		}), nil
 	default:
 		return nil, fmt.Errorf("no parser for stream format %q", format)
 	}

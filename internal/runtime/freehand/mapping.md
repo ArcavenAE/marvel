@@ -9,7 +9,7 @@ zeroed. The request
 bodies hold freehand's own system prompt and tool description (MIT licence,
 microsoft/FreeHand).
 
-No parser exists yet. The mapping below is a proposal for it.
+`parser.go` follows the mapping below.
 
 ## Stream lines
 
@@ -40,7 +40,9 @@ For the parser:
 - **A run can end with no `result` line:** an unexpected exception, SIGINT,
   SIGTERM or SIGKILL. The parser must not wait for one.
 - `reasoning`, `context_edit` and `transport_fallback` are in freehand's source
-  and were not produced by any case here.
+  and were not produced by any case here. From that source, `reasoning` may come
+  often, so the parser drops it; the other two are reported as unmapped, one
+  error per line.
 
 ## Exit status
 
