@@ -115,6 +115,7 @@ func NewStreamParser(format StreamFormat, cfg StreamParserConfig) (StreamParser,
 			AgentID:   cfg.AgentID,
 			Workspace: cfg.Workspace,
 			Clock:     cfg.Clock,
+			Home:      cfg.Home,
 		}), nil
 	default:
 		return nil, fmt.Errorf("no parser for stream format %q", format)

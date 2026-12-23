@@ -33,6 +33,8 @@ type Sample struct {
 
 	Layout     rtevents.Layout
 	Cumulation Cumulation
+	// Level is the context level the harness records itself, else 0.
+	Level int
 
 	In              int
 	Out             int
@@ -157,6 +159,7 @@ func sampleFromEvent(c Coords, ev rtevents.Event, prof profile, primaryRaw strin
 		base.TotalExcludesCache = r.TotalExcludesCache
 		base.CostUSD = r.Cost
 		base.DeclaredLimit = r.ContextWindow
+		base.Level = r.Level
 		base.Subagent = r.Subagent()
 		return base, true
 
@@ -203,6 +206,7 @@ func (s Sample) Malformed() string {
 	}{
 		{"input", s.In},
 		{"output", s.Out},
+		{"level", s.Level},
 		{"cache read", s.CacheReadIn},
 		{"cache creation", s.CacheCreationIn},
 		{"reasoning", s.ReasoningOut},

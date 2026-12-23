@@ -3,6 +3,7 @@ package usage
 import (
 	"github.com/arcavenae/marvel/internal/runtime/claudecode"
 	"github.com/arcavenae/marvel/internal/runtime/codex"
+	"github.com/arcavenae/marvel/internal/runtime/freehand"
 	"github.com/arcavenae/marvel/internal/runtime/opencode"
 )
 
@@ -88,6 +89,12 @@ var profiles = map[string]profile{
 		vendorTotal:   false,
 		// Codex reports input and cached input and nothing for a cache write.
 		noCacheWrite: true,
+	},
+	freehand.Harness: {
+		// The parser reads meta.json, whose token classes are the session's
+		// running totals and whose level is a field of its own
+		// (RequestUsage.Level). No line names a model or a window.
+		cumulation: CumulationSession,
 	},
 	opencode.Harness: {
 		// Measured against a live two-turn session: input fell from 6018

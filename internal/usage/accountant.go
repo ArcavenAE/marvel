@@ -461,6 +461,14 @@ func (a *Accountant) fold(c Coords, ev rtevents.Event, prof profile) foldResult 
 	if s.Cumulation == CumulationSession {
 		a.stats.CumulativeSamples++
 		a.setSpendLocked(st, s)
+		// A harness that records its level says it beside the totals.
+		if s.Level > 0 {
+			a.stats.SamplesObserved++
+			a.levelLocked(st, c, s.Level, &res)
+			sp := st.spendReading()
+			res.spend = &sp
+			return res
+		}
 		// The tokens are real spend, so the session shows them; the occupancy
 		// fields and their source stay as they were, which is absent.
 		sp := st.spendReading()
@@ -527,26 +535,11 @@ func (a *Accountant) fold(c Coords, ev rtevents.Event, prof profile) foldResult 
 	}
 
 	occ := s.Occupancy()
-	if st.requests > 0 {
-		if api.CompactionDroppedBy(st.tokens, occ, a.hystAbs, a.hystFrac) {
-			st.compactions++
-			a.stats.CompactionsDetected++
-		}
-	}
-
-	st.tokens = occ
-	st.requests++
 	a.stats.SamplesObserved++
 	a.addSpendLocked(st, s)
 	st.recIn += s.In
 	st.recCacheRead += s.CacheReadIn
 	st.recCacheCreation += s.CacheCreationIn
-
-	now := a.clock()
-	if st.firstAt.IsZero() {
-		st.firstAt = now
-	}
-	st.lastAt = now
 
 	// A sample may itself declare the window (a future OTEL feed does;
 	// no stream feed does today).
@@ -555,6 +548,27 @@ func (a *Accountant) fold(c Coords, ev rtevents.Event, prof profile) foldResult 
 		st.limitSrc = LimitFromStream
 		res.learnModel, res.learnWindow, res.learnVerdict = st.rawModel, s.DeclaredLimit, st.redirection
 	}
+
+	a.levelLocked(st, c, occ, &res)
+	return res
+}
+
+// levelLocked records occ as the session's context level and fills the reading.
+func (a *Accountant) levelLocked(st *sessionState, c Coords, occ int, res *foldResult) {
+	if st.requests > 0 {
+		if api.CompactionDroppedBy(st.tokens, occ, a.hystAbs, a.hystFrac) {
+			st.compactions++
+			a.stats.CompactionsDetected++
+		}
+	}
+	st.tokens = occ
+	st.requests++
+
+	now := a.clock()
+	if st.firstAt.IsZero() {
+		st.firstAt = now
+	}
+	st.lastAt = now
 
 	if st.limit > 0 {
 		pct := 100 * float64(st.tokens) / float64(st.limit)
@@ -567,7 +581,6 @@ func (a *Accountant) fold(c Coords, ev rtevents.Event, prof profile) foldResult 
 
 	res.write = true
 	res.reading = st.reading()
-	return res
 }
 
 // foldTerminalLocked handles a session-end sample. It NEVER touches the
@@ -594,6 +607,17 @@ func (a *Accountant) foldTerminalLocked(st *sessionState, s Sample, res *foldRes
 	if s.CostUSD != nil && !st.spend.CostReported {
 		st.spend.CostUSD = *s.CostUSD
 		st.spend.CostReported = true
+	}
+
+	// A running-total feed has no per-request sum to check. Its totals stand
+	// where no reading recorded any.
+	if st.profile.cumulation == CumulationSession {
+		if st.spend.Requests == 0 {
+			a.setSpendLocked(st, s)
+			sp := st.spendReading()
+			res.spend = &sp
+		}
+		return
 	}
 
 	if st.requests == 0 {
