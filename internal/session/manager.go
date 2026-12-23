@@ -2195,6 +2195,11 @@ func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtim
 	defer m.homePrepMu.Unlock()
 	var dir string
 	if spec.PerLogin {
+		scope, err := scopeDigest(lctx.Role, spec)
+		if err != nil {
+			return held("its write rule cannot be rendered: %v", err)
+		}
+		spec.Scope = scope
 		home, why := m.loginHome(lctx.Session.Key(), spec)
 		if why != nil {
 			return why

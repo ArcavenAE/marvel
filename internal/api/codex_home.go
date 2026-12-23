@@ -10,6 +10,9 @@ type CodexHome struct {
 	Session string `json:"session"` // full session key, workspace included
 	Login   string `json:"login"`
 	Path    string `json:"path"`
+	// Scope is the digest of the write rule the home was made for, empty for a
+	// seat with no write_paths.
+	Scope string `json:"scope,omitempty"`
 }
 
 // Key names the record: one for each seat and login directory.
@@ -24,6 +27,17 @@ func (s *Store) CodexHome(session, login string) (path string, ok bool) {
 		return "", false
 	}
 	return h.Path, true
+}
+
+// CodexHomeScope returns the write scope digest of the home recorded for this
+// seat and login directory.
+func (s *Store) CodexHomeScope(session, login string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if h, ok := s.codexHomes[CodexHome{Session: session, Login: login}.Key()]; ok {
+		return h.Scope
+	}
+	return ""
 }
 
 // PutCodexHome stores a record, in place of any other for its seat and login.

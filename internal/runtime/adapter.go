@@ -178,6 +178,9 @@ type SessionHomeSpec struct {
 	// session manager uses it again only as long as it is as marvel left it,
 	// and always makes the LinkIn links.
 	PerLogin bool
+	// Scope is the digest of the seat's write rule, set by the manager. A
+	// PerLogin home is used again only for the scope it was made for.
+	Scope string
 	// Fresh gives every launch a new home that nothing earlier has written to.
 	// The home recorded for the session is not used again; it stays until a
 	// home sweep takes it.
