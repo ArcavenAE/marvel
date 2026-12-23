@@ -543,10 +543,13 @@ const (
 	KindExposureVoided   Kind = "exposure.voided" // a record was voided over the local socket; the gate stops counting it
 	KindBusReloaded      Kind = "bus.reloaded"
 	// KindBusReloadRefused is a reload the broker declined (aae-orc-mqvn5).
-	KindBusReloadRefused  Kind = "bus.reload-refused"
-	KindBusLeafUp         Kind = "bus.leaf.up"
-	KindBusLeafDown       Kind = "bus.leaf.down"
-	KindBusLeafUnenrolled Kind = "bus.leaf.unenrolled"
+	KindBusReloadRefused Kind = "bus.reload-refused"
+	// KindBusReloadUnanswered is a reload signal whose answer was not read,
+	// so neither outcome is claimed.
+	KindBusReloadUnanswered Kind = "bus.reload-unanswered"
+	KindBusLeafUp           Kind = "bus.leaf.up"
+	KindBusLeafDown         Kind = "bus.leaf.down"
+	KindBusLeafUnenrolled   Kind = "bus.leaf.unenrolled"
 	// KindBusLeafDropped reports a hub leaf credential that did not survive a
 	// daemon change: the running broker was started with a leaf seed and this
 	// daemon's store holds none, or holds a different one. The link is gone or
@@ -753,6 +756,7 @@ var allKinds = []Kind{
 	KindBusStoreLow,
 	KindBusReloaded,
 	KindBusReloadRefused,
+	KindBusReloadUnanswered,
 	KindBusLeafUp,
 	KindBusLeafDown,
 	KindBusLeafUnenrolled,
