@@ -35,6 +35,7 @@ const (
 	freehandRefuseModelRoute      = "model-route"
 	freehandRefuseRoleArgs        = "role-args"
 	freehandRefuseCommand         = "command"
+	freehandRefuseNoRole          = "no-role"
 	freehandRefuseNoCredential    = "no-credential"
 	freehandRefuseKeySource       = "key-source"
 )
@@ -172,7 +173,7 @@ func freehandCommandSuppliesKey(rt api.Runtime) bool {
 // freehandHasOwnCommand reports whether the role names a command other than
 // freehand itself, which could read no key.
 func freehandHasOwnCommand(rt api.Runtime) bool {
-	return rt.Command != "" && filepath.Base(rt.Command) != "freehand"
+	return rt.Command != "" && !isFreehandName(rt.Command)
 }
 
 // freehandPlainWord is a command that is one plain path or name: no blank,
@@ -337,6 +338,30 @@ func FreehandKeySourceRefusal(rt api.Runtime, needs []string, name func(need str
 		}
 	}
 	return ""
+}
+
+// isFreehandName reports whether a command or adapter name is freehand's own,
+// in any case, since macOS file names ignore case.
+func isFreehandName(command string) bool {
+	return strings.EqualFold(filepath.Base(command), "freehand")
+}
+
+// FreehandWithoutRole is the launch of a freehand session that has no team or
+// role to be checked against: a refusal. It returns "" for any other runtime.
+func FreehandWithoutRole(rt api.Runtime) string {
+	if !isFreehandName(rt.Name) && !isFreehandName(rt.Command) {
+		return ""
+	}
+	return freehandRefusalCommand(freehandRefuseNoRole)
+}
+
+// FreehandAccountEnvRefusal is the launch of a freehand seat whose account env
+// would move its private home: a refusal. It returns "" otherwise.
+func FreehandAccountEnvRefusal(rt api.Runtime, env map[string]string) string {
+	if _, set := env[freehandHomeEnv]; !set || !isFreehandName(rt.Name) {
+		return ""
+	}
+	return freehandRefusalCommand(freehandRefuseRoleEnvConflict)
 }
 
 func freehandRefusalLine(reason string) string {

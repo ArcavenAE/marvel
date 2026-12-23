@@ -2389,6 +2389,11 @@ func (m *Manager) applyAccountOverride(sess *api.Session, plan *launchPlan) (con
 	if plan.env == nil {
 		plan.env = make(map[string]string, len(env))
 	}
+	// Checked before the merge: an account may not move a freehand seat's home.
+	if stub := runtime.FreehandAccountEnvRefusal(sess.Runtime, env); stub != "" {
+		plan.command = stub
+		return "", false
+	}
 	runtime.MergeDeclaredEnv(plan.env, sess.Name, "account env", env)
 	configHome, set = env[claudeConfigDirName]
 	return configHome, set
@@ -3022,6 +3027,10 @@ func backendEnvLookup(env map[string]string) func(string) string {
 // used for ad-hoc sessions or when the adapter can't resolve.
 func (m *Manager) directPlan(sess *api.Session) launchPlan {
 	cmd, env := m.directCommand(sess)
+	// freehand is started only for a role marvel can check it against.
+	if stub := runtime.FreehandWithoutRole(sess.Runtime); stub != "" {
+		cmd = stub
+	}
 	return launchPlan{command: cmd, env: env}
 }
 

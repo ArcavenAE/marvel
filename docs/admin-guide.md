@@ -1187,10 +1187,12 @@ A refused launch exits 78 and prints `marvel: freehand launch refused: <reason>`
 | `permission-mode` | drop `permissions` (or set `bypassPermissions`) and any `policy` |
 | `no-guard` | set `guard` to an absolute, executable file |
 | `tcc-deny-off` | remove `tcc_deny = false` |
-| `role-env-conflict` | remove `FREEHAND_HOME` from the role's env |
+| `role-env-conflict` | remove `FREEHAND_HOME` from the env of the role and of any account it fails over to |
+| `command` | make `runtime.command` one plain path or name and put the words after it in `runtime.args` |
+| `no-role` | start freehand from a team role, not as an ad hoc session |
 | `model-route` | name `openai.gpt-oss-*` or GPT 5.4 or later, pass no `--provider`, `--api-base` or `--api-key-env`, and use a region that does not start with `cn-` |
 | `role-args` | pass only `--model` and `--effort`, one value each |
-| `key-source` | with `key_source = "command"`, set a `command` not named `freehand` |
+| `key-source` | with `key_source = "command"`, set a `command` not named `freehand` and leave the key out of `seat_secrets` |
 | `no-credential` | supply the key and its mapping |
 
 The routes were measured in `us-east-1` only. The home is reused across launches of a seat and `config.json` is written again at each one. The review folder stays untrusted, so its `AGENTS.md` and project skills are not loaded.
