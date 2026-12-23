@@ -1457,9 +1457,9 @@ fixed; there is no setting for them.
   that long. A bad apply that removes a role for even one reconciliation pass,
   followed by its rollback, declares the role again, and so deletes that role's
   kept rows. Other actions delete it sooner, among them: declaring a removed role
-  again, a newer crash in the same role, raising a role from 0, the next firing
-  of a scheduled role, a shift that covers the role, a finished team prune, and
-  deleting the session, team or workspace.
+  again, a newer crash in the same role or raising a role from 0 (crashed rows
+  only), the next firing of a scheduled role, a shift that covers the role, a
+  finished team prune, and deleting the session, team or workspace.
 - Scaling a role to 0 is unchanged. It deletes rows oldest first until no row
   holds a slot, so every finished row older than the last live seat is deleted
   over the following reconciliation passes. For a role without a schedule, a
