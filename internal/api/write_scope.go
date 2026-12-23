@@ -34,6 +34,8 @@ type WriteScope struct {
 
 // ScopeHost is what the scope checks need to know about the host.
 type ScopeHost struct {
+	// HomeBases are the folders marvel puts harness homes under.
+	HomeBases  []string
 	GOOS       string
 	Home       string // the home of the user marvel runs as
 	MarvelHome string
