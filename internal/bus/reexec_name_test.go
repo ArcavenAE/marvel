@@ -72,22 +72,24 @@ func TestFirstRenderAfterReexecReadsTheBrokersName(t *testing.T) {
 	}
 }
 
-// The adopt asks the broker to reload. A refusal is reported, and the broker is
-// still adopted.
+// The adopt asks the broker to reload and raises what it read: reloaded,
+// refused, or that no answer was read. The broker is adopted either way.
 func TestAdoptedBrokersRefusedReloadIsReported(t *testing.T) {
 	for name, tc := range map[string]struct {
-		line    string
-		refused int
+		line                          string // "" leaves the broker with no log
+		reloaded, refused, unanswered int
 	}{
-		"refused":  {"[ERR] Failed to reload server configuration: config reload not supported for Example", 1},
-		"reloaded": {"[INF] Reloaded server configuration", 0},
+		"refused":            {"[ERR] Failed to reload server configuration: config reload not supported for Example", 0, 1, 0},
+		"reloaded":           {"[INF] Reloaded server configuration", 1, 0, 0},
+		"no answer in a log": {"[INF] Server is ready", 0, 0, 1},
+		"no log":             {"", 0, 0, 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, _, ring := newTestSupervisor(t, "")
 			quiet(s)
 			f := &fakeBroker{t: t}
 			p, err := childproof.NewForTest(f.read, func(pid int, sig syscall.Signal) error {
-				if sig == syscall.SIGHUP {
+				if sig == syscall.SIGHUP && tc.line != "" {
 					appendLine(t, s.logPath, tc.line)
 				}
 				return f.kill(pid, sig)
@@ -113,8 +115,14 @@ func TestAdoptedBrokersRefusedReloadIsReported(t *testing.T) {
 			if st := s.Status(); !st.Adopted || !st.Ready || st.PID != pid {
 				t.Errorf("status = %+v, want adopted, ready, pid %d", st, pid)
 			}
-			if got := len(eventsOfKind(ring, events.KindBusReloadRefused)); got != tc.refused {
-				t.Errorf("%d bus.reload-refused events, want %d", got, tc.refused)
+			for kind, want := range map[events.Kind]int{
+				events.KindBusReloaded:      tc.reloaded,
+				events.KindBusReloadRefused: tc.refused,
+				"bus.reload-unanswered":     tc.unanswered,
+			} {
+				if got := len(eventsOfKind(ring, kind)); got != want {
+					t.Errorf("%d %s events, want %d", got, kind, want)
+				}
 			}
 		})
 	}
