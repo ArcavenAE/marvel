@@ -1,0 +1,81 @@
+package team
+
+import (
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/events"
+)
+
+// finishedRowRetention is how long a finished row of a role out of service is
+// kept after it ended (docs/design/reap-and-finished-seats.md, R4).
+const finishedRowRetention = 7 * 24 * time.Hour
+
+// expireFinishedRows records when each finished row of the team ended, and
+// deletes those past finishedRowRetention whose role is out of service: gone
+// from the manifest, or declared at replicas 0 with the row holding no slot.
+// A role declared above 0 never loses a row to age. A role declared again
+// after a removal loses the rows kept from it, so it starts clean. Sessions
+// made by `marvel run` carry no generation and are the operator's. Caller
+// holds c.mu.
+func (c *Controller) expireFinishedRows(t *api.Team) {
+	now := c.nowUTC()
+	for _, sess := range c.store.ListSessionsByTeam(t.Workspace, t.Name) {
+		if sess.Generation == 0 || !sess.State.Finished() || isRetiring(t, sess.Key()) {
+			continue
+		}
+		role := roleOf(t, sess.Role)
+		if role != nil && sess.RoleRemoved {
+			if err := c.sessMgr.DeleteAndReap(sess.Key()); err != nil {
+				log.Printf("expire: delete %s, kept from the removal of role %s: %v", sess.Key(), sess.Role, err)
+			}
+			continue
+		}
+		if sess.EndedAt.IsZero() {
+			if err := c.store.UpdateSession(sess.Key(), func(live *api.Session) error {
+				live.EndedAt = now
+				return nil
+			}); err != nil {
+				log.Printf("expire: record the end of %s: %v", sess.Key(), err)
+				continue
+			}
+			sess.EndedAt = now
+		}
+		outOfService := role == nil || (role.Replicas == 0 && !api.OccupiesReplicaSlot(sess))
+		if !outOfService || now.Sub(sess.EndedAt) < finishedRowRetention {
+			continue
+		}
+		if err := c.sessMgr.DeleteAndReap(sess.Key()); err != nil {
+			log.Printf("expire: delete %s: %v", sess.Key(), err)
+			continue
+		}
+		why := "its role is at replicas 0"
+		if role == nil {
+			why = "its role was removed"
+		}
+		events.Emit(c.Events, events.Event{
+			Kind:      events.KindSessionExpired,
+			Severity:  events.SeverityInfo,
+			Workspace: t.Workspace,
+			Team:      t.Name,
+			Role:      sess.Role,
+			Session:   sess.Key(),
+			Message: fmt.Sprintf("deleted the %s row that ended %s: %s",
+				sess.State, sess.EndedAt.Format(time.RFC3339), why),
+		})
+	}
+}
+
+// setRoleRemoved marks the row and reports whether it did.
+func (c *Controller) setRoleRemoved(key string) bool {
+	if err := c.store.UpdateSession(key, func(live *api.Session) error {
+		live.RoleRemoved = true
+		return nil
+	}); err != nil {
+		log.Printf("expire: mark %s kept: %v", key, err)
+		return false
+	}
+	return true
+}

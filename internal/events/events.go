@@ -629,6 +629,7 @@ var allKinds = []Kind{
 	KindSessionInjectUnconfirmed,
 	KindSessionCreated,
 	KindSessionDeleted,
+	KindSessionExpired,
 	KindSessionCrashed,
 	KindSessionLimited,
 	KindSessionUnlimited,

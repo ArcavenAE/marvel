@@ -1415,6 +1415,23 @@ A running headless seat is not asked, because a headless run reads no
 keystrokes; a team with one is deferred by a prune, and a seat that is not
 running is deleted at once.
 
+## Finished rows of roles out of service
+
+A succeeded, failed or crashed row is a record of a run. When its role is out of
+service, marvel deletes it seven days after it ended and records
+`session.expired`. A role is out of service when it has been removed from the
+manifest, or is declared at `replicas = 0` and the row holds no replica slot. A
+role declared at `replicas` above 0 never loses a row to age. The seven days are
+fixed; there is no setting for them.
+
+- A row that had already finished when marvel first recorded end times counts
+  its seven days from that first sight.
+- A removed role's finished rows stay listed for the seven days. Declaring the
+  role again deletes them, so it starts clean.
+- A scheduled role keeps its run history in `describe team`. An unscheduled
+  row leaves only the event.
+- Rows made by `marvel run` are yours and are never expired.
+
 ## Reclaiming leftover tmux state
 
 A restarted daemon adopts the panes it has records for and **leaves the rest

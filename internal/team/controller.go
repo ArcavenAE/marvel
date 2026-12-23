@@ -1090,6 +1090,7 @@ func (c *Controller) reconcileTeam(t *api.Team) {
 	// counted, scaled down, or deleted and survive restarts via bolt.
 	// See aae-orc-69i2.
 	c.reconcileOrphanedSessions(t)
+	c.expireFinishedRows(t)
 
 	// Drop a recorded admission condition this process never refused, before
 	// any role is reconciled. See reconcileAdmissionState.
@@ -1126,8 +1127,9 @@ func (c *Controller) reconcileTeam(t *api.Team) {
 	}
 }
 
-// reconcileOrphanedSessions deletes every session whose role is absent
-// from the team's current role set, drained one per orphaned role with an
+// reconcileOrphanedSessions deletes every unfinished session whose role is
+// absent from the team's current role set (a finished row is kept for
+// expireFinishedRows), drained one per orphaned role with an
 // operator-visible role.removed event (the per-session deletes also emit
 // the manager's own session.deleted events). Crash-loop health state for a
 // removed role is forgotten so a later re-add starts clean, mirroring the
@@ -1148,6 +1150,14 @@ func (c *Controller) reconcileOrphanedSessions(t *api.Team) {
 		// the operator, not to the manifest, so a role the manifest does not
 		// declare is no reason to drain it.
 		if sess.Generation == 0 || isRetiring(t, sess.Key()) {
+			continue
+		}
+		// A finished row stays as a record until it ages out. It is marked
+		// once, which is also what finishes the role on this pass.
+		if sess.State.Finished() {
+			if !sess.RoleRemoved && c.setRoleRemoved(sess.Key()) {
+				dropped[sess.Role] = true
+			}
 			continue
 		}
 		// The role's handoff declaration went with the apply, so its seat is
