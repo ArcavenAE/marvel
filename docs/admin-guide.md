@@ -712,17 +712,20 @@ its port, and that refusal is not a check you should rely on. In this order:
 1. Check the new config on a copy, and leave the live file alone for now. A
    daemon that restarts with a managed entry while the old broker still holds the
    port does not start at all. Copy `~/.marvel/config.yaml` (or the one in your
-   marvel home) into an empty scratch directory. In the copy, write the
+   marvel home) into an empty scratch directory with a short path, keeping the
+   name `config.yaml`; marvel refuses a home too long for its socket path. In the
+   copy, write the
    `mode: managed` entry in place of any bus entry the cluster has; a second one
-   under another name passes this check and then stops the daemon from starting.
-   Run the new build by its path, with an absolute path for the directory:
+   under another name passes this check and then stops the daemon from starting,
+   so look for one by eye. Run the new build by its path, with an absolute path for the directory:
 
    ```bash
    <new marvel> --marvel-home <scratch directory> config list
    ```
 
    It reads the copy, refuses a bad bus entry and prints why, without touching the
-   daemon. An older build ignores a key it does not know, so a check with one
+   daemon. The step passes only when it exits 0 and lists your own cluster's name:
+   with no `config.yaml` there it lists a default cluster and exits 0. An older build ignores a key it does not know, so a check with one
    proves nothing about that key.
 2. Move the old job's service file aside to a directory you keep, so a restart
    or login does not load it again and you can put it back.
