@@ -1994,7 +1994,11 @@ func (m *Manager) refuseHarnessHome(sess *api.Session, why string) error {
 // that failed.
 func (m *Manager) refuseHome(sess *api.Session, why string, kind events.Kind) error {
 	key := sess.Workspace + "/" + sess.Team + "/" + sess.Role + harnessHomeRefusalSuffix
-	msg := fmt.Sprintf("not started: %s/%s has no usable harness home: %s; the seat is not started and does not share the operator's home (remove or fix the directory, then it starts on the next pass)", sess.Team, sess.Role, why)
+	next := "remove or fix the directory, then it starts on the next pass"
+	if strings.HasSuffix(why, beingRemovedEnding) {
+		next = "it starts on a later pass"
+	}
+	msg := fmt.Sprintf("not started: %s/%s has no usable harness home: %s; the seat is not started and does not share the operator's home (%s)", sess.Team, sess.Role, why, next)
 	m.refusedMu.Lock()
 	defer m.refusedMu.Unlock()
 	m.noteRefusal(sess, key, RefusalHarnessHome, kind, "", msg)
