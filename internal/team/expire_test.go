@@ -1,6 +1,7 @@
 package team
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -17,11 +18,12 @@ const (
 )
 
 type expireFixture struct {
-	t     *testing.T
-	store *api.Store
-	ctrl  *Controller
-	ring  *events.Ring
-	clock *testClock
+	t      *testing.T
+	store  *api.Store
+	ctrl   *Controller
+	ring   *events.Ring
+	clock  *testClock
+	driver *fake.Driver
 }
 
 func expireRole(name string, replicas int, mode api.RuntimeMode) api.Role {
@@ -37,7 +39,8 @@ func newExpireFixture(t *testing.T, roles ...api.Role) *expireFixture {
 		t: t, store: api.NewStore(), ring: events.NewRing(0),
 		clock: newTestClock(time.Date(2026, 5, 1, 12, 0, 0, 0, time.UTC)),
 	}
-	mgr := session.NewManager(f.store, fake.New())
+	f.driver = fake.New()
+	mgr := session.NewManager(f.store, f.driver)
 	f.ctrl = NewController(f.store, mgr)
 	f.ctrl.Events = f.ring
 	f.ctrl.now = f.clock.Now
@@ -177,5 +180,110 @@ func TestReaddedRoleStartsWithoutItsKeptRows(t *testing.T) {
 	rows := f.store.ListSessionsByTeamRole(expireWS, "squad", "job")
 	if len(rows) != 1 || rows[0].State == api.SessionSucceeded {
 		t.Errorf("rows after the re-add = %+v, want one new seat in place of the old finished one", rows)
+	}
+}
+
+// livePaneRow records a failed row whose pane is still running, as a health
+// failure under restart_policy never, a role at max_restarts and a kill that
+// did not take each leave one.
+func (f *expireFixture) livePaneRow(name string, role api.Role) (key, pane string) {
+	f.t.Helper()
+	tmuxName := "marvel-" + expireWS
+	if err := f.driver.NewSession(tmuxName); err != nil {
+		f.t.Fatal(err)
+	}
+	pane, err := f.driver.NewPaneAt(tmuxName, "sleep 300", name, "", nil, false)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	key = f.row(name, role, api.SessionFailed)
+	if err := f.store.UpdateSession(key, func(live *api.Session) error {
+		live.PaneID = pane
+		return nil
+	}); err != nil {
+		f.t.Fatal(err)
+	}
+	return key, pane
+}
+
+func (f *expireFixture) paneLives(pane string) bool {
+	f.t.Helper()
+	panes, err := f.driver.ListPanes("marvel-" + expireWS)
+	if err != nil {
+		return false
+	}
+	for _, p := range panes {
+		if p.ID == pane {
+			return true
+		}
+	}
+	return false
+}
+
+// A removed role's agent does not keep running because its row reads failed.
+func TestRemovedRoleFailedRowWithALivePaneIsKilledAtOnce(t *testing.T) {
+	t.Parallel()
+	gone := expireRole("gone", 1, "")
+	f := newExpireFixture(t, gone)
+	key, pane := f.livePaneRow("squad-gone-g1-0", gone)
+	f.setRoles()
+
+	f.ctrl.ReconcileOnce()
+	if f.has(key) || f.paneLives(pane) {
+		t.Errorf("row present %v, pane alive %v, want both gone on the pass after the removal", f.has(key), f.paneLives(pane))
+	}
+}
+
+// Expiry deletes records. A row with a live pane is not one.
+func TestRoleAtZeroFailedRowWithALivePaneIsNotExpired(t *testing.T) {
+	t.Parallel()
+	role := expireRole("idle", 0, "")
+	f := newExpireFixture(t, role)
+	key, pane := f.livePaneRow("squad-idle-g1-0", role)
+
+	f.ctrl.ReconcileOnce()
+	f.clock.Advance(30 * day)
+	f.ctrl.ReconcileOnce()
+	if !f.has(key) || !f.paneLives(pane) {
+		t.Errorf("row present %v, pane alive %v, want both left as they are", f.has(key), f.paneLives(pane))
+	}
+}
+
+// A scheduled role's finished run holds a slot of its own firing only.
+func TestScheduledRoleAtZeroExpiresAPastRun(t *testing.T) {
+	t.Parallel()
+	role := expireRole("cron", 0, api.RuntimeModeHeadless)
+	role.Schedule = &api.SchedulePolicy{Cron: "0 3 * * *"}
+	f := newExpireFixture(t, role)
+	key := f.row("squad-cron-g1-0", role, api.SessionSucceeded)
+	if err := f.store.UpdateSession(key, func(live *api.Session) error {
+		live.Firing = "2026-04-30T03:00:00Z"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	f.ctrl.ReconcileOnce()
+	f.clock.Advance(7*day + time.Minute)
+	f.ctrl.ReconcileOnce()
+	if f.has(key) {
+		t.Error("the succeeded run of an earlier firing is still there after seven days")
+	}
+}
+
+// The one deletion that does not wait says why.
+func TestReaddedRoleSaysWhyItsKeptRowsWent(t *testing.T) {
+	t.Parallel()
+	job := expireRole("job", 1, api.RuntimeModeHeadless)
+	f := newExpireFixture(t, job)
+	key := f.row("squad-job-g1-0", job, api.SessionSucceeded)
+	f.setRoles()
+	f.ctrl.ReconcileOnce()
+	f.setRoles(job)
+	f.ctrl.ReconcileOnce()
+
+	got := f.expired()
+	if len(got) != 1 || got[0].Session != key || !strings.Contains(got[0].Message, "declared again") {
+		t.Errorf("session.expired events = %+v, want one for %s saying the role was declared again", got, key)
 	}
 }
