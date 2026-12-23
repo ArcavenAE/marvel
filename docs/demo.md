@@ -599,6 +599,10 @@ This team has not yet been run with the real harnesses.
 The limits depend in part on your own setup. The supervisor loads project
 settings only, so your user allow rules do not come in, though a project
 settings file in the working folder, or managed settings, can add rules. The
+seats work in the folder that holds the manifest unless it names a root or a
+workdir; if that is your home folder, the project settings file there is
+`~/.claude/settings.json`, by default your user settings file, so keep the
+manifest in a project folder. The
 opencode seat denies its tools, but your own opencode settings are merged with
 the team's and can still allow one.
 

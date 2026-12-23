@@ -16,6 +16,11 @@
 # file in the working folder, or managed settings, can still add rules. Settings
 # you keep at user level, such as provider variables, do not reach it either.
 #
+# The seats work in the folder that holds this manifest unless it names a root
+# or a workdir. If that is your home folder, the project settings file there is
+# ~/.claude/settings.json, by default your user settings file, so keep the
+# manifest in a project folder.
+#
 # The opencode seat denies its tools. Your own opencode settings are merged with
 # these and can still allow a tool.
 #
