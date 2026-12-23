@@ -103,7 +103,7 @@ For a codex account this value is the **login directory**. It is never copied in
 
    So a crash never leaves a home that looks proven and is not.
 
-   **When a step keeps failing.** If the directory does not come out private, the record cannot be stored or the link cannot be made, the seat is not started, and marvel tries again. First it removes its own link, if it made one. Then it removes the directory only if that is empty, never a tree, and its record. Nothing ran there. So a fault that lasts does not leave a new directory at every pass.
+   **When a step keeps failing.** If the directory does not come out private, the record cannot be stored or the link cannot be made, the seat is not started, and marvel tries again. First it removes its own link, if it made one. Then it removes the directory, only if that is empty and never as a tree. Once the directory is gone, it removes the record. Nothing ran there. So a fault that lasts does not leave a new directory at every pass.
 
    If it cannot remove the directory, the same daemon process tries again in it, and repeats every check before launch: this process made the directory, it is private and holds nothing but marvel's own link, the record is stored, and the link is the right one. A daemon restart keeps no such retry state, so it makes a new home.
 
@@ -121,7 +121,7 @@ For a codex account this value is the **login directory**. It is never copied in
 
    A move by failover is a shift. The successor has a new name and an empty home today, so a moved seat loses nothing more. marvel never resumes a codex conversation by itself, so what goes is a person's chance to run `codex resume` in the seat. marvel writes `config.toml` into the new home as at any launch, so trust settings and the director entry are there. Nothing is carried over: marvel uses nothing else from the old home, and copying codex's state could copy a login.
 
-   **Why homes from before the upgrade are not used again.** marvel's current code can link such a home a second time if its link was removed, and it can record a login the home does not use. So nothing shows which logins the home has served. The other way is for the operator to accept them when their link looks right. That keeps the history and risks a seat on the wrong account. I recommend the strict rule: the loss happens once, and the history stays on disk.
+   **Why homes from before the upgrade are not used again.** marvel's current code can link such a home a second time if its link was removed, and it can record a login the home does not use. So nothing shows which logins the home has served. The other way was for the operator to accept them when their link looks right. That would have kept the history and risked a seat on the wrong account. The operator ruled for the strict rule (ruling 1): the loss happens once, and the history stays on disk.
 
    **Going back to the first login.** A seat that restarts under the same name returns to the home it had on that login, with its history, if that home is as marvel left it. A failback by shift has a new name, so it starts empty like any shift.
 
