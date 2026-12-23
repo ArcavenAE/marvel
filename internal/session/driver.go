@@ -19,6 +19,8 @@ type TmuxDriver interface {
 	ListSessions() ([]string, error)
 	NewSession(name string) error
 	KillSession(name string) error
+	// SessionAttached reports whether a tmux client is attached to the session.
+	SessionAttached(name string) (bool, error)
 	ListPanes(session string) ([]tmux.PaneInfo, error)
 	PanePID(paneID string) (int, error)
 	PaneStatus(paneID string) (tmux.PaneStatus, error)

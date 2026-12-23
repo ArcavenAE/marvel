@@ -1167,6 +1167,12 @@ func (m *Manager) AdoptOrKill() (adopted, killed int, err error) {
 	return m.reconcilePrefix(marvelSessionPrefix, KillUnrecorded)
 }
 
+// AdoptOrReclaim is the unattended form of AdoptOrKill, the one
+// `marvel daemon --reclaim` runs at start.
+func (m *Manager) AdoptOrReclaim() (adopted, killed int, err error) {
+	return m.reconcilePrefix(marvelSessionPrefix, KillUnrecorded)
+}
+
 // AdoptOrLeave adopts panes matching recorded intent and LEAVES
 // everything else running, reporting it rather than destroying it.
 //

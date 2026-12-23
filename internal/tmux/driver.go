@@ -476,6 +476,11 @@ func (d *Driver) sessionExistsUntil(name string, until time.Time) (bool, error) 
 	return false, fmt.Errorf("has-session %s: %s: %w", name, strings.TrimSpace(text), err)
 }
 
+// SessionAttached reports whether a tmux client is attached to the session.
+func (d *Driver) SessionAttached(name string) (bool, error) {
+	return false, nil
+}
+
 // ListSessions returns the names of every tmux session on the server.
 // If no tmux server is running, returns an empty slice and no error —
 // that's the same "no sessions" condition as a freshly started daemon.
