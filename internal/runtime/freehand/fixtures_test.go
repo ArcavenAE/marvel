@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // status is a string on a result line and a number on a retry line.
@@ -253,6 +254,7 @@ func TestFreehandExitTableMatchesFixtures(t *testing.T) {
 		"exit-ok", "usage-resumed", "denial", "context-full", "exit-provider-error",
 		"usage-limit", "http-429-then-ok", "http-429-always", "http-429-no-retry",
 		"exception", "exception-late", "exit-bad-flag", "exit-sigint", "exit-sigterm",
+		"child-sigkill",
 	} {
 		if !listed[name] {
 			t.Errorf("%s: not in the exit table", name)
@@ -463,5 +465,181 @@ func TestFreehandFixturesCarryNoKeyOrHomePath(t *testing.T) {
 	})
 	if err != nil || seen == 0 {
 		t.Errorf("fixtures read: %d, %v", seen, err)
+	}
+}
+
+func mapping(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile("mapping.md")
+	if err != nil {
+		t.Fatalf("mapping.md: %v", err)
+	}
+	return string(b)
+}
+
+// numbers returns the groups of the one match of re in mapping.md, as numbers.
+func numbers(t *testing.T, re string) []int {
+	t.Helper()
+	m := regexp.MustCompile(re).FindStringSubmatch(strings.Join(strings.Fields(mapping(t)), " "))
+	if m == nil {
+		t.Errorf("mapping.md has no sentence matching %q", re)
+		return nil
+	}
+	var out []int
+	for _, g := range m[1:] {
+		n, err := strconv.Atoi(g)
+		if err != nil {
+			t.Fatalf("%q: %v", g, err)
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+// Every stream that ends with a result is named in its status row.
+func TestFreehandStatusTableNamesEveryFixtureWithAResult(t *testing.T) {
+	seenIn := map[string][]string{}
+	for _, row := range table(t, "Result statuses") {
+		seenIn[first(row[0])] = names(row[3])
+	}
+	for _, name := range streamNames(t) {
+		if r, ok := result(readEvents(t, name)); ok {
+			if s, _ := r.Status.(string); !slices.Contains(seenIn[s], name) {
+				t.Errorf("%s: reports %q and that row does not name it", name, s)
+			}
+		}
+	}
+}
+
+// The usage table names the keys of result.usage, and input_tokens is read as
+// holding the cached tokens: the level equals the last request's input alone.
+func TestFreehandUsageKeysAndCachedInput(t *testing.T) {
+	want := map[string]bool{}
+	for _, name := range streamNames(t) {
+		if r, ok := result(readEvents(t, name)); ok {
+			for k := range r.RawUsage {
+				want[k] = true
+			}
+		}
+	}
+	var got []string
+	for _, row := range table(t, "Usage") {
+		got = append(got, first(row[0]))
+	}
+	slices.Sort(got)
+	if keys := slices.Sorted(maps.Keys(want)); len(keys) != 7 || !slices.Equal(got, keys) {
+		t.Errorf("usage table lists %v, fixtures carry %v", got, keys)
+	}
+
+	b, err := os.ReadFile(filepath.Join("testdata", "session", "trace-requests.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input, cached int
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var e struct {
+			Kind  string `json:"kind"`
+			Usage struct {
+				Input   int `json:"input_tokens"`
+				Details struct {
+					Cached int `json:"cached_tokens"`
+				} `json:"input_tokens_details"`
+			} `json:"usage"`
+		}
+		if err := json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatal(err)
+		}
+		if e.Kind == "response" {
+			input, cached = e.Usage.Input, e.Usage.Details.Cached
+		}
+	}
+	m, err := os.ReadFile(filepath.Join("testdata", "session", "state", "meta.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta struct {
+		Level int `json:"last_context_tokens"`
+	}
+	if err := json.Unmarshal(m, &meta); err != nil {
+		t.Fatal(err)
+	}
+	said := numbers(t, "`input_tokens` already includes the cached ones: the last request reports input (\\d+), cached (\\d+), and `last_context_tokens` is (\\d+)")
+	if said != nil && !slices.Equal(said, []int{input, cached, meta.Level}) {
+		t.Errorf("mapping.md says %v, fixtures carry %v", said, []int{input, cached, meta.Level})
+	}
+	if input != 1300 || cached != 1000 || meta.Level != input {
+		t.Errorf("last request input %d, cached %d, level %d; want 1300, 1000, 1300", input, cached, meta.Level)
+	}
+}
+
+// The retry and request counts in the HTTP 429 section are the recorded ones.
+func TestFreehandRetryAndRequestCounts(t *testing.T) {
+	said := numbers(t, `(\d+) retries then `+"`error`"+`, exit 1, (\d+) requests in all`)
+	b, err := os.ReadFile(filepath.Join("testdata", "results.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]struct {
+		Requests int `json:"requests"`
+	}
+	if err := json.Unmarshal(b, &got); err != nil {
+		t.Fatal(err)
+	}
+	retries := func(name string) (n int) {
+		for _, e := range readEvents(t, name) {
+			if e.Type == "retry" {
+				n++
+			}
+		}
+		return n
+	}
+	for name, want := range map[string][2]int{"http-429-always": {5, 6}, "http-429-then-ok": {1, 2}, "http-429-no-retry": {0, 1}} {
+		if n := retries(name); n != want[0] || got[name].Requests != want[1] {
+			t.Errorf("%s: %d retries and %d requests, want %d and %d", name, n, got[name].Requests, want[0], want[1])
+		}
+	}
+	if said != nil && (said[0] != retries("http-429-always") || said[1] != got["http-429-always"].Requests) {
+		t.Errorf("mapping.md says %v", said)
+	}
+}
+
+// Timestamps in the fixtures, written as seconds, count from midnight on the
+// capture date.
+func TestFreehandFixtureTimestampsStartAtTheCaptureDate(t *testing.T) {
+	m := regexp.MustCompile(`Captured (\d{4}-\d\d-\d\d)`).FindStringSubmatch(mapping(t))
+	if m == nil {
+		t.Fatal("mapping.md names no capture date")
+	}
+	day, err := time.Parse(time.DateOnly, m[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	seconds := regexp.MustCompile(`\b(?:1[5-9]|2[0-4])\d{8}\b`)
+	seen := 0
+	err = filepath.WalkDir("testdata", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			if err == nil && d.Name() == "capture" {
+				return fs.SkipDir
+			}
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, v := range seconds.FindAllString(string(b), -1) {
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
+				return err
+			}
+			seen++
+			if since := n - day.Unix(); since < 0 || since >= 3600 {
+				t.Errorf("%s: %s is %d s from midnight of %s", path, v, since, m[1])
+			}
+		}
+		return nil
+	})
+	if err != nil || seen == 0 {
+		t.Errorf("timestamps read: %d, %v", seen, err)
 	}
 }
