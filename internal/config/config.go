@@ -727,7 +727,8 @@ type Bus struct {
 	// LeafClass is the class of this cluster's hub leaf. Empty is a plain
 	// leaf. LeafClassDirector marks the one cluster whose broker also
 	// carries the director seat, so the seat user gets the director's hub
-	// grants. Any other value is refused.
+	// grants. Any other value is refused, and so is the class without a seat
+	// and a hub.
 	LeafClass string `yaml:"leaf_class,omitempty"`
 	// HubMonitor is the loopback address of a hub's monitor, read by this
 	// cluster when it shares the hub's host (aae-orc-stqn9). HubExpectedLeafs
@@ -1001,6 +1002,9 @@ func ValidateBus(cluster string, b *Bus) error {
 	}
 	if b.LeafClass != "" && b.LeafClass != LeafClassDirector {
 		errs = append(errs, fmt.Errorf("%w: cluster %q: leaf_class %q is not a known class; write %s or leave it out", ErrInvalidBus, cluster, b.LeafClass, LeafClassDirector))
+	}
+	if b.LeafClass == LeafClassDirector && (b.Seat == nil || b.Hub == nil) {
+		errs = append(errs, fmt.Errorf("%w: cluster %q: leaf_class %s needs both seat and hub; without them it grants nothing", ErrInvalidBus, cluster, b.LeafClass))
 	}
 	if b.HubMonitor != "" {
 		if err := checkHubMonitor(b.HubMonitor); err != nil {
