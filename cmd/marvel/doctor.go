@@ -652,8 +652,11 @@ neither set the line reads "not configured". They compare nothing with a remote,
 doctor is read-only: it writes nothing itself and changes no setting. It never
 reads a credential file; a harness login is asked of the harness's own status
 command, which is that program and may write its own files. A login that reads
-PASS is one the harness has saved, not one checked with the vendor, so it may
-still be expired or revoked. An unknown login does not fail the command. It prints no command text and no env value from a manifest.
+PASS is one the harness reports as saved, not one checked with the vendor, so it
+may still be expired or revoked. Claude's status may also count a key set in
+doctor's own environment. opencode is not checked, since its status command
+writes to disk. An unknown login does not fail the command. It prints no command
+text and no env value from a manifest.
 
 The live seats are read only from a daemon on a local unix socket. For a remote
 cluster (an mrvl:// or ssh:// address) the seats read SKIP and nothing is

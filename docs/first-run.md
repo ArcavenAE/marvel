@@ -8,7 +8,7 @@ Every stage needs marvel installed (see Install in the [README](../README.md)) a
 brew install tmux
 ```
 
-`marvel doctor` reads this host and prints one line per check, with a fix line under each failure. It writes nothing itself; a harness's own status command may write that harness's files. A `login` line that passes means a login is saved, not that the vendor still accepts it, and an unknown login does not fail the command. Run it before a stage when you want to know what is missing.
+`marvel doctor` reads this host and prints one line per check, with a fix line under each failure. It writes nothing itself; a harness's own status command may write that harness's files. A `login` line that passes means a login is saved, not that the vendor still accepts it, and an unknown login does not fail the command. Claude's status may also count a key set in the environment doctor runs in, and opencode's login is not checked. Run it before a stage when you want to know what is missing.
 
 ## Stage 0: marvel alone, no model
 

@@ -2,9 +2,11 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -241,13 +243,18 @@ func TestDoctorHelpSaysUnknownDoesNotFail(t *testing.T) {
 // something it started holds its output past the limit. Zero or not, its exit is
 // read, not called a timeout.
 func TestDoctorLoginAnswerAtTheLimitIsNotATimeout(t *testing.T) {
+	// The program exits at 2s, 3s inside the limit, and its output stays held
+	// until the wait delay ends at 6s, past the limit.
+	limit, delay := doctorRunTimeout, doctorWaitDelay
+	doctorRunTimeout, doctorWaitDelay = 5*time.Second, 4*time.Second
+	t.Cleanup(func() { doctorRunTimeout, doctorWaitDelay = limit, delay })
 	for name, tc := range map[string]struct{ text, code, status string }{
 		"exit zero":    {"Logged in using ChatGPT", "0", "PASS"},
 		"exit nonzero": {"Not logged in", "1", "FAIL"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			fakeHarness(t, dir, "codex", "sleep 9.3\necho '"+tc.text+"'\nsleep 3 &\nexit "+tc.code)
+			fakeHarness(t, dir, "codex", "sleep 2\necho '"+tc.text+"'\nsleep 5 &\nexit "+tc.code)
 			out, _ := loginDoctor(t, dir, "codex")
 			if l := lineWith(out, "login codex"); !strings.HasPrefix(l, tc.status) {
 				t.Errorf("login line = %q, want %s\n%s", l, tc.status, out)
@@ -270,6 +277,9 @@ func TestDoctorInterruptHelper(t *testing.T) {
 func TestDoctorInterruptStopsTheCommandItRuns(t *testing.T) {
 	for name, sig := range map[string]syscall.Signal{"interrupt": syscall.SIGINT, "terminate": syscall.SIGTERM} {
 		t.Run(name, func(t *testing.T) {
+			if signal.Ignored(sig) {
+				t.Skip("the test was started ignoring this signal")
+			}
 			dir := t.TempDir()
 			pidFile := filepath.Join(dir, "child.pid")
 			script := filepath.Join(dir, "hang.sh")
@@ -312,5 +322,17 @@ func TestDoctorInterruptStopsTheCommandItRuns(t *testing.T) {
 				t.Error("the helper did not end after the signal")
 			}
 		})
+	}
+}
+
+// Once a child has been waited for, its pid may belong to someone else, so
+// nothing is signaled.
+func TestDoctorCancelGroupSkipsAWaitedChild(t *testing.T) {
+	cmd := exec.Command("/bin/sh", "-c", "exit 0")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cancelGroup(cmd.Process); !errors.Is(err, os.ErrProcessDone) {
+		t.Errorf("cancelGroup after wait = %v, want os.ErrProcessDone", err)
 	}
 }

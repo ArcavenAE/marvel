@@ -2,36 +2,100 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
+	"os"
 	"os/exec"
+	"os/signal"
 	"regexp"
+	"strings"
 	"syscall"
 	"time"
 )
 
 // doctorRunTimeout bounds every program doctor runs. A status command that
-// hangs must not hang doctor.
-const doctorRunTimeout = 10 * time.Second
+// hangs must not hang doctor. doctorWaitDelay is how long the output is read
+// after the program ends. Both are variables so a test can set them.
+var (
+	doctorRunTimeout = 10 * time.Second
+	doctorWaitDelay  = time.Second
+)
 
-var errDoctorTimeout = errors.New("timed out")
+var (
+	errDoctorTimeout     = errors.New("timed out")
+	errDoctorInterrupted = errors.New("interrupted")
+)
 
 // runBounded runs a program and returns its combined output. The program gets
 // its own process group, so a timeout takes its children with it, and
-// WaitDelay closes the pipes if one still holds them. A program that ended on
-// its own as the limit passed is not a timeout.
+// WaitDelay closes the pipes if one still holds them. A program that exited on
+// its own is read by its exit, never called a timeout.
+//
+// A program in its own group does not get the terminal's interrupt, so an
+// interrupt or a termination sent to doctor kills the group and is then raised
+// again on doctor.
 func runBounded(name string, args ...string) (string, error) {
+	sigs := make(chan os.Signal, 1)
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
+		// A signal doctor was started ignoring stays ignored.
+		if !signal.Ignored(sig) {
+			signal.Notify(sigs, sig)
+		}
+	}
+	defer signal.Stop(sigs)
 	ctx, cancel := context.WithTimeout(context.Background(), doctorRunTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = time.Second
+	cmd.Cancel = func() error { return cancelGroup(cmd.Process) }
+	cmd.WaitDelay = doctorWaitDelay
+
+	var caught os.Signal
+	done, watched := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(watched)
+		select {
+		case caught = <-sigs:
+			cancel()
+		case <-done:
+		}
+	}()
 	out, err := cmd.CombinedOutput()
-	if err != nil && ctx.Err() != nil {
+	close(done)
+	<-watched
+	if caught == nil {
+		select {
+		case caught = <-sigs:
+		default:
+		}
+	}
+	if sig, ok := caught.(syscall.Signal); ok {
+		signal.Stop(sigs)
+		_ = syscall.Kill(os.Getpid(), sig)
+		// Give the signal time to end doctor before it runs anything else.
+		time.Sleep(time.Second)
+		return string(out), errDoctorInterrupted
+	}
+
+	state := cmd.ProcessState
+	exited := state != nil && state.Exited()
+	switch {
+	case exited && state.Success():
+		return string(out), nil
+	case !exited && err != nil && ctx.Err() != nil:
 		return string(out), errDoctorTimeout
 	}
 	return string(out), err
+}
+
+// cancelGroup kills the child's process group, unless the child has already
+// been waited for: its pid may then belong to someone else.
+func cancelGroup(p *os.Process) error {
+	if err := p.Signal(syscall.Signal(0)); err != nil {
+		return os.ErrProcessDone
+	}
+	return syscall.Kill(-p.Pid, syscall.SIGKILL)
 }
 
 const loginNotFound = "unknown: not found on PATH, so its login was not asked"
@@ -58,7 +122,6 @@ type harnessLogin struct {
 }
 
 var (
-	claudeLoggedIn    = regexp.MustCompile(`"loggedIn"\s*:\s*(true|false)`)
 	codexLoggedIn     = regexp.MustCompile(`(?m)^(Logged in using |API key configured)`)
 	codexLoggedOut    = regexp.MustCompile(`(?m)^Not logged in`)
 	freehandSaved     = regexp.MustCompile(`(?m)^(Signed in with ChatGPT|API key \S+: saved)`)
@@ -71,11 +134,15 @@ var (
 // has no status command doctor knows, and reads as skipped.
 var harnessLogins = map[string]harnessLogin{
 	"claude": {args: []string{"auth", "status"}, login: "claude auth login", read: func(out string, ok bool) loginState {
-		m := claudeLoggedIn.FindStringSubmatch(out)
+		// The whole answer must be the JSON object: a fragment inside other
+		// text is not an answer.
+		var st struct {
+			LoggedIn *bool `json:"loggedIn"`
+		}
 		switch {
-		case m == nil:
+		case json.Unmarshal([]byte(strings.TrimSpace(out)), &st) != nil || st.LoggedIn == nil:
 			return loginUnknown
-		case m[1] == "false":
+		case !*st.LoggedIn:
 			return loginOut
 		case ok:
 			return loginIn
