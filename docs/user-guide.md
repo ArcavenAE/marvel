@@ -1434,6 +1434,62 @@ A running headless seat is not asked, because a headless run reads no
 keystrokes; a team with one is deferred by a prune, and a seat that is not
 running is deleted at once.
 
+## Finished rows of roles out of service
+
+A succeeded, failed or crashed row with no pane is a record of a run. When its
+role is out of service, marvel deletes it seven days after the controller first
+sees it finished and records `session.expired`. A failed row that still has a live pane is a seat, not a
+record: it is never expired, and removing its role ends it at once.
+At `replicas = 0` a failed row with a live pane that the scale-down leaves keeps running until something else ends it, such as deleting the session, a shift that covers the role, or removing the role.
+
+A role is out of service when it has been removed from the
+manifest, or is declared at `replicas = 0` and the row holds no replica slot. A
+role declared at `replicas` above 0 never loses a row to age. The seven days are
+fixed; there is no setting for them.
+
+- The seven days start when the controller first sees the finished row, not
+  when the run ended. A row that had already finished at an upgrade counts from
+  the first sight after it.
+- A removed role's finished rows stay listed until seven days after they were
+  first seen, so a row first seen longer ago than that goes on the next pass.
+  The same holds when a role is set to 0.
+- Seven days is the longest marvel keeps such a row, not a promise to keep it
+  that long. A bad apply that removes a role for even one reconciliation pass,
+  followed by its rollback, declares the role again, and so deletes that role's
+  kept rows. Other actions delete it sooner, among them: declaring a removed role
+  again, a newer crash in the same role or raising a role from 0 (crashed rows
+  only), the next firing of a scheduled role, a shift that covers the role, a
+  finished team prune, and deleting the session, team or workspace.
+- Scaling a role to 0 is unchanged. It deletes rows oldest first until no row
+  holds a slot, so every finished row older than the last live seat is deleted
+  over the following reconciliation passes. For a role without a schedule, a
+  pending, running or crash-loop seat holds a replica slot, and so does a
+  headless run that succeeded or exited 78. While any row still holds a slot,
+  each reconciliation pass deletes the oldest remaining rows, up to one for each
+  counted slot, so a finished run of either kind and every finished row older
+  than it go over the following passes, even with no live seat. A standing
+  replacement counts as a slot too, so while one stands a pass can also delete a
+  finished row newer than the live seats. Once no row holds a slot, the seven
+  days apply to the finished rows left.
+- A scheduled role at `replicas = 0` counts a row's slot by firing, so a past
+  run expires. For a scheduled role, while a current-firing row holds a slot,
+  the same oldest-first scale-down can delete older finished firings before
+  seven-day expiry. When marvel attempts to start the next firing, it first
+  drops the role's earlier finished rows at any age; the run history in
+  `describe team` keeps their runs, up to its limit.
+- A scheduled role keeps its run history in `describe team` while it is
+  declared with a schedule. Removing the role or its schedule drops the
+  history. An unscheduled row leaves only the event.
+- Rows made by `marvel run` never expire. One that names a declared role is
+  still counted with that role, so a scale-down, a shift, a health restart or
+  the next firing can delete it, and a new seat or a newer crash in that role
+  drops it if it has crashed. A scale-down, a shift or a health restart can end
+  one that is still running.
+- The time `session.expired` gives after "ended" is when the controller first
+  saw the row finished.
+- Age is read from the wall clock, so a forward jump of that clock can expire a
+  row first seen shortly before it.
+
 ## Reclaiming leftover tmux state
 
 A restarted daemon adopts the panes it has records for and **leaves the rest
@@ -1452,7 +1508,9 @@ marvel daemon --reclaim # kill unrecognised state at startup instead of leaving 
 `--reclaim` runs with nobody watching, so it leaves any session a tmux client
 is attached to, with all its panes, and records a `reconcile.left` warning. It
 also leaves the session when tmux cannot say who is attached. `reap --confirm`
-follows a list you have seen and does not make this exception.
+follows a list you have seen and does not make this exception. A client attached
+to a grouped session does not count for the marvel session it shares windows
+with, so `--reclaim` can still destroy that one.
 
 `marvel reap` on its own is a query. The listing warns that candidates may
 belong to another running daemon, which is worth taking literally: check before
