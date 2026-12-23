@@ -611,14 +611,15 @@ marvel upgrade                                        # self-upgrade
 - **Auth:** Delegates to the harness → Claude Code. **Custody boundary,
   quoted from SOUL.md §3 (ADR-009 states it in full):** "Marvel core must not
   be the custodian or the vault of third-party bearer material. It may broker,
-  and it may manage, operate or proxy for a vault". "The test is **audience,
-  not format**." "Marvel core may hold an artifact it can itself revoke or
-  re-mint without a human at a third party's console". "Marvel core may hold
-  third-party bearer material in memory while running. At rest, it, or the key
-  that decrypts it, lives only in an operator-owned store marvel cannot write".
-  "The test looks at the **most durable** artifact held, not the derived one".
-  "The long-lived grant that a human authorized in a browser never rests in
-  marvel core."
+  and it may manage, operate or proxy for a vault". "The rule binds marvel core
+  only; it does not bind a third-party app, another component, or a vault
+  marvel runs." "The test is **audience, not format**." "Marvel core may hold an
+  artifact it can itself revoke or re-mint without a human at a third party's
+  console". "Marvel core may hold third-party bearer material in memory while
+  running. At rest, it, or the key that decrypts it, lives only in an
+  operator-owned store marvel cannot write". "The test looks at the **most
+  durable** artifact held, not the derived one". "The long-lived grant that a
+  human authorized in a browser never rests in marvel core."
   Auth boundary: one user running their own agents under their own credentials
   (Max, API key, Bedrock, Vertex) is permitted. Orchestrating agents that route
   other people's consumer credentials is not — multi-user distribution requires

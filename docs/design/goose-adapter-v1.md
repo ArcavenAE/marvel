@@ -123,7 +123,7 @@ OTEL is not the channel in v1: marvel has no receiver (M6). Export is off and co
 
 ## 6. Custody (ADR-009)
 
-The provider key is bearer authority at a third party. marvel core may hold such a key in memory while it runs, and may broker one; at rest it lives only in the operator's store (SOUL section 3, ADR-009). v1 needs neither, because goose reads its own keyring: marvel does not hold the key, does not put it in env, args, seeded files or fixtures, and does not copy it.
+The provider key is bearer authority at a third party. marvel core may hold such a key in memory while running; at rest, it, or the key that decrypts it, lives only in an operator-owned store marvel cannot write. marvel core may also broker: ask a vault to mint a short-lived scoped credential and hand that on, not the key itself (SOUL section 3, ADR-009). v1 needs neither, because goose reads its own keyring: marvel does not hold the key, does not put it in env, args, seeded files or fixtures, and does not copy it.
 
 A private `GOOSE_PATH_ROOT` does not move the keyring entry (G10). A goose seat therefore reads the operator's own goose keyring entry: the operator's credential, used by the operator's own seat. That is not marvel custody, but it is not isolation either.
 
