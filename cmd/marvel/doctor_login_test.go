@@ -1,0 +1,163 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/paths"
+)
+
+// loginSecret stands for what a status command can print about an account. No
+// doctor line may carry it.
+const loginSecret = "FIXTURE-ACCOUNT@example.test"
+
+// fakeHarness writes a harness stub into dir. It appends the arguments it was
+// called with to <name>.args, then runs body.
+func fakeHarness(t *testing.T, dir, name, body string) {
+	t.Helper()
+	script := "#!/bin/sh\necho \"$*\" >>'" + filepath.Join(dir, name+".args") + "'\n" + body + "\n"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func askedWith(t *testing.T, dir, name string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, name+".args"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+// loginDoctor runs doctor over one role per command, with the harness programs
+// found in dir and run by the runner doctor uses on a real host.
+func loginDoctor(t *testing.T, dir string, commands ...string) (string, int) {
+	t.Helper()
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
+	t.Setenv(paths.HomeEnv, shortHome(t))
+	host, err := hostDoctorInput(nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := fakeHost(t)
+	stubs := in.Run
+	found := in.LookPath
+	in.LookPath = func(name string) (string, error) {
+		// tmux and nats-server stay the fake host's. A harness is found only
+		// if the test put it in dir.
+		if name == "tmux" || name == "nats-server" {
+			return found(name)
+		}
+		return host.LookPath(name)
+	}
+	in.Run = func(name string, args ...string) (string, error) {
+		if filepath.Dir(name) == dir {
+			return host.Run(name, args...)
+		}
+		return stubs(name, args...)
+	}
+	roles := make([]api.ManifestRole, 0, len(commands))
+	for _, c := range commands {
+		roles = append(roles, api.ManifestRole{Name: c, Runtime: api.ManifestRuntime{Command: c}})
+	}
+	in.Manifest = &api.Manifest{Teams: []api.ManifestTeam{{Name: "t", Roles: roles}}}
+	return doctorRun(in)
+}
+
+// Each harness with a status command reads as logged in, logged out or unknown.
+// Output doctor cannot read is unknown, never logged in.
+func TestDoctorLoginStatePerHarness(t *testing.T) {
+	say := func(text, code string) string {
+		return "printf '%s\\n' \"" + text + "\" >&2\nexit " + code
+	}
+	cases := []struct {
+		harness, args, name, body, status, want string
+	}{
+		{"claude", "auth status", "in", say(`{\"loggedIn\": true, \"email\": \"`+loginSecret+`\"}`, "0"), "PASS", "logged in"},
+		{"claude", "auth status", "out", say(`{\"loggedIn\": false}`, "1"), "FAIL", "claude auth login"},
+		{"claude", "auth status", "crashed", say("panic: "+loginSecret, "1"), "WARN", "unknown"},
+		{"claude", "auth status", "garbage on exit 0", say("hello "+loginSecret, "0"), "WARN", "unknown"},
+		{"codex", "login status", "in", say("Logged in using ChatGPT "+loginSecret, "0"), "PASS", "logged in"},
+		{"codex", "login status", "out", say("Not logged in", "1"), "FAIL", "codex login"},
+		{"codex", "login status", "error", say("Error checking login status: "+loginSecret, "1"), "WARN", "unknown"},
+		{"codex", "login status", "garbage on exit 0", say("hello", "0"), "WARN", "unknown"},
+		{"opencode", "auth list", "in", say(loginSecret+" api\n2 credentials", "0"), "PASS", "logged in"},
+		{"opencode", "auth list", "out", say("0 credentials", "0"), "FAIL", "opencode auth login"},
+		{"opencode", "auth list", "env only", say("0 credentials\n1 environment variable", "0"), "WARN", "unknown"},
+		{"opencode", "auth list", "garbage", say("hello "+loginSecret, "0"), "WARN", "unknown"},
+		{"freehand", "status", "in", say("Signed in with ChatGPT as "+loginSecret, "0"), "PASS", "logged in"},
+		{"freehand", "status", "out", say("Not signed in with ChatGPT.\nNo API keys.", "1"), "FAIL", "freehand login"},
+		{"freehand", "status", "crashed", say("Traceback "+loginSecret, "1"), "WARN", "unknown"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.harness+"/"+tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			fakeHarness(t, dir, tc.harness, tc.body)
+			out, failed := loginDoctor(t, dir, tc.harness)
+			l := lineWith(out, "login "+tc.harness)
+			if !strings.HasPrefix(l, tc.status) || !strings.Contains(l, tc.want) {
+				t.Errorf("login line = %q, want %s containing %q\n%s", l, tc.status, tc.want, out)
+			}
+			wantFailed := 0
+			if tc.status == "FAIL" {
+				wantFailed = 1
+			}
+			if failed != wantFailed {
+				t.Errorf("failed = %d, want %d\n%s", failed, wantFailed, out)
+			}
+			if got := askedWith(t, dir, tc.harness); got != tc.args {
+				t.Errorf("%s was run with %q, want only %q", tc.harness, got, tc.args)
+			}
+			if strings.Contains(out, loginSecret) {
+				t.Errorf("output carries the account from the status command:\n%s", out)
+			}
+		})
+	}
+}
+
+// A harness with a status command and no binary is unknown.
+func TestDoctorLoginMissingBinaryIsUnknown(t *testing.T) {
+	for _, h := range []string{"claude", "codex", "opencode", "freehand"} {
+		out, _ := loginDoctor(t, t.TempDir(), h)
+		l := lineWith(out, "login "+h)
+		if !strings.HasPrefix(l, "SKIP") || !strings.Contains(l, "unknown") {
+			t.Errorf("login line = %q, want a SKIP that says unknown\n%s", l, out)
+		}
+	}
+}
+
+// A status command that hangs does not hang doctor, and reads as unknown.
+func TestDoctorLoginTimeoutIsUnknown(t *testing.T) {
+	dir := t.TempDir()
+	fakeHarness(t, dir, "codex", "sleep 30\necho 'Logged in using ChatGPT'")
+	start := time.Now()
+	out, _ := loginDoctor(t, dir, "codex")
+	if took := time.Since(start); took > 25*time.Second {
+		t.Errorf("doctor waited %s on a hung status command", took.Round(time.Second))
+	}
+	if l := lineWith(out, "login codex"); !strings.HasPrefix(l, "WARN") || !strings.Contains(l, "unknown") {
+		t.Errorf("login line = %q, want a WARN that says unknown\n%s", l, out)
+	}
+}
+
+// Goose and crush have no status command that only reads, so doctor runs
+// nothing for them. This holds before the change and after it.
+func TestDoctorLoginRunsNothingWithoutAStatusCommand(t *testing.T) {
+	dir := t.TempDir()
+	fakeHarness(t, dir, "goose", "exit 0")
+	fakeHarness(t, dir, "crush", "exit 0")
+	out, _ := loginDoctor(t, dir, "goose", "crush")
+	for _, h := range []string{"goose", "crush"} {
+		if got := askedWith(t, dir, h); got != "" {
+			t.Errorf("%s was run with %q, want not run", h, got)
+		}
+	}
+	if l := lineWith(out, "no known status command"); !strings.HasPrefix(l, "SKIP") {
+		t.Errorf("login line = %q, want a SKIP\n%s", l, out)
+	}
+}
