@@ -24,7 +24,10 @@ fixed fallback alone would take that choice away.
 
 This works because the `tmux` client, not the server, reads terminfo: it calls
 `setupterm` and sends the capabilities to the server (`client.c`,
-`MSG_IDENTIFY_TERMINFO`, read at tmux 3.5a). Measured on macOS with tmux 3.7c
+`MSG_IDENTIFY_TERMINFO`). The server keeps those strings and expands them
+itself when it draws (`server-client.c` stores them, `tty.c` builds the
+terminal from them, `tty-term.c` runs `tparm` or `tiparm_s`). All read at tmux
+3.5a. Measured on macOS with tmux 3.7c
 on a scratch server: a `TERM` with a made-up name fails with `missing or
 unsuitable terminal`, and attaches when the client has
 `TERMINFO_DIRS=:<scratch>`. The server was not given the variable.
@@ -32,38 +35,63 @@ unsuitable terminal`, and attaches when the client has
 ## 3. The request
 
 A channel request `terminfo@marvel`, sent before `pty-req`, with a reply
-wanted. Payload: `TERM` as a string, then the entry as a string.
+wanted. Payload: `TERM` as a string, then the entry as a string. One per
+channel; a second is answered `false`.
+
+The daemon answers `true` to a request it understands, whether or not it will
+use the entry. When it will not, it writes one line to the channel before
+`tmux` starts: `marvel: ignored the terminfo entry sent: <which rule>`. If the
+host knows the terminal, the attach goes on and the line is seen after detach.
 
 ### 3.1 Old and new, both ways
 
 - **New client, old daemon.** The daemon answers `false` to any request it does
   not know (`runAttach`). The client carries on, and prints one line saying the
   daemon is too old to take its terminfo.
-- **Old client, new daemon.** The request never arrives. Behavior is today's,
-  plus the fallback of section 6.
+- **Old client, new daemon.** The request never arrives. The attach behaves as
+  today, plus the message of section 6.
 - The `pty-req` payload does not change. It cannot grow: `ssh.Unmarshal`
   refuses trailing data.
 
-### 3.2 Checks on what the client sends
+### 3.2 What the sent bytes reach
 
-The entry is input from the client. The daemon accepts it only if all hold,
-and otherwise ignores it, says so in one line, and continues without it.
+They reach two programs. ncurses parses the entry in the `tmux` client of that
+one attach. The capability strings it holds then go to the `tmux` **server**,
+which expands them while drawing. One server holds every desk on the daemon.
+So a damaged entry could end not only its own attach but every seat's terminal
+on that host.
 
-| check | rule |
+An admin key could already do that on purpose: attach needs an admin key and
+`allow_remote_attach`, and an admin key can apply a manifest that runs a
+command of its choosing. What is new is that a broken file on someone's machine
+could do it by accident. Expanding terminfo strings has had memory bugs
+(CVE-2023-29491). `tiparm_s`, where tmux is built with it, checks the number
+and type of parameters and narrows this; it does not remove it.
+
+### 3.3 Checks on what the client sends
+
+The daemon walks the whole entry and uses it only if every check holds. All
+arithmetic is on values no larger than 32767, in a wider type.
+
+| part | rule |
 |---|---|
-| `TERM` | `^[A-Za-z0-9][A-Za-z0-9+._-]{0,63}$`. It names the file. The leading class rules out `.`, `..` and a leading `-`; `/` is not in the set |
-| same `TERM` | equal to the one in the later `pty-req` |
-| size | at least 12 bytes and at most 32768, the format's own limit (`term(5)`) |
+| `TERM` | `^[A-Za-z0-9][A-Za-z0-9+._-]{0,63}$`. It names the file. The leading class rules out `.`, `..` and a leading `-`; `/` is not in the set. It equals the `TERM` of the later `pty-req` |
 | magic | legacy (octal 0432) or 32-bit numbers (octal 01036) |
-| header | the section sizes it declares fit inside the length received |
-| names | the names section includes `TERM` |
+| total length | legacy at most 4096 bytes, 32-bit at most 32768, as ncurses reads them (`read_entry.c`, 6.4) |
+| header | six 16-bit values; the five after the magic are not negative |
+| names | 1 to 512 bytes, ending in the only NUL; `TERM` is exactly one of the `\|`-separated names |
+| booleans, pad | present in full; one pad byte when names plus booleans is odd |
+| numbers | count times 2 bytes (legacy) or 4 bytes |
+| string offsets | each is -1, -2, or inside the string table, with a NUL between it and the table's end |
+| end | the entry ends here (after one pad byte if the table is odd), or one extended part follows |
+| extended header | five 16-bit values, none negative; the declared counts and table fit what is left |
+| extended offsets | each value offset is -1, -2 or in the table; each name offset, counted from the end of the value strings as ncurses reads it, is in the table; every string ends inside it |
+| nothing after | no byte follows the last table |
 
-The daemon does not interpret capabilities. ncurses does, in the `tmux`
-client. A malformed entry is therefore parser input to ncurses, a class that
-has had memory bugs (CVE-2023-29491). This adds no new authority: attach needs
-an admin key and `allow_remote_attach`, and an admin key can already apply a
-manifest that runs a command of its choosing. It does add a way to reach a
-parser, which is why the checks above are strict and the host's entry wins.
+**Still left to ncurses and tmux:** what the strings mean. The daemon does not
+read the escape sequences or the `%` parameter programs, so these checks bound
+the structure and not the behavior. That is why the host's own entry wins and
+why the test of section 11 feeds the server bad strings.
 
 ## 4. The scratch directory
 
@@ -73,12 +101,17 @@ parser, which is why the checks above are strict and the host's entry wins.
 - The entry is written twice, at `<c>/<TERM>` and `<hex>/<TERM>`, where `<c>`
   is the first letter and `<hex>` its code. Linux builds of ncurses use the
   letter; on macOS, Homebrew's ncurses found only the hex layout when measured.
-- Removed when the attach's `tmux` command has been waited for, and on any
-  failure to start it.
-- After a crash: at start, the daemon removes the `attach-*` entries in
-  `run/ti`. Nothing else writes there, so it removes only what attaches made.
-  The `tmux` client reads terminfo once at startup, so removal cannot break a
-  client that is already attached.
+- **Made** when `shell` arrives, just before `tmux` starts. Until then the
+  entry is held in memory, so a channel closed early leaves nothing behind.
+- **Removed** when the attach's `tmux` command has been waited for, or has
+  failed to start.
+- **After a crash:** at start, after the daemon takes its root lock and before
+  it opens the listener, it removes the `attach-*` entries in `run/ti`.
+  Nothing else writes there. The lock keeps a second daemon, about to be
+  refused, from removing a directory in use.
+- **Re-exec** ends every attach with the old process image. A `tmux` client
+  still starting may then find its directory gone; its channel is already
+  closed, so nothing is lost.
 
 ## 5. Which entry wins
 
@@ -106,25 +139,25 @@ not measured; CI must prove it.
 The attach environment does not pass `TERMINFO` or `TERMINFO_DIRS` today, so
 nothing of the daemon's is overridden.
 
-## 6. No entry to send
+## 6. No entry, or one the host cannot read
 
-A client may have `TERM` set and no entry for it, and an old client sends
-none. For that case only, the daemon looks for the name with `os.Stat` in
-`~/.terminfo` and the system terminfo directories, both layouts. This builds a
-path from `TERM`, and only after the check of section 3.2. If the name is found
-nowhere, it uses `xterm-256color` and says:
+The daemon does not swap anyone's terminal. When `tmux` exits with `missing or
+unsuitable terminal` or `can't find terminfo database`, the daemon adds, after
+`tmux`'s own line:
 
 ```
-marvel: this host has no terminfo for <TERM>; using xterm-256color
+marvel: this host has no terminfo for <TERM> that tmux can read.
+marvel: to attach with a generic terminal: TERM=xterm-256color marvel attach ...
 ```
 
-The list cannot be exact for every ncurses build. A miss there means a session
-on `xterm-256color` with a line saying so, which is still a working session.
-Ghostty's `+ssh` falls back the same way.
+and the attach ends. The user decides. This covers a client with no entry, an
+old client, a rejected entry and a 32-bit entry on an old library. It needs no
+pause, no list of terminfo directories and no change to the order in which
+`shell` is answered. Lines end in a carriage return and a newline, since the
+client's terminal is in raw mode.
 
-The line goes to the channel before `tmux` starts, followed by a two second
-pause, so the full-screen switch does not hide it at once. The pause has to
-run after the `shell` request is answered, or the client is not yet reading.
+The alternative, an automatic fallback announced in a line, is choice F in
+section 13.
 
 ## 7. What each client sends
 
@@ -150,8 +183,8 @@ wrote for `xterm-256color`'s capabilities, and reads the legacy one. Ghostty's
 own `xterm-ghostty` entry is legacy format, 3854 bytes.
 
 The design sends compiled bytes as they are. A daemon whose `tmux` uses an
-ncurses older than 6.1 cannot read a 32-bit entry, and the attach fails as it
-does today.
+ncurses older than 6.1 cannot read a 32-bit entry, and the attach ends with the
+message of section 6. This is accepted as a known limit.
 
 Sending source and compiling it on the daemon would cover that case. It is
 worse: it starts `tic`, a new process under the exec inventory, and parses a
@@ -174,7 +207,11 @@ only the command's environment gains `TERMINFO_DIRS`. The pinned inventory in
 ## 11. Tests without a remote host
 
 - **Checks:** a table of `TERM` values and entry bytes, valid and each rule
-  broken in turn.
+  of section 3.3 broken in turn, for both formats and for the extended part.
+- **Bad strings:** entries that pass the checks and carry malformed capability
+  strings (an unfinished `%?`, a pop from an empty stack, `%s` on a number, a
+  very wide `%d`, a very long string). Attach each on a scratch server, then
+  assert the server still answers `has-session`. Never on a live server.
 - **Request:** the in-process SSH harness of `sshattach_test.go` with the
   command seam. Assert the environment, the modes, both layout files, and
   removal after exit and after a failed start.
@@ -182,9 +219,13 @@ only the command's environment gains `TERMINFO_DIRS`. The pinned inventory in
 - **Old and new:** a server that refuses the request; a client that never
   sends it.
 - **Real tmux:** `attach_real_test.go` already runs the real attach line on a
-  scratch server. Add a made-up `TERM` with a sent entry, the same without one
-  as the control, and a host entry that must win. This has to run on Linux and
-  on macOS.
+  scratch server. Add a made-up `TERM` with a sent entry, and the same without
+  one, which must end with the message of section 6.
+- **Search order, on Linux:** send a changed entry under a name the host has,
+  such as `xterm`, and fail if `tmux` uses the sent value. A name that exists
+  only in scratch proves the other half. The Linux job must fail, not skip,
+  when `tmux` is missing; today it relies on the runner image for `tmux`. Run
+  both on macOS too.
 - **Client lookup:** a fake set of roots.
 
 ## 12. Prior art
@@ -205,12 +246,30 @@ terminal's entry and leave the host as it found it.
 Each recommendation is valid until 2027-01-15; the builder or the supervisor
 re-checks it then.
 
-| choice | recommendation | cost |
+### For the operator
+
+**R1. May a person with an admin key send their terminal's description file to
+the daemon's host?** A damaged file could crash the terminal server that all
+seats on that host share. Without this, their terminal cannot attach unless the
+host already knows it. Recommendation: yes, with the checks of section 3.3.
+
+**R2. If the host has its own description of that terminal, use the host's or
+the person's?** The host's is safer, since the sent file is then never parsed,
+but it can be older and lack features the person's terminal has.
+Recommendation: the host's.
+
+### For director
+
+**F. When there is no usable description, end the attach, or switch the
+terminal?** Director's direction was a fallback said aloud.
+
+| | what the user gets | cost |
 |---|---|---|
-| R1. Accept terminfo bytes from the client | yes, with section 3.2 | a new path into ncurses' parser for admin keys |
-| R2. Which entry wins | the host's (section 5) | a stale host entry shadows the client's |
-| R3. No entry: daemon fallback by `os.Stat` | yes (section 6); it also fixes old clients | a list of directories that can miss one |
-| R4. 32-bit entries on an old daemon host | accept as a known limit (section 8) | those attaches fail as they do today |
+| F1, end with the message of section 6 (recommended) | nothing changes without their say; one command to type | the first try fails |
+| F2, start `tmux` once more with `xterm-256color` and say so | the first try attaches | their terminal is swapped unasked, and one that is not xterm-compatible can get wrong keys or a garbled screen; the daemon has to hold back output and restart on the same terminal; the line is hidden by `tmux` until detach unless it also pauses |
+
+F2 would keep the one exec call, run twice, and needs no list of directories.
 
 Not measured: the Linux search order and layout, a macOS client attaching to a
-Linux daemon, and ncurses older than 6.1 under `tmux`.
+Linux daemon, ncurses older than 6.1 under `tmux`, and whether bad strings can
+in fact crash a current `tmux` server.
