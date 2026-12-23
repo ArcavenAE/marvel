@@ -80,31 +80,62 @@ func TestPrivateHomeIsStableAcrossRelaunch(t *testing.T) {
 	}
 }
 
-// Moving the default base must not move a seat that is already running: a
-// session whose record names a private home keeps it on relaunch, so its
-// codex sessions and history stay where they are (marvel#1142).
+// Moving the default base must not move a seat that has a home: the record
+// names it, so its codex sessions and history stay where they are (marvel#1142).
 func TestRelaunchKeepsTheRecordedHomeAfterTheBaseMoves(t *testing.T) {
 	t.Parallel()
 	mgr := homeManager(t)
 	mgr.socketLimitOverride = 1 << 20 // the temp directory is long; the length rule has its own test
-	old := filepath.Join(t.TempDir(), "oldhome")
-	if err := os.Mkdir(old, 0o700); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
 	sess := sessionFor("coder", "codex")
-	sess.HarnessHome = old
+	mgr.planLaunch(sess)
+	old := sess.HarnessHome
 
+	mgr.HarnessHomeDir = t.TempDir()
 	mgr.planLaunch(sess)
 
-	if sess.HarnessHome != old {
+	if old == "" || sess.HarnessHome != old {
 		t.Errorf("relaunch moved the home: got %q, want the recorded %q", sess.HarnessHome, old)
+	}
+}
+
+// shortBase is a homes base with a short path, so a socket under a new home
+// there fits.
+func shortBase(t *testing.T) string {
+	t.Helper()
+	base, err := os.MkdirTemp("/private/tmp", "h")
+	if err != nil {
+		base, err = os.MkdirTemp("/tmp", "h")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	return base
+}
+
+// recordHome makes home the recorded codex home of sess, as a launch would have.
+func recordHome(t *testing.T, mgr *Manager, sess *api.Session, home string) {
+	t.Helper()
+	login := t.TempDir()
+	t.Setenv("CODEX_HOME", login)
+	link := filepath.Join(home, "auth.json")
+	if _, err := os.Lstat(link); err == nil {
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(login, "auth.json"), link); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.store.PutCodexHome(api.CodexHome{Session: sess.Key(), Login: login, Path: home}); err != nil {
+		t.Fatal(err)
 	}
 }
 
 // A recorded home that is no longer a private directory of this user is not
 // followed: the launch computes one under the current base instead.
 func TestRelaunchIgnoresARecordedHomeThatIsNotPrivate(t *testing.T) {
-	t.Parallel()
+	// No t.Parallel: recordHome sets CODEX_HOME for the process.
 	mgr := homeManager(t)
 	mgr.socketLimitOverride = 1 << 20 // isolate the privacy rule from the length rule
 	open := filepath.Join(t.TempDir(), "openhome")
@@ -115,7 +146,7 @@ func TestRelaunchIgnoresARecordedHomeThatIsNotPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess := sessionFor("coder", "codex")
-	sess.HarnessHome = open
+	recordHome(t, mgr, sess, open)
 
 	mgr.planLaunch(sess)
 
@@ -129,14 +160,15 @@ func TestRelaunchIgnoresARecordedHomeThatIsNotPrivate(t *testing.T) {
 // relaunch falls back to a home that fits instead of a codex that exits at
 // start (aae-orc-pt8k).
 func TestRelaunchIgnoresARecordedHomeWhoseSocketCannotFit(t *testing.T) {
-	t.Parallel()
+	// No t.Parallel: recordHome sets CODEX_HOME for the process.
 	mgr := homeManager(t)
+	mgr.HarnessHomeDir = shortBase(t) // a new home fits
 	long := filepath.Join(t.TempDir(), strings.Repeat("h", 80))
 	if err := os.Mkdir(long, 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
 	sess := sessionFor("coder", "codex")
-	sess.HarnessHome = long
+	recordHome(t, mgr, sess, long)
 
 	mgr.planLaunch(sess)
 
@@ -150,8 +182,10 @@ func TestRelaunchIgnoresARecordedHomeWhoseSocketCannotFit(t *testing.T) {
 // resolved, the larger of the two, so a /var to /private/var temp directory does
 // not move it. A rule off by one would keep a home whose socket codex rejects.
 func TestRelaunchSocketLengthEdgeIsExclusive(t *testing.T) {
-	t.Parallel()
-	home := filepath.Join(t.TempDir(), "edgehome")
+	// No t.Parallel: recordHome sets CODEX_HOME for the process.
+	// Longer than a new home's twelve digits, so a new one fits where this
+	// one just does not.
+	home := filepath.Join(t.TempDir(), strings.Repeat("e", 40))
 	if err := os.Mkdir(home, 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
@@ -178,7 +212,8 @@ func TestRelaunchSocketLengthEdgeIsExclusive(t *testing.T) {
 			mgr := homeManager(t)
 			mgr.socketLimitOverride = tc.limit
 			sess := sessionFor("coder", "codex")
-			sess.HarnessHome = home
+			recordHome(t, mgr, sess, home)
+			mgr.HarnessHomeDir = shortBase(t) // a new home fits
 
 			mgr.planLaunch(sess)
 
@@ -423,13 +458,10 @@ func TestGooseSeedThroughALinkHoldsTheSpawn(t *testing.T) {
 	}
 }
 
-// A credential that exists but cannot be linked in does not stop the launch,
-// and the ring says so: one warning naming the seat and the entry.
-func TestFailedCredentialLinkLaunchesAndEmitsOneEvent(t *testing.T) {
+// A credential that cannot be linked in holds the seat, and the ring says so:
+// one warning naming the seat and the entry, however often marvel retries.
+func TestFailedCredentialLinkHoldsTheSeatAndEmitsOneEvent(t *testing.T) {
 	// No t.Parallel: this one sets CODEX_HOME for the process.
-	if os.Geteuid() == 0 {
-		t.Skip("a read-only directory does not stop root")
-	}
 	mgr := homeManager(t)
 	source := t.TempDir()
 	if err := os.WriteFile(filepath.Join(source, "auth.json"), []byte(`{"token":"operator-secret"}`), 0o600); err != nil {
@@ -438,19 +470,20 @@ func TestFailedCredentialLinkLaunchesAndEmitsOneEvent(t *testing.T) {
 	t.Setenv("CODEX_HOME", source)
 
 	sess := sessionFor("coder", "codex")
-	home := mgr.harnessHomeFor(sess.Key())
-	if err := os.MkdirAll(home, 0o700); err != nil {
-		t.Fatal(err)
+	var home string
+	mgr.homeSymlink = func(target, link string) error {
+		home = filepath.Dir(link)
+		return &os.LinkError{Op: "symlink", Old: target, New: link, Err: os.ErrPermission}
 	}
-	if err := os.Chmod(home, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(home, 0o700) })
 
-	plan := mgr.planLaunch(sess)
-
-	if plan.homeRefusal != "" || plan.command == "" {
-		t.Fatalf("a failed link held or broke the launch: refusal %q, command %q", plan.homeRefusal, plan.command)
+	for range 3 {
+		plan := mgr.planLaunch(sess)
+		if plan.homeRefusal == "" {
+			t.Fatal("a failed link did not hold the seat")
+		}
+		if err := mgr.refuseHome(sess, plan.homeRefusal, plan.homeRefusalKind); err == nil {
+			t.Fatal("the refusal returned no error")
+		}
 	}
 	got := mgr.Events.(*events.Ring).Snapshot(events.Filter{Kind: events.KindSessionHomeLinkFailed}, 10)
 	if len(got) != 1 {

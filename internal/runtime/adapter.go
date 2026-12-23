@@ -170,6 +170,10 @@ type ProjectionTarget struct {
 // whole mutable state under one relocatable directory, and what is needed
 // in a private one for the harness to work?".
 type SessionHomeSpec struct {
+	// PerLogin keeps a home to one seat and one login directory (Source): the
+	// session manager uses it again only as long as it is as marvel left it,
+	// and always makes the LinkIn links.
+	PerLogin bool
 	// EnvVar is the environment variable that relocates the state tree,
 	// e.g. CODEX_HOME. The adapter sets it in Prepare; naming it here lets
 	// the manager report which lever it is honouring.
