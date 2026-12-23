@@ -244,7 +244,9 @@ func freehandRouteFor(rt api.Runtime) (freehandRoute, bool) {
 	if region == "" {
 		region = freehandDefaultRegion
 	}
-	if !awsRegion.MatchString(region) {
+	// A cn- region is in a partition whose hosts end differently, so it has
+	// no route here.
+	if !awsRegion.MatchString(region) || strings.HasPrefix(region, "cn-") {
 		return freehandRoute{}, false
 	}
 	route.base = freehandBedrockBase(region)
