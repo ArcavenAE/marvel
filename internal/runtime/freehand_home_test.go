@@ -22,6 +22,9 @@ func TestFreehandGivesEachSeatItsOwnHome(t *testing.T) {
 	if spec.EnvVar != "FREEHAND_HOME" || !spec.SeedRequired || spec.Seed == nil {
 		t.Errorf("EnvVar %q, SeedRequired %v, seeded %v; want FREEHAND_HOME and a required seed", spec.EnvVar, spec.SeedRequired, spec.Seed != nil)
 	}
+	if spec.PerLogin {
+		t.Error("PerLogin is set; a freehand home follows no login directory")
+	}
 	if spec.Source != "" || len(spec.LinkIn) != 0 {
 		t.Errorf("Source %q, LinkIn %v; want nothing from the operator's home", spec.Source, spec.LinkIn)
 	}
@@ -148,7 +151,7 @@ func TestFreehandTaskIsLastArg(t *testing.T) {
 	t.Parallel()
 	ctx := freehandContext(t, func(rt *api.Runtime) { rt.Args = []string{"--model", "us.openai.gpt-5.4"} })
 	_, _, args, _ := runLaunch(t, prepareFreehand(t, ctx).Command, bedrockKey+"=stand-in")
-	if n := len(args); n < 2 || args[n-2] != "-p" || args[n-1] != ctx.Session.Runtime.Prompt {
-		t.Errorf("args = %q, want the command to end with -p and the task", args)
+	if n := len(args); n == 0 || args[n-1] != "--print="+ctx.Session.Runtime.Prompt {
+		t.Errorf("args = %q, want the task last, as one --print= argument", args)
 	}
 }

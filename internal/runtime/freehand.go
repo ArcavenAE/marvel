@@ -315,5 +315,7 @@ var _ Adapter = (*Freehand)(nil)
 
 // SessionHome gives every freehand seat a private home.
 func (f *Freehand) SessionHome(_ *LaunchContext) (SessionHomeSpec, bool) {
-	return SessionHomeSpec{}, false
+	return SessionHomeSpec{Seed: func(dir string) error {
+		return os.WriteFile(filepath.Join(dir, "config.json"), []byte("{}"), 0o600)
+	}}, false
 }
