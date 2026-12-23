@@ -44,8 +44,9 @@ func TestFirstRenderAfterReexecReadsTheBrokersName(t *testing.T) {
 		want   bool
 	}{
 		"the cluster's name": {"domain", true},
-		"another name":       {"NAAAA", false},
-		"no answer":          {"", false},
+		// A broker started without a name answers with its own id.
+		"another name": {"NAAAA", false},
+		"no answer":    {"", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, m, _ := newTestSupervisor(t, "")

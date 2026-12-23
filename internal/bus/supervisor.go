@@ -413,7 +413,9 @@ func (s *Supervisor) Start(ctx context.Context) error {
 			// this daemon has just rendered fresh ones. Reload before anything
 			// connects, so the admin identity and the next session's credential
 			// are the ones the broker knows. Connected clients are kept.
-			if err := s.prober.Signal(v.child, syscall.SIGHUP, false); err != nil {
+			// A refusal is reported and the broker is still adopted: it
+			// serves what it already had.
+			if err := s.signalReload(v.child, v.pid); err != nil {
 				log.Printf("bus: reload adopted nats-server pid %d: %v", v.pid, err)
 			}
 			return proc.Adopt(ctx, v.child)
@@ -653,21 +655,9 @@ func (s *Supervisor) Reload() error {
 		log.Printf("bus: conf rewritten while no broker is running; the next start reads it")
 		return nil
 	}
-	offset := s.logSize()
-	if err := s.prober.Signal(snap.Child, syscall.SIGHUP, false); err != nil {
-		return fmt.Errorf("bus: SIGHUP pid %d: %w", snap.Pid, err)
+	if err := s.signalReload(snap.Child, snap.Pid); err != nil {
+		return err
 	}
-	// The broker answers in its log, and a refusal applies none of the conf:
-	// nats-server declines a whole reload when one setting that cannot be
-	// reloaded changed (server_name), so a user added in the same rewrite is
-	// not in force either. Read the answer instead of reporting success
-	// (aae-orc-mqvn5). No answer within the wait reads as success, as before.
-	if reason, refused := s.reloadRefusal(offset, reloadVerdictWait); refused {
-		msg := fmt.Sprintf("nats-server pid %d refused the reload and kept its old configuration: %s", snap.Pid, reason)
-		s.emit(events.KindBusReloadRefused, events.SeverityError, msg)
-		return fmt.Errorf("bus: %s: %w", msg, ErrReloadRefused)
-	}
-	s.emit(events.KindBusReloaded, events.SeverityInfo, fmt.Sprintf("nats-server pid %d reloaded authorization", snap.Pid))
 	// A reload is asynchronous in the broker; read the structure once it
 	// has had the auth retry window to land, off the caller's path (the
 	// caller is the apply RPC under the manager lock).
@@ -688,6 +678,27 @@ func (s *Supervisor) Reload() error {
 	return nil
 }
 
+// signalReload sends the broker one SIGHUP and reads what it did with it. A
+// refusal is raised as bus.reload-refused and returned as ErrReloadRefused.
+func (s *Supervisor) signalReload(child childproof.Child, pid int) error {
+	offset := s.logSize()
+	if err := s.prober.Signal(child, syscall.SIGHUP, false); err != nil {
+		return fmt.Errorf("bus: SIGHUP pid %d: %w", pid, err)
+	}
+	// The broker answers in its log, and a refusal applies none of the conf:
+	// nats-server declines a whole reload when one setting that cannot be
+	// reloaded changed (server_name), so a user added in the same rewrite is
+	// not in force either. Read the answer instead of reporting success
+	// (aae-orc-mqvn5). No answer within the wait reads as success, as before.
+	if reason, refused := s.reloadRefusal(offset, reloadVerdictWait); refused {
+		msg := fmt.Sprintf("nats-server pid %d refused the reload and kept its old configuration: %s", pid, reason)
+		s.emit(events.KindBusReloadRefused, events.SeverityError, msg)
+		return fmt.Errorf("bus: %s: %w", msg, ErrReloadRefused)
+	}
+	s.emit(events.KindBusReloaded, events.SeverityInfo, fmt.Sprintf("nats-server pid %d reloaded authorization", pid))
+	return nil
+}
+
 // ErrReloadRefused marks a reload the broker declined. Callers match it with
 // errors.Is, through the Manager's wrapping, and never by its text.
 var ErrReloadRefused = errors.New("the broker refused the reload")
@@ -699,41 +710,52 @@ const serverNameWait = time.Second
 // ServerName reports what the running broker calls itself, from its loopback
 // monitor, for the Manager's render (aae-orc-a7h5h). It takes no Supervisor
 // lock: the Manager calls it with its own lock held. No child and no pidfile
-// is no broker. A pidfile with no child of ours is a broker this daemon cannot
-// prove is gone, so it answers running with an error, which a render reads as
-// not knowing.
+// is no broker. A pidfile with no child of ours is what the first render after
+// a reexec sees, before the adopt: the monitor is still asked, and only when it
+// does not answer is it running with an error, which a render reads as not
+// knowing.
 func (s *Supervisor) ServerName() (string, bool, error) {
+	unseen := false
 	if s.snapshot().Pid == 0 {
-		if _, err := os.Stat(s.pidFile); err == nil && !s.spawning.Load() {
-			return "", true, errors.New("a pidfile is left and no broker of ours is running; a broker may be running unseen")
+		if _, err := os.Stat(s.pidFile); err != nil || s.spawning.Load() {
+			return "", false, nil
 		}
-		return "", false, nil
+		unseen = true
 	}
+	name, err := s.monitorName()
+	if err != nil && unseen {
+		err = fmt.Errorf("a pidfile is left and no broker of ours is running; a broker may be running unseen: %w", err)
+	}
+	return name, true, err
+}
+
+// monitorName is the server_name the broker's loopback monitor reports.
+func (s *Supervisor) monitorName() (string, error) {
 	mon, err := MonitorAddr(s.mgr.bus.Listen)
 	if err != nil {
-		return "", true, err
+		return "", err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), serverNameWait)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+mon+"/varz", nil)
 	if err != nil {
-		return "", true, err
+		return "", err
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return "", true, fmt.Errorf("read the broker's name: %w", err)
+		return "", fmt.Errorf("read the broker's name: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return "", true, fmt.Errorf("read the broker's name: monitor answered %s", resp.Status)
+		return "", fmt.Errorf("read the broker's name: monitor answered %s", resp.Status)
 	}
 	var v struct {
 		ServerName string `json:"server_name"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&v); err != nil {
-		return "", true, fmt.Errorf("read the broker's name: %w", err)
+		return "", fmt.Errorf("read the broker's name: %w", err)
 	}
-	return v.ServerName, true, nil
+	return v.ServerName, nil
 }
 
 // reloadVerdictWait bounds how long Reload waits for the broker to say what it
