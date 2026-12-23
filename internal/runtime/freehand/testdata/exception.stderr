@@ -1,0 +1,35 @@
+Traceback (most recent call last):
+  File "/operator/.local/bin/freehand", line 10, in <module>
+    sys.exit(main())
+             ~~~~^^
+  File "/freehand/cli.py", line 1367, in main
+    return run_print(args.task, cwd, overrides, args.json, cont=args.cont, resume=args.resume)
+  File "/freehand/cli.py", line 624, in run_print
+    rc, summary = ui.run_headless(d, console=console, json_out=json_out)
+                  ~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/freehand/ui.py", line 3309, in run_headless
+    rc = agent.run()
+  File "/freehand/runtime/agent.py", line 1638, in run
+    status, summary = self.run_turn(interactive=False)
+                      ~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+  File "/freehand/runtime/agent.py", line 1719, in run_turn
+    resp = self.call_model()
+  File "/freehand/runtime/agent.py", line 1268, in call_model
+    return self._send_request(token, kind)
+           ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/freehand/runtime/agent.py", line 1162, in _send_request
+    return self._send_once(token, kind)
+           ~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/freehand/runtime/agent.py", line 1142, in _send_once
+    out = self.provider.send(self._summary_request or self, token, kind)
+  File "/freehand/runtime/providers.py", line 964, in send
+    out = _post(agent, url, headers, body, lambda resp: self.read_stream(resp, agent))
+  File "/freehand/runtime/providers.py", line 627, in _post
+    return read_stream(resp)
+  File "/freehand/runtime/providers.py", line 964, in <lambda>
+    out = _post(agent, url, headers, body, lambda resp: self.read_stream(resp, agent))
+                                                        ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+  File "/freehand/runtime/providers.py", line 1027, in read_stream
+    if chunk.get("error"):
+       ^^^^^^^^^
+AttributeError: 'list' object has no attribute 'get'
