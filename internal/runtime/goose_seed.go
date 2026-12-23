@@ -46,6 +46,27 @@ type gooseExtensionEntry struct {
 	Name    string `yaml:"name"`
 }
 
+// gooseDirectorName is the extension name the director server is loaded under,
+// so its tools are director__<tool>.
+const gooseDirectorName = "director"
+
+// gooseStdioEntry is a stdio extension entry in config.yaml (ExtensionConfig::
+// Stdio, v1.57.0). args has no default there, so the key is always written. The
+// child inherits goose's environment, which carries the seat's DIRECTOR_* and
+// NATS_URL values, so the entry names none.
+type gooseStdioEntry struct {
+	Enabled bool     `yaml:"enabled"`
+	Type    string   `yaml:"type"`
+	Name    string   `yaml:"name"`
+	Cmd     string   `yaml:"cmd"`
+	Args    []string `yaml:"args"`
+	Timeout int      `yaml:"timeout"`
+}
+
+// gooseDirectorTimeout is goose's own default tool timeout in seconds, above
+// the director server's longest wait.
+const gooseDirectorTimeout = 300
+
 // gooseTempName is the directory under the seat's home that holds its temp
 // files when a sandbox profile is in force. It persists across launches and is
 // never cleared.
@@ -97,11 +118,17 @@ func gooseSeeder(ctx *LaunchContext) func(dir string) error {
 				cfg[k] = v
 			}
 		}
-		if len(g.Extensions) > 0 {
-			exts := make(map[string]gooseExtensionEntry, len(g.Extensions))
-			for _, name := range g.Extensions {
-				exts[name] = gooseExtensionEntry{Enabled: true, Type: "builtin", Name: name}
+		exts := map[string]any{}
+		for _, name := range g.Extensions {
+			exts[name] = gooseExtensionEntry{Enabled: true, Type: "builtin", Name: name}
+		}
+		if g.DirectorCommand != "" {
+			exts[gooseDirectorName] = gooseStdioEntry{
+				Enabled: true, Type: "stdio", Name: gooseDirectorName,
+				Cmd: g.DirectorCommand, Args: []string{}, Timeout: gooseDirectorTimeout,
 			}
+		}
+		if len(exts) > 0 {
 			cfg["extensions"] = exts
 		}
 		perm := map[string]goosePermission{"user": {
@@ -193,6 +220,29 @@ func writeGooseYAML(path string, v any) error {
 		return fmt.Errorf("check %s: not a regular file of %d bytes", filepath.Base(path), len(data))
 	}
 	return nil
+}
+
+// gooseExtensionArgs are the headless run's extension flags. With --no-profile
+// goose loads only what the flags name. A director seat takes it even with no
+// builtins: without it goose also loads config.yaml's director entry, and two
+// explicitly named extensions of one name stop the launch.
+func gooseExtensionArgs(g *api.GooseRuntime) []string {
+	builtins := gooseBuiltins(g)
+	director := ""
+	if g != nil {
+		director = g.DirectorCommand
+	}
+	if builtins == "" && director == "" {
+		return nil
+	}
+	args := []string{"--no-profile"}
+	if director != "" {
+		args = append(args, "--with-extension", gooseDirectorName+":"+director)
+	}
+	if builtins != "" {
+		args = append(args, "--with-builtin", builtins)
+	}
+	return args
 }
 
 // gooseBuiltins is the --with-builtin argument for the role's extensions, or ""

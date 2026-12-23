@@ -177,6 +177,18 @@ type Manager struct {
 	// tempRoot replaces harnessTempRoot for the sweeps, so a test never reads
 	// or removes anything under the real /tmp. Only tests set it.
 	tempRoot string
+	// Test seams for the codex home a seat gets for its login. nil means the
+	// real call: a random name, the store, os.Symlink and os.Remove. homeLinked
+	// runs after the link is made and before the launch.
+	newHomeName   func() string
+	homeRecordPut func(session, login, path string) error
+	homeSymlink   func(target, link string) error
+	homeRemove    func(path string) error
+	homeLinked    func()
+	// pendingHomes holds, for a seat and login, a new home that a failed launch
+	// step left and that could not be removed.
+	homeMu       sync.Mutex
+	pendingHomes map[string]string
 	// skipBaseCheck turns the spawn-time check of the base a home goes in
 	// (verifiedHomeBase) off. The check is on by default, so a constructor that
 	// forgets this field fails safe. It is unexported and unreachable from
@@ -1584,7 +1596,7 @@ func (m *Manager) Create(sess *api.Session) error {
 	if plan.homeRefusal != "" {
 		_ = m.store.DeleteSession(sess.Key())
 		m.teardownViews(sess.Key())
-		return m.refuseHarnessHome(sess, plan.homeRefusal)
+		return m.refuseHome(sess, plan.homeRefusal, plan.homeRefusalKind)
 	}
 	m.clearHarnessHomeRefusal(sess)
 	if plan.dirRefusal != "" {
@@ -1955,11 +1967,17 @@ const harnessHomeRefusalSuffix = "#harness-home"
 // refusal stands, is logged every refusalLogEvery and is listed by describe,
 // until the directory is cleaned up.
 func (m *Manager) refuseHarnessHome(sess *api.Session, why string) error {
+	return m.refuseHome(sess, why, events.KindSessionPlacementRefused)
+}
+
+// refuseHome is refuseHarnessHome reported under the event kind of the step
+// that failed.
+func (m *Manager) refuseHome(sess *api.Session, why string, kind events.Kind) error {
 	key := sess.Workspace + "/" + sess.Team + "/" + sess.Role + harnessHomeRefusalSuffix
-	msg := fmt.Sprintf("not started: %s/%s has no usable harness home base: %s; the seat is not started and does not share the operator's home (remove or fix the directory, then it starts on the next pass)", sess.Team, sess.Role, why)
+	msg := fmt.Sprintf("not started: %s/%s has no usable harness home: %s; the seat is not started and does not share the operator's home (remove or fix the directory, then it starts on the next pass)", sess.Team, sess.Role, why)
 	m.refusedMu.Lock()
 	defer m.refusedMu.Unlock()
-	m.noteRefusal(sess, key, RefusalHarnessHome, events.KindSessionPlacementRefused, "", msg)
+	m.noteRefusal(sess, key, RefusalHarnessHome, kind, "", msg)
 	return fmt.Errorf("refuse to start session %s: %s: %w", sess.Key(), why, ErrPlacementRefused)
 }
 
@@ -2075,6 +2093,8 @@ type launchPlan struct {
 	// homeRefusal is set when no harness home base passed the spawn-time check
 	// and at least one failed validation; the spawn is not made.
 	homeRefusal string
+	// homeRefusalKind is the event that reports homeRefusal.
+	homeRefusalKind events.Kind
 	// dirRefusal is set when a directory the launch writes into (the projection,
 	// backend overlay or stream directory) is not a private directory of this
 	// user; the spawn is not made and nothing is written in it.
@@ -2096,79 +2116,47 @@ type launchPlan struct {
 // (marvel#1142); only a session with no usable recorded home gets the
 // current base.
 //
+// A codex home is kept to its login instead (loginHome, codex_home_login.go).
+//
 // A home that cannot be prepared holds the spawn, with the reason, and the
-// reconciler tries again; the seat is never started in the shared home. A
-// missing source entry is skipped, and a failed link is logged and put on the
-// ring as session.home-link-failed; neither is fatal.
-func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtime.Adapter) (refusal string) {
+// reconciler tries again; the seat is never started in the shared home.
+func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtime.Adapter) (hold *homeHold) {
 	assigner, ok := adapter.(runtime.SessionHomeAssigner)
 	if !ok || m.HarnessHomeDir == "" {
-		return ""
+		return nil
 	}
 	spec, want := assigner.SessionHome(lctx)
 	if !want || spec.EnvVar == "" {
-		return ""
+		return nil
 	}
-	dir := m.harnessHomeFor(lctx.Session.Key())
-	if rec := lctx.Session.HarnessHome; rec != "" {
-		if why := recordedHomeRefusal(rec, spec.Socket, m.socketLimit()); why == "" {
-			dir = rec
-		} else {
-			log.Printf("session %s: recorded harness home %s is not kept (%s), using %s",
-				lctx.Session.Key(), rec, why, dir)
-		}
-	}
-	if !m.skipBaseCheck {
-		home, ok, why := m.homeUnderVerifiedBase(lctx.Session.Key(), dir)
-		if why != "" {
+	var dir string
+	if spec.PerLogin {
+		home, why := m.loginHome(lctx.Session.Key(), spec)
+		if why != nil {
 			return why
 		}
-		if !ok {
-			return fmt.Sprintf("private %s is unavailable and the seat would share the operator's home", spec.EnvVar)
-		}
 		dir = home
-	} else if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Sprintf("private %s is unavailable and the seat would share the operator's home: %v", spec.EnvVar, err)
-	}
-	for _, name := range spec.LinkIn {
-		if spec.Source == "" {
-			break
-		}
-		src := filepath.Join(spec.Source, name)
-		if _, err := os.Stat(src); err != nil {
-			// Not logged in yet, or this harness does not keep that file.
-			// The session reports its own auth state; marvel does not
-			// refuse a spawn over it.
-			continue
-		}
-		dst := filepath.Join(dir, name)
-		if _, err := os.Lstat(dst); err == nil {
-			continue
-		}
-		if err := os.Symlink(src, dst); err != nil {
-			log.Printf("session %s: could not link %s into the private %s: %v",
-				lctx.Session.Key(), name, spec.EnvVar, err)
-			// The ring carries the entry name and the bare errno, not the
-			// os.LinkError, whose text holds the operator's source path and the
-			// private-home destination.
-			cause := err
-			var le *os.LinkError
-			if errors.As(err, &le) {
-				cause = le.Err
+	} else {
+		dir = m.harnessHomeFor(lctx.Session.Key())
+		if rec := lctx.Session.HarnessHome; rec != "" {
+			if why := recordedHomeRefusal(rec, spec.Socket, m.socketLimit()); why == "" {
+				dir = rec
+			} else {
+				log.Printf("session %s: recorded harness home %s is not kept (%s), using %s",
+					lctx.Session.Key(), rec, why, dir)
 			}
-			msg := fmt.Sprintf("could not link %s into the private %s: %v", name, spec.EnvVar, cause)
-			// The seat still starts, and reports its own auth state; the ring
-			// says which entry it is missing. One event per failed link per
-			// launch, since a launch that is not held happens once.
-			events.Emit(m.Events, events.Event{
-				Kind:      events.KindSessionHomeLinkFailed,
-				Severity:  events.SeverityWarning,
-				Workspace: lctx.Session.Workspace,
-				Team:      lctx.Session.Team,
-				Role:      lctx.Session.Role,
-				Session:   lctx.Session.Name,
-				Message:   msg,
-			})
+		}
+		if !m.skipBaseCheck {
+			home, ok, why := m.homeUnderVerifiedBase(lctx.Session.Key(), dir)
+			if why != "" {
+				return held("%s", why)
+			}
+			if !ok {
+				return held("private %s is unavailable and the seat would share the operator's home", spec.EnvVar)
+			}
+			dir = home
+		} else if err := os.MkdirAll(dir, 0o700); err != nil {
+			return held("private %s is unavailable and the seat would share the operator's home: %v", spec.EnvVar, err)
 		}
 	}
 	if spec.Seed != nil {
@@ -2178,7 +2166,7 @@ func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtim
 		// the session.
 		if err := spec.Seed(dir); err != nil {
 			if spec.SeedRequired {
-				return fmt.Sprintf("seeding the private %s failed: %v", spec.EnvVar, err)
+				return held("seeding the private %s failed: %v", spec.EnvVar, err)
 			}
 			log.Printf("session %s: seeding the private %s: %v",
 				lctx.Session.Key(), spec.EnvVar, err)
@@ -2192,7 +2180,7 @@ func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtim
 	// The login the private home links from, for the account key. The private
 	// home itself differs for every session and would give each its own key.
 	lctx.Session.AccountHome = spec.Source
-	return ""
+	return nil
 }
 
 // socketLimit is the unix socket path ceiling a recorded home is held to. It is
@@ -2540,8 +2528,8 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 	// The container half, for a harness that offers no id pin: give the
 	// session a private state home so its own artifacts are the only ones
 	// in it (aae-orc-ca7y).
-	if why := m.prepareSessionHome(lctx, adapter); why != "" {
-		return launchPlan{homeRefusal: why}
+	if hold := m.prepareSessionHome(lctx, adapter); hold != nil {
+		return launchPlan{homeRefusal: hold.why, homeRefusalKind: hold.kind}
 	}
 
 	// Ask before building: an adapter that never streams (or one asked

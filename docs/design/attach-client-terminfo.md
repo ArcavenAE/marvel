@@ -1,6 +1,7 @@
 # Attach: the client sends its own terminfo entry
 
-Status: proposed design, no code. 2026-12-23.
+Status: proposed design. 2026-12-23. Built: the message of section 6. The
+rest has no code.
 
 ## 1. Problem and aim
 
@@ -183,15 +184,19 @@ and the attach ends. The user decides. This covers a client with no entry, an
 old client, a rejected entry and a 32-bit entry on an old library.
 
 **How the refusal is recognized.** Today the attach code copies raw bytes from
-the pty to the channel; it sees no lines and no reason for an exit. A matcher
-sits on that copy. It passes every byte through at once and keeps only a short
-tail, so a message split across two reads is still found, and it looks only in
-the first 4096 bytes. It looks for tmux's five refusals: `missing or unsuitable
-terminal`, `can't find terminfo database`, `can't use hardcopy terminal`,
-`terminal does not support clear` and `terminal does not support cup`. The
-lines are written only if it matched and `tmux` exited with an error, after its
-output is drained and before the channel closes. Each ends in a carriage return
-and a newline, since the client's terminal is in raw mode.
+the pty to the channel; it has no reason for an exit. A matcher sits on that
+copy. It passes every byte through at once and keeps a copy only while the
+whole output stays under 4096 bytes; longer output never matches, since after a
+successful attach the bytes are pane content. It takes a refusal only as a
+whole line. tmux 3.5a prints three of them bare: `missing or unsuitable
+terminal: <TERM>`, `can't use hardcopy terminal: <TERM>` and `can't find
+terminfo database`. The other two follow `open terminal failed: `: `terminal
+does not support clear` and `terminal does not support cup`. Output holding an
+escape byte never matches: a drawn screen has them and a refusal does not, so a
+pane that shows one of these texts adds nothing. The lines are written only if
+it matched and `tmux` exited with an error, after its output is drained and
+before the channel closes. Each ends in a carriage return and a newline, since
+the client's terminal is in raw mode.
 
 A simpler form would print the lines on any early error exit, without matching.
 It was not taken: it would tell a user to change `TERM` when the desk or the
@@ -261,9 +266,9 @@ only the command's environment gains `TERMINFO_DIRS`. The pinned inventory in
 - **Real tmux:** `attach_real_test.go` already runs the real attach line on a
   scratch server. Add a made-up `TERM` with a sent entry, and the same without
   one, which must end with the message of section 6.
-- **Matcher:** each of the five refusals, split at every byte boundary; an
-  error exit with other text, and a clean exit with the text on screen, both
-  add nothing.
+- **Matcher:** each of the five refusals, split at every byte boundary. Other
+  text, the text inside a line, on a drawn screen or in 4096 bytes or more, and
+  a clean exit after a refusal all add nothing.
 - **Search order, on Linux:** send a changed entry under a name the host has,
   such as `xterm`, and fail if `tmux` uses the sent value. A name that exists
   only in scratch proves the other half. The Linux job must fail, not skip,
