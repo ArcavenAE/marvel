@@ -27,6 +27,10 @@ func freehandLaunches(t *testing.T) map[string]string {
 		"quoted prompt": func(c *marvelruntime.LaunchContext) {
 			c.Session.Runtime.Prompt = "it's \"done\"; $(true) & |\n#"
 		},
+		"command key source": func(c *marvelruntime.LaunchContext) {
+			c.Session.Runtime.Command = "/opt/bin/wrapper"
+			c.Session.Runtime.Freehand = &api.FreehandRuntime{Guard: guard, KeySource: api.FreehandKeyCommand}
+		},
 		"refused for no prompt": func(c *marvelruntime.LaunchContext) { c.Session.Runtime.Prompt = "" },
 		"refused for tcc_deny":  func(c *marvelruntime.LaunchContext) { c.Role.TCCDeny = &off },
 		"refused for the model": func(c *marvelruntime.LaunchContext) { c.Session.Runtime.Args = []string{"--model", "x"} },

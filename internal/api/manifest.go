@@ -583,6 +583,9 @@ func validateManifest(m *Manifest) (*Manifest, error) {
 			if err := r.Runtime.Goose.Validate(); err != nil {
 				return nil, fmt.Errorf("parse manifest: team[%d].role[%d].%w", i, j, err)
 			}
+			if err := r.Runtime.Freehand.Validate(); err != nil {
+				return nil, fmt.Errorf("parse manifest: team[%d].role[%d].%w", i, j, err)
+			}
 			if err := r.Runtime.validateGooseHeadlessPrompt(); err != nil {
 				return nil, fmt.Errorf("parse manifest: team[%d].role[%d].%w", i, j, err)
 			}

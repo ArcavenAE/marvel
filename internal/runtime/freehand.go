@@ -33,6 +33,7 @@ const (
 	freehandRefuseModelRoute      = "model-route"
 	freehandRefuseRoleArgs        = "role-args"
 	freehandRefuseNoCredential    = "no-credential"
+	freehandRefuseKeySource       = "key-source"
 )
 
 const (
@@ -104,7 +105,11 @@ func (f *Freehand) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 	}
 	// The launch is one simple command: a shell that checks the key and then
 	// becomes freehand, with freehand's words as its arguments.
-	cmd := "/bin/sh -c " + shellQuote(freehandKeyTest()+`exec "$@"`) + " sh " + buildCommand(binary, args)
+	script := `exec "$@"`
+	if !freehandCommandSuppliesKey(rt) {
+		script = freehandKeyTest() + script
+	}
+	cmd := "/bin/sh -c " + shellQuote(script) + " sh " + buildCommand(binary, args)
 	if headless {
 		// The task is the last argument, so stdin is never read.
 		cmd += " < " + shellQuote(os.DevNull)
@@ -144,7 +149,23 @@ func freehandCheck(ctx *LaunchContext) (freehandRoute, string) {
 	if !freehandRoleArgsAllowed(rt.Args) {
 		return freehandRoute{}, freehandRefuseRoleArgs
 	}
+	if freehandCommandSuppliesKey(rt) && !freehandHasOwnCommand(rt) {
+		return freehandRoute{}, freehandRefuseKeySource
+	}
 	return route, ""
+}
+
+// freehandCommandSuppliesKey reports whether the role's command, not marvel,
+// puts the key in the environment (runtime.freehand.key_source).
+func freehandCommandSuppliesKey(rt api.Runtime) bool {
+	return rt.Freehand != nil && rt.Freehand.KeySource == api.FreehandKeyCommand
+}
+
+// freehandHasOwnCommand reports whether the role names a command other than
+// freehand itself, which could read no key.
+func freehandHasOwnCommand(rt api.Runtime) bool {
+	words := strings.Fields(rt.Command)
+	return len(words) > 0 && filepath.Base(words[0]) != "freehand"
 }
 
 // freehandRoleArgsAllowed reports whether args hold only what a role may pass:

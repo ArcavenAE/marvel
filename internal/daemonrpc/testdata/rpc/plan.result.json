@@ -55,7 +55,8 @@
               "DirectorCommand": "DirectorCommand"
             },
             "Freehand": {
-              "Guard": "Guard"
+              "Guard": "Guard",
+              "KeySource": "KeySource"
             }
           },
           "State": "State",
