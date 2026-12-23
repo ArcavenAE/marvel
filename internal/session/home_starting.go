@@ -1,7 +1,6 @@
 package session
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -93,7 +92,11 @@ func (m *Manager) beingRemoved(dir string) bool {
 	return err == nil && isRecorded(fi, statAll(removing))
 }
 
+// beingRemovedEnding ends removalRefusal. refuseHome reads it: that hold needs
+// nothing from anyone.
+const beingRemovedEnding = " is being removed"
+
 // removalRefusal says why a home being removed is not used yet.
 func removalRefusal(home string) string {
-	return fmt.Sprintf("harness home %s is being removed; the seat starts on a later pass", home)
+	return "harness home " + home + beingRemovedEnding
 }
