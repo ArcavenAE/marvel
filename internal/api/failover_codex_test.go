@@ -57,11 +57,11 @@ func parseCodexFailovers(failovers string) (*Manifest, error) {
 func TestAPolicyNamingACodexRoleOrAccountIsRefusedAndSaysCodexIsNotDesigned(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, body string }{
-		{"scope is a codex team", "failovers:\n- name: p\n  scope: {team: codex-team}\n  accounts: [codex-a, codex-b]\n"},
-		{"scope narrows to a codex role", "failovers:\n- name: p\n  scope: {team: mixed-team, roles: [coder]}\n  accounts: [codex-a, codex-b]\n"},
-		{"scope is a team that has a codex role", "failovers:\n- name: p\n  scope: {team: mixed-team}\n  accounts: [ultra-a, ultra-b]\n"},
-		{"a codex team lists claude accounts", "failovers:\n- name: p\n  scope: {team: codex-team}\n  accounts: [ultra-a, ultra-b]\n"},
-		{"a claude scope lists a codex account", "failovers:\n- name: p\n  scope: {team: claude-team}\n  accounts: [ultra-a, codex-a]\n"},
+		{"scope is a codex team", "failovers:\n- name: p\n  scope: {team: codex-team}\n  accounts: [codex-a, codex-b]\n  action: relogin\n"},
+		{"scope narrows to a codex role", "failovers:\n- name: p\n  scope: {team: mixed-team, roles: [coder]}\n  accounts: [codex-a, codex-b]\n  action: relogin\n"},
+		{"scope is a team that has a codex role", "failovers:\n- name: p\n  scope: {team: mixed-team}\n  accounts: [ultra-a, ultra-b]\n  action: relogin\n"},
+		{"a codex team lists claude accounts", "failovers:\n- name: p\n  scope: {team: codex-team}\n  accounts: [ultra-a, ultra-b]\n  action: relogin\n"},
+		{"a claude scope lists a codex account", "failovers:\n- name: p\n  scope: {team: claude-team}\n  accounts: [ultra-a, codex-a]\n  action: relogin\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -85,7 +85,7 @@ func TestADeclaredCodexAccountNoPolicyNamesIsAccepted(t *testing.T) {
 	if _, err := parseCodexFailovers(""); err != nil {
 		t.Errorf("a manifest with codex accounts and no policy was refused: %v", err)
 	}
-	if _, err := parseCodexFailovers("failovers:\n- name: p\n  scope: {team: claude-team}\n  accounts: [ultra-a, ultra-b]\n"); err != nil {
+	if _, err := parseCodexFailovers("failovers:\n- name: p\n  scope: {team: claude-team}\n  accounts: [ultra-a, ultra-b]\n  action: relogin\n"); err != nil {
 		t.Errorf("a claude-only policy beside codex accounts was refused: %v", err)
 	}
 }
