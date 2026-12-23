@@ -45,7 +45,7 @@ func main() {
 	workspace := flag.String("workspace", "default", "workspace name")
 	team := flag.String("team", "default", "team name")
 	role := flag.String("role", "", "role name")
-	echo := flag.Bool("echo", false, "print each line typed into the simulator; off, it reads no input")
+	echo := flag.Bool("echo", false, "print each short demo line typed into the simulator; off, it reads no input")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(versionLine(version, channel))

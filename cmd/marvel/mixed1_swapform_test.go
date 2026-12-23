@@ -51,15 +51,18 @@ func mixed1SwapOrRefuse(t *testing.T, manifest string) {
 // An args array may close on its last element's line.
 func TestMixed1SwapArgsClosingOnAnElementLine(t *testing.T) {
 	t.Parallel()
-	manifest := strings.Replace(mixed1SwapFixture, `      "--tools", "Bash",
+	closed := strings.Replace(mixed1SwapFixture, `      "--tools", "Bash",
     ]
 `, `      "--tools", "Bash"]
 `, 1)
-	manifest = strings.Replace(manifest, `    args = ["-m", "opencode/some-model"]
+	manifest := strings.Replace(closed, `    args = ["-m", "opencode/some-model"]
 `, `    args = [
       "-m", "opencode/some-model",
     ]
 `, 1)
+	if closed == mixed1SwapFixture || manifest == closed {
+		t.Fatal("one of the fixture's args arrays was not found")
+	}
 	mixed1SwapOrRefuse(t, manifest)
 }
 

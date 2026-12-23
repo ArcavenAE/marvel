@@ -1,4 +1,5 @@
 # One team across harnesses: a claude supervisor and an opencode seat.
+# This team has not yet been run with the real harnesses.
 #
 #   export PATH="$PWD/bin:$PATH"
 #   ./bin/marvel daemon &
@@ -10,9 +11,16 @@
 # The supervisor runs marvel by name, so marvel must be on PATH when the daemon
 # starts; the export above does that for a build in this checkout.
 #
-# The supervisor may run marvel get, inject, capture and kill, and nothing else
-# that needs permission. The opencode seat may run no tool. codex and goose are
-# not in this team yet. docs/media/mixed1.tape records it with simulators.
+# The supervisor may run marvel get, inject, capture and kill. It loads project
+# settings only, so your own user allow rules do not come in; a project settings
+# file in the working folder, or managed settings, can still add rules. Settings
+# you keep at user level, such as provider variables, do not reach it either.
+#
+# The opencode seat denies its tools. Your own opencode settings are merged with
+# these and can still allow a tool.
+#
+# codex and goose are not in this team yet. docs/media/mixed1.tape records it
+# with simulators.
 
 [workspace]
 name = "mixed"
@@ -24,11 +32,14 @@ name = "crew"
   name = "supervisor"
   replicas = 1
   restart_policy = "never"
+  settings_sources = ["project"]
 
     [team.role.runtime]
     image = "claude"
     command = "claude"
     context_feed = "statusline"
+    # After marvel shift the opencode seat's name changes, so the rules below
+    # need the new name.
     args = [
       "--model", "sonnet",
       "--tools", "Bash",
@@ -53,6 +64,6 @@ name = "crew"
     args = ["-m", "opencode/deepseek-v4-flash-free"]
 
       [team.role.runtime.env]
-      OPENCODE_PERMISSION = '{"*":"deny"}'
+      OPENCODE_PERMISSION = '{"*":"deny","bash":"deny","edit":"deny","read":"deny","glob":"deny","grep":"deny","task":"deny","webfetch":"deny"}'
       OPENCODE_CONFIG_CONTENT = '{"share":"disabled"}'
       OPENCODE_DISABLE_CLAUDE_CODE = "1"

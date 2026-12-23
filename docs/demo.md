@@ -592,9 +592,15 @@ thinking block has no mapped v1 event kind), not a session failure.
 `examples/mixed-team.toml` is one interactive team on two harnesses: a claude
 supervisor and an opencode seat. The supervisor reaches the seat with the same
 commands an operator uses, `marvel inject` to send a task and `marvel capture`
-to read the answer, and it may run `marvel get`, `inject`, `capture` and `kill`
-and nothing else that needs permission. It runs `marvel` by name, so `marvel`
-must be on `PATH` when the daemon starts.
+to read the answer. It may run `marvel get`, `inject`, `capture` and `kill`. It
+runs `marvel` by name, so `marvel` must be on `PATH` when the daemon starts.
+This team has not yet been run with the real harnesses.
+
+The limits depend in part on your own setup. The supervisor loads project
+settings only, so your user allow rules do not come in, though a project
+settings file in the working folder, or managed settings, can add rules. The
+opencode seat denies its tools, but your own opencode settings are merged with
+the team's and can still allow one.
 
 ```sh
 export PATH="$PWD/bin:$PATH"   # before ./bin/marvel daemon
