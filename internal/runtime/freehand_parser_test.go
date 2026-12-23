@@ -253,3 +253,56 @@ func TestFreehandLinesWithNoMapping(t *testing.T) {
 		t.Errorf("unmapped = %q, want context_edit then transport_fallback and nothing for reasoning", got)
 	}
 }
+
+// A command the guard blocked is counted on session.ended, and the run that
+// ends done after it is still a clean end, as a goose run with a denial is.
+func TestFreehandGuardDenialIsCounted(t *testing.T) {
+	t.Parallel()
+	for _, fixture := range []string{"denial", "broken-config"} {
+		t.Run(fixture, func(t *testing.T) {
+			t.Parallel()
+			_, evs := freehandParse(t, "a guard denial is counted", freehandFixture(t, fixture))
+			end := freehandEnd(t, evs)
+			if end.Reason != "done" || end.ExitCode != 0 {
+				t.Errorf("end = %q exit %d, want a clean done", end.Reason, end.ExitCode)
+			}
+			want := []events.PermissionDenial{{Tool: "bash", CallID: "1"}}
+			if end.Metering == nil || !reflect.DeepEqual(end.Metering.PermissionDenials, want) {
+				t.Errorf("a guard denial is counted: metering = %+v, want denials %+v", end.Metering, want)
+			}
+		})
+	}
+}
+
+// Only a bash result that starts with the guard's words and the space after
+// them is a denial. The same words later in a result, without the space, or
+// from another tool are ordinary output.
+func TestFreehandDenialIsTheExactStartOfABashResult(t *testing.T) {
+	t.Parallel()
+	line := func(tool, result string) string {
+		return `{"type": "tool_start", "name": "` + tool + `", "args": {}}` + "\n" +
+			`{"type": "tool_end", "name": "` + tool + `", "result": "` + result + `"}` + "\n"
+	}
+	stream := line("bash", "bash: blocked by hook: one") +
+		line("bash", "said bash: blocked by hook: quoted") +
+		line("bash", "bash: blocked by hook:nospace") +
+		line("read_file", "bash: blocked by hook: a file's text") +
+		line("bash", "bash: blocked by hook: two") +
+		`{"type": "result", "status": "done", "usage": {}}` + "\n"
+	_, evs := freehandParse(t, "a denial is the exact start of a bash result", strings.NewReader(stream))
+
+	var ok []bool
+	for _, e := range evs {
+		if d, isResult := e.Data.(events.ToolResultData); isResult {
+			ok = append(ok, d.OK)
+		}
+	}
+	if want := []bool{false, true, true, true, false}; !reflect.DeepEqual(ok, want) {
+		t.Errorf("tool results ok = %v, want %v", ok, want)
+	}
+	end := freehandEnd(t, evs)
+	want := []events.PermissionDenial{{Tool: "bash", CallID: "1"}, {Tool: "bash", CallID: "5"}}
+	if end.Metering == nil || !reflect.DeepEqual(end.Metering.PermissionDenials, want) {
+		t.Errorf("a denial is the exact start of a bash result: metering = %+v, want denials %+v", end.Metering, want)
+	}
+}
