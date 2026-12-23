@@ -2646,6 +2646,7 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 		parser, perr := runtime.NewStreamParser(result.Stream.Format, runtime.StreamParserConfig{
 			AgentID:   sess.Key(),
 			Workspace: sess.Workspace,
+			Home:      sess.HarnessHome,
 		})
 		if perr != nil {
 			// The adapter named a format marvel cannot read. The session

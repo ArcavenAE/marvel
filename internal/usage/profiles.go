@@ -3,6 +3,7 @@ package usage
 import (
 	"github.com/arcavenae/marvel/internal/runtime/claudecode"
 	"github.com/arcavenae/marvel/internal/runtime/codex"
+	"github.com/arcavenae/marvel/internal/runtime/freehand"
 	"github.com/arcavenae/marvel/internal/runtime/opencode"
 )
 
@@ -28,6 +29,10 @@ type profile struct {
 	// noCacheWrite is true when the harness reports no cache-creation class at
 	// all, so a CW figure for it is unreported and not zero.
 	noCacheWrite bool
+	// recordsTotals is a harness that keeps its own running totals and level
+	// (freehand's meta.json). A total it has recorded never goes down, and
+	// the session-end total is taken where it is higher.
+	recordsTotals bool
 }
 
 // profiles is keyed on the Harness constant each parser package stamps
@@ -88,6 +93,13 @@ var profiles = map[string]profile{
 		vendorTotal:   false,
 		// Codex reports input and cached input and nothing for a cache write.
 		noCacheWrite: true,
+	},
+	freehand.Harness: {
+		// The parser reads meta.json, whose token classes are the session's
+		// running totals and whose level is a field of its own
+		// (RequestUsage.Level). No line names a model or a window.
+		cumulation:    CumulationSession,
+		recordsTotals: true,
 	},
 	opencode.Harness: {
 		// Measured against a live two-turn session: input fell from 6018

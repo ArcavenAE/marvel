@@ -44,6 +44,8 @@ type Config struct {
 	AgentID   string
 	Workspace string
 	Clock     func() time.Time
+	// Home is the seat's private FREEHAND_HOME. Empty reads no meta.json.
+	Home string
 }
 
 // Parser translates one freehand stream; construct a new one per session.
@@ -58,6 +60,8 @@ type Parser struct {
 	// the oldest open one.
 	calls int
 	open  []string
+	// reported is the model_calls of the last meta.json reading emitted.
+	reported int
 	// denied lists the calls the guard blocked, in stream order.
 	denied []events.PermissionDenial
 }
@@ -97,6 +101,8 @@ func (p *Parser) Parse(ctx context.Context, r io.Reader, emit func(events.Event)
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
+				// A run with no result line still has its last reading.
+				p.readUsage(emit)
 				return nil
 			}
 			return fmt.Errorf("read stream: %w", err)
@@ -147,7 +153,9 @@ func (p *Parser) handleLine(line []byte, emit func(events.Event)) {
 		}
 		emit(p.newEvent(events.KindSessionStarted, events.SessionStartedData{Resumed: l.Resumed}, nil))
 	case "model_call":
-		// Nothing marks the end of a turn, so no turn.completed is emitted.
+		// No line marks the end of a turn. A new request means the one before
+		// it is done, so its reading is taken here.
+		p.readUsage(emit)
 		emit(p.newEvent(events.KindTurnStarted, events.TurnData{}, nil))
 	case "text":
 		emit(p.newEvent(events.KindMessageDelta, events.MessageData{
@@ -223,6 +231,8 @@ func (p *Parser) handleResult(raw json.RawMessage, emit func(events.Event)) {
 			Text: events.TruncateString(res.Summary, events.MaxSummaryBytes),
 		}, nil))
 	}
+	// The reading goes first, so session.ended is the last event.
+	p.readUsage(emit)
 	data := events.SessionEndedData{
 		Reason: res.Status,
 		Usage:  events.Usage{In: usage.InputTokens, Out: usage.OutputTokens},
@@ -239,6 +249,30 @@ func (p *Parser) handleResult(raw json.RawMessage, emit func(events.Event)) {
 		data.Usage.Cost = &cost
 	}
 	emit(p.newEvent(events.KindSessionEnded, data, nil))
+}
+
+// readUsage emits turn.completed with the level and running totals meta.json
+// holds, once for each new count of model calls.
+func (p *Parser) readUsage(emit func(events.Event)) {
+	m, ok := readMeta(p.cfg.Home, p.sessionPath)
+	if !ok || m.Level <= 0 || m.ModelCalls == p.reported {
+		return
+	}
+	p.reported = m.ModelCalls
+	req := &events.RequestUsage{
+		// input_tokens already holds the cached ones.
+		Layout:          events.LayoutSubsumptive,
+		In:              m.InputTokens,
+		Out:             m.OutputTokens,
+		CacheReadIn:     m.CachedTokens,
+		CacheCreationIn: m.CacheWriteTokens,
+		Level:           m.Level,
+	}
+	if m.CostKnown {
+		cost := m.CostUSD
+		req.Cost = &cost
+	}
+	emit(p.newEvent(events.KindTurnCompleted, events.TurnData{Request: req}, nil))
 }
 
 func (p *Parser) parseError(err error, raw json.RawMessage) events.Event {

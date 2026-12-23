@@ -475,8 +475,9 @@ size for that overlap, or avoid shifting a team that sits at its ceiling.
 
 `max_tokens` caps prompt plus output plus reasoning tokens, and it counts
 only the sessions marvel can observe: token usage arrives on a harness
-stream, and only a stream-capable harness in headless mode publishes one
-(claude, codex, opencode today). A team where no role can report is refused
+stream, and marvel meters it for a headless claude, codex, opencode or
+freehand role (goose publishes a stream that marvel does not meter yet). A
+team where no role can report is refused
 at apply time rather than accepted with a ceiling nothing can ever report
 against; a `generic` role declaring `mode: headless` does not count, because
 that adapter has no stream to read. **It is a since-accounting-started

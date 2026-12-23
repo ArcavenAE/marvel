@@ -323,28 +323,6 @@ teams:
 			wantErr:   "no role runs a metered harness in headless mode",
 			workspace: "mutegoose",
 		},
-		{
-			// It streams, and nothing meters its tokens.
-			name: "a headless freehand role is still a mute gate",
-			manifest: `
-workspace:
-  name: mutefreehand
-teams:
-  - name: crew
-    budget:
-      max_tokens: 2000000
-    roles:
-      - name: crew
-        replicas: 1
-        runtime:
-          image: freehand
-          command: sleep
-          mode: headless
-          prompt: "review the diff"
-`,
-			wantErr:   "no role runs a metered harness in headless mode",
-			workspace: "mutefreehand",
-		},
 	}
 	for _, tt := range tests {
 		tt := tt
@@ -361,6 +339,34 @@ teams:
 				t.Errorf("a refused apply created workspace %q", tt.workspace)
 			}
 		})
+	}
+}
+
+// A headless freehand role was refused here as a mute gate. marvel now meters
+// its tokens from meta.json, so the same manifest is accepted on purpose.
+func TestHandleApplyAcceptsATokenCeilingForFreehand(t *testing.T) {
+	d := newHandlerDaemon(t)
+	resp := applyManifest(t, d, `
+workspace:
+  name: meteredfreehand
+teams:
+  - name: crew
+    budget:
+      max_tokens: 2000000
+    roles:
+      - name: crew
+        replicas: 1
+        runtime:
+          image: freehand
+          command: sleep
+          mode: headless
+          prompt: "review the diff"
+`)
+	if resp.Error != "" {
+		t.Fatalf("expected apply to be accepted, got %q", resp.Error)
+	}
+	if _, err := d.store.GetWorkspace("meteredfreehand"); err != nil {
+		t.Errorf("an accepted apply created no workspace: %v", err)
 	}
 }
 
