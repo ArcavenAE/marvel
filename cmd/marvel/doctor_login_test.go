@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"flag"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -85,6 +88,7 @@ func TestDoctorLoginStatePerHarness(t *testing.T) {
 		{"claude", "auth status", "out", say(`{\"loggedIn\": false}`, "1"), "FAIL", "claude auth login"},
 		{"claude", "auth status", "crashed", say("panic: "+loginSecret, "1"), "WARN", "unknown"},
 		{"claude", "auth status", "garbage on exit 0", say("hello "+loginSecret, "0"), "WARN", "unknown"},
+		{"claude", "auth status", "fragment in other text", say(`hint: expected {\"loggedIn\": true} from `+loginSecret, "0"), "WARN", "unknown"},
 		{"codex", "login status", "in", say("Logged in using ChatGPT "+loginSecret, "0"), "PASS", "not checked with the vendor"},
 		{"codex", "login status", "out", say("Not logged in", "1"), "FAIL", "codex login"},
 		{"codex", "login status", "error", say("Error checking login status: "+loginSecret, "1"), "WARN", "unknown"},
@@ -230,5 +234,83 @@ func TestDoctorHelpSaysUnknownDoesNotFail(t *testing.T) {
 	long := strings.Join(strings.Fields(doctorCmd().Long), " ")
 	if !strings.Contains(long, "An unknown login does not fail") {
 		t.Errorf("the help does not say that an unknown login does not fail:\n%s", long)
+	}
+}
+
+// A program that exits on its own just before the limit has answered, even when
+// something it started holds its output past the limit. Zero or not, its exit is
+// read, not called a timeout.
+func TestDoctorLoginAnswerAtTheLimitIsNotATimeout(t *testing.T) {
+	for name, tc := range map[string]struct{ text, code, status string }{
+		"exit zero":    {"Logged in using ChatGPT", "0", "PASS"},
+		"exit nonzero": {"Not logged in", "1", "FAIL"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			fakeHarness(t, dir, "codex", "sleep 9.3\necho '"+tc.text+"'\nsleep 3 &\nexit "+tc.code)
+			out, _ := loginDoctor(t, dir, "codex")
+			if l := lineWith(out, "login codex"); !strings.HasPrefix(l, tc.status) {
+				t.Errorf("login line = %q, want %s\n%s", l, tc.status, out)
+			}
+		})
+	}
+}
+
+// The helper process for the interrupt test: it runs one program the way doctor
+// does, until it is signaled. The script is passed after "--", since the test
+// guard clears the environment.
+func TestDoctorInterruptHelper(t *testing.T) {
+	if flag.NArg() != 1 {
+		t.Skip("only run as a helper process")
+	}
+	_, _ = runBounded("/bin/sh", flag.Arg(0))
+}
+
+// Interrupting doctor also stops the program it is waiting on.
+func TestDoctorInterruptStopsTheCommandItRuns(t *testing.T) {
+	for name, sig := range map[string]syscall.Signal{"interrupt": syscall.SIGINT, "terminate": syscall.SIGTERM} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			pidFile := filepath.Join(dir, "child.pid")
+			script := filepath.Join(dir, "hang.sh")
+			body := "sleep 8 &\necho $! >'" + pidFile + ".tmp'\nmv '" + pidFile + ".tmp' '" + pidFile + "'\nwait\n"
+			if err := os.WriteFile(script, []byte(body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			helper := exec.Command(os.Args[0], "-test.run=^TestDoctorInterruptHelper$", "-test.v", "--", script)
+			var helperOut bytes.Buffer
+			helper.Stdout, helper.Stderr = &helperOut, &helperOut
+			if err := helper.Start(); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func() { _ = helper.Wait(); close(done) }()
+			t.Cleanup(func() { _ = helper.Process.Kill(); <-done })
+
+			var pid int
+			for end := time.Now().Add(5 * time.Second); pid == 0; time.Sleep(20 * time.Millisecond) {
+				if b, err := os.ReadFile(pidFile); err == nil {
+					pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+				}
+				if time.Now().After(end) {
+					_ = helper.Process.Kill()
+					<-done
+					t.Fatalf("the helper's program never started:\n%s", helperOut.String())
+				}
+			}
+			if err := helper.Process.Signal(sig); err != nil {
+				t.Fatal(err)
+			}
+			for end := time.Now().Add(3 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(50 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatalf("the program's child %d outlived the signal", pid)
+				}
+			}
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Error("the helper did not end after the signal")
+			}
+		})
 	}
 }
