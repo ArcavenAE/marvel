@@ -184,17 +184,20 @@ func TestFreehandDiagnosticLinesMakeNoEvent(t *testing.T) {
 	}
 }
 
-// A crash or a signal can leave no result line. The parser ends with the stream
-// and claims no end of its own.
+// A crash or a signal can leave no result line. The parser ends with the stream,
+// claims no end of its own and says that no result came.
 func TestFreehandRunWithNoResultLineDoesNotEnd(t *testing.T) {
 	t.Parallel()
 	for _, fixture := range []string{"exception", "exit-sigterm"} {
 		t.Run(fixture, func(t *testing.T) {
 			t.Parallel()
 			_, evs := freehandParse(t, "a run with no result line has no end", freehandFixture(t, fixture))
-			want := []events.Kind{events.KindSessionStarted, events.KindTurnStarted}
+			want := []events.Kind{events.KindSessionStarted, events.KindTurnStarted, events.KindError}
 			if got := freehandKinds(evs); !reflect.DeepEqual(got, want) {
-				t.Errorf("kinds = %v, want %v", got, want)
+				t.Fatalf("kinds = %v, want %v", got, want)
+			}
+			if d, ok := evs[len(evs)-1].Data.(events.ErrorData); !ok || d.Kind != "no_result" {
+				t.Errorf("last event = %+v, want an error of kind no_result", evs[len(evs)-1].Data)
 			}
 		})
 	}

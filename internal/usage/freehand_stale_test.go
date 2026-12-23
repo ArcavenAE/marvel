@@ -40,9 +40,12 @@ func TestFreehandStaleWhenCallsGoOn(t *testing.T) {
 			var total int
 			freehandSteps(t, a, func(dir string) []streamStep {
 				return []streamStep{
-					// The first call has ended with a good reading behind it.
-					{line: freehandCall, before: func() { stop(t, dir) }},
-					{line: freehandCall, before: func() { atOneCall = teamPartial(a) }},
+					// The first call took a good reading. freehand saves
+					// meta.json as a call ends, and here it no longer does.
+					{line: freehandCall, before: func() {
+						atOneCall = teamPartial(a)
+						stop(t, dir)
+					}},
 					{line: freehandCall, before: func() {
 						atTwoCalls = teamPartial(a)
 						total = a.TeamSpend(testCoords.Workspace, testCoords.Team).PromptTokens
@@ -151,9 +154,9 @@ func TestFreehandStaleWhenForgottenMidRun(t *testing.T) {
 	t.Parallel()
 	a, _, _ := newTestAccountant(t, Table{})
 	var before, after bool
-	freehandSteps(t, a, func(string) []streamStep {
+	freehandSteps(t, a, func(dir string) []streamStep {
 		return []streamStep{
-			{line: freehandCall},
+			{line: freehandCall, before: advance(t, dir, 9)},
 			{line: "\n", before: func() {
 				before = teamPartial(a)
 				a.Forget(testCoords.AgentID)
