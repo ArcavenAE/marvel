@@ -109,7 +109,7 @@ the level fold. A resumed run that succeeds reports `replied`, not `done`.
 | Key | Holds |
 |---|---|
 | `model_calls` | model requests that were answered, compaction requests included |
-| `tool_calls` | tool calls run |
+| `tool_calls` | tool calls made, ones the hook refused included |
 | `input_tokens` | input tokens, cached ones included |
 | `cached_tokens` | the part of the input read from cache |
 | `cache_write_tokens` | tokens reported as written to cache |
