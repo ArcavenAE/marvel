@@ -41,7 +41,7 @@ func (r *attachRefusal) Write(p []byte) (int, error) {
 // output under the limit that holds no escape byte: tmux draws a screen with
 // escape sequences and prints a refusal without any.
 func (r *attachRefusal) hint(term string) string {
-	if r.long || bytes.IndexByte(r.seen, 0x1b) >= 0 {
+	if bytes.IndexByte(r.seen, 0x1b) >= 0 {
 		return ""
 	}
 	// The first three come from the tmux client as they are, the last two
