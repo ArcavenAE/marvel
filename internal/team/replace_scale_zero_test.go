@@ -52,3 +52,27 @@ func TestScaleZeroNoReplacementKeepsNewerFailedRow(t *testing.T) {
 		t.Fatalf("plan deletes %v, want the two live seats %v", got, want)
 	}
 }
+
+// A live seat outside the replacement is still shed; the newer failed row is
+// not shed with it.
+func TestScaleZeroReplacementStillShedsTheUnpairedSeat(t *testing.T) {
+	f := newReplFixture(t, "scale0c")
+	sibling := f.seedSeat(3, 1, 3*time.Hour, 0)
+	pred := f.seedSeat(0, 1, 2*time.Hour, 0)
+	f.entry(pred, 1, "operator", true, f.clock.Now())
+	seedSession(t, f.store, api.Session{
+		Name: "squad-" + testShiftRole + "-g1-2", Workspace: f.ws(), Team: "squad",
+		Role: testShiftRole, Generation: 1, State: api.SessionFailed,
+		CreatedAt: f.clock.Now().Add(time.Minute),
+	})
+	if err := f.store.UpdateTeam(f.teamKey, func(l *api.Team) error {
+		l.Roles[0].Replicas = 0
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := sessionKeys(f.plan().Delete)
+	if want := []string{sibling.Key()}; !slices.Equal(got, want) {
+		t.Fatalf("plan deletes %v, want only the unpaired live seat %v", got, want)
+	}
+}
