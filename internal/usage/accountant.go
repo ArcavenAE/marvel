@@ -446,6 +446,8 @@ func (a *Accountant) fold(c Coords, ev rtevents.Event, prof profile) foldResult 
 	// terminal result line as a level (see doc.go), arriving through a
 	// different door: here every sample is a total, not just the last one,
 	// so there is no terminal marker to catch it.
+	// A harness that records its level beside those totals (recordsTotals)
+	// is the exception: its level is taken as said, never derived from them.
 	//
 	// Codex is the measured case. `codex exec --json` turn.completed
 	// reports the session's accumulated usage. In this repo's own
