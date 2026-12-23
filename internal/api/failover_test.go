@@ -57,7 +57,17 @@ const goodPolicy = `failovers:
 - name: alpha-off-ultra
   scope: {team: alpha}
   accounts: [ultra-a, enterprise]
+  action: relogin
 `
+
+// reloginUnless is a policy's extra keys, with action relogin when they name
+// none: these tests are not about the default action.
+func reloginUnless(extra string) string {
+	if strings.Contains(extra, "action:") {
+		return extra
+	}
+	return "  action: relogin\n" + extra
+}
 
 func parseFailovers(t *testing.T, failovers string) (*Manifest, error) {
 	t.Helper()
@@ -112,6 +122,7 @@ name = "alpha"
 name = "alpha-off-ultra"
 mode = "dry-run"
 accounts = ["ultra-a", "enterprise"]
+action = "relogin"
 cooldown = "6h"
   [failover.scope]
   team = "alpha"
@@ -139,23 +150,23 @@ cooldown = "6h"
 func TestTheFailoversSectionRefusesWhatItCannotUse(t *testing.T) {
 	t.Parallel()
 	pol := func(extra string) string {
-		return "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [ultra-a, enterprise]\n" + extra
+		return "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [ultra-a, enterprise]\n" + reloginUnless(extra)
 	}
 	for _, tc := range []struct{ name, body, want string }{
-		{"no name", "failovers:\n- scope: {team: alpha}\n  accounts: [ultra-a, enterprise]\n", "name"},
-		{"name not addressable", "failovers:\n- name: Bad Name\n  scope: {team: alpha}\n  accounts: [ultra-a, enterprise]\n", "name"},
-		{"duplicate name", goodPolicy + "- name: alpha-off-ultra\n  scope: {team: beta}\n  accounts: [open-a, enterprise]\n", "duplicate"},
+		{"no name", "failovers:\n- scope: {team: alpha}\n  accounts: [ultra-a, enterprise]\n  action: relogin\n", "name"},
+		{"name not addressable", "failovers:\n- name: Bad Name\n  scope: {team: alpha}\n  accounts: [ultra-a, enterprise]\n  action: relogin\n", "name"},
+		{"duplicate name", goodPolicy + "- name: alpha-off-ultra\n  scope: {team: beta}\n  accounts: [open-a, enterprise]\n  action: relogin\n", "duplicate"},
 		{"unknown mode", pol("  mode: sometimes\n"), "mode"},
 		{"unknown action", pol("  action: teleport\n"), "action"},
-		{"no scope team", "failovers:\n- name: p\n  accounts: [ultra-a, enterprise]\n", "scope.team"},
-		{"scope team not in the manifest", "failovers:\n- name: p\n  scope: {team: nowhere}\n  accounts: [ultra-a, enterprise]\n", "nowhere"},
-		{"scope role not in the team", "failovers:\n- name: p\n  scope: {team: alpha, roles: [ghost]}\n  accounts: [ultra-a, enterprise]\n", "ghost"},
-		{"one account", "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [ultra-a]\n", "accounts"},
-		{"account listed twice", "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [ultra-a, ultra-a]\n", "twice"},
-		{"account not declared", "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [ultra-a, nowhere-login]\n", "nowhere-login"},
-		{"account of another harness", "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [ultra-a, open-a]\n", "harness"},
-		{"primary is unmetered", "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [enterprise, ultra-a]\n", "metered"},
-		{"primary harness sends no reading", "failovers:\n- name: p\n  scope: {team: beta}\n  accounts: [open-a, open-b]\n", "reading"},
+		{"no scope team", "failovers:\n- name: p\n  accounts: [ultra-a, enterprise]\n  action: relogin\n", "scope.team"},
+		{"scope team not in the manifest", "failovers:\n- name: p\n  scope: {team: nowhere}\n  accounts: [ultra-a, enterprise]\n  action: relogin\n", "nowhere"},
+		{"scope role not in the team", "failovers:\n- name: p\n  scope: {team: alpha, roles: [ghost]}\n  accounts: [ultra-a, enterprise]\n  action: relogin\n", "ghost"},
+		{"one account", "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [ultra-a]\n  action: relogin\n", "accounts"},
+		{"account listed twice", "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [ultra-a, ultra-a]\n  action: relogin\n", "twice"},
+		{"account not declared", "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [ultra-a, nowhere-login]\n  action: relogin\n", "nowhere-login"},
+		{"account of another harness", "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [ultra-a, open-a]\n  action: relogin\n", "harness"},
+		{"primary is unmetered", "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [enterprise, ultra-a]\n  action: relogin\n", "metered"},
+		{"primary harness sends no reading", "failovers:\n- name: p\n  scope: {team: beta}\n  accounts: [open-a, open-b]\n  action: relogin\n", "reading"},
 		{"hysteresis is zero", pol("  failback: {when: below, below: 95}\n"), "below"},
 		{"below with no when below", pol("  failback: {when: reset, below: 40}\n"), "below"},
 		{"when below with no below", pol("  failback: {when: below}\n"), "below"},
@@ -172,8 +183,8 @@ func TestTheFailoversSectionRefusesWhatItCannotUse(t *testing.T) {
 		{"mirror is not a team", pol("  action: swap-team\n  mirror: nowhere\n"), "nowhere"},
 		{"mirror is the scope team", pol("  action: swap-team\n  mirror: alpha\n"), "mirror"},
 		{"relogin with a mirror", pol("  mirror: alpha-ent\n"), "mirror"},
-		{"two policies on one team", goodPolicy + "- name: other\n  scope: {team: alpha}\n  accounts: [ultra-b, enterprise]\n", "overlap"},
-		{"a role-narrowed policy over a whole-team one", goodPolicy + "- name: other\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n", "overlap"},
+		{"two policies on one team", goodPolicy + "- name: other\n  scope: {team: alpha}\n  accounts: [ultra-b, enterprise]\n  action: relogin\n", "overlap"},
+		{"a role-narrowed policy over a whole-team one", goodPolicy + "- name: other\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n  action: relogin\n", "overlap"},
 	} {
 		_, err := ParseManifestBytes([]byte(failoverBase + tc.body))
 		if err == nil {
@@ -194,12 +205,15 @@ func TestPoliciesWithDisjointScopesAreAccepted(t *testing.T) {
 - name: sup
   scope: {team: alpha, roles: [supervisor]}
   accounts: [ultra-a, enterprise]
+  action: relogin
 - name: bld
   scope: {team: alpha, roles: [builder]}
   accounts: [ultra-b, enterprise]
+  action: relogin
 - name: ent
   scope: {team: alpha-ent}
   accounts: [ultra-a, enterprise]
+  action: relogin
 `
 	if _, err := parseFailovers(t, body); err != nil {
 		t.Fatalf("disjoint scopes were refused: %v", err)
@@ -244,7 +258,7 @@ func TestAPolicyShowsDisabledDryRunOrEnabled(t *testing.T) {
 		{"  mode: enabled\n", "enabled"},
 	} {
 		s := NewStore()
-		body := "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [ultra-a, enterprise]\n" + tc.extra
+		body := "failovers:\n- name: p\n  scope: {team: alpha}\n  accounts: [ultra-a, enterprise]\n" + reloginUnless(tc.extra)
 		if err := mustFailovers(t, body).Apply(s); err != nil {
 			t.Fatalf("apply %q: %v", tc.extra, err)
 		}

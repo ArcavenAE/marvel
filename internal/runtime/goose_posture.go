@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"golang.org/x/sys/unix"
 )
 
 // The refusal reasons of a goose launch, seven in all: v1's five and v1.1's two
@@ -81,8 +82,9 @@ func gooseRefusal(ctx *LaunchContext) string {
 }
 
 // executableFile reports whether path names, through any links, a regular file
-// with an execute bit.
+// that the user marvel runs as may execute. access(2) answers for that user; an
+// execute bit alone may be someone else's.
 func executableFile(path string) bool {
 	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 && unix.Access(path, unix.X_OK) == nil
 }
