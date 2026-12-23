@@ -292,32 +292,54 @@ func WalkPath(p string, visit func(place string, link bool, hops int) error) (en
 }
 
 // placesOnTheWay are where path leads, and every link on the way there with
-// whatever is passed after the first.
-func placesOnTheWay(path string) []string {
+// whatever is passed after the first. A walk that ends in an error after a link
+// is an error, since what lies past that point was not seen.
+func placesOnTheWay(path string) ([]string, error) {
 	out := []string{realOr(path), filepath.Join(realOr(filepath.Dir(path)), filepath.Base(path))}
-	end, _, err := WalkPath(path, func(place string, link bool, hops int) error {
+	end, hops, err := WalkPath(path, func(place string, link bool, hops int) error {
 		if link || hops > 0 {
 			out = append(out, place)
 		}
 		return nil
 	})
-	if err == nil {
+	switch {
+	case err == nil:
 		out = append(out, end)
+	case hops > 0:
+		return nil, err
+	}
+	return out, nil
+}
+
+// RoleProfile is a role and a file it names that no seat may write: its
+// sandbox profile or its guard.
+type RoleProfile struct{ Role, Kind, Path string }
+
+const (
+	profileFile = "sandbox profile"
+	guardFile   = "guard file"
+)
+
+// roleFiles are the files a role names.
+func roleFiles(role, profile string, freehand *FreehandRuntime) []RoleProfile {
+	var out []RoleProfile
+	if profile != "" {
+		out = append(out, RoleProfile{role, profileFile, profile})
+	}
+	if freehand != nil && freehand.Guard != "" {
+		out = append(out, RoleProfile{role, guardFile, freehand.Guard})
 	}
 	return out
 }
 
-// RoleProfile is a role and the sandbox profile file it names.
-type RoleProfile struct{ Role, Path string }
-
-// StoredProfiles are the profile files of the stored roles, skip holding the
-// teams being replaced.
+// StoredProfiles are the profile and guard files of the stored roles, skip
+// holding the teams being replaced.
 func StoredProfiles(teams []Team, skip map[string]bool) []RoleProfile {
 	var out []RoleProfile
 	for _, t := range teams {
 		for _, r := range t.Roles {
-			if r.SandboxProfile != "" && !skip[t.Workspace+"/"+t.Name] {
-				out = append(out, RoleProfile{t.Workspace + "/" + t.Name + "/" + r.Name, r.SandboxProfile})
+			if !skip[t.Workspace+"/"+t.Name] {
+				out = append(out, roleFiles(t.Workspace+"/"+t.Name+"/"+r.Name, r.SandboxProfile, r.Runtime.Freehand)...)
 			}
 		}
 	}
@@ -325,18 +347,23 @@ func StoredProfiles(teams []Team, skip map[string]bool) []RoleProfile {
 }
 
 // CheckProfileFiles refuses an entry or a handoff folder that covers a role's
-// own profile file, or any link on the way to it from the path the role names.
+// own profile or guard file, or any link on the way to it from the path the
+// role names, and a path that cannot be followed to its end.
 func CheckProfileFiles(entries []ScopeEntry, handoffDir string, profiles []RoleProfile) error {
 	// A folder covers what is beneath it; the folder itself is not on the way.
 	under := func(at, folder string) bool { return at != folder && pathWithin(at, folder) }
 	for _, p := range profiles {
-		for _, at := range placesOnTheWay(p.Path) {
+		places, err := placesOnTheWay(p.Path)
+		if err != nil {
+			return fmt.Errorf("the path to the %s of %s, %q, cannot be followed to its end: %w", p.Kind, p.Role, p.Path, err)
+		}
+		for _, at := range places {
 			covered := handoffDir != "" && under(at, realOr(handoffDir))
 			for _, e := range entries {
 				covered = covered || (e.Folder && under(at, e.Path)) || (!e.Folder && at == e.Path)
 			}
 			if covered {
-				return fmt.Errorf("the seat could write the sandbox profile of %s, %q, or a link on the way to it", p.Role, p.Path)
+				return fmt.Errorf("the seat could write the %s of %s, %q, or a link on the way to it", p.Kind, p.Role, p.Path)
 			}
 		}
 	}
@@ -351,9 +378,7 @@ func (m *Manifest) checkProfileFiles(h ScopeHost, existing []Team) error {
 	var scopes []*WriteScope
 	for _, t := range m.Teams {
 		for _, r := range t.Roles {
-			if r.SandboxProfile != "" {
-				profiles = append(profiles, RoleProfile{m.Workspace.Name + "/" + t.Name + "/" + r.Name, r.SandboxProfile})
-			}
+			profiles = append(profiles, roleFiles(m.Workspace.Name+"/"+t.Name+"/"+r.Name, r.SandboxProfile, r.Runtime.Freehand)...)
 			if r.writeScope != nil {
 				scopes = append(scopes, r.writeScope)
 			}

@@ -193,6 +193,8 @@ type Manager struct {
 	// means the store.
 	startRecordPut func(string, *api.StartRecord) error
 	pendingRowDrop func(string) error
+	// leftRows are the pending rows of stopped starts whose removal failed.
+	leftRows sync.Map
 
 	// homePrepMu and startingHomes keep the home sweep off the home of a seat
 	// that is starting (home_starting.go). homeMu guards startingHomes.
@@ -1572,6 +1574,22 @@ func (m *Manager) dropPendingRow(key string) error {
 	return m.store.DeleteSession(key)
 }
 
+// dropLeftRows removes the pending rows a stopped start could not. No start can
+// own such a row: a new one for the same key fails while the row is there.
+func (m *Manager) dropLeftRows() {
+	m.leftRows.Range(func(k, _ any) bool {
+		key := k.(string)
+		if sess, err := m.store.GetSession(key); err == nil && sess.State == api.SessionPending && sess.PaneID == "" {
+			if err := m.dropPendingRow(key); err != nil {
+				log.Printf("session %s: its pending row still could not be removed: %v", key, err)
+				return true
+			}
+		}
+		m.leftRows.Delete(key)
+		return true
+	})
+}
+
 // Create creates a new session: registers it in the store, ensures the tmux
 // session exists, and spawns a pane running the runtime command.
 func (m *Manager) Create(sess *api.Session) error {
@@ -1660,7 +1678,10 @@ func (m *Manager) Create(sess *api.Session) error {
 	// the wait and the pane, so a later apply or start sees it from here on and
 	// a daemon that stops in between still has it. No record, no start.
 	if err := m.storeStartRecord(sess.Key(), sess.Started); err != nil {
-		_ = m.dropPendingRow(sess.Key())
+		if derr := m.dropPendingRow(sess.Key()); derr != nil {
+			log.Printf("session %s: its pending row could not be removed, a later pass tries again: %v", sess.Key(), derr)
+			m.leftRows.Store(sess.Key(), true)
+		}
 		m.teardownViews(sess.Key())
 		if plan.sandbox != nil {
 			_ = os.Remove(plan.sandbox.copyPath)
@@ -2546,6 +2567,11 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 	adapter := m.adapters.Resolve(sess.Runtime.Name)
 	// freehand by name under another adapter would run with none of its checks.
 	if stub := runtime.FreehandNamedElsewhere(sess.Runtime, adapter.Name()); stub != "" {
+		// A seat that was to start under a sandbox is held with that reason:
+		// the refusal stub is never wrapped.
+		if role.WritePaths != nil || role.SandboxProfile != "" {
+			return launchPlan{sandboxFail: &sandboxFailure{reason: RefusalSandboxPrepare, msg: fmt.Sprintf("not started: %s/%s %s and %s", sess.Team, sess.Role, sandboxKey(*role), runtime.FreehandNotItsAdapter())}}
+		}
 		refused := m.directPlan(sess)
 		refused.command = stub
 		return refused
@@ -3426,6 +3452,7 @@ func (m *Manager) SurvivingPanes() (map[string]bool, error) {
 // The team controller's reconcileRole additionally clears Crashed
 // markers for a role at the moment it spawns a replacement.
 func (m *Manager) ReapDead() []ReapedSession {
+	m.dropLeftRows()
 	var reaped []ReapedSession
 	sessions := m.store.ListSessions()
 	// Keys this pass has already marked Crashed. The snapshot above still
