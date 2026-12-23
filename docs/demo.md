@@ -587,6 +587,26 @@ Minor: the claude adapter logged one `agent.error` "unmapped: assistant thinking
 block (no v1 event kind)" during the verified run. It is a benign parse gap (a
 thinking block has no mapped v1 event kind), not a session failure.
 
+### One team across harnesses
+
+`examples/mixed-team.toml` is one interactive team on two harnesses: a claude
+supervisor and an opencode seat. The supervisor reaches the seat with the same
+commands an operator uses, `marvel inject` to send a task and `marvel capture`
+to read the answer, and it may run `marvel get`, `inject`, `capture` and `kill`
+and nothing else.
+
+```sh
+./bin/marvel work examples/mixed-team.toml
+./bin/marvel get sessions
+./bin/marvel inject mixed/crew-supervisor-g1-0 "Run marvel get sessions, then ask mixed/crew-opencode-g1-0 to reply with one line." -e
+./bin/marvel capture mixed/crew-supervisor-g1-0
+```
+
+It needs both harnesses logged in or on a free model. codex and goose are not
+in the team yet. The recorded reel, `docs/media/mixed1.tape`, runs this
+manifest with each harness swapped for `marvel-simulator`, so it shows the
+commands and the replacement of a seat and no model answering.
+
 ---
 
 ## Act 3 — Control plane

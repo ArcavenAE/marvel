@@ -53,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tape: [c1, e1, e2, hero, m3, secops1]
+        tape: [c1, e1, e2, hero, m3, mixed1, secops1]
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -133,7 +133,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tape: [c1, e1, e2, hero, m3, secops1]
+        tape: [c1, e1, e2, hero, m3, mixed1, secops1]
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0

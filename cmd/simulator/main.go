@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"flag"
@@ -44,6 +45,7 @@ func main() {
 	workspace := flag.String("workspace", "default", "workspace name")
 	team := flag.String("team", "default", "team name")
 	role := flag.String("role", "", "role name")
+	echo := flag.Bool("echo", false, "print each line typed into the simulator; off, it reads no input")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(versionLine(version, channel))
@@ -136,6 +138,17 @@ func main() {
 
 	fmt.Printf("[agent %s] starting | workspace=%s team=%s role=%s tick=%dms\n",
 		*name, *workspace, *team, *role, *tickMs)
+
+	// A demo types a task into a seat and shows that it arrived. Nothing acts
+	// on the line.
+	if *echo {
+		go func() {
+			lines := bufio.NewScanner(os.Stdin)
+			for lines.Scan() {
+				fmt.Printf("[agent %s] received: %s\n", *name, lines.Text())
+			}
+		}()
+	}
 
 	engine.Run(ctx, time.Duration(*tickMs)*time.Millisecond)
 }

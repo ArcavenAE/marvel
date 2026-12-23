@@ -1,0 +1,54 @@
+# One team across harnesses: a claude supervisor and an opencode seat.
+#
+#   ./bin/marvel daemon &
+#   ./bin/marvel work examples/mixed-team.toml
+#   ./bin/marvel inject mixed/crew-supervisor-g1-0 \
+#     "Run marvel get sessions, then ask mixed/crew-opencode-g1-0 to reply with one line." -e
+#   ./bin/marvel capture mixed/crew-supervisor-g1-0
+#
+# The supervisor may run marvel get, inject, capture and kill, and nothing else
+# that needs permission. The opencode seat may run no tool. codex and goose are
+# not in this team yet. docs/media/mixed1.tape records it with simulators.
+
+[workspace]
+name = "mixed"
+
+[[team]]
+name = "crew"
+
+  [[team.role]]
+  name = "supervisor"
+  replicas = 1
+  restart_policy = "never"
+
+    [team.role.runtime]
+    image = "claude"
+    command = "claude"
+    context_feed = "statusline"
+    args = [
+      "--model", "sonnet",
+      "--tools", "Bash",
+      "--permission-mode", "dontAsk",
+      "--strict-mcp-config",
+      "--allowedTools",
+      "Bash(marvel get:*)",
+      "Bash(marvel inject mixed/crew-opencode-g1-0:*)",
+      "Bash(marvel capture mixed/crew-opencode-g1-0)",
+      "Bash(marvel kill mixed/crew-opencode-g1-0)",
+    ]
+
+  [[team.role]]
+  name = "opencode"
+  replicas = 1
+  restart_policy = "always"
+
+    [team.role.runtime]
+    image = "opencode"
+    command = "opencode"
+    # A free model, so the seat needs no login.
+    args = ["-m", "opencode/deepseek-v4-flash-free"]
+
+      [team.role.runtime.env]
+      OPENCODE_PERMISSION = '{"*":"deny"}'
+      OPENCODE_CONFIG_CONTENT = '{"mcp":{"director":{"enabled":false}},"share":"disabled"}'
+      OPENCODE_DISABLE_CLAUDE_CODE = "1"

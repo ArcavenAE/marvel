@@ -1,0 +1,47 @@
+$ echo "SIMULATED: each seat is marvel-simulator; no model answers, CTX% is made up"
+SIMULATED: each seat is marvel-simulator; no model answers, CTX% is made up
+
+$ marvel work $MIXED/mixed-team.toml
+workspace/mixed ready
+
+$ marvel get sessions
+WORKSPACE  TEAM  ROLE        GEN  AGENT NAME            STATE    HEALTH                CTX%  ACTIVE%  LAST-ACTIVE  AGE  LLM
+mixed      crew  opencode    1    crew-opencode-g1-0    running  unknown               -     -        -            0s   -
+mixed      crew  supervisor  1    crew-supervisor-g1-0  running  unknown (unprompted)  -     -        -            0s   -
+
+$ marvel inject mixed/crew-supervisor-g1-0 "list the team" -e
+injected 13 bytes and Enter into mixed/crew-supervisor-g1-0
+
+$ marvel capture mixed/crew-supervisor-g1-0
+[agent crew-supervisor-g1-0] starting | workspace=mixed team=crew role=superviso
+r tick=3000ms
+list the team
+[agent crew-supervisor-g1-0] received: list the team
+
+$ marvel inject mixed/crew-opencode-g1-0 "say ready" -e
+injected 9 bytes and Enter into mixed/crew-opencode-g1-0
+
+$ marvel capture mixed/crew-opencode-g1-0
+[agent crew-opencode-g1-0] starting | workspace=mixed team=crew role=opencode ti
+ck=3000ms
+say ready
+[agent crew-opencode-g1-0] received: say ready
+
+$ marvel kill mixed/crew-opencode-g1-0
+session/mixed/crew-opencode-g1-0 killed
+
+$ marvel get sessions
+WORKSPACE  TEAM  ROLE        GEN  AGENT NAME            STATE    HEALTH   CTX%  ACTIVE%  LAST-ACTIVE  AGE  LLM
+mixed      crew  opencode    1    crew-opencode-g1-0    running  unknown  1%    -        0s*          6s   -
+mixed      crew  supervisor  1    crew-supervisor-g1-0  running  unknown  4%    -        0s*          9s   -
+
+$ marvel inject mixed/crew-opencode-g1-0 "say again" -e
+injected 9 bytes and Enter into mixed/crew-opencode-g1-0
+
+$ marvel capture mixed/crew-opencode-g1-0
+[agent crew-opencode-g1-0] starting | workspace=mixed team=crew role=opencode ti
+ck=3000ms
+[agent crew-opencode-g1-0] context: 0.4% | tick 1 | 2026-12-23T06:16:51Z
+[agent crew-opencode-g1-0] context: 0.9% | tick 2 | 2026-12-23T06:16:54Z
+say again
+[agent crew-opencode-g1-0] received: say again
