@@ -44,6 +44,9 @@
         "Extensions": [
           "Extensions"
         ]
+      },
+      "Freehand": {
+        "Guard": "Guard"
       }
     },
     "State": "State",
