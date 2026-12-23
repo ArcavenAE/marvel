@@ -342,6 +342,34 @@ teams:
 	}
 }
 
+// A headless freehand role was refused here as a mute gate. marvel now meters
+// its tokens from meta.json, so the same manifest is accepted on purpose.
+func TestHandleApplyAcceptsATokenCeilingForFreehand(t *testing.T) {
+	d := newHandlerDaemon(t)
+	resp := applyManifest(t, d, `
+workspace:
+  name: meteredfreehand
+teams:
+  - name: crew
+    budget:
+      max_tokens: 2000000
+    roles:
+      - name: crew
+        replicas: 1
+        runtime:
+          image: freehand
+          command: sleep
+          mode: headless
+          prompt: "review the diff"
+`)
+	if resp.Error != "" {
+		t.Fatalf("expected apply to be accepted, got %q", resp.Error)
+	}
+	if _, err := d.store.GetWorkspace("meteredfreehand"); err != nil {
+		t.Errorf("an accepted apply created no workspace: %v", err)
+	}
+}
+
 // TestHandleRunRespectsATeamBudget closes the hole a controller-only gate
 // would leave: `marvel run` bypasses the reconciler entirely, and its --team
 // can name a team that declares a budget.
