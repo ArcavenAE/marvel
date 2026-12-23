@@ -33,6 +33,7 @@ const otherPolicy = `failovers:
 - name: other-policy
   scope: {team: alpha}
   accounts: [ultra-a, enterprise]
+  action: relogin
 `
 
 func TestAnOmittedPolicyIsStoredAsDisabledAndStaysListed(t *testing.T) {
@@ -64,7 +65,7 @@ func TestADisabledPolicyHoldsNoScopeSoAnOverlappingOneApplies(t *testing.T) {
 	}
 	// The next manifest names a different policy over the same team. Applying
 	// it omits the first, which becomes disabled, so no overlap remains.
-	other := "failovers:\n- name: other\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n"
+	other := "failovers:\n- name: other\n  scope: {team: alpha, roles: [builder]}\n  accounts: [ultra-b, enterprise]\n  action: relogin\n"
 	if err := mustFailovers(t, other).Apply(s); err != nil {
 		t.Fatalf("an overlapping policy over an omitted one was refused: %v", err)
 	}
@@ -127,7 +128,7 @@ func TestAnApplyLeavesThePoliciesOfOtherWorkspacesAlone(t *testing.T) {
 func TestAnApplyThatNamesAPolicyDoesNotDisableIt(t *testing.T) {
 	t.Parallel()
 	s := NewStore()
-	body := goodPolicy + "- name: second\n  scope: {team: alpha-ent}\n  accounts: [ultra-b, enterprise]\n"
+	body := goodPolicy + "- name: second\n  scope: {team: alpha-ent}\n  accounts: [ultra-b, enterprise]\n  action: relogin\n"
 	if err := mustFailovers(t, body).Apply(s); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
