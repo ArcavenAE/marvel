@@ -163,3 +163,48 @@ func TestFreehandSeedFailureHoldsTheLaunch(t *testing.T) {
 		t.Errorf("homeRefusal = %q, want the launch held on the FREEHAND_HOME seed", p.homeRefusal)
 	}
 }
+
+// refusedPane runs a planned launch and wants the freehand refusal named.
+func refusedPane(t *testing.T, plan launchPlan, reason string) {
+	t.Helper()
+	code, stderr, _, ran := runPane(t, plan)
+	if code != 78 || ran || !strings.HasPrefix(stderr, "marvel: freehand launch refused: "+reason+"\n") {
+		t.Errorf("exit %d, ran %v, stderr %q; want 78, no harness, %s", code, ran, stderr, reason)
+	}
+}
+
+// An account laid over the seat by a failover override must not move the
+// seat's private home.
+func TestFreehandAccountEnvCannotMoveTheHome(t *testing.T) {
+	mgr, plan := freehandLaunch(t, fakeSecrets{"bedrock": {freehandKey, "delivered-marker"}}, 5*time.Second)
+	if err := mgr.store.PutAccount(&api.Account{Name: "other", Harness: "freehand", Env: map[string]string{"FREEHAND_HOME": "/elsewhere"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.store.PutFailoverOverride(&api.FailoverOverride{
+		Workspace: "w", Policy: "p", Team: "squad", From: "first", To: "other", SetAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	refusedPane(t, plan("seat-g1-0"), "role-env-conflict")
+}
+
+// A freehand session with no team or role to check it against is refused.
+func TestFreehandSessionWithoutARoleIsRefused(t *testing.T) {
+	for name, edit := range map[string]func(*api.Session){
+		"no team": func(s *api.Session) { s.Team = "nope" },
+		"no role": func(s *api.Session) { s.Role = "nope" },
+		"by path": func(s *api.Session) {
+			s.Team, s.Runtime.Name, s.Runtime.Command = "nope", "/opt/bin/freehand", "/opt/bin/freehand"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mgr, _ := freehandLaunch(t, fakeSecrets{}, time.Second)
+			sess := &api.Session{
+				Name: "seat-g1-0", Workspace: "w", Team: "squad", Role: "seat", WorkDir: t.TempDir(),
+				Runtime: api.Runtime{Name: "freehand", Command: "freehand", Mode: api.RuntimeModeHeadless, Prompt: "review"},
+			}
+			edit(sess)
+			refusedPane(t, mgr.planLaunch(sess), "no-role")
+		})
+	}
+}
