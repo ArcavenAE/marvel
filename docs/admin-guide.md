@@ -129,10 +129,15 @@ The one place in marvel's home a handoff may be is
 seat whose folder another live session has. A handoff path with `{session}` in
 its folder part needs no entry; any other must be covered by `write_paths`.
 
-The key is for codex seats. A seat with no private harness home, such as a
-claude seat, is held. Codex's
-own sandbox is not yet switched off by this key, so do not add it to a codex
-role until marvel does.
+The key is for seats that get a private harness home: codex and freehand. A
+seat with none, such as a claude seat, is held.
+
+On a codex role the key also sets how codex starts. Once the staged profile
+holds both the write rule and the privacy-folder rule, marvel adds
+`-s danger-full-access` with approvals `never`, because macOS refuses codex's
+own sandbox inside marvel's. The terminal form also gets `--no-daemon` on a
+codex that lists it. If either rule cannot be staged the seat is held. A
+changed write scope gets a new codex home.
 
 ## Starting the daemon
 

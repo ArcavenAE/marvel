@@ -117,7 +117,12 @@ func (c *Codex) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 	}
 
 	headless := ctx.Session.Runtime.Mode == api.RuntimeModeHeadless
-	args := codexPermissionArgs(ctx, headless)
+	var args []string
+	if ctx.WriteScoped {
+		args = codexScopedArgs(ctx, binary, headless)
+	} else {
+		args = codexPermissionArgs(ctx, headless)
+	}
 	args = append(args, ctx.Session.Runtime.Args...)
 
 	if !headless {

@@ -81,6 +81,9 @@ func (m *Manager) recordedLoginHomeRefusal(key, dir string, spec runtime.Session
 	if m.beingRemoved(dir) {
 		return "a sweep is removing it"
 	}
+	if m.store.CodexHomeScope(key, spec.Source) != spec.Scope {
+		return "it was made for another write scope"
+	}
 	// The socket length decides against a recorded home only when a new one
 	// would fit: otherwise every restart would make another.
 	socket := spec.Socket
@@ -197,7 +200,7 @@ func (m *Manager) fillLoginHome(key, dir string, spec runtime.SessionHomeSpec) *
 	put := m.homeRecordPut
 	if put == nil {
 		put = func(session, login, path string) error {
-			return m.store.PutCodexHome(api.CodexHome{Session: session, Login: login, Path: path})
+			return m.store.PutCodexHome(api.CodexHome{Session: session, Login: login, Path: path, Scope: spec.Scope})
 		}
 	}
 	if err := put(key, spec.Source, dir); err != nil {
