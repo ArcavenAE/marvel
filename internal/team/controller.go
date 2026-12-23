@@ -1562,7 +1562,17 @@ func (c *Controller) planRole(t *api.Team, role *api.Role, generation int64) Rol
 		// arbitrary session: after a role shift that left two seats on a
 		// one-replica role, the new seat lost about half the time
 		// (ArcavenAE/marvel#348).
+		// A standing replacement's slot is in actual, but neither of its rows
+		// is a candidate. Shed no more than the slots the other rows hold, or
+		// the pair's slot is taken out of a row that holds none, such as a
+		// newer failed one (marvel#1853).
 		excess := actual - desired
+		if paired > 0 {
+			excess = min(excess, api.CountReplicaSlots(current))
+		}
+		if excess == 0 {
+			return plan
+		}
 		sortNewestFirst(current)
 		plan.Delete = make([]api.Session, 0, excess)
 		// Bounded by the list as well as the count: actual counts replica
