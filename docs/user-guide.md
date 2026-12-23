@@ -754,11 +754,13 @@ A codex home belongs to one seat and one login directory. marvel records each
 home it makes, and a seat that starts again under the same name uses it only if
 that record names it for the same login and it is as marvel left it: the
 directory is there and private, and `auth.json` is still the link marvel made.
-Otherwise the seat starts in a new home and the old one is left alone, with its
-history. This happens when the login directory changes, or the link was removed
+Otherwise the seat starts in a new home and the old one is left alone, with the
+seat's codex conversation history, memories, queued work and any skills it saved.
+This happens when the login directory changes, or the link was removed
 or changed, and once for every seat whose home dates from before marvel kept
 this record. A regular file in place of the link is left alone for now, and the
-home is still used.
+home is still used. Old homes stay until a person removes them, and removing one
+ends the way back to that login's history.
 
 marvel always makes the link, also when the login directory has no `auth.json`
 yet. An API key sign-in inside such a seat creates the file in the login

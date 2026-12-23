@@ -191,9 +191,10 @@ type SessionHomeSpec struct {
 	// bearer authority at a third party, which SOUL section 3 and ADR-009
 	// place outside the custody boundary.
 	//
-	// A named entry that does not exist under Source is skipped, not an
-	// error: an operator who has not logged that harness in yet is not a
-	// spawn failure, they are a session that will report it themselves.
+	// The link is made even when the entry does not exist under Source yet:
+	// an operator who has not logged that harness in yet is not a spawn
+	// failure, they are a session that will report it themselves.
+	// Only a PerLogin home gets these links; on any other they are ignored.
 	LinkIn []string
 	// Seed writes the files marvel AUTHORS into the private home, after the
 	// links are in place. It is the positive allowlist beside LinkIn: a

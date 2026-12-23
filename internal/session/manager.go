@@ -2068,10 +2068,7 @@ type launchPlan struct {
 // A codex home is kept to its login instead (loginHome, codex_home_login.go).
 //
 // A home that cannot be prepared holds the spawn, with the reason, and the
-// reconciler tries again; the seat is never started in the shared home. For a
-// home that is not per login, a missing source entry is skipped, and a failed
-// link is logged and put on the ring as session.home-link-failed; neither is
-// fatal.
+// reconciler tries again; the seat is never started in the shared home.
 func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtime.Adapter) (hold *homeHold) {
 	assigner, ok := adapter.(runtime.SessionHomeAssigner)
 	if !ok || m.HarnessHomeDir == "" {
@@ -2109,47 +2106,6 @@ func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtim
 			dir = home
 		} else if err := os.MkdirAll(dir, 0o700); err != nil {
 			return held("private %s is unavailable and the seat would share the operator's home: %v", spec.EnvVar, err)
-		}
-		for _, name := range spec.LinkIn {
-			if spec.Source == "" {
-				break
-			}
-			src := filepath.Join(spec.Source, name)
-			if _, err := os.Stat(src); err != nil {
-				// Not logged in yet, or this harness does not keep that file.
-				// The session reports its own auth state; marvel does not
-				// refuse a spawn over it.
-				continue
-			}
-			dst := filepath.Join(dir, name)
-			if _, err := os.Lstat(dst); err == nil {
-				continue
-			}
-			if err := os.Symlink(src, dst); err != nil {
-				log.Printf("session %s: could not link %s into the private %s: %v",
-					lctx.Session.Key(), name, spec.EnvVar, err)
-				// The ring carries the entry name and the bare errno, not the
-				// os.LinkError, whose text holds the operator's source path and the
-				// private-home destination.
-				cause := err
-				var le *os.LinkError
-				if errors.As(err, &le) {
-					cause = le.Err
-				}
-				msg := fmt.Sprintf("could not link %s into the private %s: %v", name, spec.EnvVar, cause)
-				// The seat still starts, and reports its own auth state; the ring
-				// says which entry it is missing. One event per failed link per
-				// launch, since a launch that is not held happens once.
-				events.Emit(m.Events, events.Event{
-					Kind:      events.KindSessionHomeLinkFailed,
-					Severity:  events.SeverityWarning,
-					Workspace: lctx.Session.Workspace,
-					Team:      lctx.Session.Team,
-					Role:      lctx.Session.Role,
-					Session:   lctx.Session.Name,
-					Message:   msg,
-				})
-			}
 		}
 	}
 	if spec.Seed != nil {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -279,7 +280,11 @@ func TestCodexStepThatKeepsFailingHoldsTheSeatAndLeavesOneDirectory(t *testing.T
 		},
 	} {
 		for _, removable := range []bool{true, false} {
-			t.Run(name, func(t *testing.T) {
+			sub := name + ", removable"
+			if !removable {
+				sub = name + ", not removable"
+			}
+			t.Run(sub, func(t *testing.T) {
 				mgr := codexManager(t)
 				t.Setenv("CODEX_HOME", loginDir(t))
 				tc.arm(mgr)
@@ -303,6 +308,41 @@ func TestCodexStepThatKeepsFailingHoldsTheSeatAndLeavesOneDirectory(t *testing.T
 				}
 			})
 		}
+	}
+}
+
+// A folder that could not be removed and then holds something marvel did not
+// put there is not launched from. The seat is held until the item is gone or
+// the daemon restarts, and nothing in the folder is removed.
+func TestCodexLeftoverFolderWithAForeignItemHoldsTheSeat(t *testing.T) {
+	mgr := codexManager(t)
+	t.Setenv("CODEX_HOME", loginDir(t))
+	fault := errors.New("injected")
+	mgr.homeSymlink = func(string, string) error { return fault }
+	mgr.homeRemove = func(string) error { return fault }
+	if plan := mgr.planLaunch(sessionFor("coder", "codex")); plan.homeRefusal == "" {
+		t.Fatal("the seat was not held")
+	}
+	left := onlyEntry(t, mgr.HarnessHomeDir)
+	foreign := filepath.Join(left, "foreign")
+	if err := os.WriteFile(foreign, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mgr.homeSymlink, mgr.homeRemove = nil, nil
+
+	for range 3 {
+		plan := mgr.planLaunch(sessionFor("coder", "codex"))
+		if !strings.Contains(plan.homeRefusal, "did not put there") {
+			t.Fatalf("refusal = %q, want the seat held over the foreign item", plan.homeRefusal)
+		}
+	}
+	if onlyEntry(t, mgr.HarnessHomeDir) != left || !exists(foreign) {
+		t.Errorf("the folder or the item changed")
+	}
+	// A restarted daemon does not remember the folder and makes another home.
+	mgr.pendingHomes = nil
+	if got := launchCodex(t, mgr); got == left {
+		t.Errorf("home = %q, want a new one", got)
 	}
 }
 
@@ -440,12 +480,66 @@ func TestRemovingACodexHomeRemovesItsRecord(t *testing.T) {
 }
 
 func TestOtherRuntimesKeepTheirHomeNames(t *testing.T) {
-	for _, rt := range []string{"goose", "opencode"} {
-		mgr := codexManager(t)
-		sess := sessionFor("coder", rt)
-		mgr.planLaunch(sess)
-		if sess.HarnessHome != "" && sess.HarnessHome != mgr.harnessHomeFor(sess.Key()) {
-			t.Errorf("%s home = %q, want %q", rt, sess.HarnessHome, mgr.harnessHomeFor(sess.Key()))
-		}
+	// goose always gets a private home. opencode gets one only for a local
+	// provider, which no session here can declare; its spec is pinned in
+	// internal/runtime.
+	mgr := codexManager(t)
+	sess := sessionFor("coder", "goose")
+	mgr.planLaunch(sess)
+	if sess.HarnessHome != mgr.harnessHomeFor(sess.Key()) {
+		t.Errorf("goose home = %q, want %q", sess.HarnessHome, mgr.harnessHomeFor(sess.Key()))
 	}
+}
+
+// The length rule asks whether a new home would fit where it would really be
+// made, measured as written and resolved, the way a recorded home is measured.
+// A restart then keeps the home it has.
+func TestCodexHomeIsKeptWhenANewOneWouldNotFitEither(t *testing.T) {
+	// limitBelow is a socket limit that the home in use does not fit under.
+	limitBelow := func(t *testing.T, home string) int {
+		t.Helper()
+		resolved, err := filepath.EvalSymlinks(home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(filepath.Join(resolved, serverSocket))
+	}
+	t.Run("a base behind a link", func(t *testing.T) {
+		mgr := codexManager(t)
+		t.Setenv("CODEX_HOME", loginDir(t))
+		long := filepath.Join(t.TempDir(), strings.Repeat("r", 60))
+		mkPrivate(t, long)
+		linked := filepath.Join(shortBase(t), "p")
+		if err := os.Symlink(long, linked); err != nil {
+			t.Fatal(err)
+		}
+		mgr.HarnessHomeDir = filepath.Join(linked, "h")
+		mkPrivate(t, mgr.HarnessHomeDir)
+		first := launchCodex(t, mgr)
+
+		mgr.socketLimitOverride = limitBelow(t, first)
+		if got := launchCodex(t, mgr); got != first {
+			t.Errorf("home = %q, want %q kept", got, first)
+		}
+	})
+	t.Run("the long temporary base", func(t *testing.T) {
+		mgr, _ := recheckManager(t)
+		mgr.socketLimitOverride = 1 << 20
+		t.Setenv("CODEX_HOME", loginDir(t))
+		short := shortBase(t)
+		long := filepath.Join(t.TempDir(), strings.Repeat("l", 60))
+		mkPrivate(t, long)
+		mgr.HarnessHomeDir = filepath.Join(short, "h")
+		mgr.harnessChain = []string{mgr.HarnessHomeDir, long}
+		plant(t, mgr.HarnessHomeDir) // the default base is no longer private
+		first := launchCodex(t, mgr)
+		if !underBase(first, long) {
+			t.Fatalf("home = %q, want it under %q", first, long)
+		}
+
+		mgr.socketLimitOverride = limitBelow(t, first)
+		if got := launchCodex(t, mgr); got != first {
+			t.Errorf("home = %q, want %q kept", got, first)
+		}
+	})
 }

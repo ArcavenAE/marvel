@@ -49,7 +49,7 @@ func (m *Manager) loginHome(key string, spec runtime.SessionHomeSpec) (string, *
 	}
 	if dir == "" {
 		if rec, ok := m.store.CodexHome(key, spec.Source); ok {
-			if why := m.recordedLoginHomeRefusal(rec, spec); why != "" {
+			if why := m.recordedLoginHomeRefusal(key, rec, spec); why != "" {
 				log.Printf("session %s: recorded %s %s is not used again (%s), making a new one", key, spec.EnvVar, rec, why)
 			} else {
 				return rec, nil
@@ -77,11 +77,11 @@ func (m *Manager) loginHome(key string, spec runtime.SessionHomeSpec) (string, *
 // recordedLoginHomeRefusal says why a recorded home is not as marvel left it,
 // or "" when it is. A file where a link was is left alone and the home is still
 // used.
-func (m *Manager) recordedLoginHomeRefusal(dir string, spec runtime.SessionHomeSpec) string {
+func (m *Manager) recordedLoginHomeRefusal(key, dir string, spec runtime.SessionHomeSpec) string {
 	// The socket length decides against a recorded home only when a new one
 	// would fit: otherwise every restart would make another.
 	socket := spec.Socket
-	if len(filepath.Join(m.HarnessHomeDir, "000000000000", socket)) >= m.socketLimit() {
+	if !m.newHomeWouldFit(key, socket) {
 		socket = ""
 	}
 	if why := recordedHomeRefusal(dir, socket, m.socketLimit()); why != "" {
@@ -106,6 +106,31 @@ func (m *Manager) recordedLoginHomeRefusal(dir string, spec runtime.SessionHomeS
 		}
 	}
 	return ""
+}
+
+// newHomeWouldFit reports whether the socket would fit under a home made now:
+// under the base that would really be used, measured as written and resolved,
+// as recordedHomeRefusal measures a recorded one. With no usable base it is
+// false, since no new home could be made.
+func (m *Manager) newHomeWouldFit(key, socket string) bool {
+	base := m.HarnessHomeDir
+	if !m.skipBaseCheck {
+		use, good, _ := m.verifiedHomeBase(key, base)
+		if !good {
+			return false
+		}
+		base = use
+	}
+	resolved, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return false
+	}
+	for _, p := range []string{base, resolved} {
+		if len(filepath.Join(p, "000000000000", socket)) >= m.socketLimit() {
+			return false
+		}
+	}
+	return true
 }
 
 // makeHomeDir makes a new directory with a random name, under a base that
