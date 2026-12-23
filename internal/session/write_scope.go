@@ -51,6 +51,7 @@ func (m *Manager) ScopeHost() api.ScopeHost {
 	if m.HarnessHomeDir != "" {
 		h.HomeBases = append(h.HomeBases, m.HarnessHomeDir)
 	}
+	h.Sessions = m.store.ListSessions()
 	h.WorkspaceRoot = func(name string) string {
 		ws, err := m.store.GetWorkspace(name)
 		if err != nil {
@@ -109,7 +110,7 @@ func makeNoLink(dir string) error {
 // stageWriteScope stages the profile of a role with write_paths: the role's own
 // profile when it names one (own, already staged), then the write block, then
 // the privacy block.
-func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext, adapter runtime.Adapter, team api.Team, role api.Role, own *sandboxPlan, prepared os.FileInfo) (*sandboxPlan, *sandboxFailure) {
+func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext, adapter runtime.Adapter, team api.Team, role api.Role, own *sandboxPlan, prepared *preparedHome) (*sandboxPlan, *sandboxFailure) {
 	fail := func(format string, a ...any) (*sandboxPlan, *sandboxFailure) {
 		if own != nil {
 			_ = os.Remove(own.copyPath)
@@ -129,14 +130,20 @@ func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext
 	if err := api.CheckScopeAtStart(m.ScopeHost(), team, role, m.store.ListTeams()); err != nil {
 		return fail("its scope is not as apply recorded it: %v", err)
 	}
-	if !samePreparedHome(sess.HarnessHome, prepared) {
+	self := team.Workspace + "/" + team.Name + "/" + role.Name
+	paths := []string{role.WriteScope.WorkDir}
+	for _, e := range role.WriteScope.Entries {
+		paths = append(paths, e.Path)
+	}
+	if err := api.CheckLiveGit(m.ScopeHost(), paths, self); err != nil {
+		return fail("its scope reaches a live seat's clone: %v", err)
+	}
+	dir := sess.HarnessHome
+	if !samePreparedHome(dir, prepared) {
 		return fail("its harness home is not the folder that was prepared")
 	}
 	// The kernel compares real paths.
-	home, err := api.RealPath(sess.HarnessHome)
-	if err != nil {
-		return fail("its harness home cannot be read: %v", err)
-	}
+	home := prepared.real
 	rule := writeRule{HarnessHome: home, Scope: *role.WriteScope}
 	if role.Shift != nil && strings.Contains(filepath.Dir(role.Shift.Handoff), "{session}") {
 		path, err := api.ExpandHandoffPath(role.Shift.Handoff, sess.Name)
@@ -218,6 +225,10 @@ func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext
 	}
 	lctx.WriteScoped = true
 	sess.WriteBlock = block
+	scope := *role.WriteScope
+	sess.Started.Scope = &scope
+	sess.Started.HandoffDir = rule.HandoffDir
+	plan.homeUnchanged = func() bool { return samePreparedHome(dir, prepared) }
 	return plan, nil
 }
 
@@ -251,14 +262,36 @@ func loginFile(lctx *runtime.LaunchContext, adapter runtime.Adapter, home string
 	return "", nil
 }
 
-// samePreparedHome reports whether home is still a folder, not a link, and the
-// one that was prepared for this launch.
-func samePreparedHome(home string, prepared os.FileInfo) bool {
-	now, err := os.Lstat(home)
-	if err != nil || !now.IsDir() {
+// preparedHome is the harness home as it was made for one launch: the folder
+// itself and the path the kernel knows it by.
+type preparedHome struct {
+	info os.FileInfo
+	real string
+}
+
+func snapshotHome(home string) (*preparedHome, error) {
+	info, err := os.Lstat(home)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%q is a link or not a folder", home)
+	}
+	real, err := api.RealPath(home)
+	if err != nil {
+		return nil, err
+	}
+	return &preparedHome{info: info, real: real}, nil
+}
+
+// samePreparedHome reports whether home is still the folder that was prepared,
+// under the same resolved path. With no snapshot it is not.
+func samePreparedHome(home string, prepared *preparedHome) bool {
+	if prepared == nil {
 		return false
 	}
-	return prepared == nil || os.SameFile(prepared, now)
+	now, err := snapshotHome(home)
+	return err == nil && now.real == prepared.real && os.SameFile(prepared.info, now.info)
 }
 
 var (

@@ -32,6 +32,13 @@ type WriteScope struct {
 	GitDir  string       `json:"git_dir,omitempty" toml:"git_dir,omitempty"`
 }
 
+// StartRecord is what one launch was given: the write scope it was staged
+// with, nil for a seat with none, and its per-session handoff folder.
+type StartRecord struct {
+	Scope      *WriteScope `json:"scope,omitempty" toml:"scope,omitempty"`
+	HandoffDir string      `json:"handoff_dir,omitempty" toml:"handoff_dir,omitempty"`
+}
+
 // ScopeHost is what the scope checks need to know about the host.
 type ScopeHost struct {
 	// HomeBases are the folders marvel puts harness homes under.
@@ -45,6 +52,11 @@ type ScopeHost struct {
 	// WorkspaceRoot is the stored root of a workspace, for a role that names no
 	// working directory of its own.
 	WorkspaceRoot func(workspace string) string
+	// Sessions are the daemon's sessions. A live one with a start record is
+	// held to what it was started with, whatever its role says today.
+	Sessions []Session
+	// asking is the role whose own live seats are no bar to it.
+	asking string
 }
 
 // The paths refused at the top of each write path, in any letter case.
@@ -55,6 +67,56 @@ var scopeProtected = []string{".git", ".agents", ".codex", ".aws"}
 type scopeRole struct {
 	name  string // workspace/team/role
 	paths []string
+	live  string // workspace/session, for the record of a live seat
+}
+
+func roleKey(s Session) string { return s.Workspace + "/" + s.Team + "/" + s.Role }
+
+// started are the live sessions that carry a start record. One with none was
+// launched before any seat held a write scope, so it claims no clone.
+func (h ScopeHost) started() []Session {
+	var out []Session
+	for _, s := range h.Sessions {
+		if s.State.CountsAsAlive() && s.Started != nil {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func liveReach(h ScopeHost) []scopeRole {
+	var out []scopeRole
+	for _, s := range h.started() {
+		r := scopeRole{name: roleKey(s), live: s.Workspace + "/" + s.Name}
+		if s.WorkDir != "" {
+			r.paths = append(r.paths, s.WorkDir)
+		}
+		if scope := s.Started.Scope; scope != nil {
+			r.paths = append(r.paths, scope.WorkDir)
+			for _, e := range scope.Entries {
+				r.paths = append(r.paths, e.Path)
+			}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// CheckLiveGit refuses a path that reaches a clone whose git folder a live
+// seat of another role than self was started with.
+func CheckLiveGit(h ScopeHost, paths []string, self string) error {
+	for _, s := range h.started() {
+		scope := s.Started.Scope
+		if scope == nil || scope.GitDir == "" || roleKey(s) == self {
+			continue
+		}
+		for _, p := range paths {
+			if real := realOr(p); p != "" && (pathWithin(real, scope.WorkDir) || pathWithin(scope.WorkDir, real)) {
+				return fmt.Errorf("%q is in the clone of live session %s/%s, which holds its git folder, is that clone or contains it", real, s.Workspace, s.Name)
+			}
+		}
+	}
+	return nil
 }
 
 func pathWithin(path, dir string) bool {
@@ -140,6 +202,7 @@ func (m *Manifest) RecordWriteScopes(h ScopeHost, existing []Team) error {
 					paths = append(paths, p)
 				}
 			}
+			h.asking = m.Workspace.Name + "/" + t.Name + "/" + r.Name
 			if err := CheckStoredGit(h, paths, existing, replaced); err != nil {
 				return fmt.Errorf("team %q role %q: %w", t.Name, r.Name, err)
 			}
@@ -249,7 +312,8 @@ func (m *Manifest) recordScope(h ScopeHost, t ManifestTeam, r ManifestRole, exis
 	}
 	if scope.GitDir != "" {
 		self := m.Workspace.Name + "/" + t.Name + "/" + r.Name
-		if err := checkGitFolder(scope.GitDir, work, r.Replicas, self, m.reach(h, existing)); err != nil {
+		roles := append(m.reach(h, existing), liveReach(h)...)
+		if err := checkGitFolder(scope.GitDir, work, r.Replicas, self, roles); err != nil {
 			return nil, err
 		}
 	}
@@ -271,13 +335,49 @@ func CheckHandoffOwner(h ScopeHost, folder string, sess Session, sessions []Sess
 		if o.Key() == sess.Key() || !o.State.CountsAsAlive() {
 			continue
 		}
-		// Under seats/ the name is the folder; elsewhere the other seat's
-		// own template says where its handoff goes.
-		if theirs, known := handoffFolderOf(o, teams); (inMarvel && o.Name == sess.Name) || (known && realOr(theirs) == folder) {
+		if !inMarvel && o.Started == nil && o.PaneID != "" {
+			if why := unrecordedClaim(folder, sess, o, teams); why != "" {
+				return fmt.Errorf("live session %s/%s has no record of its start and %s; restart it", o.Workspace, o.Name, why)
+			}
+		}
+		// Under seats/ the name is the folder; elsewhere what the other seat
+		// was started with, and its role's template, say where it writes.
+		started := o.Started != nil && o.Started.HandoffDir != "" && realOr(o.Started.HandoffDir) == folder
+		if theirs, known := handoffFolderOf(o, teams); started || (inMarvel && o.Name == sess.Name) || (known && realOr(theirs) == folder) {
 			return fmt.Errorf("another live session has the same handoff folder, %s/%s", o.Workspace, o.Name)
 		}
 	}
 	return nil
+}
+
+// unrecordedClaim says why a live seat with no start record could own folder,
+// or "" when it cannot.
+func unrecordedClaim(folder string, sess, o Session, teams []Team) string {
+	if o.Name == sess.Name {
+		return "this folder carries its name"
+	}
+	for _, t := range teams {
+		if t.Workspace != o.Workspace || t.Name != o.Team {
+			continue
+		}
+		for _, r := range t.Roles {
+			if r.Name != o.Role {
+				continue
+			}
+			if r.Shift == nil || r.Shift.Handoff == "" {
+				return ""
+			}
+			p, err := ExpandHandoffPath(r.Shift.Handoff, o.Name)
+			switch {
+			case err != nil || !filepath.IsAbs(p):
+				return "its role's handoff template cannot be read"
+			case realOr(filepath.Dir(p)) == folder:
+				return "its role's template gives this folder"
+			}
+			return ""
+		}
+	}
+	return "its role is gone"
 }
 
 // handoffFolderOf is where a session's role has it write its handoff.
@@ -312,7 +412,8 @@ func inProtectedName(p string) bool {
 }
 
 // CheckStoredGit refuses a working directory or write path that reaches a clone
-// whose git folder a stored role lists. skip holds the roles being replaced.
+// whose git folder a stored role lists, or a live seat was started with. skip
+// holds the stored roles being replaced; it does not reach live seats.
 func CheckStoredGit(h ScopeHost, paths []string, teams []Team, skip map[string]bool) error {
 	for _, t := range teams {
 		for _, r := range t.Roles {
@@ -328,7 +429,7 @@ func CheckStoredGit(h ScopeHost, paths []string, teams []Team, skip map[string]b
 			}
 		}
 	}
-	return nil
+	return CheckLiveGit(h, paths, h.asking)
 }
 
 // recordHandoff applies section 4's rule for the handoff path: with {session}
@@ -470,7 +571,11 @@ func checkGitFolder(git, work string, replicas int, self string, roles []scopeRo
 		}
 		for _, p := range r.paths {
 			if real := realOr(p); pathWithin(real, work) || pathWithin(work, real) {
-				return fmt.Errorf("the other role %s has %q, which is in the clone, is the clone or contains it", r.name, real)
+				who := "the other role " + r.name
+				if r.live != "" {
+					who = "live session " + r.live
+				}
+				return fmt.Errorf("%s has %q, which is in the clone, is the clone or contains it", who, real)
 			}
 		}
 	}
@@ -570,5 +675,5 @@ func CheckScopeAtStart(h ScopeHost, team Team, role Role, all []Team) error {
 		return nil
 	}
 	self := team.Workspace + "/" + team.Name + "/" + role.Name
-	return checkGitFolder(s.GitDir, s.WorkDir, role.Replicas, self, storedReach(h, all))
+	return checkGitFolder(s.GitDir, s.WorkDir, role.Replicas, self, append(storedReach(h, all), liveReach(h)...))
 }

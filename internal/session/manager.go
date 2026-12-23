@@ -1744,6 +1744,15 @@ func (m *Manager) Create(sess *api.Session) error {
 		// windows keep closing on exit, as before.
 		KeepOnExit: sess.Runtime.Mode == api.RuntimeModeHeadless,
 	})
+	// The last act before the launch: a scoped seat's home is compared once
+	// more, since its rule is written for that path.
+	if plan.sandbox != nil && plan.sandbox.homeUnchanged != nil && !plan.sandbox.homeUnchanged() {
+		_ = m.store.DeleteSession(sess.Key())
+		m.sweepBackendOverlay(*sess)
+		m.teardownViews(sess.Key())
+		_ = os.Remove(plan.sandbox.copyPath)
+		return m.refuseSandbox(sess, scopeFailure(sess, "its harness home is not the folder that was prepared"))
+	}
 	if err := inst.Spawn(context.Background()); err != nil {
 		// Clean up store on failure. The overlay goes with it: this path never
 		// reaches Delete, so without this the file outlives the failed spawn at
@@ -1825,6 +1834,7 @@ func commitLaunchRecord(live, sess *api.Session, paneID string, pid int) {
 	// Why this launch started without the privacy-folder deny, kept for doctor.
 	live.TCCDenyNote = sess.TCCDenyNote
 	live.WriteBlock = sess.WriteBlock
+	live.Started = sess.Started
 	// Why this launch started without a secret its role declares, for doctor.
 	live.SecretNote = sess.SecretNote
 }
@@ -2416,6 +2426,7 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 	sess.TCCDenyNote = ""
 	// The write rule is this launch's too: run-sandboxed composes from it.
 	sess.WriteBlock = ""
+	sess.Started = &api.StartRecord{}
 	// Look up team and role for full adapter context. Store returns
 	// snapshots — taking addresses of these locals is safe because the
 	// adapter is read-only and the LaunchContext doesn't outlive this
@@ -2447,6 +2458,14 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 	// cannot be built is an event, never a failed launch.
 	if m.Views != nil && len(role.Views) > 0 {
 		m.Views.Build(*sess, role.Views)
+	}
+
+	// The per-session handoff folder this launch is given, kept so a later
+	// start sees it whatever the role says by then.
+	if role.Shift != nil && strings.Contains(filepath.Dir(role.Shift.Handoff), "{session}") {
+		if p, err := api.ExpandHandoffPath(role.Shift.Handoff, sess.Name); err == nil {
+			sess.Started.HandoffDir = filepath.Dir(p)
+		}
 	}
 
 	adapter := m.adapters.Resolve(sess.Runtime.Name)
@@ -2564,10 +2583,15 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 	if hold := m.prepareSessionHome(lctx, adapter); hold != nil {
 		return launchPlan{homeRefusal: hold.why, homeRefusalKind: hold.kind}
 	}
-	// What was just prepared, to hold the render to the same folder.
-	var prepared os.FileInfo
-	if role != nil && role.WritePaths != nil && sess.HarnessHome != "" {
-		prepared, _ = os.Lstat(sess.HarnessHome)
+	// What was just prepared, to hold the render and the launch to the same
+	// folder. With no snapshot nothing can be compared, so the start is held.
+	var prepared *preparedHome
+	if role.WritePaths != nil && sess.HarnessHome != "" {
+		p, err := snapshotHome(sess.HarnessHome)
+		if err != nil {
+			return launchPlan{sandboxFail: scopeFailure(sess, fmt.Sprintf("its harness home is not the folder that was prepared: %v", err))}
+		}
+		prepared = p
 	}
 
 	// A role with write_paths is staged here, after the harness home is made,
