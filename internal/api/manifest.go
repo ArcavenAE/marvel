@@ -586,6 +586,9 @@ func validateManifest(m *Manifest) (*Manifest, error) {
 			if err := r.Runtime.Freehand.Validate(); err != nil {
 				return nil, fmt.Errorf("parse manifest: team[%d].role[%d].%w", i, j, err)
 			}
+			if r.Runtime.Freehand != nil && r.Runtime.AdapterName() != "freehand" {
+				return nil, fmt.Errorf("parse manifest: team[%d].role[%d].runtime.freehand is read only by the freehand adapter: set image = \"freehand\" or remove the table", i, j)
+			}
 			if err := r.Runtime.validateGooseHeadlessPrompt(); err != nil {
 				return nil, fmt.Errorf("parse manifest: team[%d].role[%d].%w", i, j, err)
 			}

@@ -405,6 +405,7 @@ func TestFreehandKeySourceCommandNeedsACommand(t *testing.T) {
 	t.Parallel()
 	for name, command := range map[string]string{
 		"no command": "", "freehand": "freehand", "freehand by path": "/opt/bin/freehand",
+		"freehand by another case": "/opt/bin/FreeHand",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

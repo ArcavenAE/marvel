@@ -180,7 +180,7 @@ func (m *Manager) homeSweeper() homeSweeper {
 // could not be killed keeps its row and its home.
 //
 // Restarts, shifts and respawns call Delete, not this: the same key reuses the
-// same home.
+// same home, except where the adapter asks for a new one at each launch.
 func (m *Manager) DeleteAndReap(key string) error {
 	sess, err := m.store.GetSession(key)
 	if err != nil {

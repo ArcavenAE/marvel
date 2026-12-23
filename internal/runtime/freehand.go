@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -34,6 +35,8 @@ const (
 	freehandRefuseModelRoute      = "model-route"
 	freehandRefuseRoleArgs        = "role-args"
 	freehandRefuseCommand         = "command"
+	freehandRefuseNoRole          = "no-role"
+	freehandRefuseNoAdapter       = "no-adapter"
 	freehandRefuseNoCredential    = "no-credential"
 	freehandRefuseKeySource       = "key-source"
 )
@@ -171,7 +174,7 @@ func freehandCommandSuppliesKey(rt api.Runtime) bool {
 // freehandHasOwnCommand reports whether the role names a command other than
 // freehand itself, which could read no key.
 func freehandHasOwnCommand(rt api.Runtime) bool {
-	return rt.Command != "" && filepath.Base(rt.Command) != "freehand"
+	return rt.Command != "" && !isFreehandName(rt.Command)
 }
 
 // freehandPlainWord is a command that is one plain path or name: no blank,
@@ -338,6 +341,53 @@ func FreehandKeySourceRefusal(rt api.Runtime, needs []string, name func(need str
 	return ""
 }
 
+// isFreehandName reports whether a command or adapter name is freehand's own:
+// its first word, quotes off, in any case, since macOS file names ignore case.
+// It goes by name alone, so a link or a wrapper under another name is not seen.
+func isFreehandName(command string) bool {
+	return strings.EqualFold(filepath.Base(firstWord(command)), "freehand")
+}
+
+// firstWord is the first word of a command, without its quotes.
+func firstWord(command string) string {
+	s := strings.TrimSpace(command)
+	if s != "" && (s[0] == '\'' || s[0] == '"') {
+		word, _, _ := strings.Cut(s[1:], s[:1])
+		return word
+	}
+	if fields := strings.Fields(s); len(fields) > 0 {
+		return fields[0]
+	}
+	return ""
+}
+
+// FreehandNamedElsewhere is the launch of a runtime that names freehand and
+// resolved to another adapter: a refusal. It returns "" otherwise.
+func FreehandNamedElsewhere(rt api.Runtime, adapter string) string {
+	if adapter == "freehand" || (!isFreehandName(rt.Name) && !isFreehandName(rt.Command)) {
+		return ""
+	}
+	return freehandRefusalCommand(freehandRefuseNoAdapter)
+}
+
+// FreehandWithoutRole is the launch of a freehand session that has no team or
+// role to be checked against: a refusal. It returns "" for any other runtime.
+func FreehandWithoutRole(rt api.Runtime) string {
+	if !isFreehandName(rt.Name) && !isFreehandName(rt.Command) {
+		return ""
+	}
+	return freehandRefusalCommand(freehandRefuseNoRole)
+}
+
+// FreehandAccountEnvRefusal is the launch of a freehand seat whose account env
+// would move its private home: a refusal. It returns "" otherwise.
+func FreehandAccountEnvRefusal(rt api.Runtime, env map[string]string) string {
+	if _, set := env[freehandHomeEnv]; !set || !isFreehandName(rt.Name) {
+		return ""
+	}
+	return freehandRefusalCommand(freehandRefuseRoleEnvConflict)
+}
+
 func freehandRefusalLine(reason string) string {
 	lines := []string{"marvel: freehand launch refused: " + reason}
 	if reason == freehandRefuseCommand {
@@ -359,3 +409,39 @@ func freehandRefusalCommand(reason string) string {
 }
 
 var _ Adapter = (*Freehand)(nil)
+
+// SessionHome gives every freehand seat a private home. Nothing is linked into
+// it from the operator's own, and the seed carries the guard, so a seed that
+// fails holds the launch.
+func (f *Freehand) SessionHome(ctx *LaunchContext) (SessionHomeSpec, bool) {
+	return SessionHomeSpec{EnvVar: freehandHomeEnv, Fresh: true, Seed: freehandSeeder(ctx), SeedRequired: true}, true
+}
+
+// freehandSeeder writes config.json. It names the guard and the seat's rules and
+// nothing else. A role that names no guard gets no file: Prepare refuses that
+// launch, as it does a guard that cannot run.
+func freehandSeeder(ctx *LaunchContext) func(dir string) error {
+	rt := ctx.Session.Runtime
+	return func(dir string) error {
+		if rt.Freehand == nil || rt.Freehand.Guard == "" {
+			return nil
+		}
+		data, err := json.MarshalIndent(map[string]any{
+			// freehand runs a hook through a shell, so the path is quoted.
+			"hooks": map[string]any{"pre_bash": []any{
+				map[string]any{"command": shellQuote(rt.Freehand.Guard)},
+			}},
+			"unbounded_connection_retries": false,
+			// The key is left out of the environment of freehand's commands;
+			// that is not a security boundary. freehand's default excludes would
+			// also drop MARVEL_HEARTBEAT_TOKEN and MARVEL_HEARTBEAT_TOKEN_FILE.
+			"shell_environment_policy": map[string]any{
+				"inherit": "all", "ignore_default_excludes": true, "exclude": []string{freehandKeyEnv},
+			},
+		}, "", "  ")
+		if err != nil {
+			return fmt.Errorf("marshal config.json: %w", err)
+		}
+		return writeHomeFile(filepath.Join(dir, "config.json"), data)
+	}
+}
