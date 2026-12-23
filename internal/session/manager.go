@@ -189,6 +189,11 @@ type Manager struct {
 	// step left and that could not be removed.
 	homeMu       sync.Mutex
 	pendingHomes map[string]string
+	// Test seams for the start record and the removal of its pending row. nil
+	// means the store.
+	startRecordPut func(string, *api.StartRecord) error
+	pendingRowDrop func(string) error
+
 	// homePrepMu and startingHomes keep the home sweep off the home of a seat
 	// that is starting (home_starting.go). homeMu guards startingHomes.
 	homePrepMu    sync.Mutex
@@ -1548,6 +1553,25 @@ func (m *Manager) PrepareViews(sess *api.Session, role *api.Role) bool {
 	return m.Views.Prepare(*sess, role.Views)
 }
 
+// storeStartRecord puts a seat's start record on its pending row.
+func (m *Manager) storeStartRecord(key string, rec *api.StartRecord) error {
+	if m.startRecordPut != nil {
+		return m.startRecordPut(key, rec)
+	}
+	return m.store.UpdateSession(key, func(live *api.Session) error {
+		live.Started = rec
+		return nil
+	})
+}
+
+// dropPendingRow removes the row of a start that stops.
+func (m *Manager) dropPendingRow(key string) error {
+	if m.pendingRowDrop != nil {
+		return m.pendingRowDrop(key)
+	}
+	return m.store.DeleteSession(key)
+}
+
 // Create creates a new session: registers it in the store, ensures the tmux
 // session exists, and spawns a pane running the runtime command.
 func (m *Manager) Create(sess *api.Session) error {
@@ -1635,11 +1659,8 @@ func (m *Manager) Create(sess *api.Session) error {
 	// A seat's record is stored before it starts: on the pending row, ahead of
 	// the wait and the pane, so a later apply or start sees it from here on and
 	// a daemon that stops in between still has it. No record, no start.
-	if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
-		live.Started = sess.Started
-		return nil
-	}); err != nil {
-		_ = m.store.DeleteSession(sess.Key())
+	if err := m.storeStartRecord(sess.Key(), sess.Started); err != nil {
+		_ = m.dropPendingRow(sess.Key())
 		m.teardownViews(sess.Key())
 		if plan.sandbox != nil {
 			_ = os.Remove(plan.sandbox.copyPath)
