@@ -46,8 +46,8 @@ host knows the terminal, the attach goes on and the line is seen after detach.
 ### 3.1 Old and new, both ways
 
 - **New client, old daemon.** The daemon answers `false` to any request it does
-  not know (`runAttach`). The client carries on, and prints one line saying the
-  daemon is too old to take its terminfo.
+  not know (`runAttach`). The client carries on, and prints that the daemon is
+  too old to take its terminfo, with the `TERM=` command of section 6.
 - **Old client, new daemon.** The request never arrives. The attach behaves as
   today, plus the message of section 6.
 - The `pty-req` payload does not change. It cannot grow: `ssh.Unmarshal`
@@ -61,19 +61,27 @@ which expands them while drawing. One server holds every desk on the daemon,
 and every agent the daemon runs is a process inside it. So if a damaged entry
 brings the server down, **every agent on that host stops**, and what it was
 doing is lost except for what it had already written down: a handoff, or files
-and commits on disk. marvel then notices the lost panes and, for roles whose
-`restart_policy` is `always` (the default), starts new seats after a backoff.
-Those are new agents, not the old ones resumed. A role set to `never`, or one
-that has used up `max_restarts`, stays stopped until someone acts.
+and commits on disk. marvel looks every 2 seconds and treats the panes as lost
+only when no tmux server process is left. It starts new agents, not the old
+ones resumed, for `restart_policy` `always` (the default) and `on-failure`,
+after about a minute the first time and longer on repeats. Scheduled and
+run-to-completion roles follow their own rules, a session with no role is not
+replaced, and `never` or a spent `max_restarts` leaves the role stopped.
 
-Whether bad strings can in fact crash a current tmux has not been tested.
+**What was tried.** Six kinds of bad string did not bring down tmux 3.7c on
+macOS (ncurses 6.6, built with `tiparm_s`), each placed in `cup`, `setaf`,
+`setab` and `csr` on a fresh scratch server: an unfinished `%?`, a pop from an
+empty stack, `%s` on a number, `%d` widths of 100000 and 999999999, and a
+3000-character string. A server killed on purpose was reported gone, so the
+check can see one. Other strings, Linux, and builds without `tiparm_s` are
+untested.
 
-An admin key could already do that on purpose: attach needs an admin key and
-`allow_remote_attach`, and an admin key can apply a manifest that runs a
-command of its choosing. What is new is that a broken file on someone's machine
-could do it by accident. Expanding terminfo strings has had memory bugs
-(CVE-2023-29491). `tiparm_s`, where tmux is built with it, checks the number
-and type of parameters and narrows this; it does not remove it.
+An admin key could already stop every agent on purpose: attach needs an admin
+key and `allow_remote_attach`, and an admin key can apply a manifest that runs
+a command of its choosing. Only the accident is new: a broken file on
+someone's machine. Expanding terminfo strings has had memory bugs
+(CVE-2023-29491). `tiparm_s` checks the number and type of parameters and
+narrows this; it does not remove it.
 
 ### 3.3 Checks on what the client sends
 
@@ -83,17 +91,32 @@ arithmetic is on values no larger than 32767, in a wider type.
 | part | rule |
 |---|---|
 | `TERM` | `^[A-Za-z0-9][A-Za-z0-9+._-]{0,63}$`. It names the file. The leading class rules out `.`, `..` and a leading `-`; `/` is not in the set. It equals the `TERM` of the later `pty-req` |
-| magic | legacy (octal 0432) or 32-bit numbers (octal 01036) |
-| total length | legacy at most 4096 bytes, 32-bit at most 32768, as ncurses reads them (`read_entry.c`, 6.4) |
+| magic | legacy (octal 0432) or 32-bit numbers (octal 01036). A number is 2 or 4 bytes accordingly, in both parts |
+| total length | at most 32768 bytes, either format |
 | header | six 16-bit values; the five after the magic are not negative |
+| per-format limit | twice the string count is under 4096 (legacy) or 32768 (32-bit) |
 | names | 1 to 512 bytes, ending in the only NUL; `TERM` is exactly one of the `\|`-separated names |
 | booleans, pad | present in full; one pad byte when names plus booleans is odd |
-| numbers | count times 2 bytes (legacy) or 4 bytes |
-| string offsets | each is -1, -2, or inside the string table, with a NUL between it and the table's end |
-| end | the entry ends here (after one pad byte if the table is odd), or one extended part follows |
-| extended header | five 16-bit values, none negative; the declared counts and table fit what is left |
-| extended offsets | each value offset is -1, -2 or in the table; each name offset, counted from the end of the value strings as ncurses reads it, is in the table; every string ends inside it |
+| numbers | present in full |
+| string offsets and table | a string count of 0 means a table size of 0; each offset is -1, -2, or inside the table, with a NUL between it and the table's end |
+| end | the entry ends at the string table, with no pad, or an extended part follows, after one pad byte if the table size is odd |
+| extended header | five 16-bit values, none negative, within ncurses' limits for the format; the declared parts fit what is left |
+| extended booleans, numbers | present in full, with one pad byte after an odd count of booleans |
+| fourth header value | at least the present value strings plus all names, at most all value slots plus all names |
+| extended offsets and table | each value offset is -1, -2 or in the table; each name offset, counted from the end of the value strings as ncurses reads it, is in the table; every string ends inside it |
 | nothing after | no byte follows the last table |
+
+**Why 32768 for both.** `term(5)` gives 4096 bytes for a legacy entry, but
+ncurses 6.4 reads up to 32768 bytes whatever the format and applies 4096 to the
+counts inside (`read_entry.c`). Homebrew's `xterm-16color` is a legacy entry
+of 4220 bytes, and ncurses 6.6 reads it. A library that stops at 4096 refuses
+it, and the attach ends with the message of section 6.
+
+**Checked against real entries.** A read-only script of this table passed all
+4546 distinct entries on one macOS host (system, Homebrew ncurses 6.6 and
+Ghostty directories). 813 have an extended part, and the fourth value is in
+range in all of them. 1834 have an odd string table, no pad and no extended
+part. It refused truncated, extended, wrong-magic and out-of-range copies.
 
 **Still left to ncurses and tmux:** what the strings mean. The daemon does not
 read the escape sequences or the `%` parameter programs, so these checks bound
@@ -148,20 +171,31 @@ nothing of the daemon's is overridden.
 
 ## 6. No entry, or one the host cannot read
 
-The daemon does not swap anyone's terminal. When `tmux` exits with `missing or
-unsuitable terminal` or `can't find terminfo database`, the daemon adds, after
-`tmux`'s own line:
+The daemon does not swap anyone's terminal. When `tmux` refuses the terminal,
+the daemon adds, after `tmux`'s own line:
 
 ```
-marvel: this host has no terminfo for <TERM> that tmux can read.
+marvel: tmux on this host could not use terminal <TERM>.
 marvel: to attach with a generic terminal: TERM=xterm-256color marvel attach ...
 ```
 
 and the attach ends. The user decides. This covers a client with no entry, an
-old client, a rejected entry and a 32-bit entry on an old library. It needs no
-pause, no list of terminfo directories and no change to the order in which
-`shell` is answered. Lines end in a carriage return and a newline, since the
-client's terminal is in raw mode.
+old client, a rejected entry and a 32-bit entry on an old library.
+
+**How the refusal is recognized.** Today the attach code copies raw bytes from
+the pty to the channel; it sees no lines and no reason for an exit. A matcher
+sits on that copy. It passes every byte through at once and keeps only a short
+tail, so a message split across two reads is still found, and it looks only in
+the first 4096 bytes. It looks for tmux's five refusals: `missing or unsuitable
+terminal`, `can't find terminfo database`, `can't use hardcopy terminal`,
+`terminal does not support clear` and `terminal does not support cup`. The
+lines are written only if it matched and `tmux` exited with an error, after its
+output is drained and before the channel closes. Each ends in a carriage return
+and a newline, since the client's terminal is in raw mode.
+
+A simpler form would print the lines on any early error exit, without matching.
+It was not taken: it would tell a user to change `TERM` when the desk or the
+server had gone.
 
 An automatic fallback was considered and not taken (section 13, F).
 
@@ -227,6 +261,9 @@ only the command's environment gains `TERMINFO_DIRS`. The pinned inventory in
 - **Real tmux:** `attach_real_test.go` already runs the real attach line on a
   scratch server. Add a made-up `TERM` with a sent entry, and the same without
   one, which must end with the message of section 6.
+- **Matcher:** each of the five refusals, split at every byte boundary; an
+  error exit with other text, and a clean exit with the text on screen, both
+  add nothing.
 - **Search order, on Linux:** send a changed entry under a name the host has,
   such as `xterm`, and fail if `tmux` uses the sent value. A name that exists
   only in scratch proves the other half. The Linux job must fail, not skip,
@@ -256,10 +293,12 @@ re-checks it then.
 
 **R1. May a person with an admin key send their terminal's description file to
 the daemon's host?** If a damaged file brought down the terminal server, every
-agent on that host would stop and lose what it had not written down. marvel
-would start new ones for roles set to restart, which is the default. Whether a
-damaged file can do this to a current tmux has not been tested. Without the
-file, that person's terminal cannot attach unless the host already knows it.
+agent on that host would stop and lose what it had not written down; marvel
+would start new ones for roles set to restart. An admin key can already do that
+on purpose, so what is new is doing it by accident. Six kinds of bad string did
+not bring down tmux 3.7c on macOS; other strings, Linux and older builds are
+untested. Without the file, that person can still attach as a generic terminal
+by typing one more setting, and loses some of their terminal's features.
 Recommendation: yes, with the checks of section 3.3.
 
 **R2. If the host has its own description of that terminal, use the host's or
@@ -279,5 +318,5 @@ to hold back output and restart on the same terminal, and the line would be
 hidden by `tmux` until detach unless it also paused.
 
 Not measured: the Linux search order and layout, a macOS client attaching to a
-Linux daemon, ncurses older than 6.1 under `tmux`, and whether bad strings can
-in fact crash a current `tmux` server.
+Linux daemon, ncurses older than 6.1 under `tmux`, and bad strings beyond the
+six of section 3.2.
