@@ -1,6 +1,7 @@
 package team
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -55,6 +56,11 @@ func TestWakeWaitsForEverySlotNoReplacement(t *testing.T) {
 // hibernate ended there, so MARVEL_PREDECESSOR names that seat's handoff.
 func TestWakeSpawnsTheEmptySlotAfterTheEndedSeat(t *testing.T) {
 	f := newReplFixture(t, "hib-next")
+	// The resume journal lives in bolt; without it the wake has no predecessor.
+	if err := f.store.OpenBolt(filepath.Join(t.TempDir(), "marvel.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = f.store.CloseBolt() })
 	pred := f.seedSeat(0, 1, 2*time.Hour, 0)
 	other := f.seedSeat(1, 1, time.Hour, 0)
 	f.entry(pred, 2, "operator", true, f.clock.Now())
