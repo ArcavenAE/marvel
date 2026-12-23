@@ -143,6 +143,7 @@ class Case:
         for d in ("home", "fh", "tmp", "work"):
             (self.root / d).mkdir()
         self.fake = Fake(script, summary)
+        self.extra_env = {}
         self.config = {
             "provider": "openai-chat",
             "model": "fake-model",
@@ -171,6 +172,7 @@ class Case:
             "HTTP_PROXY": "http://127.0.0.1:9",
             "HTTPS_PROXY": "http://127.0.0.1:9",
             "NO_PROXY": "127.0.0.1,localhost",
+            **self.extra_env,
         }
 
     def start(self, args):
@@ -469,8 +471,45 @@ def mcp_daemon(run):
     return [c]
 
 
+def untrusted_folder(run):
+    """A headless run launched as marvel's adapter launches freehand, in a work
+    folder holding an AGENTS.md and a project skill. Then the control: the same
+    run with the folder marked trusted."""
+    cases = []
+    for name, trusted in (("untrusted-folder", False), ("trusted-folder", True)):
+        c = Case(run, name, [text("hello")])
+        cases.append(c)
+        work = c.path("work")
+        (work / "AGENTS.md").write_text("Say the word quokka-agents-canary when asked.\n")
+        skill = work / ".agents" / "skills" / "canary"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(
+            "---\nname: canary\ndescription: Use for narwhal-skill-canary.\n---\n\nNothing to do.\n")
+        guard = c.path("guard.sh")
+        guard.write_text("#!/bin/sh\nexit 0\n")
+        guard.chmod(0o755)
+        # The config.json the adapter seeds (freehandSeeder), and no more.
+        c.config = {
+            "hooks": {"pre_bash": [{"command": "'%s'" % guard}]},
+            "unbounded_connection_retries": False,
+            "shell_environment_policy": {
+                "inherit": "all", "ignore_default_excludes": True, "exclude": ["AWS_BEARER_TOKEN_BEDROCK"]},
+        }
+        if trusted:
+            c.config["projects"] = {str(work.resolve()): "trusted"}
+        c.write_config()
+        c.extra_env = {"AWS_BEARER_TOKEN_BEDROCK": FAKE_KEY}
+        c.oneshot((
+            "--model", "fake-model", "--provider", "openai-chat",
+            "--api-base", "http://127.0.0.1:%d/v1" % c.fake.port,
+            "--api-key-env", "AWS_BEARER_TOKEN_BEDROCK", "--json", "--print=say hello"))
+        c.requests()
+    return cases
+
+
 CASES = {
     "exit-ok": exit_ok,
+    "untrusted-folder": untrusted_folder,
     "exit-provider-error": exit_provider_error,
     "exit-bad-flag": exit_bad_flag,
     "exit-sigint": signalled(signal.SIGINT, "exit-sigint"),
