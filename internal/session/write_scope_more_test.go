@@ -73,11 +73,12 @@ func TestOwnProfileWithNarrowerAllow(t *testing.T) {
 		own  string
 		held bool
 	}{
-		"one operation":   {`(allow file-write-data (literal "/x"))`, true},
-		"among others":    {"(allow file-read* file-write-mode\n  (literal \"/x\"))", true},
-		"an import":       {`(import "x.sb")`, true},
-		"the whole class": {`(allow file-write* (literal "/x"))`, false},
-		"a deny":          {`(deny file-write-data (literal "/x"))`, false},
+		"one operation":            {`(allow file-write-data (literal "/x"))`, true},
+		"among others":             {"(allow file-read* file-write-mode\n  (literal \"/x\"))", true},
+		"after a quoted semicolon": {`(allow file-read* (literal "/a;b")) (allow file-write-data (literal "/x"))`, true},
+		"an import":                {`(import "x.sb")`, true},
+		"the whole class":          {`(allow file-write* (literal "/x"))`, false},
+		"a deny":                   {`(deny file-write-data (literal "/x"))`, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

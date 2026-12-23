@@ -262,7 +262,9 @@ func samePreparedHome(home string, prepared os.FileInfo) bool {
 }
 
 var (
-	sbplComment = regexp.MustCompile(`(?m);.*$`)
+	// A quoted string or a comment, whichever starts first: a ";" inside a
+	// string starts no comment, and neither holds a rule.
+	sbplNotCode = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|;[^\n]*`)
 	// An import, or an allow that names one file-write operation: a later deny
 	// of the whole class may not take it back.
 	sbplByName = regexp.MustCompile(`\(\s*import\b|\(\s*allow\s[^()]*\bfile-write-`)
@@ -271,5 +273,5 @@ var (
 // opensByName reports whether a role's own profile holds something the write
 // block cannot be judged against.
 func opensByName(profile string) bool {
-	return sbplByName.MatchString(sbplComment.ReplaceAllString(profile, ""))
+	return sbplByName.MatchString(sbplNotCode.ReplaceAllString(profile, " "))
 }
