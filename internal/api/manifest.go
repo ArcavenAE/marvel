@@ -186,6 +186,9 @@ type ManifestRole struct {
 	// TCCDeny opts a role out of the default deny of the macOS privacy folders
 	// and network volumes (docs/design/seat-tcc-deny.md). Absent means on.
 	TCCDeny *bool `toml:"tcc_deny,omitempty" yaml:"tcc_deny,omitempty"`
+	// WritePaths limits where this role's seats may write, on darwin. Absent
+	// means no write rule; [] means only what every seat needs.
+	WritePaths *[]string `toml:"write_paths,omitempty" yaml:"write_paths,omitempty"`
 	// SeatSecrets names the secrets this role's seats need, such as bd. A name,
 	// never a value: the cluster's seat_env.secrets maps it to a variable.
 	SeatSecrets []string `toml:"seat_secrets,omitempty" yaml:"seat_secrets,omitempty"`
@@ -194,6 +197,8 @@ type ManifestRole struct {
 	// an any key at all.
 	shiftKeyErr     error
 	shiftAnyPresent bool
+	// writeScope is what RecordWriteScopes found, carried to Role.WriteScope.
+	writeScope *WriteScope
 	// replicasAbsent is set when the source document has no replicas key
 	// for this role. An omitted count must not read as 0, which parks the
 	// role (marvel#335). A role built in code is taken as declared.
@@ -1370,6 +1375,8 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 				ContainerImage:       mr.ContainerImage,
 				SandboxProfile:       mr.SandboxProfile,
 				TCCDeny:              mr.TCCDeny,
+				WritePaths:           mr.WritePaths,
+				WriteScope:           mr.writeScope,
 				Task:                 mr.Task,
 				SettingsSources:      mr.SettingsSources,
 				Writes:               normalizeWrites(mr.Writes),

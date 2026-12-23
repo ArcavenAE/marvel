@@ -306,6 +306,9 @@ type Session struct {
 	// applied, or does not apply to the seat. A launch sets it fresh, so a
 	// re-plan does not carry the previous launch's reason.
 	TCCDenyNote string `json:"tcc_deny_note,omitempty" toml:"tcc_deny_note,omitempty"`
+	// WriteBlock is the write rule this launch was staged with, empty for a
+	// role with no write_paths. marvel run-sandboxed composes a run from it.
+	WriteBlock string `json:"write_block,omitempty" toml:"write_block,omitempty"`
 	// SecretNote is why a seat that declares a seat secret started without it:
 	// the cluster maps no such need, the daemon does not hold the value, or no
 	// pane read the hand-over in time. It names the need and the variable, never
@@ -944,6 +947,11 @@ type Role struct {
 	// folders and network volumes. Nil means on; only an explicit false turns it
 	// off. See TCCDenied.
 	TCCDeny *bool `toml:"tcc_deny,omitempty"`
+	// WritePaths is the role's write_paths key: nil when absent, empty for []
+	// (docs/design/seat-write-scope.md). WriteScope is what apply recorded for
+	// it.
+	WritePaths *[]string   `toml:"write_paths,omitempty" json:"write_paths,omitempty"`
+	WriteScope *WriteScope `toml:"write_scope,omitempty" json:"write_scope,omitempty"`
 	// SeatSecrets names the secrets a seat of this role needs by name, such as
 	// bd; the cluster maps a name to a variable (seat_env.secrets) and the daemon
 	// hands the value to the pane through a FIFO. Never a value.
