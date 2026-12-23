@@ -27,7 +27,7 @@ The words already exist. `marvel get budgets` prints each account key spelled ou
 | Backend values: `default`, `subscription` (intent only), `bedrock`, `anthropic-aws`, `vertex`, `foundry`, `mantle`, `gateway`, `anthropic-google-cloud`, `custom` | `internal/api/backend.go:199-226` |
 | A subscription resolves to `default`; only the intent field tells it apart | `internal/api/backend.go:199-207`; `BackendIntended`, `internal/api/types.go:520` |
 | Credential sources: `ambient`, `api-key-helper`, `aws-credential-export`, `aws-auth-refresh`, `aws-profile`, and empty for a session never classified | `internal/api/backend_credential.go:19-51` |
-| marvel refuses `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` and the AWS secrets in any env or overlay it builds, so "oauth-token" and "api-key" are not credential sources marvel can declare | `internal/api/backend.go:80-103` (`backendBearerEnv`) |
+| marvel refuses `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_ACCESS_TOKEN` and the AWS secrets in any env or overlay it builds, so "oauth-token" and "api-key" are not credential sources marvel can declare | `internal/api/backend.go:80-103` (`backendBearerEnv`) |
 | An `ambient` pane authenticates with whatever it inherits, so it can still carry one of those keys from the daemon's environment | `internal/api/backend_credential.go:47-50` |
 | Columns are one registry entry each; opt-in columns are listed in `optInColumns` | `cmd/marvel/columns.go:29-59` |
 | A fan-out read tags each row with its cluster | `internal/api/types.go:288` (`Cluster`, set by the client, not sent on the wire); `cmd/marvel/fanout.go:207-209` (`rows[i].Cluster = t.Name`) |
