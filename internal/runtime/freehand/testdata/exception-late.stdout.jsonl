@@ -1,0 +1,5 @@
+{"type": "session", "schema": 1, "id": "20261223-004556-15549c", "path": "/scratch/fh/sessions/20261223-004556-15549c", "version": "0.1.5", "resumed": false}
+{"type": "model_call", "turn": 1}
+{"type": "tool_start", "name": "bash", "args": {"command": "echo one", "description": "fixture command"}}
+{"type": "tool_end", "name": "bash", "result": "one\n[exit 0, 0.3s]"}
+{"type": "model_call", "turn": 2}
