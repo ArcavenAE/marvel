@@ -2697,6 +2697,16 @@ func (m *Manager) CanStreamRole(r api.ManifestRole) bool {
 	})
 }
 
+// CanMeterRole reports whether a manifest role would launch a session whose
+// tokens marvel counts: its harness streams and usage has a profile for it.
+func (m *Manager) CanMeterRole(r api.ManifestRole) bool {
+	name := r.Runtime.Image
+	if name == "" {
+		name = r.Runtime.Command
+	}
+	return m.CanStreamRole(r) && usage.Metered(m.adapters.Resolve(name).Name())
+}
+
 // CanFeedContextRole reports whether a role's harness can honour
 // runtime.context_feed: its adapter renders the feed and reads a projected
 // settings file. It is the manifest-side capability the apply advisory asks
