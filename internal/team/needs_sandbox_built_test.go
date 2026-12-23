@@ -28,7 +28,7 @@ func TestControllerBuiltSessionNeedsASandbox(t *testing.T) {
 	mgr.GOOS, mgr.SandboxExec, mgr.SandboxDir, mgr.RealHome = "darwin", exe, t.TempDir(), t.TempDir()
 	createTeamFixture(t, store, "test-marked", "agents", []api.Role{{
 		Name: "worker", Replicas: 1, SandboxProfile: profile, WorkDir: dir,
-		Runtime: api.Runtime{Name: "sleep", Command: "/bin/sleep", Args: []string{"300"}},
+		Runtime: api.Runtime{Name: "claude", Command: "/bin/sleep"},
 	}})
 	ctrl.ReconcileOnce()
 	sessions := store.ListSessions()
