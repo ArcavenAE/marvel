@@ -22,6 +22,12 @@ var (
 	doctorWaitDelay  = time.Second
 )
 
+// doctorLimit makes the context that bounds one program. A test replaces it to
+// say when the limit passes.
+var doctorLimit = func() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), doctorRunTimeout)
+}
+
 var (
 	errDoctorTimeout     = errors.New("timed out")
 	errDoctorInterrupted = errors.New("interrupted")
@@ -44,7 +50,7 @@ func runBounded(name string, args ...string) (string, error) {
 		}
 	}
 	defer signal.Stop(sigs)
-	ctx, cancel := context.WithTimeout(context.Background(), doctorRunTimeout)
+	ctx, cancel := doctorLimit()
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

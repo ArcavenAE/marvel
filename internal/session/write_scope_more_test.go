@@ -29,6 +29,27 @@ func TestLinkedProtectedPath(t *testing.T) {
 			mustLink(t, away, filepath.Join(work, "middle"))
 			mustLink(t, filepath.Join(work, "middle"), filepath.Join(work, ".codex"))
 		}, true},
+		"a folder link on the way": {func(t *testing.T, work, away string) {
+			mustDir(t, filepath.Join(away, "cfg", "codex"))
+			mustLink(t, filepath.Join(away, "cfg"), filepath.Join(work, "cfg"))
+			mustLink(t, filepath.Join(work, "cfg", "codex"), filepath.Join(work, ".codex"))
+		}, true},
+		"a folder link on the way, relative": {func(t *testing.T, work, away string) {
+			mustDir(t, filepath.Join(away, "cfg", "codex"))
+			mustLink(t, filepath.Join(away, "cfg"), filepath.Join(work, "cfg"))
+			mustLink(t, "cfg/codex", filepath.Join(work, ".codex"))
+		}, true},
+		"dot-dot after a link": {func(t *testing.T, work, away string) {
+			mustDir(t, filepath.Join(work, "sub"))
+			mustDir(t, filepath.Join(work, "target"))
+			mustDir(t, filepath.Join(away, "target"))
+			mustLink(t, filepath.Join(work, "sub"), filepath.Join(away, "hop"))
+			rel, err := filepath.Rel(work, away)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustLink(t, rel+"/hop/../target", filepath.Join(work, ".codex"))
+		}, true},
 		"elsewhere": {func(t *testing.T, work, away string) {
 			mustLink(t, away, filepath.Join(work, ".codex"))
 		}, false},
@@ -73,12 +94,15 @@ func TestOwnProfileWithNarrowerAllow(t *testing.T) {
 		own  string
 		held bool
 	}{
-		"one operation":            {`(allow file-write-data (literal "/x"))`, true},
-		"among others":             {"(allow file-read* file-write-mode\n  (literal \"/x\"))", true},
-		"after a quoted semicolon": {`(allow file-read* (literal "/a;b")) (allow file-write-data (literal "/x"))`, true},
-		"an import":                {`(import "x.sb")`, true},
-		"the whole class":          {`(allow file-write* (literal "/x"))`, false},
-		"a deny":                   {`(deny file-write-data (literal "/x"))`, false},
+		"one operation":              {`(allow file-write-data (literal "/x"))`, true},
+		"among others":               {"(allow file-read* file-write-mode\n  (literal \"/x\"))", true},
+		"after a quoted semicolon":   {`(allow file-read* (literal "/a;b")) (allow file-write-data (literal "/x"))`, true},
+		"an import":                  {`(import "x.sb")`, true},
+		"behind a modifier":          {`(allow (with report) file-write-data (literal "/x"))`, true},
+		"behind another modifier":    {`(allow (with no-log) file-write-data (literal "/x"))`, true},
+		"a form that cannot be read": {`(allow file-read* (literal "/x")`, true},
+		"the whole class":            {`(allow file-write* (literal "/x"))`, false},
+		"a deny":                     {`(deny file-write-data (literal "/x"))`, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

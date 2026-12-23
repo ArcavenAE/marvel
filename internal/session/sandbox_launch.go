@@ -287,6 +287,9 @@ type sandboxPlan struct {
 	scoped   bool
 	env      map[string]string
 	writable []string
+	// homeUnchanged says whether the home the block names is still the one
+	// that was prepared. Asked as the last act before the launch.
+	homeUnchanged func() bool
 }
 
 // roleOf finds the role a session belongs to.

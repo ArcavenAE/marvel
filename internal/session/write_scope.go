@@ -6,7 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -31,6 +31,9 @@ func closeDescriptorsArgv() []string {
 // closeDescriptors is the same as the text of a pane command.
 var closeDescriptors = "/bin/bash -p -c " + shellQuote(closeScript) + " marvel-scope "
 
+const ownProfileRefusal = "a role's own profile cannot use import or a narrower file-write allow with write_paths, " +
+	"and a regex or a backslash string can't be judged"
+
 func scopeFailure(sess *api.Session, why string) *sandboxFailure {
 	return &sandboxFailure{reason: RefusalSandboxProfile, msg: fmt.Sprintf("not started: %s/%s declares write_paths and %s; nothing is started without the write rule", sess.Team, sess.Role, why)}
 }
@@ -51,6 +54,7 @@ func (m *Manager) ScopeHost() api.ScopeHost {
 	if m.HarnessHomeDir != "" {
 		h.HomeBases = append(h.HomeBases, m.HarnessHomeDir)
 	}
+	h.Sessions = m.store.ListSessions()
 	h.WorkspaceRoot = func(name string) string {
 		ws, err := m.store.GetWorkspace(name)
 		if err != nil {
@@ -109,7 +113,7 @@ func makeNoLink(dir string) error {
 // stageWriteScope stages the profile of a role with write_paths: the role's own
 // profile when it names one (own, already staged), then the write block, then
 // the privacy block.
-func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext, adapter runtime.Adapter, team api.Team, role api.Role, own *sandboxPlan, prepared os.FileInfo) (*sandboxPlan, *sandboxFailure) {
+func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext, adapter runtime.Adapter, team api.Team, role api.Role, own *sandboxPlan, prepared *preparedHome) (*sandboxPlan, *sandboxFailure) {
 	fail := func(format string, a ...any) (*sandboxPlan, *sandboxFailure) {
 		if own != nil {
 			_ = os.Remove(own.copyPath)
@@ -129,14 +133,20 @@ func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext
 	if err := api.CheckScopeAtStart(m.ScopeHost(), team, role, m.store.ListTeams()); err != nil {
 		return fail("its scope is not as apply recorded it: %v", err)
 	}
-	if !samePreparedHome(sess.HarnessHome, prepared) {
+	self := team.Workspace + "/" + team.Name + "/" + role.Name
+	paths := []string{role.WriteScope.WorkDir}
+	for _, e := range role.WriteScope.Entries {
+		paths = append(paths, e.Path)
+	}
+	if err := api.CheckLiveGit(m.ScopeHost(), paths, self); err != nil {
+		return fail("its scope reaches a live seat's clone: %v", err)
+	}
+	dir := sess.HarnessHome
+	if !samePreparedHome(dir, prepared) {
 		return fail("its harness home is not the folder that was prepared")
 	}
 	// The kernel compares real paths.
-	home, err := api.RealPath(sess.HarnessHome)
-	if err != nil {
-		return fail("its harness home cannot be read: %v", err)
-	}
+	home := prepared.real
 	rule := writeRule{HarnessHome: home, Scope: *role.WriteScope}
 	if role.Shift != nil && strings.Contains(filepath.Dir(role.Shift.Handoff), "{session}") {
 		path, err := api.ExpandHandoffPath(role.Shift.Handoff, sess.Name)
@@ -150,6 +160,9 @@ func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext
 		if err := makeNoLink(rule.HandoffDir); err != nil {
 			return fail("its handoff folder cannot be made: %v", err)
 		}
+	}
+	if err := api.CheckProfileFiles(role.WriteScope.Entries, rule.HandoffDir, api.StoredProfiles(m.store.ListTeams(), nil)); err != nil {
+		return fail("its scope: %v", err)
 	}
 	if login, err := loginFile(lctx, adapter, home); err != nil {
 		return fail("its login file: %v", err)
@@ -176,7 +189,7 @@ func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext
 			return fail("the role's staged profile: %v", err)
 		}
 		if opensByName(string(base)) {
-			return fail("a role's own profile cannot use import or a narrower file-write allow with write_paths")
+			return fail("%s", ownProfileRefusal)
 		}
 	}
 	src := string(base) + "\n" + block + privacy
@@ -218,6 +231,13 @@ func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext
 	}
 	lctx.WriteScoped = true
 	sess.WriteBlock = block
+	scope := *role.WriteScope
+	sess.Started.Scope = &scope
+	sess.Started.HandoffDir = rule.HandoffDir
+	if own != nil {
+		sess.Started.Profile = string(base)
+	}
+	plan.homeUnchanged = func() bool { return samePreparedHome(dir, prepared) }
 	return plan, nil
 }
 
@@ -251,27 +271,63 @@ func loginFile(lctx *runtime.LaunchContext, adapter runtime.Adapter, home string
 	return "", nil
 }
 
-// samePreparedHome reports whether home is still a folder, not a link, and the
-// one that was prepared for this launch.
-func samePreparedHome(home string, prepared os.FileInfo) bool {
-	now, err := os.Lstat(home)
-	if err != nil || !now.IsDir() {
-		return false
-	}
-	return prepared == nil || os.SameFile(prepared, now)
+// preparedHome is the harness home as it was made for one launch: the folder
+// itself and the path the kernel knows it by.
+type preparedHome struct {
+	info os.FileInfo
+	real string
 }
 
-var (
-	// A quoted string or a comment, whichever starts first: a ";" inside a
-	// string starts no comment, and neither holds a rule.
-	sbplNotCode = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|;[^\n]*`)
-	// An import, or an allow that names one file-write operation: a later deny
-	// of the whole class may not take it back.
-	sbplByName = regexp.MustCompile(`\(\s*import\b|\(\s*allow\s[^()]*\bfile-write-`)
-)
+func snapshotHome(home string) (*preparedHome, error) {
+	info, err := os.Lstat(home)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("%q is a link or not a folder", home)
+	}
+	real, err := api.RealPath(home)
+	if err != nil {
+		return nil, err
+	}
+	return &preparedHome{info: info, real: real}, nil
+}
+
+// samePreparedHome reports whether home is still the folder that was prepared,
+// under the same resolved path. With no snapshot it is not.
+func samePreparedHome(home string, prepared *preparedHome) bool {
+	if prepared == nil {
+		return false
+	}
+	now, err := snapshotHome(home)
+	return err == nil && now.real == prepared.real && os.SameFile(prepared.info, now.info)
+}
 
 // opensByName reports whether a role's own profile holds something the write
-// block cannot be judged against.
+// block cannot be judged against: an import, or an allow that names one
+// file-write operation, at any depth, since a later deny of the whole class may
+// not take it back. A profile that cannot be read as forms counts as one.
 func opensByName(profile string) bool {
-	return sbplByName.MatchString(sbplNotCode.ReplaceAllString(profile, " "))
+	forms, err := readForms(profile)
+	if err != nil {
+		return true
+	}
+	var names func(n sexp) bool
+	names = func(n sexp) bool {
+		return strings.HasPrefix(n.atom, "file-write-") || slices.ContainsFunc(n.list, names)
+	}
+	var opens func(n sexp) bool
+	opens = func(n sexp) bool {
+		return n.head() == "import" || (n.head() == "allow" && names(n)) || slices.ContainsFunc(n.list, opens)
+	}
+	return slices.ContainsFunc(forms, opens)
+}
+
+// RunProfileText is the profile text a run of sess is composed from: what a
+// scoped seat was started with, and else the role's file as it is now.
+func RunProfileText(sess api.Session, role api.Role) (string, error) {
+	if sess.Started != nil && sess.Started.Scope != nil {
+		return sess.Started.Profile, nil
+	}
+	return RoleProfileText(role)
 }

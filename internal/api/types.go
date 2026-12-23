@@ -255,6 +255,9 @@ type Runtime struct {
 	// Goose is the runtime.goose table, read only by the goose adapter. Nil
 	// means the role declared none.
 	Goose *GooseRuntime `toml:"goose,omitempty"`
+	// Freehand is the runtime.freehand table, read only by the freehand
+	// adapter. Nil means the role declared none.
+	Freehand *FreehandRuntime `toml:"freehand,omitempty"`
 }
 
 // FirstRunAnswersOn reports whether marvel answers the first-run screens of a
@@ -313,6 +316,10 @@ type Session struct {
 	// WriteBlock is the write rule this launch was staged with, empty for a
 	// role with no write_paths. marvel run-sandboxed composes a run from it.
 	WriteBlock string `json:"write_block,omitempty" toml:"write_block,omitempty"`
+	// Started is what this session's launch was given, for the checks a later
+	// apply, run or start makes against live seats. Nil on a session launched
+	// before the field existed.
+	Started *StartRecord `json:"started,omitempty" toml:"started,omitempty"`
 	// SecretNote is why a seat that declares a seat secret started without it:
 	// the cluster maps no such need, the daemon does not hold the value, or no
 	// pane read the hand-over in time. It names the need and the variable, never

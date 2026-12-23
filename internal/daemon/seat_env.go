@@ -145,6 +145,15 @@ func (d *Daemon) seatSecret(need string) (name string, value []byte, ok bool) {
 // SeatSecret lets the session manager ask the daemon for a need.
 func (d *Daemon) SeatSecret(need string) (string, []byte, bool) { return d.seatSecret(need) }
 
+// SeatSecretName tells the session manager which variable a need is delivered
+// as, without reading its value.
+func (d *Daemon) SeatSecretName(need string) (string, bool) {
+	d.seatSecretMu.Lock()
+	defer d.seatSecretMu.Unlock()
+	name := d.seatSecretVars[need]
+	return name, name != ""
+}
+
 // spawnGate holds a seat spawn until the strip of the tmux server environment has
 // finished, for at most the bound, and returns a note when it had not. A seat
 // that starts before the strip ends carries the note, and marvel doctor shows it.

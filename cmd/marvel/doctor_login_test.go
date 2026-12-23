@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"os"
@@ -239,27 +240,73 @@ func TestDoctorHelpSaysUnknownDoesNotFail(t *testing.T) {
 	}
 }
 
-// A program that exits on its own just before the limit has answered, even when
+// A program that exits on its own before the limit has answered, even when
 // something it started holds its output past the limit. Zero or not, its exit is
 // read, not called a timeout.
+//
+// The test says when the limit passes: once the program has exited and been
+// waited for, while its output is still held. So a slow host cannot put the
+// limit before the exit.
 func TestDoctorLoginAnswerAtTheLimitIsNotATimeout(t *testing.T) {
-	// The program exits at 2s, 3s inside the limit, and its output stays held
-	// until the wait delay ends at 6s, past the limit.
-	limit, delay := doctorRunTimeout, doctorWaitDelay
-	doctorRunTimeout, doctorWaitDelay = 5*time.Second, 4*time.Second
-	t.Cleanup(func() { doctorRunTimeout, doctorWaitDelay = limit, delay })
+	delay, limit := doctorWaitDelay, doctorLimit
+	doctorWaitDelay = 4 * time.Second
+	t.Cleanup(func() { doctorWaitDelay, doctorLimit = delay, limit })
 	for name, tc := range map[string]struct{ text, code, status string }{
 		"exit zero":    {"Logged in using ChatGPT", "0", "PASS"},
 		"exit nonzero": {"Not logged in", "1", "FAIL"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			fakeHarness(t, dir, "codex", "sleep 2\necho '"+tc.text+"'\nsleep 5 &\nexit "+tc.code)
+			pidFile := filepath.Join(dir, "codex.pid")
+			fakeHarness(t, dir, "codex", "echo $$ >'"+pidFile+"'\necho '"+tc.text+"'\nsleep 8 &\nexit "+tc.code)
+			var passed bool
+			doctorLimit = limitAfterExit(t, pidFile, &passed)
 			out, _ := loginDoctor(t, dir, "codex")
+			if !passed {
+				t.Fatalf("the limit did not pass while the output was held, so nothing was shown\n%s", out)
+			}
 			if l := lineWith(out, "login codex"); !strings.HasPrefix(l, tc.status) {
 				t.Errorf("login line = %q, want %s\n%s", l, tc.status, out)
 			}
 		})
+	}
+}
+
+// limitAfterExit is a doctorLimit that passes once the program whose pid is in
+// pidFile is gone, which it is only after runBounded has waited for it. passed
+// reports that this happened before runBounded returned. The minute is only so a
+// program that never exits cannot hang the test.
+func limitAfterExit(t *testing.T, pidFile string, passed *bool) func() (context.Context, context.CancelFunc) {
+	t.Helper()
+	return func() (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		returned, watched := make(chan struct{}), make(chan struct{})
+		go func() {
+			defer close(watched)
+			for {
+				select {
+				case <-returned:
+					return
+				case <-time.After(10 * time.Millisecond):
+				}
+				b, err := os.ReadFile(pidFile)
+				pid, perr := strconv.Atoi(strings.TrimSpace(string(b)))
+				if err == nil && perr == nil && syscall.Kill(pid, 0) == syscall.ESRCH {
+					select {
+					case <-returned:
+					default:
+						*passed = true
+						cancel()
+					}
+					return
+				}
+			}
+		}()
+		return ctx, func() {
+			close(returned)
+			<-watched
+			cancel()
+		}
 	}
 }
 
