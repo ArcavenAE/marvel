@@ -45,6 +45,7 @@ Refused when the manifest is applied:
 - an entry, or a working directory it is relative to, that is not written as its real path: no part of it may be a symlink. The message names the real path, so the author can write that. On macOS `/tmp` is a link, for one;
 - a one-file entry whose file has more than one hard link;
 - an entry that is not clean, or that holds a quote, a backslash or a control character, DEL included;
+- an entry that is, or lies inside, a protected path of another entry (section 5: `.git`, `.agents`, `.codex`, `.aws`, in any letter case), because the rule would refuse writes there all the same. The one exception is the `.git` folder of the role's own clone (section 4), listed whole; an entry inside that folder is refused too;
 - an entry that is, or contains, the user's home, marvel's home or `/`, and any entry inside marvel's home. That folder holds other seats' homes, tokens and staged profiles.
 
 **Recorded at apply.** marvel records each entry's real path and its kind (folder or file) with the role, and renders the profile from that record. An entry that does not exist is refused. Every apply runs every refusal again, for entries that did not change too. Nothing is followed, so the scope moves only when somebody writes another path in the manifest.
@@ -80,7 +81,9 @@ A listed git folder is refused at apply, and holds the launch when it is found l
 - the clone has no worktrees, no `objects/info/alternates` and no object file with more than one hard link. `git clone` from a local path shares files by default; a clone from the remote, or one made with `--no-hardlinks`, does not;
 - it is not shallow and does not use `reftable`, because those write other names.
 
-`gc.pid` stays closed, so git's own cleanup does not run in the seat.
+`gc.pid` and `gc.log` stay closed, so git's own cleanup does not run in the seat. git warns about it and goes on; that warning is accepted.
+
+**During a shift** the old and the new seat of the role are in the clone together, because marvel drains the old one only when the new one is ready (`internal/team/controller.go`). That is accepted, and "one replica" counts the manifest and not this overlap. Each seat keeps the scope it started with, and neither gains anything from the other: both belong to one role and one clone. git's own lock files keep two writes apart, so a command can fail with `index.lock` and be run again. The new seat commits nothing until it has read the old one's handoff. git may give a new object a second link for a moment, so the start check looks again before it holds a launch for that.
 
 ## 5. The rendered rule
 
@@ -105,6 +108,8 @@ It only denies, so the rule in `seat-tcc-deny.md` holds as written: "The block n
   (require-any <each granted git name>)))
 (deny system-fcntl (fcntl-command 80 110))
 ```
+
+A rule or an exception with nothing to name is left out; the block never holds an empty `require-any`. With no git folder listed, the second rule has no `require-not` and the fifth rule is absent. With `[]` the second rule is absent, with no login link the fourth is, and the third is when it would name nothing.
 
 - **Second rule, the protected paths:** `.git`, `.agents`, `.codex` and `.aws` at the top of each write path, as codex protects them today, and each listed git folder. The names granted in section 4 are the only opening, and only in a listed one.
   - Each is denied as a path and with everything beneath it, whether or not it exists when the seat starts. codex renders the same pair.
@@ -158,7 +163,7 @@ A seat under the default deny cannot start `sandbox-exec`, so these need a shell
 
 | # | Question | Holds up |
 |---|---|---|
-| M1 | Does the section 5 text load, the `regex` form included, allow each listed path and refuse a sibling, `/tmp` and the home? | W1 merge |
+| M1 | Does the section 5 text load, the `regex` form included, in its shortest form (`[]`, no handoff, no login link), with a write path and no git folder, and in full, allow each listed path and refuse a sibling, `/tmp` and the home? | W1 merge |
 | M2 | Are these refused: a write through a symlink that points out, a hard link to an outside file, a rename of a write path, of a listed git folder and of a folder on the way? Each protected path, both absent and present at the start, made as a file and as a folder, and in another letter case? On an outside file: truncate, `chmod`, `chown`, an extended attribute, and calls 80 and 110? Removing, renaming, replacing and swapping (`renamex_np` with `RENAME_SWAP`) each path the third rule names? A change of mode, owner, flags, times, access list or extended attribute on the login file? A symlink made at, or renamed to, each granted git name? The same operations inside the scope must work | W1 merge |
 | M2b | Which descriptors does the first process of a scoped seat hold, in the terminal form, the headless form and under `run-sandboxed`? | W1 merge |
 | M3 | Does codex with `-s danger-full-access` run a command under the profile with no nested sandbox, on each version the fleet runs? | W2 merge |
@@ -167,7 +172,7 @@ A seat under the default deny cannot start `sandbox-exec`, so these need a shell
 | M6 | What else does codex try to write in one full turn, by the denial log? Its shared socket folder under `/tmp` (0.160.1) is one candidate | the first role |
 | M7 | The text of the denial line, and how to read it for one seat | W3 merge |
 | M8 | Does a login helper that reads the Keychain through `/usr/bin/security` still work? | the first role that uses one |
-| M9 | Do `git status`, `git fetch`, `git commit`, `git commit -- <file>`, `git switch` and `git push` work in the role's own clone with its git folder listed, and what does git say when its cleanup cannot run? | the first role that lists one |
+| M9 | Do `git status`, `git fetch`, `git commit`, `git commit -- <file>`, `git pull`, `git switch` and `git push` work in the role's own clone with its git folder listed, with no more than a warning about `gc.pid` or `gc.log`? | the first role that lists one |
 
 ## 10. Red tests
 
@@ -175,12 +180,13 @@ A seat under the default deny cannot start `sandbox-exec`, so these need a shell
 - `TestWritePathsRefusals`: each refusal in section 3, by name, for an entry and for the handoff folder.
 - `TestScopeRecordedAtApply`: for a folder entry, a file entry, an entry inside another, the handoff folder and the login file: put a link in the path or change its kind, then start again, as the same session and as a successor. The launch is held.
 - `TestApplyFollowsNoLink`: a link at each part of an entry's path is refused, with the real path named: for a new entry inside the role's present scope, for an entry inside another role's scope, and for an unchanged entry when the same manifest is applied twice with a link put there between.
-- `TestListedGitFolder`: each condition in section 4, by name, at apply and at start.
+- `TestListedGitFolder`: each condition in section 4, by name, at apply and at start. A shift with the old seat still running starts the new one, and an object that has a second link only at the first look does not hold it.
 - `TestScopedRoleGoneHoldsLaunch`: the team, the role or the workspace goes between the check and the launch.
 - `TestWriteBlockPathSafety`: a quote, a backslash, a newline, DEL, another control character and a relative path, through each source of a path (an entry, the workdir, the harness home, the handoff folder, the `auth.json` target, a git folder). A manifest entry is refused at apply; any other holds the launch. No profile is staged.
 - `TestWriteBlockProtectedPaths`: for each protected path, the pair, the resolved target, the any-case form and every folder on the way, with entries nested in each other.
 - `TestScopedDescriptors`: a file opened by the parent before the launch is not open in the seat or under `run-sandboxed`.
 - `TestWriteBlockOnlyDenies`: no `allow` form, for every combination of entries.
+- `TestWriteBlockNoEmptyForm`: for every combination of entries, handoff, login link and git folder, no `require-any`, `require-all` or `require-not` is empty and no rule lacks its filter.
 - `TestWriteBlockOrder`: after a role's own `(allow file-write*)` and after a narrower one, `(allow file-write-data (literal ...))`, and before the privacy block.
 - `TestWriteBlockPaths`: section 4's tables; a listed git folder opens the names in section 4 and no other.
 - `TestScopedLaunchHeldWhenUnstaged`: no `sandbox-exec`, a missing entry, an unwritable profile folder, a command that is not simple, a `TMPDIR` outside the scope and a failed `Prepare` each hold the launch, and no command runs.
