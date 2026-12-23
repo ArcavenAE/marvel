@@ -77,7 +77,7 @@ shown by the `usage-resumed` fixture. A caller that never resumes takes only
 
 | `result.status` | Success | Exit | Seen in |
 |---|---|---|---|
-| `done` | yes | 0 | `exit-ok`, `denial`, `usage-first`, `compaction`, `http-429-then-ok`, `broken-config` |
+| `done` | yes | 0 | `exit-ok`, `denial`, `usage-first`, `compaction`, `http-429-then-ok`, `broken-config`, `untrusted-folder`, `trusted-folder` |
 | `replied` | yes | 0 | `usage-resumed` |
 | `context_full` | no | 0 | `context-full` |
 | `stopped_max_turns` | no | 0 | from source |
@@ -156,6 +156,16 @@ list is in `testdata/results.json` under `session-folder`.
   by the daemon got the same refusal (`mcp-daemon` in `results.json`), so a
   restriction on the seat did reach the new session. The deny rules themselves
   were not exercised, so this stays open.
+
+## Untrusted folders
+
+A headless run in a work folder with no entry under `projects` in
+`config.json` left the folder's `AGENTS.md` and its `.agents/skills` skill out
+of the request (`untrusted-folder`). With the folder marked `trusted`, both
+were sent (`trusted-folder`). The two runs used the `config.json` and flags the
+adapter uses, pointed at the fake server over `openai-chat`. The folder was
+not a git repository. `CLAUDE.md`, `.freehand/skills`, slash commands and
+interactive runs were not tried.
 
 ## Credentials
 
