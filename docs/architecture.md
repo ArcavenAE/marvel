@@ -161,7 +161,8 @@ Panes matching the rehydrated intent are adopted. Anything else under the
 warning naming the acting daemon. Killing it is a deliberate act:
 `marvel daemon --reclaim` at startup, or `marvel reap --confirm` against a
 running daemon. `marvel reap` on its own lists the candidates and destroys
-nothing.
+nothing. `--reclaim` runs unattended, so it leaves any session a tmux client is
+attached to; `reap --confirm` does not.
 
 Kill used to be the default, so an ordinary `marvel daemon` destroyed the
 entire running fleet of any other daemon sharing the tmux server. Reversed
