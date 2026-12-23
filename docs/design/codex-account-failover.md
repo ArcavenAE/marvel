@@ -1,0 +1,155 @@
+# Codex account failover: change the login, keep the private home
+
+Design only. Arcaven architect seat, 2026-12-22. Status: draft for the operator. Nothing here is built. Ticket: aae-orc-fzkmh. It extends [account-failover-policy.md](account-failover-policy.md), which stays the design for policies, decisions and moves.
+
+## Why
+
+When an account runs out, marvel's failover design can move a claude role to another login, and refuses every codex role. A codex team then stops until a person moves it. This design lets a policy cover codex roles too, without giving up the private home that keeps each codex seat's state apart, and without marvel holding a login.
+
+## The answer
+
+**The account chooses where the login is linked from. It never sets the seat's `CODEX_HOME`.**
+
+marvel already gives each codex seat a private home and signs it in with one symlink, `auth.json`, that points at the operator's own login file. A move to another account changes what that link points at, at the next spawn. The seat's `CODEX_HOME` stays its private home whichever account is chosen.
+
+No custody change is needed. marvel keeps a path and a link, as it does today, and never opens the login file.
+
+## 1. What marvel does today
+
+Read at `12d8e616`. The rows marked "ran" come from throwaway tests in `internal/session` with made-up login files. No real login file was read.
+
+| fact | how checked |
+|---|---|
+| A codex seat's private home links `auth.json` from the daemon's `CODEX_HOME`, or `~/.codex` | `Codex.SessionHome`, `internal/runtime/codex.go`; `prepareSessionHome`, `internal/session/manager.go` |
+| An account override for codex would move the seat into the account's own directory, off its private home. The link still points at the old login, and marvel records the old account | ran |
+| A relaunch into the same private home keeps an existing link, even when the login it should use has changed. The session record then names the new login while the seat uses the old one | ran. A home is named from the seat's name, so a respawn under the same name reuses it. This can happen today, with no failover, if the daemon's `CODEX_HOME` changes in between |
+| codex can leave an app-server process running in a seat's home. A restart, shift or respawn does not stop it; only a seat that stops for good has its home reaped | `DeleteAndReap` and `daemonsIn`, `internal/session/home_sweep.go` |
+| The director MCP entry is read from the same directory as the login. A login directory with no `config.toml` gives a seat with no director server | ran |
+| A regular file where the link should be is accepted, with no message | ran. [seat-bootstrap.md](seat-bootstrap.md) already says to refuse it (`link-replaced`); that check is not built |
+| A source with no `auth.json` still launches, and the seat stops at sign-in | ran; `TestMissingCredentialDoesNotBlockTheLaunch` pins it |
+| With no harness home directory set, a codex seat starts with no private home and no `CODEX_HOME` | ran |
+| An account env with `CODEX_ACCESS_TOKEN` reaches the seat. The refused list covers `OPENAI_API_KEY` and not this name | ran; codex 0.154.0 contains the name |
+| A policy that names a codex role or account is refused at `apply` | `validateFailovers`, `internal/api/failover.go` |
+| Nothing outside tests stores an override, so none of the override rows can happen yet | search for `PutFailoverOverride` |
+| During a shift, a successor whose spawn is refused leaves the old seat running, and the shift tries again on the next pass | the launching phase, `internal/team/controller.go` |
+| `codex login` writes through the link: the link stays a link, and the login file is the same file afterwards | ran on codex 0.154.0 with a dummy key. Token refresh was not measured |
+
+## 2. The design
+
+### 2.1 What the account says
+
+The manifest does not change. A codex account names its login directory with the key it already uses:
+
+```yaml
+accounts:
+- name: codex-b
+  harness: codex
+  env:
+    CODEX_HOME: /path/to/codex-b-login   # the directory that holds this login
+```
+
+For a codex account this value is the **login directory**. It is never copied into a seat's env. `Account.AccountKey` already reads it this way, so readings, views and policies agree on which account a seat is on.
+
+### 2.2 What a launch does
+
+1. **Read the override once,** before the launch is planned. The link, the env and the session record all come from that one read, so they cannot disagree.
+2. **Pass the login directory to the adapter.** With an override it is the account's `CODEX_HOME`. Without one it is the daemon's `CODEX_HOME` or `~/.codex`, as today.
+3. **Keep the config source apart from the login source.** The director entry is still read from the daemon's codex home. Only `auth.json` follows the account.
+4. **Make the link match,** in the private home:
+
+   | what is at `auth.json` | what marvel does |
+   |---|---|
+   | nothing | makes the link |
+   | a link to the wanted login | leaves it alone |
+   | a link to another login | first settles any codex app-server process left in that home, by the rules the home sweep already uses, since it may still hold the old login in memory. Then makes a new link beside the old one and renames it into place. Only marvel's own link is replaced; no login file is touched |
+   | anything else | refuses the spawn, names the path, and deletes nothing |
+
+5. **Record the login directory** as the session's account home, as today.
+6. **Never merge the harness's home variable from an account env.** For codex, the override step drops `CODEX_HOME`. The private home the adapter set stands. This holds even if a later change lets a codex override through some other path.
+
+Claude is unchanged: its account env still goes into the seat's env, because claude has no private home.
+
+A running seat is never relinked. codex holds its tokens in memory, so changing the link under it would leave the record and the seat on different accounts. The move takes effect when the seat is replaced by a shift or relaunched.
+
+Failback and `marvel failover clear` need nothing extra. The next launch asks for a different login, and step 4 makes the link match.
+
+### 2.3 What is refused, and where
+
+**At `apply`, for a policy that covers a codex role.** These replace today's refusal of every codex policy.
+
+| refused | why |
+|---|---|
+| a listed codex account with no `CODEX_HOME`, or one that is not an absolute path | An account with no path means "whatever the daemon uses", which the account key cannot name. A relative path makes a broken link |
+| a listed codex account whose env has any other key | A list of allowed keys is the safe side. codex reads other names that matter here, such as `CODEX_ACCESS_TOKEN` (a literal credential) and `CODEX_SQLITE_HOME` (moves state out of the private home) |
+| two listed accounts with the same login directory | The move would change nothing |
+| `action: swap-team` | A mirror team's codex seats sign in from the same daemon home, so the swap would not change the account |
+| `mode: enabled`, until CX4 and CX5 land | Section 5. `dry-run` is accepted |
+
+**At spawn, only for a codex seat under an override.** The seat is held and retried, through the refusal marvel already uses for an unusable home. During a shift the old seat keeps running.
+
+| refused | why |
+|---|---|
+| the login directory has no `auth.json` | Today's launch would go ahead and stop at sign-in. Under a move that ends a working seat for a dead one |
+| a codex process left in the home cannot be accounted for | The new seat might reach it and work on the old account |
+| the link cannot be made or replaced | Today this is a warning. Under a move the seat would run on the wrong account or none |
+| there is no private home for the seat, or the launch falls back to the raw command | The seat would run in the shared home, on the daemon's login |
+| the seat is placed in a container | Only the private home and the working directory are mounted, so the link points at nothing inside |
+
+**At spawn, for every codex seat:** something other than a link at `auth.json`. This is the `link-replaced` rule from seat-bootstrap.md. A regular file there is a login at rest inside marvel's home.
+
+marvel checks that `auth.json` exists and never reads it. It cannot tell a live login from an expired one, or that two directories hold the same account.
+
+## 3. Custody
+
+ADR-009 and SOUL section 3 keep third-party logins out of marvel core at rest. This design stays inside that line:
+
+- marvel stores a path and makes a symlink. The login stays in the operator's file, under their permissions.
+- marvel reads the link and checks that its target exists. It never opens the target.
+- The one way a login could come to rest in marvel's home is codex replacing the link with a file. That is now refused and reported.
+
+If codex is ever found to replace the link when it refreshes a token, this design stops working safely and the question goes back to the operator. CX5 measures it.
+
+## 4. Other ways, and why not
+
+| option | why not |
+|---|---|
+| Put the account env before the adapter's keys | The private home survives, and the account is silently ignored. The policy would report a move that did not happen |
+| Point the seat's `CODEX_HOME` at the account's directory | Every seat on that account shares one state directory, which the private home exists to prevent |
+| Copy `auth.json` into the private home | marvel would hold a login at rest |
+| Run one daemon per codex account | The link then follows the daemon with no code change, but a policy cannot move a team between daemons |
+
+**The strongest case against the recommendation.** `CODEX_HOME` now means two things: a login directory in an account, and a private home in a seat. A new key such as `login_dir` would say what it is. I keep `CODEX_HOME` because declared accounts already use it with this meaning, and the account key is built from it. A new key would need both spellings to be accepted for a time. The docs must say which meaning applies where.
+
+This was designed by one seat with no panel, so no other dissent is recorded.
+
+## 5. Tickets
+
+Flat, in build order. Each is one pull request, with its tests written first. The ids are labels in this note; nothing is filed.
+
+| id | ticket | depends on | red tests |
+|---|---|---|---|
+| CX1 | The `auth.json` link follows the login the launch records, and a file in its place is refused | none | Relaunch one session record after the daemon's `CODEX_HOME` changes: the link points at the new login (today: the old one). A regular file at `auth.json`: the spawn is refused and the file's bytes are unchanged. A proven app-server process left in the home is signalled before the link changes, and one that cannot be proven holds the spawn. Control: with the same login, the link is not remade and no process is signalled |
+| CX2 | An account override picks the login directory; the account's `CODEX_HOME` never reaches the seat's env; the director entry stays with the daemon's home | CX1 | Under an override to `codex-b`: `CODEX_HOME` is the private home, the link points at `codex-b`, the record names `codex-b`, and the director entry is present though `codex-b` has no `config.toml`. After `clear`, the next launch links the daemon's login. Control: a claude override still sets `CLAUDE_CONFIG_DIR` |
+| CX3 | The spawn refusals of section 2.3, and codex policies accepted at `apply` in `dry-run` only | CX2 | One case per row of both tables in section 2.3. A refused successor in a shift leaves the old seat running. A good `dry-run` policy parses. A missing `auth.json` with no override still launches |
+| CX4 | Before a move onto a codex account, check that its login file exists | CX3, aae-orc-4kpzt (the `relogin` executor) | A move to an account with no `auth.json` stops before any seat is asked for its handoff, and the record says why |
+| CX5 | Probe: shift a real codex seat onto a second login and back, and watch the link through a token refresh | CX3 | Not a unit test. Pass: no sign-in prompt, the first turn answers on the new account, the reading lands on that account, and `auth.json` is still a link afterwards. It spends quota on two logins, so it needs the operator's go |
+| CX6 | Accept `mode: enabled` for codex | CX4, CX5 | A codex policy with `mode: enabled` parses. The refusal's text is gone from the code and the docs |
+
+CX3 lands the refusals and the acceptance together so that no commit accepts a codex policy without them. CX1 is worth building alone, because the stale link can happen without failover. CX2 and CX3 update the user guide, the `marvel get` help on AUTHHOME, and `marvel doctor`'s codex-home warning, which say the login always comes from the daemon's home.
+
+## 6. Rulings needed
+
+1. **The account picks the login source, and the private home never moves.** Recommended: yes.
+2. **Refuse any codex seat whose `auth.json` is not a link, with or without failover.** Recommended: yes. It can hold a seat that starts today. The operator then removes the file and the seat starts on the next pass. The narrower choice is to refuse only under an override and warn otherwise.
+3. **Codex policies start in `dry-run` only, until the probe passes.** Recommended: yes.
+
+These recommendations are valid until 2027-01-15. The arcaven architect re-checks them then, or when marvel moves to a codex version that changes how it stores a login, whichever comes first.
+
+## 7. Not measured, and limits
+
+- Whether codex keeps the link when it refreshes a token. CX5 measures it. `codex login` does keep it.
+- Whether a new codex seat really reuses an app-server process left in its home. The design assumes it might.
+- Whether a seat starts on a second login with no prompt. CX5 measures it.
+- A codex role that signs in another way, such as a provider named in its args, does not use `auth.json`. marvel cannot see that from the manifest, and moving such a role would change nothing.
+- A role with its own sandbox profile must be allowed to read and write the new login directory. marvel does not check this, so a policy's author has to.
+- Two directories signed in to one account look like two accounts to marvel. Its readings would show both near the limit.
