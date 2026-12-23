@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -138,6 +139,9 @@ func mixed1GuardProblems(tape string) []string {
 	for i, c := range cmds {
 		if m := mixed1TypeLine.FindStringSubmatch(c.text); m != nil {
 			typed[i] = m[1] + m[2]
+		} else if strings.HasPrefix(c.text, "Type") {
+			// Unread, it could start anything: hidden or in view, refuse it.
+			problems = append(problems, fmt.Sprintf("line %d is not `Type \"...\" Enter`: %s", c.line, c.text))
 		}
 		if first < 0 && strings.HasPrefix(c.text, "Type") {
 			first = i
@@ -152,9 +156,8 @@ func mixed1GuardProblems(tape string) []string {
 
 	scratch, home, tmux, marvel := "", -1, -1, -1
 	for i, line := range typed {
-		if m := mixed1Scratch.FindStringSubmatch(line); m != nil && scratch == "" {
-			scratch = m[1]
-		}
+		// scratch comes from an earlier line: bash expands a whole export
+		// before it assigns any of it.
 		if scratch != "" && strings.HasPrefix(line, "export ") {
 			if home < 0 && strings.Contains(line, ` HOME="$`+scratch+`/`) {
 				home = i
@@ -162,6 +165,9 @@ func mixed1GuardProblems(tape string) []string {
 			if tmux < 0 && strings.Contains(line, ` TMUX_TMPDIR="$`+scratch+`/`) {
 				tmux = i
 			}
+		}
+		if m := mixed1Scratch.FindStringSubmatch(line); m != nil && scratch == "" {
+			scratch = m[1]
 		}
 		if marvel < 0 && mixed1Marvel.MatchString(line) {
 			marvel = i
