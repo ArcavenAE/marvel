@@ -31,8 +31,9 @@ type Snapshot struct {
 	TokensObserved int
 	// TokensMetered is false when no Reader was available at all.
 	TokensMetered bool
-	// TokensPartial marks an incomplete total: some contributing session
-	// was never observed, so the figure is a floor.
+	// TokensPartial marks an incomplete total: some contributing session was
+	// never observed, or its count fell behind its run, so the figure is a
+	// floor.
 	TokensPartial bool
 	// TokensSeen is how many sessions (live plus ended) the meter knows
 	// about for this team. Zero with a zero Since means nothing has been
@@ -412,7 +413,7 @@ func tokenClause(limit int, s Snapshot) ClauseResult {
 	}
 	var notes []string
 	if s.TokensPartial {
-		notes = append(notes, "partial: some sessions unobserved, so this is a floor")
+		notes = append(notes, "partial: some sessions unobserved or behind, so this is a floor")
 	}
 	if s.TokensSuspect {
 		notes = append(notes, "suspect: the meter reported a cumulation violation, so this may be inflated")

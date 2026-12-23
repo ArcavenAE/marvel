@@ -323,8 +323,9 @@ func TestUnderBudgetPartialCarriesANotice(t *testing.T) {
 	if len(v.Clauses) != 1 {
 		t.Fatalf("expected one clause, got %+v", v.Clauses)
 	}
-	if !strings.Contains(v.Clauses[0].Note, "partial") {
-		t.Errorf("clause note = %q, want it to name the partial total", v.Clauses[0].Note)
+	const want = "partial: some sessions unobserved or behind, so this is a floor"
+	if v.Clauses[0].Note != want {
+		t.Errorf("clause note = %q, want %q", v.Clauses[0].Note, want)
 	}
 }
 

@@ -64,6 +64,8 @@ type Parser struct {
 	reported int
 	// denied lists the calls the guard blocked, in stream order.
 	denied []events.PermissionDenial
+	// started and ended are set by the session and result lines.
+	started, ended bool
 }
 
 // NewParser constructs a parser with an internal SeqAssigner.
@@ -101,12 +103,29 @@ func (p *Parser) Parse(ctx context.Context, r io.Reader, emit func(events.Event)
 		}
 		if err != nil {
 			if errors.Is(err, io.EOF) {
-				// A run with no result line still has its last reading.
-				p.readUsage(emit)
+				p.finish(emit)
 				return nil
+			}
+			// A stream that can no longer be read says no more of the run. A
+			// cancelled context is marvel taking the seat down, which marks the
+			// total when the seat is forgotten.
+			if ctx.Err() == nil {
+				p.finish(emit)
 			}
 			return fmt.Errorf("read stream: %w", err)
 		}
+	}
+}
+
+// finish takes the last reading, and says so when a run that started gave no
+// result line.
+func (p *Parser) finish(emit func(events.Event)) {
+	p.readUsage(emit)
+	if p.started && !p.ended {
+		emit(p.newEvent(events.KindError, events.ErrorData{
+			Kind:    events.ErrKindNoResult,
+			Message: "the stream ended with no result line",
+		}, nil))
 	}
 }
 
@@ -151,6 +170,7 @@ func (p *Parser) handleLine(line []byte, emit func(events.Event)) {
 		if p.sessionID == "" {
 			p.sessionID, p.sessionPath = l.ID, l.Path
 		}
+		p.started = true
 		emit(p.newEvent(events.KindSessionStarted, events.SessionStartedData{Resumed: l.Resumed}, nil))
 	case "model_call":
 		// No line marks the end of a turn. A new request means the one before
@@ -231,6 +251,7 @@ func (p *Parser) handleResult(raw json.RawMessage, emit func(events.Event)) {
 			Text: events.TruncateString(res.Summary, events.MaxSummaryBytes),
 		}, nil))
 	}
+	p.ended = true
 	// The reading goes first, so session.ended is the last event.
 	p.readUsage(emit)
 	data := events.SessionEndedData{

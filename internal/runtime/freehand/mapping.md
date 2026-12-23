@@ -54,6 +54,15 @@ For the parser:
   only to carry a `meta.json` reading.
 - **No per-turn context level.** `compaction_start` and `compaction` carry
   `tokens_before`, but no line carries the level on every turn.
+- **A stale total is marked.** The team total shows as partial when a second
+  model call begins with no good reading since the one before, or the run ends
+  before the last call's reading came, or the stream ends, at its end or on a
+  read error, with no `result` line (`error{kind:"no_result"}`; a read error
+  under a cancelled context emits none, while a stop that reaches end of stream
+  can still emit one). A `result` line clears the mark only when neither its input nor its output total is below the
+  kept one. The number is unchanged. A reader that lags behind the run can mark
+  a healthy run until the next reading. A seat forgotten without such a result
+  leaves its team partial until the daemon restarts.
 - **A run can end with no `result` line:** an unexpected exception, SIGINT,
   SIGTERM or SIGKILL. The parser must not wait for one.
 - `reasoning`, `context_edit` and `transport_fallback` are in freehand's source

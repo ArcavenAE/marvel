@@ -1617,7 +1617,7 @@ message. `marvel get budgets` gives the standing picture:
 ```
 WORKSPACE  TEAM  DIMENSION     LIMIT    OBSERVED  HEADROOM  STATE       WINDOW  NOTE
 fanout     crew  max_sessions  6        6         0         at-ceiling  -       -
-fanout     crew  max_tokens    2000000  412118    1587882   ok          14m3s   partial: some sessions unobserved, so this is a floor
+fanout     crew  max_tokens    2000000  412118    1587882   ok          14m3s   partial: some sessions unobserved or behind, so this is a floor
 ```
 
 Read the STATE column carefully, because two of its values look alike and
@@ -1646,7 +1646,8 @@ fan-out's cost is mostly in sessions that already exited. Killing sessions
 does not un-spend tokens. Raise `max_tokens` and re-apply.
 
 Two notes in the table matter for trust. `partial` means some contributing
-session was never observed, so the figure is a floor rather than a small
+session was never observed, or that a freehand session's count fell behind its
+run or got no result line. Either way the figure is a floor rather than a small
 number, which is why a refusal against it is still sound while an admission
 carries a caveat. `suspect` means the meter caught a cumulation violation
 and the figure may be inflated, so check `marvel daemon logs` before raising
