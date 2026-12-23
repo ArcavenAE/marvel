@@ -122,10 +122,8 @@ func validateAccounts(accounts []ManifestAccount) error {
 		if err := validateAccountWindows(i, a.Windows); err != nil {
 			return err
 		}
-		for k := range a.Env {
-			if k == "" {
-				return fmt.Errorf("parse manifest: account[%d].env has an empty key", i)
-			}
+		if err := EnvNameRefusal(a.Env); err != nil {
+			return fmt.Errorf("parse manifest: account %q: %w", a.Name, err)
 		}
 		if err := BearerEnvRefusal(a.Env); err != nil {
 			return fmt.Errorf("parse manifest: account %q: %w", a.Name, err)
