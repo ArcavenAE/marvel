@@ -97,19 +97,71 @@ func TestLiveSeatKeepsItsHandoffFolder(t *testing.T) {
 	}
 }
 
-// A live seat with no record of its start holds a new per-session folder.
+// A live seat with no record of its start holds a new per-session folder
+// only when the folder could be its own, and the refusal says why. The two
+// "goes on" cases are controls.
 func TestLiveSeatWithNoRecordHoldsTheStart(t *testing.T) {
+	policy := perSession(t)
+	role := func(shift *api.ShiftPolicy) *api.Role { return &api.Role{Name: "seat", Shift: shift} }
+	for name, c := range map[string]struct {
+		seat   string    // the unrecorded seat's name
+		theirs *api.Role // its role as stored today, nil when gone
+		want   string    // the refusal's reason, "" when the start goes on
+	}{
+		"the folder carries its name": {"seat-g1-0", role(policy("b")), "carries its name"},
+		"its role's template gives the folder": {"old-g1-0", role(&api.ShiftPolicy{
+			Handoff: strings.Replace(policy("a").Handoff, "{session}", "seat-g1-0", 1), HandoffMarker: "X",
+		}), "template gives this folder"},
+		"its role is gone":                     {"old-g1-0", nil, "role is gone"},
+		"its template cannot be read":          {"old-g1-0", role(&api.ShiftPolicy{Handoff: "state/{session}/h.md", HandoffMarker: "X"}), "cannot be read"},
+		"goes on: its role has another folder": {"old-g1-0", role(policy("b")), ""},
+		"goes on: its role has no handoff":     {"old-g1-0", role(nil), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := liveRig(t)
+			r.setRole(t, "w/squad", func(role *api.Role) { role.Shift = policy("a") })
+			if c.theirs != nil {
+				if err := r.store.CreateTeam(&api.Team{Workspace: "other", Name: "squad", Roles: []api.Role{*c.theirs}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := r.store.CreateSession(&api.Session{
+				Name: c.seat, Workspace: "other", Team: "squad", Role: "seat",
+				State: api.SessionRunning, PaneID: "%999", CreatedAt: time.Now().UTC(),
+			}); err != nil {
+				t.Fatal(err)
+			}
+			_, why := started(r.sandboxRig, r.session())
+			if c.want == "" {
+				if why != "" {
+					t.Errorf("held for %q, want the start to go on", why)
+				}
+				return
+			}
+			for _, part := range []string{"other/" + c.seat, "no record of its start", c.want, "restart it"} {
+				if !strings.Contains(why, part) {
+					t.Errorf("held for %q, want it to say %q", why, part)
+				}
+			}
+		})
+	}
+}
+
+// A seat with no record of its start makes no claim on a clone.
+func TestLiveSeatWithNoRecordClaimsNoClone(t *testing.T) {
 	r := liveRig(t)
-	r.setRole(t, "w/squad", func(role *api.Role) { role.Shift = perSession(t)("a") })
+	mustDir(t, filepath.Join(r.work, ".git"))
+	inside := filepath.Join(r.work, "out")
+	mustDir(t, inside)
 	if err := r.store.CreateSession(&api.Session{
-		Name: "old-g1-0", Workspace: "other", Team: "gone", Role: "seat",
+		Name: "old-g1-0", Workspace: "other", Team: "gone", Role: "seat", WorkDir: inside,
 		State: api.SessionRunning, PaneID: "%999", CreatedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_, why := started(r.sandboxRig, r.session())
-	if !strings.Contains(why, "other/old-g1-0") || !strings.Contains(why, "restart it") {
-		t.Errorf("held for %q, want the unrecorded seat named", why)
+	m := oneRole("squad", r.work, r.work, &[]string{".", ".git"})
+	if err := m.RecordWriteScopes(r.mgr.ScopeHost(), r.store.ListTeams()); err != nil {
+		t.Errorf("refused: %v", err)
 	}
 }
 
