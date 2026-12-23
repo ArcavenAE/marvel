@@ -709,10 +709,21 @@ manager starts it again, or a `RunAtLoad` job brings it back at the next login,
 and it holds the port that marvel needs. Marvel refuses to adopt a stranger on
 its port, and that refusal is not a check you should rely on. In this order:
 
-1. Add the `mode: managed` entry, then run `marvel config list` with the build
-   you are about to run. It refuses a bad bus entry and prints why, without
-   touching the daemon. An older build ignores a key it does not know, so a check
-   with one proves nothing about that key.
+1. Check the new config on a copy, and leave the live file alone for now. A
+   daemon that restarts with a managed entry while the old broker still holds the
+   port does not start at all. Copy `~/.marvel/config.yaml` (or the one in your
+   marvel home) into an empty scratch directory. In the copy, write the
+   `mode: managed` entry in place of any bus entry the cluster has; a second one
+   under another name passes this check and then stops the daemon from starting.
+   Run the new build by its path, with an absolute path for the directory:
+
+   ```bash
+   <new marvel> --marvel-home <scratch directory> config list
+   ```
+
+   It reads the copy, refuses a bad bus entry and prints why, without touching the
+   daemon. An older build ignores a key it does not know, so a check with one
+   proves nothing about that key.
 2. Move the old job's service file aside to a directory you keep, so a restart
    or login does not load it again and you can put it back.
 3. Stop the job through the service manager (`launchctl bootout <domain>/<label>`,
@@ -720,7 +731,8 @@ its port, and that refusal is not a check you should rely on. In this order:
    restart comes back.
 4. Check the port is free (`lsof -nP -iTCP:<port> -sTCP:LISTEN` prints nothing).
    Do not start the managed broker while it is occupied.
-5. Restart the daemon, which reads its config only at start.
+5. Keep the old `config.yaml`, put the checked copy in its place, and restart
+   the daemon, which reads its config only at start.
 6. If the cluster leafs into a hub, push the leaf seed again
    (`marvel credential put bus/leaf --value-file <seed file>`); a stop and
    start of the daemon drops it.
