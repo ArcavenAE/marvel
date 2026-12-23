@@ -25,8 +25,12 @@ func TestScaleZeroReplacementKeepsNewerFailedRow(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if p := f.plan(); len(p.Delete) != 0 {
+	p := f.plan()
+	if len(p.Delete) != 0 {
 		t.Fatalf("plan deletes %v; the failed row holds no slot and is newer than both live seats", sessionKeys(p.Delete))
+	}
+	if p.Action != RoleSteady {
+		t.Fatalf("plan action = %s with nothing to delete, want %s", p.Action, RoleSteady)
 	}
 }
 
@@ -74,5 +78,23 @@ func TestScaleZeroReplacementStillShedsTheUnpairedSeat(t *testing.T) {
 	got := sessionKeys(f.plan().Delete)
 	if want := []string{sibling.Key()}; !slices.Equal(got, want) {
 		t.Fatalf("plan deletes %v, want only the unpaired live seat %v", got, want)
+	}
+}
+
+// With desired at 1 the pair fills it, so the one other live seat still goes.
+func TestScaleToOneReplacementShedsTheOtherLiveSeat(t *testing.T) {
+	f := newReplFixture(t, "scale1")
+	sibling := f.seedSeat(2, 1, 3*time.Hour, 0)
+	pred := f.seedSeat(0, 1, 2*time.Hour, 0)
+	f.entry(pred, 1, "operator", true, f.clock.Now())
+	if err := f.store.UpdateTeam(f.teamKey, func(l *api.Team) error {
+		l.Roles[0].Replicas = 1
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := sessionKeys(f.plan().Delete)
+	if want := []string{sibling.Key()}; !slices.Equal(got, want) {
+		t.Fatalf("plan deletes %v, want the unpaired live seat %v", got, want)
 	}
 }
