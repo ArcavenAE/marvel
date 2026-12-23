@@ -1467,10 +1467,8 @@ fixed; there is no setting for them.
   headless run that succeeded or exited 78. While any row still holds a slot,
   each reconciliation pass deletes the oldest remaining rows, up to one for each
   counted slot, so a finished run of either kind and every finished row older
-  than it go over the following passes, even with no live seat. A standing
-  replacement counts as a slot too, so while one stands a pass can also delete a
-  finished row newer than the live seats. Once no row holds a slot, the seven
-  days apply to the finished rows left.
+  than it go over the following passes, even with no live seat. Once no row
+  holds a slot, the seven days apply to the finished rows left.
 - A scheduled role at `replicas = 0` counts a row's slot by firing, so a past
   run expires. For a scheduled role, while a current-firing row holds a slot,
   the same oldest-first scale-down can delete older finished firings before
