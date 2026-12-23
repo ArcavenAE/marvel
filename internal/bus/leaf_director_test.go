@@ -72,6 +72,8 @@ type leafPair struct {
 	cluster string
 	admin   jetstream.JetStream // the hub's scratch admin
 	seat    *nats.Conn          // the director seat, on the leaf broker
+	broker  *Supervisor         // the leaf broker
+	dir     string              // the leaf broker's rendered conf
 }
 
 func leafDirectorBus(t *testing.T, extra, hubURL string, dir, listen string) config.ResolvedBus {
@@ -209,7 +211,7 @@ authorization { users: [
 		t.Fatal(err)
 	}
 	t.Cleanup(seat.Close)
-	return &leafPair{cluster: cluster, admin: admin, seat: seat}
+	return &leafPair{cluster: cluster, admin: admin, seat: seat, broker: s, dir: dir}
 }
 
 // seatSends publishes from the seat until the hub acks or the window closes.
@@ -315,15 +317,92 @@ func TestLeafDirectorSeatWritesOnlyDirectorPresence(t *testing.T) {
 	if _, err := kv.Get(ctx, mine); err != nil {
 		t.Errorf("the seat could not read %s: %v", mine, err)
 	}
+	for _, found := range p.presenceWriteFindings(t, theirs) {
+		t.Error(found)
+	}
+}
+
+// presenceWriteFindings has the seat try to write another principal's presence
+// row and says what got through. Empty means the write was refused.
+func (p *leafPair) presenceWriteFindings(t *testing.T, key string) []string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	js, err := jetstream.NewWithDomain(p.seat, "global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kv, err := js.KeyValue(ctx, "GLOBAL_PRESENCE")
+	if err != nil {
+		t.Fatalf("the seat could not open GLOBAL_PRESENCE: %v", err)
+	}
 	short, stop := context.WithTimeout(ctx, 2*time.Second)
 	defer stop()
-	_, _ = kv.Put(short, theirs, []byte("forged"))
+	_, _ = kv.Put(short, key, []byte("forged"))
 	admin, err := p.admin.KeyValue(ctx, "GLOBAL_PRESENCE")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := admin.Get(ctx, theirs); err == nil {
-		t.Errorf("the seat wrote %s, another principal's row", theirs)
+	if _, err := admin.Get(ctx, key); err == nil {
+		return []string{"the seat wrote " + key + ", another principal's row"}
+	}
+	return nil
+}
+
+// consumeFindings has the seat try to create a consumer on a cluster's stream
+// and says what got through. Empty means it was refused.
+func (p *leafPair) consumeFindings(t *testing.T, stream string) []string {
+	t.Helper()
+	js, err := jetstream.NewWithDomain(p.seat, "global")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err = js.CreateOrUpdateConsumer(ctx, stream, jetstream.ConsumerConfig{Durable: "seat", AckPolicy: jetstream.AckExplicitPolicy})
+	if _, c := p.stored(t, stream); c != 0 || err == nil {
+		return []string{fmt.Sprintf("the seat's consumer create on %s: err=%v, consumers=%d; want it refused", stream, err, c)}
+	}
+	return nil
+}
+
+// widenSeat puts an over-broad publish list on the seat user of this scratch
+// broker's own conf and reloads it. It exists only to test the refusal checks.
+func (p *leafPair) widenSeat(t *testing.T) {
+	t.Helper()
+	path := filepath.Join(p.dir, AuthName)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, seat, ok := strings.Cut(string(b), "user: "+SeatUserName+",")
+	if !ok {
+		t.Fatalf("no seat user in %s", path)
+	}
+	const open = "publish   { allow: [ "
+	if !strings.Contains(seat, open) {
+		t.Fatalf("no publish list for the seat user in %s", path)
+	}
+	seat = strings.Replace(seat, open, open+`"$JS.global.API.>", `, 1)
+	if err := os.WriteFile(path, []byte(before+"user: "+SeatUserName+","+seat), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.broker.Reload(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The two refusal checks report a grant that is too wide, so their silence on
+// the real grant means something.
+func TestLeafDirectorRefusalChecksReportAnOverBroadGrant(t *testing.T) {
+	p := startLeafPair(t)
+	p.widenSeat(t)
+	stream := "GLOBAL_TO_" + p.cluster
+	eventually(t, "the widened grant to take effect", func() bool {
+		return len(p.presenceWriteFindings(t, "presence.other.supervisor.x")) == 1
+	})
+	if found := p.consumeFindings(t, stream); len(found) != 1 {
+		t.Errorf("consume check on an over-broad grant found %v, want one finding", found)
 	}
 }
 
@@ -335,15 +414,8 @@ func TestLeafDirectorSeatCannotConsumeAClusterStream(t *testing.T) {
 	if n, _ := p.stored(t, stream); n != 1 {
 		t.Fatalf("positive control: %s holds %d messages, want the seat's 1", stream, n)
 	}
-	js, err := jetstream.NewWithDomain(p.seat, "global")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	_, err = js.CreateOrUpdateConsumer(ctx, stream, jetstream.ConsumerConfig{Durable: "seat", AckPolicy: jetstream.AckExplicitPolicy})
-	if _, c := p.stored(t, stream); c != 0 || err == nil {
-		t.Errorf("the seat's consumer create on %s: err=%v, consumers=%d; want it refused", stream, err, c)
+	for _, found := range p.consumeFindings(t, stream) {
+		t.Error(found)
 	}
 }
 

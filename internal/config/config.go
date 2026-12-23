@@ -724,6 +724,11 @@ type Bus struct {
 	Seat *Seat `yaml:"seat,omitempty"`
 	// Hub, when set, makes the broker a leaf of the global tier.
 	Hub *Hub `yaml:"hub,omitempty"`
+	// LeafClass is the class of this cluster's hub leaf. Empty is a plain
+	// leaf. LeafClassDirector marks the one cluster whose broker also
+	// carries the director seat, so the seat user gets the director's hub
+	// grants. Any other value is refused.
+	LeafClass string `yaml:"leaf_class,omitempty"`
 	// HubMonitor is the loopback address of a hub's monitor, read by this
 	// cluster when it shares the hub's host (aae-orc-stqn9). HubExpectedLeafs
 	// names the clusters it expects the hub to list.
@@ -734,6 +739,9 @@ type Bus struct {
 	// can declare a role global only if the operator's config names it here.
 	GlobalRoles []string `yaml:"global_roles,omitempty"`
 }
+
+// LeafClassDirector is the one known bus.leaf_class value.
+const LeafClassDirector = "leaf-director"
 
 // Seat names the workspace and team the director seat lives in, both
 // subject tokens (R-76). The team names the broker user's subtree, not a
@@ -991,6 +999,9 @@ func ValidateBus(cluster string, b *Bus) error {
 			errs = append(errs, fmt.Errorf("%w: cluster %q: hub.ca_file %q must be an absolute path (or ~-relative); the broker resolves it, not the daemon", ErrInvalidBus, cluster, b.Hub.CAFile))
 		}
 	}
+	if b.LeafClass != "" && b.LeafClass != LeafClassDirector {
+		errs = append(errs, fmt.Errorf("%w: cluster %q: leaf_class %q is not a known class; write %s or leave it out", ErrInvalidBus, cluster, b.LeafClass, LeafClassDirector))
+	}
 	if b.HubMonitor != "" {
 		if err := checkHubMonitor(b.HubMonitor); err != nil {
 			errs = append(errs, fmt.Errorf("%w: cluster %q: hub_monitor: %v", ErrInvalidBus, cluster, err))
@@ -1067,6 +1078,8 @@ type ResolvedBus struct {
 	// HubMonitor and HubExpectedLeafs are the Bus fields of the same names.
 	HubMonitor       string
 	HubExpectedLeafs []string
+	// LeafClass is the Bus field of the same name.
+	LeafClass string
 	// HubURLs is every hub address, in order; HubURL is its first entry.
 	HubURLs []string
 	// HubCAFile is ~-expanded, since the broker process reads it.
@@ -1092,6 +1105,7 @@ func (b *Bus) Resolve(stateDir string) ResolvedBus {
 		Mode: mode, Managed: mode == service.ModeManaged,
 		Listen: b.Listen, URL: b.URL, StoreDir: b.StoreDir, Seat: b.Seat,
 		GlobalRoles: b.GlobalRoles,
+		LeafClass:   b.LeafClass,
 	}
 	// Resolve does not validate: a value ValidateBus refuses resolves to no
 	// cap rather than to a guess.

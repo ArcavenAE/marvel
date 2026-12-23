@@ -683,6 +683,14 @@ session marvel did not start. `hub.ca_file` trusts a TLS hub from the leaf
 remote; it must be an absolute path, or `~`-relative, because the broker
 process resolves it rather than the daemon.
 
+`leaf_class: leaf-director` marks the one cluster whose broker also carries the
+director seat. On that cluster the seat user also gets the director's grants on
+the hub: send to any cluster's supervisor inbox, read its own hub inbox, and
+write director presence. Leave it out everywhere else. Any other value is
+refused. A cluster with a `hub` says which class it renders in
+`nats-server.conf`, so check the line before relying on it:
+`# leaf_class: leaf-director`, or `# leaf_class: none`.
+
 ### Switching a running broker to managed
 
 If a broker is already running on the port you declare, and a service manager

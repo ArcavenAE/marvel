@@ -167,6 +167,10 @@ func DeclaredPrincipals(s Spec) ([]Principal, error) {
 			return nil, fmt.Errorf("seat user has no password")
 		}
 		own := fmt.Sprintf("agent.%s.%s.>", s.Seat.Workspace, s.Seat.Team)
+		var hubPub, hubSub []string
+		if s.LeafClass == config.LeafClassDirector && s.HubURL != "" {
+			hubPub, hubSub = leafDirectorSeatGrants()
+		}
 		out = append(out, Principal{
 			Name: SeatUserName, Scope: ScopeService,
 			// Publish-only across workspaces: every inbox, every broadcast,
@@ -176,14 +180,14 @@ func DeclaredPrincipals(s Spec) ([]Principal, error) {
 			// workspaces since the operator ruling of 2026-10-28, but only to
 			// the exact role inboxes of other teams' global roles, never a
 			// wildcard.
-			Publish: append([]string{
+			Publish: slices.Concat([]string{
 				"agent.*.*.*.inbox", "agent.*.*.role.*.inbox",
 				"agent.*.*.broadcast", "agent.*.broadcast", "agent.audit",
-			}, plumbingPublish...),
+			}, plumbingPublish, hubPub),
 			// Reads its own subtree and its own workspace's broadcast; no
 			// other workspace.
-			Subscribe: append([]string{own, fmt.Sprintf("agent.%s.broadcast", s.Seat.Workspace)}, plumbingSubscribe...),
-			Origin:    "global-bus-tier.md section 4.1, the R-95 seat row; bus-as-service.md section 8.2",
+			Subscribe: slices.Concat([]string{own, fmt.Sprintf("agent.%s.broadcast", s.Seat.Workspace)}, plumbingSubscribe, hubSub),
+			Origin:    "global-bus-tier.md section 4.1, the R-95 seat row, and its director row on a leaf-director cluster; bus-as-service.md section 8.2",
 			Password:  s.Seat.Password,
 		})
 	}
