@@ -193,7 +193,8 @@ type Manager struct {
 	// means the store.
 	startRecordPut func(string, *api.StartRecord) error
 	pendingRowDrop func(string) error
-	// leftRows are the pending rows of stopped starts whose removal failed.
+	// leftRows are the pending rows of stopped starts whose removal failed: the
+	// session key, and the row's CreatedAt to tell it from a later one.
 	leftRows sync.Map
 
 	// homePrepMu and startingHomes keep the home sweep off the home of a seat
@@ -1574,12 +1575,13 @@ func (m *Manager) dropPendingRow(key string) error {
 	return m.store.DeleteSession(key)
 }
 
-// dropLeftRows removes the pending rows a stopped start could not. No start can
-// own such a row: a new one for the same key fails while the row is there.
+// dropLeftRows removes the pending rows a stopped start could not. A key whose
+// row has gone, or is now another start's, is forgotten.
 func (m *Manager) dropLeftRows() {
-	m.leftRows.Range(func(k, _ any) bool {
-		key := k.(string)
-		if sess, err := m.store.GetSession(key); err == nil && sess.State == api.SessionPending && sess.PaneID == "" {
+	m.leftRows.Range(func(k, v any) bool {
+		key, made := k.(string), v.(time.Time)
+		sess, err := m.store.GetSession(key)
+		if err == nil && sess.CreatedAt.Equal(made) && sess.State == api.SessionPending && sess.PaneID == "" {
 			if err := m.dropPendingRow(key); err != nil {
 				log.Printf("session %s: its pending row still could not be removed: %v", key, err)
 				return true
@@ -1680,7 +1682,7 @@ func (m *Manager) Create(sess *api.Session) error {
 	if err := m.storeStartRecord(sess.Key(), sess.Started); err != nil {
 		if derr := m.dropPendingRow(sess.Key()); derr != nil {
 			log.Printf("session %s: its pending row could not be removed, a later pass tries again: %v", sess.Key(), derr)
-			m.leftRows.Store(sess.Key(), true)
+			m.leftRows.Store(sess.Key(), sess.CreatedAt)
 		}
 		m.teardownViews(sess.Key())
 		if plan.sandbox != nil {

@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
 )
@@ -134,5 +135,31 @@ func TestAPendingRowThatCouldNotBeRemovedIsDroppedLater(t *testing.T) {
 	r.mgr.ReapDead()
 	if _, err := r.store.GetSession(s.Key()); err == nil {
 		t.Error("the pending row with no pane is still there after a later pass")
+	}
+}
+
+// The later pass removes only the row whose removal failed, not another start's
+// row under the same key.
+func TestALaterPassSparesAnotherRowUnderTheSameKey(t *testing.T) {
+	r := liveRig(t)
+	s := r.session()
+	r.mgr.startRecordPut = func(string, *api.StartRecord) error { return errors.New("made-up write fault") }
+	r.mgr.pendingRowDrop = func(string) error { return errors.New("made-up delete fault") }
+	if err := r.mgr.Create(s); err == nil {
+		t.Fatal("the start went on with no record")
+	}
+	r.mgr.pendingRowDrop = nil
+	// Something else removes the row, and a new start makes its own.
+	if err := r.store.DeleteSession(s.Key()); err != nil {
+		t.Fatal(err)
+	}
+	next := r.session()
+	next.State, next.CreatedAt = api.SessionPending, s.CreatedAt.Add(time.Second)
+	if err := r.store.CreateSession(next); err != nil {
+		t.Fatal(err)
+	}
+	r.mgr.ReapDead()
+	if _, err := r.store.GetSession(s.Key()); err != nil {
+		t.Errorf("the new start's row was removed: %v", err)
 	}
 }
