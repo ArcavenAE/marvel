@@ -170,6 +170,10 @@ type ProjectionTarget struct {
 // whole mutable state under one relocatable directory, and what is needed
 // in a private one for the harness to work?".
 type SessionHomeSpec struct {
+	// PerLogin keeps a home to one seat and one login directory (Source): the
+	// session manager uses it again only as long as it is as marvel left it,
+	// and always makes the LinkIn links.
+	PerLogin bool
 	// EnvVar is the environment variable that relocates the state tree,
 	// e.g. CODEX_HOME. The adapter sets it in Prepare; naming it here lets
 	// the manager report which lever it is honouring.
@@ -187,9 +191,10 @@ type SessionHomeSpec struct {
 	// bearer authority at a third party, which SOUL section 3 and ADR-009
 	// place outside the custody boundary.
 	//
-	// A named entry that does not exist under Source is skipped, not an
-	// error: an operator who has not logged that harness in yet is not a
-	// spawn failure, they are a session that will report it themselves.
+	// The link is made even when the entry does not exist under Source yet:
+	// an operator who has not logged that harness in yet is not a spawn
+	// failure, they are a session that will report it themselves.
+	// Only a PerLogin home gets these links; on any other they are ignored.
 	LinkIn []string
 	// Seed writes the files marvel AUTHORS into the private home, after the
 	// links are in place. It is the positive allowlist beside LinkIn: a

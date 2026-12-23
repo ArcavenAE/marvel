@@ -101,6 +101,8 @@ type homeSweeper struct {
 	// record made since the listing keeps its home. It falls back to recorded.
 	recordedNow func() []string
 	prober      *childproof.Prober
+	// removed, when set, is told of each home the sweep removes.
+	removed func(path string)
 	// owned reports whether a file belongs to this user. Nil means ownedByMe;
 	// a test sets it to reach a directory owned by another user, which a test
 	// cannot create without privilege.
@@ -143,6 +145,11 @@ func (m *Manager) homeSweeper() homeSweeper {
 		return out
 	}
 	s.recorded = s.recordedNow()
+	s.removed = func(home string) {
+		if err := m.store.DeleteCodexHomesAt(home); err != nil {
+			log.Printf("harness home %s: record not removed: %v", home, err)
+		}
+	}
 	return s
 }
 
@@ -351,6 +358,9 @@ func (s homeSweeper) sweepHome(home string, fi os.FileInfo, recorded []os.FileIn
 		return e
 	}
 	e.Removed = true
+	if s.removed != nil {
+		s.removed(home)
+	}
 	return e
 }
 

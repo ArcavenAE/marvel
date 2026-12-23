@@ -69,6 +69,9 @@ var (
 	bucketFailoverOverrides = []byte("failover_overrides")
 	bucketFailoverHolds     = []byte("failover_holds")
 	bucketRoleHealth        = []byte("role_health")
+	// bucketCodexHomes holds the record of each codex home marvel made, new in
+	// the same schema-compatible way.
+	bucketCodexHomes = []byte("codex_homes")
 	// bucketScheduleStatus is new in a schema-compatible way: OpenBolt
 	// creates a missing bucket, so an older database opens unchanged.
 	bucketScheduleStatus = []byte("schedule_status")
@@ -103,6 +106,7 @@ var allBuckets = [][]byte{
 	bucketFailovers,
 	bucketFailoverOverrides,
 	bucketFailoverHolds,
+	bucketCodexHomes,
 	bucketRoleHealth,
 	bucketScheduleStatus,
 	bucketCadenceStatus,
@@ -429,6 +433,16 @@ func (s *Store) rehydrate() error {
 				return fmt.Errorf("unmarshal failover hold: %w", err)
 			}
 			s.failoverHolds[h.Key()] = &h
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := tx.Bucket(bucketCodexHomes).ForEach(func(_, v []byte) error {
+			var h CodexHome
+			if err := json.Unmarshal(v, &h); err != nil {
+				return fmt.Errorf("unmarshal codex home: %w", err)
+			}
+			s.codexHomes[h.Key()] = &h
 			return nil
 		}); err != nil {
 			return err
