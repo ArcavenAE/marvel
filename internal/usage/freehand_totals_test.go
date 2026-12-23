@@ -74,7 +74,7 @@ func wantTotals(t *testing.T, a *Accountant, sink *recordSink, in, out int, cost
 	t.Helper()
 	sp, _ := a.SessionSpend(testCoords.AgentID)
 	if sp.In != in || sp.Out != out || sp.PromptTokens != in || sp.CostUSD != cost {
-		t.Errorf("totals in %d, out %d, prompt %d, cost %v; want %d, %d, %d, %v",
+		t.Errorf("recorded totals must not go down or miss a higher result: in %d, out %d, prompt %d, cost %v; want %d, %d, %d, %v",
 			sp.In, sp.Out, sp.PromptTokens, sp.CostUSD, in, out, in, cost)
 	}
 	if got, _ := sink.getSpend(testCoords.AgentID); got.Out == nil || *got.Out != out {
@@ -165,6 +165,18 @@ func TestFreehandTotalsCorrectionIsSaidOnce(t *testing.T) {
 	if n := strings.Count(logged.String(), want); n != 1 {
 		t.Errorf("a refused total was logged %d times, want once: %q", n, logged.String())
 	}
+
+	other := testCoords
+	other.AgentID += "-other"
+	a.Bind(other, Bind{Harness: "freehand", Window: 200000})
+	for _, in := range []int{3000, 1000} {
+		a.Observe(other, turnEvent("freehand", rtevents.RequestUsage{
+			Layout: rtevents.LayoutSubsumptive, In: in, Out: 10, Level: 100,
+		}))
+	}
+	if n := strings.Count(logged.String(), "session "+other.AgentID+": "); n != 1 {
+		t.Errorf("a second session's refused total was logged %d times, want once", n)
+	}
 }
 
 // Codex reports running totals and no level; its totals are replaced as before.
@@ -217,19 +229,21 @@ func TestFreehandReadsOnlyUnderAPrivateHome(t *testing.T) {
 		}
 	})
 
-	t.Run("a home open to others", func(t *testing.T) {
-		t.Parallel()
-		home := seeded(t)
-		if !run(t, home, home) {
-			t.Fatal("control: the meta.json under a private home was not read")
-		}
-		if err := os.Chmod(home, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if run(t, home, home) {
-			t.Error("a home that is not private was read")
-		}
-	})
+	for name, mode := range map[string]os.FileMode{"a home open to its group": 0o750, "a home open to others": 0o705} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			home := seeded(t)
+			if !run(t, home, home) {
+				t.Fatal("control: the meta.json under a private home was not read")
+			}
+			if err := os.Chmod(home, mode); err != nil {
+				t.Fatal(err)
+			}
+			if run(t, home, home) {
+				t.Errorf("a home with mode %v was read", mode)
+			}
+		})
+	}
 
 	// A link above the home is not the home's own doing (/tmp on macOS), and
 	// the harness may name its folder by the resolved path.
