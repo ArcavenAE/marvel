@@ -43,8 +43,8 @@ func hubPresenceGrants(own string) []string {
 // the hub only through this broker's leaf. It sends to any cluster's
 // supervisor inbox and reads none of their streams.
 //
-// These limits stop mistakes. They are not a hard boundary between our own
-// users on this broker.
+// These limits stop mistakes. They are not a hard boundary between the users
+// on this broker.
 func leafDirectorSeatGrants() (publish, subscribe []string) {
 	publish = []string{"global.*.supervisor.inbox", "global.director.>", hubAPI + "INFO"}
 	publish = append(publish, hubStreamGrants(hubDirectorStream)...)
