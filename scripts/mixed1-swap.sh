@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copy a manifest, swapping each role's harness for marvel-simulator: image,
 # command and args change, and nothing else does. A manifest it cannot swap in
-# every role, it refuses. The mixed1 tape and its
+# every role, it refuses and writes nothing. The mixed1 tape and its
 # transcript run examples/mixed-team.toml this way, so they need no login.
 #
 #   scripts/mixed1-swap.sh <manifest.toml> <out.toml>
@@ -12,7 +12,8 @@ set -euo pipefail
   exit 2
 }
 
-awk '
+# Held until awk succeeds, so a refusal leaves no partial manifest.
+text=$(awk '
   # The line without its quoted strings and its comment.
   function bare(line) {
     gsub(/"([^"\\]|\\.)*"/, "", line)
@@ -22,7 +23,11 @@ awk '
   }
   # Inside an args array that runs over several lines. It closes on the line
   # whose last character outside strings and comments is its bracket.
+  # A multi-line string can hold a line that reads as a table header.
+  /"""|\047\047\047/ { multiline = 1 }
   skipping {
+    # A table header here means the array was never closed.
+    if ($0 ~ /^[[:space:]]*\[/) unclosed = 1
     if (bare($0) ~ /\][[:space:]]*$/) skipping = 0
     next
   }
@@ -50,9 +55,10 @@ awk '
   }
   { print }
   END {
-    if (!swapped || swapped != roles || skipping || quoted) {
-      print "mixed1-swap: not every role has a [team.role.runtime] table to swap, a table header is quoted, or an args array never closed" > "/dev/stderr"
+    if (!swapped || swapped != roles || skipping || unclosed || quoted || multiline) {
+      print "mixed1-swap: not every role has a [team.role.runtime] table to swap, a table header is quoted, an args array never closed, or the manifest holds a multi-line string" > "/dev/stderr"
       exit 1
     }
   }
-' "$1" >"$2"
+' "$1")
+printf '%s\n' "$text" >"$2"

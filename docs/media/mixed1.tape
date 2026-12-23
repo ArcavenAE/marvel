@@ -31,11 +31,10 @@ Hide
 Type `if env | grep -q '^MARVEL_'; then echo "unset every MARVEL_ variable first"; exit 1; fi` Enter
 Type `export PS1='$ ' PATH="$PWD/bin:$PATH" MIXED="$(mktemp -d /tmp/mx.XXXXXX)"` Enter
 Type `export HOME="$MIXED/h" TMUX_TMPDIR="$MIXED/t"; mkdir -p "$HOME" "$TMUX_TMPDIR"` Enter
-Type `scripts/mixed1-swap.sh examples/mixed-team.toml $MIXED/mixed-team.toml` Enter
-Type `mx_cleanup() { trap - EXIT; marvel stop --teardown >/dev/null 2>&1 & s=$!; e=$((SECONDS + 20)); while kill -0 $s 2>/dev/null && ((SECONDS < e)); do sleep 0.2; done; kill -KILL $s 2>/dev/null; if [[ -n "${MXPID:-}" ]] && kill -0 "$MXPID" 2>/dev/null; then kill -TERM "$MXPID" 2>/dev/null; sleep 3; kill -KILL "$MXPID" 2>/dev/null; fi; tmux -L "$(marvel config tmux-server)" kill-server >/dev/null 2>&1; }` Enter
+Type `scripts/mixed1-swap.sh examples/mixed-team.toml $MIXED/mixed-team.toml || exit 1` Enter
+Type `mx_cleanup() { trap - EXIT; marvel stop --teardown >/dev/null 2>&1; for sig in TERM KILL; do case "$(jobs -r)" in *"marvel daemon"*) kill -$sig '%?marvel daemon' 2>/dev/null; sleep 3;; esac; done; tmux -L "$(marvel config tmux-server)" kill-server >/dev/null 2>&1; }` Enter
 Type `trap mx_cleanup EXIT` Enter
 Type `marvel daemon >/dev/null 2>&1 &` Enter
-Type `export MXPID=$!` Enter
 Type `ok=0; for i in $(seq 100); do if marvel reap >/dev/null 2>&1; then ok=1; break; fi; sleep 0.3; done; [[ $ok = 1 ]] || { echo "daemon never answered"; exit 1; }` Enter
 Type "clear" Enter
 Wait+Screen@2m /\A\$\n*\z/
@@ -90,3 +89,4 @@ Type "marvel stop --teardown" Enter
 Sleep 4s
 Type `tmux -L "$(marvel config tmux-server)" kill-server >/dev/null 2>&1` Enter
 Sleep 1s
+Type "trap - EXIT" Enter

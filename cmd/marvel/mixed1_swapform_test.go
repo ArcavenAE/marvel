@@ -67,6 +67,13 @@ func mixed1CheckRefusal(t *testing.T, out, said string) {
 	if _, err := os.Lstat(out); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the refused swap left a file at its output path (lstat: %v)", err)
 	}
+	left, err := os.ReadDir(filepath.Dir(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 1 {
+		t.Errorf("the refused swap left %d entries beside its input, want the input alone: %v", len(left), left)
+	}
 }
 
 // mixed1MustRefuse runs the swap over a manifest it cannot swap in full.
@@ -119,6 +126,22 @@ func TestMixed1SwapRefusesAMultilineString(t *testing.T) {
 			}
 			mixed1MustRefuse(t, head+`    runtime = { image = "opencode", command = "opencode" }
 `)
+		})
+	}
+}
+
+// The string itself is refused, not only what it can hide.
+func TestMixed1SwapRefusesAHarmlessMultilineString(t *testing.T) {
+	t.Parallel()
+	for name, quote := range map[string]string{"basic": `"""`, "literal": "'''"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			manifest := strings.Replace(mixed1SwapFixture, `      KEPT = "yes"
+`, "      KEPT = "+quote+"\nyes\n"+quote+"\n", 1)
+			if manifest == mixed1SwapFixture {
+				t.Fatal("the fixture's env value was not found")
+			}
+			mixed1MustRefuse(t, manifest)
 		})
 	}
 }
