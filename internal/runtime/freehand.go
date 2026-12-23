@@ -256,3 +256,8 @@ func freehandRefusalCommand(reason string) string {
 }
 
 var _ Adapter = (*Freehand)(nil)
+
+// SessionHome gives every freehand seat a private home.
+func (f *Freehand) SessionHome(_ *LaunchContext) (SessionHomeSpec, bool) {
+	return SessionHomeSpec{}, false
+}
