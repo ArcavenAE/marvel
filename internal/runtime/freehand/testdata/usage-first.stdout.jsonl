@@ -1,7 +1,7 @@
-{"type": "session", "schema": 1, "id": "20261223-004435-66ed47", "path": "/scratch/fh/sessions/20261223-004435-66ed47", "version": "0.1.5", "resumed": false}
+{"type": "session", "schema": 1, "id": "20261223-000000-66ed47", "path": "/scratch/fh/sessions/20261223-000000-66ed47", "version": "0.1.5", "resumed": false}
 {"type": "model_call", "turn": 1}
 {"type": "tool_start", "name": "bash", "args": {"command": "echo one", "description": "fixture command"}}
 {"type": "tool_end", "name": "bash", "result": "one\n[exit 0, 0.0s]"}
 {"type": "model_call", "turn": 2}
 {"type": "text", "delta": "first done"}
-{"type": "result", "status": "done", "summary": "first done", "session": "/scratch/fh/sessions/20261223-004435-66ed47", "model": "fake-model", "usage": {"model_calls": 2, "tool_calls": 1, "input_tokens": 2100, "cached_tokens": 1100, "cache_write_tokens": 60, "output_tokens": 30, "cost_usd": 0.0}}
+{"type": "result", "status": "done", "summary": "first done", "session": "/scratch/fh/sessions/20261223-000000-66ed47", "model": "fake-model", "usage": {"model_calls": 2, "tool_calls": 1, "input_tokens": 2100, "cached_tokens": 1100, "cache_write_tokens": 60, "output_tokens": 30, "cost_usd": 0.0}}

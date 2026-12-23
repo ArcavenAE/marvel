@@ -2,7 +2,7 @@
  "items": [
   {
    "role": "user",
-   "content": "<context>\n<environment>\ncwd: /scratch/work\nos: macOS 26.5.2 (arm64)\nshell: sh (commands run in bash -lc)\ndate: 2026-12-23\n</environment>\n</context>\n\nsay hello\n"
+   "content": "<context>\n<environment>\ncwd: /scratch/work\nos: macOS 0.0 (arm64)\nshell: sh (commands run in bash -lc)\ndate: 2026-12-23\n</environment>\n</context>\n\nsay hello\n"
   },
   {
    "role": "assistant",

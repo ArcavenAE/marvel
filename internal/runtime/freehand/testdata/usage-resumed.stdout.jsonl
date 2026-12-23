@@ -1,4 +1,4 @@
-{"type": "session", "schema": 1, "id": "20261223-004435-66ed47", "path": "/scratch/fh/sessions/20261223-004435-66ed47", "version": "0.1.5", "resumed": true}
+{"type": "session", "schema": 1, "id": "20261223-000000-66ed47", "path": "/scratch/fh/sessions/20261223-000000-66ed47", "version": "0.1.5", "resumed": true}
 {"type": "model_call", "turn": 3}
 {"type": "text", "delta": "second done"}
-{"type": "result", "status": "replied", "summary": "second done", "session": "/scratch/fh/sessions/20261223-004435-66ed47", "model": "fake-model", "usage": {"model_calls": 3, "tool_calls": 1, "input_tokens": 3400, "cached_tokens": 2100, "cache_write_tokens": 65, "output_tokens": 60, "cost_usd": 0.0}}
+{"type": "result", "status": "replied", "summary": "second done", "session": "/scratch/fh/sessions/20261223-000000-66ed47", "model": "fake-model", "usage": {"model_calls": 3, "tool_calls": 1, "input_tokens": 3400, "cached_tokens": 2100, "cache_write_tokens": 65, "output_tokens": 60, "cost_usd": 0.0}}

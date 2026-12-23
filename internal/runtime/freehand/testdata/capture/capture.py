@@ -73,6 +73,13 @@ def slow(seconds):
     return ("sleep", seconds)
 
 
+def zero_host_facts(s):
+    """Drop the capture host's macOS release, clock time and UTC offset."""
+    s = re.sub(r"macOS \d+(\.\d+)*", "macOS 0.0", s)
+    s = re.sub(r"(\d{4}-\d\d-\d\d)T\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:?\d\d)", r"\1T00:00:00+0000", s)
+    return re.sub(r"\b(\d{8})-\d{6}-([0-9a-f]{6})\b", r"\1-000000-\2", s)
+
+
 class Fake:
     """Serves a script of replies, one per request; the last one repeats."""
 
@@ -151,6 +158,7 @@ class Case:
         return {
             "PATH": "/opt/homebrew/bin:/usr/bin:/bin",
             "LANG": "en_US.UTF-8",
+            "TZ": "UTC0",
             "HOME": str(self.path("home")),
             "FREEHAND_HOME": str(self.path("fh")),
             "TMPDIR": str(self.path("tmp")),
@@ -227,6 +235,7 @@ class Run:
         for real, fake in ((host, "fixturehost"), (host.split(".")[0], "fixturehost"), (getpass.getuser(), "fixtureuser")):
             s = re.sub(re.escape(real), fake, s, flags=re.I)
         s = re.sub(r"fh-mcp-\d+-", "fh-mcp-0-", s)
+        s = zero_host_facts(s)
         return s.replace("127.0.0.1:%d" % case.fake.port, "127.0.0.1:PORT")
 
     def save(self, case, name, content):

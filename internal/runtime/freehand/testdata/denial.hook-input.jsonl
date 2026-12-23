@@ -1,1 +1,1 @@
-{"hook_pwd": "/scratch/work", "stdin": {"event": "pre_bash", "session": "20261223-004433-e27a13", "cwd": "/app", "command": "echo FORBIDDEN"}}
+{"hook_pwd": "/scratch/work", "stdin": {"event": "pre_bash", "session": "20261223-000000-e27a13", "cwd": "/app", "command": "echo FORBIDDEN"}}
