@@ -255,6 +255,9 @@ type Runtime struct {
 	// Goose is the runtime.goose table, read only by the goose adapter. Nil
 	// means the role declared none.
 	Goose *GooseRuntime `toml:"goose,omitempty"`
+	// Freehand is the runtime.freehand table, read only by the freehand
+	// adapter. Nil means the role declared none.
+	Freehand *FreehandRuntime `toml:"freehand,omitempty"`
 }
 
 // FirstRunAnswersOn reports whether marvel answers the first-run screens of a

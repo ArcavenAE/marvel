@@ -54,10 +54,11 @@ func processGone(pid int) bool {
 }
 
 // runLeak starts leakParent as a re-exec, waits until it is ready, SIGKILLs it,
-// and returns the pids of the wrapper and of goose that it left.
-func runLeak(t *testing.T) (wrapper, goose int) {
+// and returns the folder it used and the pids of the wrapper and of goose that it
+// left.
+func runLeak(t *testing.T) (dir string, wrapper, goose int) {
 	t.Helper()
-	dir := t.TempDir()
+	dir = t.TempDir()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -93,7 +94,7 @@ func runLeak(t *testing.T) (wrapper, goose int) {
 		t.Fatal(err)
 	}
 	_ = parent.Wait()
-	return wrapper, goose
+	return dir, wrapper, goose
 }
 
 func assertNoSurvivors(t *testing.T, wrapper, goose int) {
@@ -114,10 +115,24 @@ func assertNoSurvivors(t *testing.T, wrapper, goose int) {
 	}
 }
 
+// waitForGuardLine waits for the guard's one line. The guard runs in its own
+// session, outlives the wrapper, and appends the line after goose's group is
+// gone, so the group being gone does not mean the folder is no longer written to.
+// A test that ends first can find its TempDir not empty.
+func waitForGuardLine(t *testing.T, dir string) {
+	t.Helper()
+	path := filepath.Join(dir, "stderr.log")
+	waitFor(t, "the guard to write what it did", 10*time.Second, func() bool {
+		b, err := os.ReadFile(path)
+		return err == nil && strings.Contains(string(b), "guard: wrapper gone") && strings.HasSuffix(string(b), "\n")
+	})
+}
+
 // A test run that is SIGKILLed cannot run its cleanups. The wrapper it started
 // must still end, and so must goose.
 func TestReexecChildEndsWhenTheTestParentIsKilled(t *testing.T) {
 	t.Parallel()
-	w, g := runLeak(t)
+	dir, w, g := runLeak(t)
 	assertNoSurvivors(t, w, g)
+	waitForGuardLine(t, dir)
 }

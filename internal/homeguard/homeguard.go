@@ -149,7 +149,7 @@ func Check(home string, want paths.Layout, allowed ...string) []string {
 // files. The list lives here only; TestEveryHomeLikeVariableTheCodeNamesIsCleared
 // fails when the source names a home-like variable that is missing from it.
 var HomeVars = []string{
-	"CODEX_HOME", "CLAUDE_CONFIG_DIR", "DIRECTOR_HOME",
+	"CODEX_HOME", "CLAUDE_CONFIG_DIR", "DIRECTOR_HOME", "FREEHAND_HOME",
 	"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
 }
 
