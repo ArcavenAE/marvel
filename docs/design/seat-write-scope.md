@@ -88,6 +88,12 @@ It only denies, so the rule in `seat-tcc-deny.md` holds as written: "The block n
 (deny file-write-create file-write-unlink file-write-mode file-write-owner
   (literal "<login file>"))
 (deny system-fcntl (fcntl-command 80 110))
+(deny signal (require-not (target same-sandbox)))
+(deny process-info* (require-not (target same-sandbox)))
+(deny appleevent-send) (deny lsopen) (deny job-creation)
+(deny user-preference-write)
+(deny file-write* (require-all (regex #"^/dev/ttys[0-9]+")
+  (require-not (extension "com.apple.sandbox.pty"))))
 ```
 
 - **Second rule, the protected paths:** `.git`, `.agents`, `.codex` and `.aws` at the top of each write path, as codex protects them today, and each listed git directory. The names granted in section 4 are the only opening, and only in a listed one.
@@ -97,6 +103,7 @@ It only denies, so the rule in `seat-tcc-deny.md` holds as written: "The block n
 - **Third rule, what must stay in place:** each write path (folder or file), the handoff folder, the login file, the granted git folders, and each folder between a write path and a protected or granted path inside it, cannot be removed or renamed. The granted git files are left out, because git replaces them by renaming its lock file. marvel builds their paths from the recorded git directory and these fixed names, and never resolves them. codex carries this rule for folders. So a one-file entry is written in place; a tool that saves by replacing the file needs the folder as its entry.
 - **Fourth rule:** the login file is written in place and nothing more (section 4).
 - **Fifth rule:** codex's source says these two calls change a file through a read-only descriptor and pass by `file-write*`.
+- **The last six rules** put back limits that codex's profile has today (ruling 4): signals and process details only within the seat, no request to another program or to launchd to start something, no change of preferences, and no writing to a terminal the seat did not open. They bind codex and the director shim too, so M10 and M11 must pass. If one of them stops codex from working, that rule goes back to ruling 4 and is not dropped here.
 
 **Open files.** A scoped seat, and a command under `run-sandboxed`, starts with descriptors 0, 1 and 2 only, and each is its terminal, a pipe or `/dev/null`. The launch closes any other before `sandbox-exec` starts.
 
@@ -133,7 +140,6 @@ A helper that starts `codex sandbox` from inside the seat fails under this profi
 - **Other processes.** It limits the seat's own processes and what they start, not what a separate process does.
 - **Changing the seat's own home.** The seat's commands can now write codex's home, its `config.toml` and rules file included. The write rule is held by the kernel and not by those files, so this does not widen the scope.
 - **Harm inside a listed git directory.** A role that commits can move any branch in that clone and remove objects. List it only for a role that needs to commit or fetch.
-- **Writing to another terminal** of the same user through `/dev`.
 
 ## 9. To measure, outside any seat
 
@@ -150,6 +156,8 @@ A seat under the default deny cannot start `sandbox-exec`, so these need a shell
 | M6 | What else does codex try to write in one full turn, by the denial log? Its shared socket folder under `/tmp` (0.160.1) is one candidate | the first role |
 | M7 | The text of the denial line, and how to read it for one seat | W3 merge |
 | M8 | Does a login helper that reads the Keychain through `/usr/bin/security` still work? | the first role that uses one |
+| M10 | Is each of these refused, with the same act working outside the profile first: a signal to a process outside the seat, its details, opening an app, an Apple Event, a launchd job, a preference change, and a write to another terminal? | W1 merge |
+| M11 | Do one codex turn with a command in its own terminal, its login helper, the hooks, the director shim and a normal stop by marvel still work under those rules? | W2 merge |
 | M9 | Do `git status`, `git fetch` and `git commit` work in a worktree with its git directory listed? | the first role that lists one |
 
 ## 10. Red tests
@@ -165,6 +173,7 @@ A seat under the default deny cannot start `sandbox-exec`, so these need a shell
 - `TestWriteBlockOrder`: after a role's own `(allow file-write*)` and after a narrower one, `(allow file-write-data (literal ...))`, and before the privacy block.
 - `TestWriteBlockPaths`: section 4's table, resolved through symlinks; a listed git directory opens the names in section 4 and no other, for a worktree and for a plain clone.
 - `TestScopedLaunchHeldWhenUnstaged`: no `sandbox-exec`, a missing entry, an unwritable profile folder, a command that is not simple, a `TMPDIR` outside the scope and a failed `Prepare` each hold the launch, and no command runs.
+- `TestWriteBlockOtherLimits`: each rule of ruling 4 is in the block, once, for every combination of entries.
 - `TestRunSandboxedCarriesWriteBlock`: also after the role was changed under a running seat; the run carries the block the seat started with.
 - `TestAbsentKeyChangesNothing`: the staged profile and command are byte for byte today's.
 
