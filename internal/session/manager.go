@@ -177,6 +177,14 @@ type Manager struct {
 	// tempRoot replaces harnessTempRoot for the sweeps, so a test never reads
 	// or removes anything under the real /tmp. Only tests set it.
 	tempRoot string
+	// Test seams for the codex home a seat gets for its login. nil means the
+	// real call: a random name, the store, os.Symlink and os.Remove. homeLinked
+	// runs after the link is made and before the launch.
+	newHomeName   func() string
+	homeRecordPut func(session, login, path string) error
+	homeSymlink   func(target, link string) error
+	homeRemove    func(path string) error
+	homeLinked    func()
 	// skipBaseCheck turns the spawn-time check of the base a home goes in
 	// (verifiedHomeBase) off. The check is on by default, so a constructor that
 	// forgets this field fails safe. It is unexported and unreachable from

@@ -251,8 +251,8 @@ func TestMissingCredentialDoesNotBlockTheLaunch(t *testing.T) {
 	if plan.command == "" {
 		t.Error("a missing credential should not stop the launch being planned")
 	}
-	if _, err := os.Lstat(filepath.Join(sess.HarnessHome, "auth.json")); err == nil {
-		t.Error("nothing should have been linked when the source has no auth.json")
+	if _, err := os.Readlink(filepath.Join(sess.HarnessHome, "auth.json")); err != nil {
+		t.Errorf("the link is made even when the login has no auth.json yet: %v", err)
 	}
 }
 
