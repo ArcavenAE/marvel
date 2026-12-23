@@ -77,9 +77,9 @@ func TestSimulatorPrintsAReceivedLineOnlyWithTheEchoFlag(t *testing.T) {
 		t.Fatalf("build the simulator: %v\n%s", err, out)
 	}
 
-	// The first tick comes at 3 s, so in 2 s the start line is all there is.
-	quiet := runSimulator(t, bin, []string{"say ready"}, 2*time.Second, func(string) bool { return false })
-	const start = "[agent seat] starting | workspace=default team=default role= tick=3000ms\n"
+	// A 60 s tick, so in 2 s the start line is all there is on any host.
+	quiet := runSimulator(t, bin, []string{"say ready"}, 2*time.Second, func(string) bool { return false }, "--tick", "60000")
+	const start = "[agent seat] starting | workspace=default team=default role= tick=60000ms\n"
 	if quiet != start {
 		t.Errorf("without --echo the output changed:\ngot  %q\nwant %q", quiet, start)
 	}

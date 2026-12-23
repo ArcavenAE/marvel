@@ -120,18 +120,98 @@ func TestMixed1TapeRunsTheRealManifestThroughTheSwap(t *testing.T) {
 	}
 }
 
+var (
+	mixed1Guard    = regexp.MustCompile(`^if env \| grep -qE? '\^\(?MARVEL_[^']*'; then .*\bexit 1; fi$`)
+	mixed1Scratch  = regexp.MustCompile(`\b(\w+)="?\$\(mktemp -d`)
+	mixed1Function = regexp.MustCompile(`^(\w+)\(\) *\{`)
+	mixed1Marvel   = regexp.MustCompile(`\bmarvel `)
+)
+
+// mixed1GuardProblems reads the tape's command lines, comments dropped, and
+// names each way it could reach a live fleet or leave its own daemon behind.
+func mixed1GuardProblems(tape string) []string {
+	var problems []string
+	cmds := hiddenCommands(tape)
+	// typed[i] is the text line i types and enters, or "".
+	typed := make([]string, len(cmds))
+	first, lastShow := -1, -1
+	for i, c := range cmds {
+		if m := mixed1TypeLine.FindStringSubmatch(c.text); m != nil {
+			typed[i] = m[1] + m[2]
+		}
+		if first < 0 && strings.HasPrefix(c.text, "Type") {
+			first = i
+		}
+		if c.text == "Show" {
+			lastShow = i
+		}
+	}
+	if first < 0 || !mixed1Guard.MatchString(typed[first]) {
+		problems = append(problems, "the first typed line is not the MARVEL_ guard that exits 1")
+	}
+
+	scratch, home, tmux, marvel := "", -1, -1, -1
+	for i, line := range typed {
+		if m := mixed1Scratch.FindStringSubmatch(line); m != nil && scratch == "" {
+			scratch = m[1]
+		}
+		if scratch != "" && strings.HasPrefix(line, "export ") {
+			if home < 0 && strings.Contains(line, ` HOME="$`+scratch+`/`) {
+				home = i
+			}
+			if tmux < 0 && strings.Contains(line, ` TMUX_TMPDIR="$`+scratch+`/`) {
+				tmux = i
+			}
+		}
+		if marvel < 0 && mixed1Marvel.MatchString(line) {
+			marvel = i
+		}
+	}
+	for name, at := range map[string]int{"HOME": home, "TMUX_TMPDIR": tmux} {
+		if at <= first || marvel < 0 || at >= marvel {
+			problems = append(problems, "no scratch "+name+" is exported after the guard and before the first marvel command")
+		}
+	}
+
+	// What the lines after the last Hide run, with a called function's body
+	// standing for its name and a mere definition standing for nothing.
+	bodies := map[string]string{}
+	for _, line := range typed {
+		if m := mixed1Function.FindStringSubmatch(line); m != nil {
+			bodies[m[1]] = line
+		}
+	}
+	hide := -1
+	for i := lastShow + 1; lastShow >= 0 && i < len(cmds); i++ {
+		if cmds[i].text == "Hide" {
+			hide = i
+			break
+		}
+	}
+	var ran strings.Builder
+	for i := hide + 1; hide >= 0 && i < len(cmds); i++ {
+		if typed[i] == "" || mixed1Function.MatchString(typed[i]) {
+			continue
+		}
+		name, _, _ := strings.Cut(typed[i], " ")
+		if body, ok := bodies[name]; ok {
+			ran.WriteString(body + "\n")
+		} else {
+			ran.WriteString(typed[i] + "\n")
+		}
+	}
+	stop, kill := strings.Index(ran.String(), "marvel stop --teardown"), strings.LastIndex(ran.String(), "kill-server")
+	if stop < 0 || kill < stop {
+		problems = append(problems, "after the last Show there is no Hide followed by typed lines that run marvel stop --teardown and then kill-server")
+	}
+	return problems
+}
+
 // The reel runs on hosts that also run a live fleet.
 func TestMixed1TapeGuardsAndTearsDown(t *testing.T) {
 	t.Parallel()
-	tape := mixed1Read(t, "docs", "media", "mixed1.tape")
-	for _, want := range []string{"grep -q '^MARVEL_'", "mktemp -d", "TMUX_TMPDIR", "marvel stop --teardown", "kill-server"} {
-		if !strings.Contains(tape, want) {
-			t.Errorf("mixed1.tape does not hold %q (the guard, the scratch directories and the teardown of the tape conventions)", want)
-		}
-	}
-	i, j := strings.Index(tape, "marvel stop --teardown"), strings.LastIndex(tape, "kill-server")
-	if i < 0 || j < 0 || i > j {
-		t.Error("mixed1.tape must run marvel stop --teardown and then kill the scratch tmux server with kill-server")
+	for _, p := range mixed1GuardProblems(mixed1Read(t, "docs", "media", "mixed1.tape")) {
+		t.Errorf("mixed1.tape: %s", p)
 	}
 }
 
@@ -175,8 +255,14 @@ func TestMixed1TranscriptHoldsTheShownCommandsAndTheSeatsReplies(t *testing.T) {
 			t.Errorf("after %q the next capture of %s does not show %q", cmd, m[1], want)
 		}
 	}
-	if injects == 0 {
-		t.Error("the transcript injects into no seat")
+	want := 0
+	for _, cmd := range commands {
+		if strings.HasPrefix(cmd, "marvel inject ") {
+			want++
+		}
+	}
+	if injects == 0 || injects != want {
+		t.Errorf("the transcript has %d marvel inject lines and %d with a readable quoted task; every one needs one, and there must be some", want, injects)
 	}
 }
 
