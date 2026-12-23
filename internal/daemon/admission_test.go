@@ -323,28 +323,6 @@ teams:
 			wantErr:   "no role runs a metered harness in headless mode",
 			workspace: "mutegoose",
 		},
-		{
-			// It streams, and nothing meters its tokens.
-			name: "a headless freehand role is still a mute gate",
-			manifest: `
-workspace:
-  name: mutefreehand
-teams:
-  - name: crew
-    budget:
-      max_tokens: 2000000
-    roles:
-      - name: crew
-        replicas: 1
-        runtime:
-          image: freehand
-          command: sleep
-          mode: headless
-          prompt: "review the diff"
-`,
-			wantErr:   "no role runs a metered harness in headless mode",
-			workspace: "mutefreehand",
-		},
 	}
 	for _, tt := range tests {
 		tt := tt

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arcavenae/marvel/internal/api"
 	rtevents "github.com/arcavenae/marvel/internal/runtime/events"
 )
 
@@ -43,5 +44,24 @@ func TestFreehandLaunchParserReadsItsSeatsMeta(t *testing.T) {
 	}
 	if level != 1300 {
 		t.Errorf("level = %d, want 1300 from the seat's meta.json", level)
+	}
+}
+
+// A token ceiling is accepted for freehand, which has a usage profile, and not
+// for goose, which streams and has none, or for an interactive freehand, which
+// has a profile and no stream.
+func TestFreehandIsMetered(t *testing.T) {
+	mgr, _ := freehandLaunch(t, fakeSecrets{}, time.Second)
+	for name, want := range map[string]bool{"freehand": true, "goose": false} {
+		r := api.ManifestRole{Name: "seat"}
+		r.Runtime.Image, r.Runtime.Mode = name, api.RuntimeModeHeadless
+		if got := mgr.CanMeterRole(r); got != want {
+			t.Errorf("%s: CanMeterRole = %v, want %v", name, got, want)
+		}
+	}
+	r := api.ManifestRole{Name: "seat"}
+	r.Runtime.Image = "freehand"
+	if mgr.CanMeterRole(r) {
+		t.Error("an interactive freehand role publishes no stream, so it is not metered")
 	}
 }

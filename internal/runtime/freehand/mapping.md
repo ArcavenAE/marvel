@@ -32,6 +32,11 @@ every `--json` fixture parsed.
 
 For the parser:
 
+- **The level and running totals are read from `meta.json`** under the session
+  folder, only when that folder is directly under the seat's own
+  `FREEHAND_HOME/sessions`. A new reading emits `turn.completed`, at the next
+  `model_call`, at `result` or at the end of the stream. A model with no price
+  has `cost_known` false, and its cost stays unknown.
 - **`text` is a piece of a reply.** A `done` run's `summary` is the whole
   reply. For another status `summary` is why the run stopped.
 - **A `bash` result ends with freehand's own line**, `[exit N, S.Ss]` or
@@ -41,8 +46,8 @@ For the parser:
 - **`status` has two types:** a number on `retry`, a string on `result`.
 - **No call id.** `tool_start` and `tool_end` carry only the tool's name, so a
   result is paired with its call by order.
-- **No turn end.** Nothing marks the end of a turn, so `turn.completed` is not
-  emitted.
+- **No turn end.** Nothing marks the end of a turn. `turn.completed` is emitted
+  only to carry a `meta.json` reading.
 - **No per-turn context level.** `compaction_start` and `compaction` carry
   `tokens_before`, but no line carries the level on every turn.
 - **A run can end with no `result` line:** an unexpected exception, SIGINT,
