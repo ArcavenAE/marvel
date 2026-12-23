@@ -1468,7 +1468,9 @@ fixed; there is no setting for them.
 - A scheduled role at `replicas = 0` counts a row's slot by firing, so a past
   run expires. For a scheduled role, while a current-firing row holds a slot,
   the same oldest-first scale-down can delete older finished firings before
-  seven-day expiry.
+  seven-day expiry. When the next firing's run starts, marvel also drops the
+  role's earlier finished rows at any age; the run history in `describe team`
+  keeps their runs, up to its limit.
 - A scheduled role keeps its run history in `describe team`. An unscheduled
   row leaves only the event.
 - Rows made by `marvel run` are yours and are never expired.
