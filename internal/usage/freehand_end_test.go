@@ -107,6 +107,7 @@ func TestFreehandResultMustCoverTheRun(t *testing.T) {
 		"a lower total on a stale run":        {true, []streamStep{freehandEnd(100, 5)}, true, true},
 		"a lower output on a stale run":       {true, []streamStep{freehandEnd(3400, 5)}, true, true},
 		"a zero total with a denial":          {true, denial, true, true},
+		"a higher input with a lower output":  {true, []streamStep{freehandEnd(5000, 5)}, true, true},
 		"an equal total on a stale run":       {true, []streamStep{freehandEnd(3400, 60)}, false, false},
 		"a lower total on a run that kept up": {false, []streamStep{freehandEnd(100, 5)}, false, true},
 		"a zero total with a denial, kept up": {false, denial, false, true},
