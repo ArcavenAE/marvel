@@ -428,7 +428,7 @@ func (m *Manager) resolveSandbox(sess *api.Session) (*sandboxLaunch, *sandboxFai
 	launch := &sandboxLaunch{profile: profile, harnessBin: harness, marvelBin: marvelBin}
 	director := m.gooseDirectorCommand(sess)
 	if director != "" && !sbplExecAllows(profileText, sandboxShimParam) {
-		return fail(RefusalSandboxHarness, "its profile does not name %s in an allow of process-exec, so the program in runtime.goose.director_command could not run and the seat would be off the bus", sandboxShimParam)
+		return fail(RefusalSandboxHarness, "it has no allow of process-exec that names %[1]s in the form marvel reads, so the program in runtime.goose.director_command could not run and the seat would be off the bus. Add the line (allow process-exec (literal (param \"%[1]s\"))), with the operation straight after allow and the parameter written in the rule", sandboxShimParam)
 	}
 	if sbplNames(sbplCode(profileText), sandboxShimParam) {
 		word := shimWord(director)
