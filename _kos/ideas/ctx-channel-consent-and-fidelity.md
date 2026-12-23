@@ -65,9 +65,9 @@ that would decide it alone.
    violating marvel's own advertised auth boundary. A capture-pane scrape
    physically cannot reach a credential; a database handle can.
    (Correction, 2026-12-23: the SOUL §3 wording above is superseded. SOUL §3
-   and ADR-009 now let marvel hold a third party's credential in memory while
-   running, and broker one; at rest it lives only in the operator's store. The
-   point about reading another tool's credential store is unchanged.)
+   and ADR-009 now let marvel core hold a third party's credential in memory
+   while running, and broker one; at rest it lives only in the operator's
+   store. The point about reading another tool's credential store is unchanged.)
 
 Consent failure is the user's decision to make. Schema failure is the
 vendor's. SOUL §1 says marvel owns the first and must not pretend to own

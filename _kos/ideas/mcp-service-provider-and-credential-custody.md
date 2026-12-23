@@ -47,8 +47,10 @@ them, not checked against either vendor here; the probe brief checks them.)
 
 **Correction, 2026-12-23.** The rule above and the Perplexity row are too strict
 where they say marvel may not hold a third party's key. SOUL section 3 and
-ADR-009, as amended on 2026-10-19, let marvel hold it in memory while running,
-and broker it. At rest it lives only in the operator's store.
+ADR-009, as amended on 2026-10-19, let marvel core hold it in memory while
+running, and broker it. At rest it lives only in the operator's store. This
+also covers shape 1 (Front) and the first tension below, which reason from the
+old rule.
 
 ## What marvel already does that points the way
 
