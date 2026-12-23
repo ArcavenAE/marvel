@@ -18,7 +18,7 @@ A freehand seat cannot be held to its role's CANNOT the way a claude seat is, be
 
 - **No permission mode and no approval prompt.** The parity plan's row 3 records it, and marvel's `--permission-mode` injection exists only in the claude adapter (`internal/runtime/claude.go:132`).
 - **One built-in tool, `bash`.** `tool_specs` declares one function, `bash` (`runtime/agent.py:273-310`); MCP servers add their own tools.
-- **One guard, the `pre_bash` hook.** It runs before every `bash` call (`runtime/agent.py:1510-1511`). A non-zero exit blocks the command and returns its stderr to the model (`hooks.py:1-13`, `:104-112`). Hooks are read only from the seat's own `config.json`, never from a repository (`hooks.py:1`). The hook does not see MCP tool calls.
+- **One guard, the `pre_bash` hook.** freehand asks the guard about shell commands before it runs them. It is a check, not containment. A non-zero exit blocks the command and returns its stderr to the model (`hooks.py:1-13`, `:104-112`). Hooks are read only from the seat's own `config.json`, never from a repository (`hooks.py:1`). The hook does not see MCP tool calls.
 - **The TCC deny applies to any harness.** It is on by default and staged around any adapter's command (parity plan row 4; `internal/session/tcc_deny.go`), and its limits pass to descendants, so freehand's persistent MCP daemon stays under it.
 
 ## 3. Not containment

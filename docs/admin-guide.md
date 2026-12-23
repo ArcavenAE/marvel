@@ -1158,7 +1158,7 @@ what a host resolves.
 
 ## Freehand seats
 
-freehand has no permission mode and no sandbox of its own, so marvel starts it only for a role that does not rely on either. A guard that reads each shell command is required:
+freehand has no permission mode and no sandbox of its own, so marvel starts it only for a role that does not rely on either. A guard that reads shell commands is required:
 
 ```toml
 [team.role.runtime]
@@ -1173,7 +1173,7 @@ prompt = "..."
 
 `image = "freehand"` picks the adapter. Keep it when `command` is a path: without it, a command such as `/opt/bin/freehand` runs as a plain command and none of the checks below apply.
 
-The guard is an executable that gets each command as JSON on stdin; a non-zero exit blocks the command. It reads the command text only, so it is a check and not containment. It does not see MCP tool calls.
+The guard is an executable that gets a shell command as JSON on stdin; a non-zero exit blocks the command. It reads the command text only, so it is a check and not containment. It does not see MCP tool calls.
 
 The role declares the Bedrock key by name (`seat_secrets = ["bedrock"]`), and the cluster's `seat_env.secrets` maps that name to `AWS_BEARER_TOKEN_BEDROCK`. Naming `seat_env.secrets` replaces marvel's default mapping, so keep the `bd` entry beside it if seats use bd.
 
