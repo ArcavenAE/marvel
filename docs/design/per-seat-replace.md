@@ -97,9 +97,11 @@ unpaired seat, and F8 deletes the oldest.
 
 While an entry stands, `planRole` collapses the predecessor and its
 successor into one replica slot before `actual` is computed, and neither
-row is a delete candidate. The pair still counts as one slot when the
-successor row is absent, so plain reconcile never spawns for it. The
-collapse is per entry: two entries in one role are two slots.
+row is a delete candidate, and a scale-down does not take the pair's slot
+from another row: it sheds at most as many rows as the unpaired rows hold
+slots. The pair still counts as one slot when the successor row is absent,
+so plain reconcile never spawns for it. The collapse is per entry: two
+entries in one role are two slots.
 
 D3 and D5 are one invariant: a standing entry means the role's row count is
 not its replica count. Every path that counts or deletes a role's seats
