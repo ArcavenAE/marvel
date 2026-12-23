@@ -58,7 +58,7 @@ Refused when the manifest is applied:
 
 **A role's own profile file can't be in a write path.** An entry or a handoff folder that covers the `sandbox_profile` file of any role, by the path the role names or by where it leads, is refused at apply and held at the start.
 
-**A role's own profile.** It cannot use `import` or an allow that names one file-write operation together with `write_paths`: a later deny of the whole class may not take such an allow back, and what an import brings in cannot be read. The text is read form by form, and a profile that cannot be read that way (a regular expression literal or a backslash in a string, for one) is refused too.
+**A role's own profile.** It cannot use `import` or an allow that names one file-write operation together with `write_paths`: a later deny of the whole class may not take such an allow back, and what an import brings in cannot be read. The text is read form by form, and a profile that cannot be read that way is refused too: a regex or a backslash string can't be judged.
 
 **Recorded at apply.** marvel records each entry's real path and its kind (folder or file) with the role, and renders the profile from that record. An entry that does not exist is refused. Every apply runs every refusal again, for entries that did not change too. Nothing is followed, so the scope moves only when somebody writes another path in the manifest.
 
@@ -120,6 +120,7 @@ It only denies, so the rule in `seat-tcc-deny.md` holds as written: "The block n
 (deny file-write-create file-write-unlink file-write-mode file-write-owner
   file-write-flags file-write-times file-write-acl file-write-xattr file-write-setugid
   (literal "<login file>"))
+(deny file-link (literal "<login file>"))
 (deny file-write-create (require-all (vnode-type SYMLINK)
   (require-any <each granted git name>)))
 (deny system-fcntl (fcntl-command 80 110))
@@ -138,7 +139,7 @@ A rule or an exception with nothing to name is left out; the block never holds a
   - One that is a symlink is denied at its own path and at the path it resolves to, as codex does.
   - The names hold in any letter case, because the default macOS file system ignores case. The renderer adds a `regex` form for the name; M1 shows that it loads.
 - **Third rule, what must stay in place:** each write path (folder or file), the handoff folder, the login file, the granted git folders, and each folder between a write path and a protected or granted path inside it, cannot be removed or renamed. The granted git files are left out, because git replaces them by renaming its lock file. marvel builds their paths from the recorded git folder and these fixed names, and follows no link there. codex carries this rule for folders. So a one-file entry is written in place; a tool that saves by replacing the file needs the folder as its entry.
-- **Fourth rule:** the login file is written in place and nothing more (section 4).
+- **Fourth rule:** the login file is written in place and nothing more (section 4), and no hard link to it is made (`file-link`). The operation's name compiles; whether the rule holds is what M2 shows.
 - **Fifth rule:** no symlink at a granted git name (section 4).
 - **Sixth rule:** codex's source says these two calls change a file through a read-only descriptor and pass by `file-write*`.
 

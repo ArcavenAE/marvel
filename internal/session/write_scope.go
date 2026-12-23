@@ -31,7 +31,8 @@ func closeDescriptorsArgv() []string {
 // closeDescriptors is the same as the text of a pane command.
 var closeDescriptors = "/bin/bash -p -c " + shellQuote(closeScript) + " marvel-scope "
 
-const ownProfileRefusal = "a role's own profile cannot use import or a narrower file-write allow with write_paths"
+const ownProfileRefusal = "a role's own profile cannot use import or a narrower file-write allow with write_paths, " +
+	"and a regex or a backslash string can't be judged"
 
 func scopeFailure(sess *api.Session, why string) *sandboxFailure {
 	return &sandboxFailure{reason: RefusalSandboxProfile, msg: fmt.Sprintf("not started: %s/%s declares write_paths and %s; nothing is started without the write rule", sess.Team, sess.Role, why)}

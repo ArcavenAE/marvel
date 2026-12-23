@@ -269,6 +269,8 @@ func writeBlock(r writeRule) (string, error) {
 
 	if r.LoginFile != "" {
 		fmt.Fprintf(&b, "(deny file-write-create file-write-unlink file-write-mode file-write-owner\n  file-write-flags file-write-times file-write-acl file-write-xattr file-write-setugid\n  %s)\n", sbplLiteral(r.LoginFile))
+		// A second name for it, in a write path, would not carry that rule.
+		fmt.Fprintf(&b, "(deny file-link %s)\n", sbplLiteral(r.LoginFile))
 	}
 	if len(open) > 0 {
 		fmt.Fprintf(&b, "(deny file-write-create (require-all (vnode-type SYMLINK)\n  (require-any\n    %s)))\n", strings.Join(open, "\n    "))
