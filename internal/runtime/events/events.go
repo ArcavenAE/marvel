@@ -123,7 +123,8 @@ const (
 	// Claude Code. Measured: In alone understated real context roughly
 	// 3000x on a warm session (finding-007 recorded In 10 against 29903).
 	LayoutAdditive Layout = "additive"
-	// LayoutSubsumptive means occupancy is In alone. Codex, whose
+	// LayoutSubsumptive means occupancy is In alone: In already holds any
+	// cache read and cache write (freehand reports both). Codex, whose
 	// input_tokens already contains cached_input_tokens (measured 13992
 	// with 11008 cached), so summing double-counts.
 	LayoutSubsumptive Layout = "subsumptive"

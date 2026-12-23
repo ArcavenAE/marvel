@@ -84,11 +84,13 @@ func (s Sample) CacheRead() int {
 
 // Fresh is the part of this sample's prompt that is neither a cache read nor a
 // cache write. Under an additive layout that is In as reported; under a
-// subsumptive one (codex) In counts the cached input, so it is In less
-// CacheRead, which is never above In, so Fresh is never negative.
+// subsumptive one In counts both, so it is In less CacheRead and less the
+// cache write (freehand reports one, codex none). Each is taken only up to what
+// is left of In, so Fresh is never negative.
 func (s Sample) Fresh() int {
 	if s.Layout == rtevents.LayoutSubsumptive {
-		return s.In - s.CacheRead()
+		rest := s.In - s.CacheRead()
+		return rest - min(s.CacheCreationIn, rest)
 	}
 	return s.In
 }

@@ -48,8 +48,11 @@ type Spend struct {
 	PromptTokens int
 	// FreshIn is the part of PromptTokens that is neither a cache read nor a
 	// cache write, summed per request: In under an additive layout, In less
-	// CacheReadIn under a subsumptive one (codex counts cached input inside
-	// input). FreshIn + CacheReadIn + CacheCreationIn = PromptTokens.
+	// the cache classes under a subsumptive one (codex and freehand count
+	// cached input inside input). FreshIn + CacheReadIn + CacheCreationIn =
+	// PromptTokens, with one exception: where freehand's session-end total
+	// corrects a reading that fell behind, that line has no cache split, so
+	// the three stay as last read and can sum to less than PromptTokens.
 	FreshIn int
 	CostUSD float64
 	// CostReported is false when the harness reports no cost at all
