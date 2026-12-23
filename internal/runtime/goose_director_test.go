@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,7 +11,9 @@ import (
 	"github.com/arcavenae/marvel/internal/api"
 )
 
-const testDirectorCommand = "/opt/director/bin/director-mcp-seat"
+// testDirectorCommand is an absolute, executable regular file: the running
+// test binary. Nothing here starts it.
+var testDirectorCommand, _ = os.Executable()
 
 func directorGoose(rt *api.Runtime) {
 	rt.Goose = &api.GooseRuntime{Posture: api.GoosePostureAuto, DirectorCommand: testDirectorCommand}

@@ -66,3 +66,13 @@ func TestGooseDirectorCommandIsPartOfTheTable(t *testing.T) {
 		t.Errorf("clone dropped director_command: %q", got)
 	}
 }
+
+// The key is loaded as the extension named director, so a builtin of that name
+// beside it would be overwritten in config.yaml and named twice on the line.
+func TestGooseRefusesABuiltinNamedDirectorBesideTheKey(t *testing.T) {
+	t.Parallel()
+	g := &GooseRuntime{Posture: GoosePostureAuto, DirectorCommand: "/a/director", Extensions: []string{"developer", "director"}}
+	if err := g.Validate(); err == nil || !strings.Contains(err.Error(), "runtime.goose.extensions") {
+		t.Errorf("Validate = %v, want a refusal naming runtime.goose.extensions", err)
+	}
+}
