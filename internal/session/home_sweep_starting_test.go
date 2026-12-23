@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/events"
 	"github.com/arcavenae/marvel/internal/runtime"
 	"github.com/arcavenae/marvel/internal/tmux/tmuxtest/fake"
 )
@@ -411,4 +412,61 @@ func TestBeingRemovedMatchesAHomeThatIsGone(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A home being removed needs nothing from anyone, so the hold does not ask for
+// the directory to be fixed. Any other hold still does.
+func TestHoldForAHomeBeingRemovedAsksNothingOfTheOperator(t *testing.T) {
+	// No t.Parallel: it sets CODEX_HOME for the process.
+	mgr, _ := startingManager(t, fake.New())
+	sess := sessionFor("coder", "goose")
+	key := sess.Workspace + "/" + sess.Team + "/" + sess.Role + harnessHomeRefusalSuffix
+	message := func(why string) string {
+		t.Helper()
+		if err := mgr.refuseHome(sess, why, events.KindSessionPlacementRefused); err == nil {
+			t.Fatal("the seat was not refused")
+		}
+		mgr.refusedMu.Lock()
+		defer mgr.refusedMu.Unlock()
+		return mgr.refused[key].Message
+	}
+
+	removing := message(removalRefusal(mgr.harnessHomeFor(sess.Key())))
+	if strings.Contains(removing, "remove or fix") || !strings.HasSuffix(removing, "(it starts on a later pass)") {
+		t.Errorf("a home being removed: %q, want no action asked and a later pass named", removing)
+	}
+	if other := message("it is not a directory"); !strings.Contains(other, "remove or fix the directory") {
+		t.Errorf("another hold: %q, want the directory named for fixing", other)
+	}
+}
+
+// A home kept from an earlier attempt is not used while it is being removed.
+func TestLaunchDoesNotTakeAKeptHomeBeingRemoved(t *testing.T) {
+	// No t.Parallel: it sets CODEX_HOME for the process.
+	mgr, sess, home := markedHome(t)
+	login := os.Getenv("CODEX_HOME")
+	mgr.setPendingHome(api.CodexHome{Session: sess.Key(), Login: login}.Key(), home)
+	defer mgr.markRemoving(home)()
+
+	if plan := mgr.planLaunch(sess); plan.homeRefusal != "" || sess.HarnessHome == home {
+		t.Errorf("refusal %q, home %q, want another home than %q", plan.homeRefusal, sess.HarnessHome, home)
+	}
+}
+
+// A second sweep leaves a home to the sweep that is already removing it.
+func TestSweepLeavesAHomeAnotherSweepIsRemoving(t *testing.T) {
+	// No t.Parallel: it sets CODEX_HOME for the process.
+	mgr, _, home := markedHome(t)
+	heldRemoval(t, mgr)
+
+	got := ownSweeper(mgr).sweep(true)
+	for _, e := range got.Homes {
+		if e.Path == home {
+			if e.Removed || e.Why != "a sweep is already removing it" {
+				t.Errorf("removed %v (%s), want it left to the first sweep", e.Removed, e.Why)
+			}
+			return
+		}
+	}
+	t.Errorf("the second sweep did not list %s: %+v", home, got.Homes)
 }
