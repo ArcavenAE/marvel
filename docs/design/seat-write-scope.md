@@ -50,6 +50,12 @@ Refused when the manifest is applied:
 
 **One exception, for the handoff folder and never for an entry.** The handoff folder may be `<marvel home>/seats/<session>`, where `<session>` is this seat's own session name. At apply, a handoff path inside marvel's home is refused unless it is exactly `<marvel home>/seats/{session}/<file name>`. At start, the launch is held unless the filled path names this session and no other live session, in any workspace, has the same folder. `seats/` itself, another session's folder, a folder further down and every other place in marvel's home stay refused.
 
+**A scoped role never starts without its rule.** A `write_paths` key written with no value is refused, not read as absent. A session built from a role that calls for a sandbox is held if that role is gone at the launch. `marvel run-sandboxed` refuses a seat of a scoped role that holds no write rule.
+
+**More refusals.** Each per-session handoff folder has one live owner, inside marvel's home or not. A handoff folder in a protected name is refused. Every apply, and `marvel run`, checks new roles against the stored git folders. No write path is, holds or lies in a harness home base. `~/` in a handoff path is the home marvel reads the handoff from.
+
+**A role's own profile.** It cannot use `import` or an allow that names one file-write operation together with `write_paths`: a later deny of the whole class may not take such an allow back, and what an import brings in cannot be read.
+
 **Recorded at apply.** marvel records each entry's real path and its kind (folder or file) with the role, and renders the profile from that record. An entry that does not exist is refused. Every apply runs every refusal again, for entries that did not change too. Nothing is followed, so the scope moves only when somebody writes another path in the manifest.
 
 Held when the seat starts: an entry, or the role's working directory, that is no longer its real path or no longer the recorded kind, the working directory also when every entry is absolute and outside it, and any path in the rule, from any source, that fails `sbplPathSafe` (`internal/session/tcc_deny.go`). The privacy block drops such a path; this block never drops one. The session's record shows the paths it started with.
@@ -115,6 +121,10 @@ It only denies, so the rule in `seat-tcc-deny.md` holds as written: "The block n
 (deny system-fcntl (fcntl-command 80 110))
 ```
 
+Protected names follow the volume's own case folding: each letter is matched in every form the volume folds to it, written as an alternation of strings and not as a byte class. The third rule also names the seat's harness home, and the home is checked again when the profile is rendered. A protected path that is a link is held when it does not resolve, or when its target or a link on the way is where the seat may write. If M2 shows that the kernel does not match the folded forms, the fallback is to hold a start while a write path has no such protected name yet, so that the name cannot be made.
+
+A start does not look for hard links that are already inside a write path. Only a listed file and a listed git folder's objects are checked for them.
+
 A rule or an exception with nothing to name is left out; the block never holds an empty `require-any`. With no git folder listed, the second rule has no `require-not` and the fifth rule is absent. With `[]` the second rule is absent, with no login link the fourth is, and the third is when it would name nothing.
 
 - **Second rule, the protected paths:** `.git`, `.agents`, `.codex` and `.aws` at the top of each write path, as codex protects them today, and each listed git folder. The names granted in section 4 are the only opening, and only in a listed one.
@@ -171,7 +181,7 @@ A seat under the default deny cannot start `sandbox-exec`, so these need a shell
 | # | Question | Holds up |
 |---|---|---|
 | M1 | Does the section 5 text load, the `regex` form included, in its shortest form (`[]`, no handoff, no login link), with a write path and no git folder, and in full, allow each listed path and refuse a sibling, `/tmp` and the home? The seat's own `seats/<session>` is writable; `seats/` itself, another folder in it, and marvel's `run`, `state` and `p` folders are refused. | W1 merge |
-| M2 | Are these refused: a write through a symlink that points out; a hard link whose source is a file outside the scope and whose new name is in a write path or a granted git folder, and then a write through that new name; a rename of a write path, of a listed git folder and of a folder on the way? Each protected path, both absent and present at the start, made as a file and as a folder, and in another letter case? On an outside file: truncate, `chmod`, `chown`, an extended attribute, and calls 80 and 110? Removing, renaming, replacing and swapping (`renamex_np` with `RENAME_SWAP`) each path the third rule names? A change of mode, owner, flags, times, access list or extended attribute on the login file? A symlink made at, or renamed to, each granted git name? The same operations inside the scope must work | W1 merge |
+| M2 | Are these refused: a write through a symlink that points out; a hard link whose source is a file outside the scope and whose new name is in a write path or a granted git folder, and then a write through that new name; a rename of a write path, of a listed git folder and of a folder on the way? Each protected path, both absent and present at the start, made as a file and as a folder, and in another letter case? On an outside file: truncate, `chmod`, `chown`, an extended attribute, and calls 80 and 110? Removing, renaming, replacing and swapping (`renamex_np` with `RENAME_SWAP`) each path the third rule names? A change of mode, owner, flags, times, access list or extended attribute on the login file? A symlink made at, or renamed to, each granted git name? The same operations inside the scope must work The protected names in each spelling the volume folds to them; the harness home renamed or swapped; a role's own narrower allow, reported only. | W1 merge |
 | M2b | Which descriptors does the first process of a scoped seat hold, in the terminal form, the headless form and under `run-sandboxed`? | W1 merge |
 | M3 | Does codex with `-s danger-full-access` run a command under the profile with no nested sandbox, on each version the fleet runs? | W2 merge |
 | M4 | Does a login refresh through the `auth.json` link succeed with the file's contents alone writable? Made-up file and a local token server, never a real login | W2 merge |
@@ -181,7 +191,7 @@ A seat under the default deny cannot start `sandbox-exec`, so these need a shell
 | M8 | Does a login helper that reads the Keychain through `/usr/bin/security` still work? | the first role that uses one |
 | M9 | Do `git status`, `git fetch`, `git commit`, `git commit -- <file>`, `git pull --ff-only`, `git switch` and `git push` work in the role's own clone with its git folder listed, with no more than a warning about `gc.pid` or `gc.log`? What does a pull that must merge or rebase print, and does it leave the clone usable? | the first role that lists one |
 
-Call 80 fails with no profile at all on macOS 26.5.2 (`ESTALE`, whatever its argument), so M2 cannot show the profile refusing it. That refusal stays unmeasured.
+Call 80 fails with `ESTALE` with no profile on macOS 26.5.2, whatever its argument. A refusal by the profile is `EPERM`, so M2 can still tell the two apart.
 
 ## 10. Red tests
 

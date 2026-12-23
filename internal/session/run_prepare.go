@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -44,6 +45,9 @@ func RoleProfileText(role api.Role) (string, error) {
 func (m *Manager) PrepareRun(sess api.Session, roleText string, req api.RunSandboxedRequest) (*RunPlan, error) {
 	if err := CheckRunHost(m.goos(), m.sandboxExecPath()); err != nil {
 		return nil, err
+	}
+	if role, ok := m.roleOf(&sess); ok && role.WritePaths != nil && sess.WriteBlock == "" {
+		return nil, errors.New("the role has write_paths and this seat holds no write rule; restart the seat")
 	}
 	block, err := m.tccBlock(&sess)
 	if err != nil {

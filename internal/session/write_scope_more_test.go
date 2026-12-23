@@ -110,6 +110,7 @@ func TestRoleGoneBeforeTheCheckHoldsLaunch(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			spawn := newSandboxSpawnRig(t)
 			sess := spawn.session()
+			sess.NeedsSandbox = true
 			gone(sess)
 			if err := spawn.mgr.Create(sess); !errors.Is(err, ErrPlacementRefused) {
 				t.Errorf("Create = %v, want a placement refusal", err)

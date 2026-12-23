@@ -328,7 +328,7 @@ func (m *Manager) unwrappedProfiledLaunch(sess *api.Session, profiled bool, plan
 	}
 	return &sandboxFailure{
 		reason: RefusalSandboxChanged,
-		msg: fmt.Sprintf("not started: %s/%s named a sandbox profile when it was checked, and the planned launch carries none (its team, role or workspace changed before the launch was planned); nothing is started unsandboxed",
+		msg: fmt.Sprintf("not started: %s/%s was to start under a sandbox when it was checked, and the planned launch carries none (its team, role or workspace changed before the launch was planned); nothing is started unsandboxed",
 			sess.Team, sess.Role),
 	}
 }
@@ -470,6 +470,11 @@ func (m *Manager) checkSandbox(sess *api.Session) error {
 	key := sess.Workspace + "/" + sess.Team + "/" + sess.Role + sandboxRefusalSuffix
 	_, fail := m.resolveSandbox(sess)
 	if fail == nil {
+		// A scoped role's standing refusal ends when a launch gets through,
+		// not here: this check does not look at write_paths.
+		if role, ok := m.roleOf(sess); ok && role.WritePaths != nil {
+			return nil
+		}
 		m.refusedMu.Lock()
 		delete(m.refused, key)
 		m.refusedMu.Unlock()
@@ -844,4 +849,12 @@ func ParseSandboxEventSuffix(msg string) (copyPath, sha string, ok bool) {
 		return "", "", false
 	}
 	return mm[1], mm[2], true
+}
+
+// sandboxKey says which key of a role calls for a sandbox.
+func sandboxKey(r api.Role) string {
+	if r.SandboxProfile != "" {
+		return "names a sandbox profile"
+	}
+	return "sets write_paths"
 }

@@ -2565,6 +2565,12 @@ func (d *Daemon) handleRun(params json.RawMessage) daemonrpc.Response {
 		return daemonrpc.Response{Error: "run refused: " + err.Error()}
 	}
 
+	// A run's working directory is checked against stored git folders, as an
+	// apply's are.
+	if err := api.CheckStoredGit(d.sessMgr.ScopeHost(), []string{workDir}, d.store.ListTeams(), nil); err != nil {
+		return daemonrpc.Response{Error: "run refused: " + err.Error()}
+	}
+
 	// Ensure workspace exists.
 	ws := &api.Workspace{Name: p.Workspace, CreatedAt: time.Now().UTC()}
 	_ = d.store.CreateWorkspace(ws)

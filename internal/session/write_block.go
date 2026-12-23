@@ -2,10 +2,12 @@ package session
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/arcavenae/marvel/internal/api"
 )
@@ -26,9 +28,6 @@ var (
 	gitFiles   = []string{"index", "HEAD", "ORIG_HEAD", "COMMIT_EDITMSG", "FETCH_HEAD", "AUTO_MERGE", "packed-refs"}
 )
 
-// protectedNames are refused at the top of each write path, in any letter case.
-var protectedNames = []string{".git", ".agents", ".codex", ".aws"}
-
 // extraDenies holds further deny rules of the block. It is empty.
 var extraDenies []string
 
@@ -38,18 +37,67 @@ func sbplLiteral(p string) string { return `(literal "` + p + `")` }
 func sbplSubpath(p string) string { return `(subpath "` + p + `")` }
 func sbplRegex(re string) string  { return `(regex #"` + re + `")` }
 
-// anyCase spells a name as a pattern that matches it in every letter case.
+// anyCase spells a name as a pattern that matches every spelling the volume
+// folds to it: each letter's whole fold orbit, as an alternation of strings and
+// not a byte class, since the matcher may work on bytes.
 func anyCase(name string) string {
 	var b strings.Builder
 	for _, c := range name {
-		lo, up := strings.ToLower(string(c)), strings.ToUpper(string(c))
-		if lo == up {
-			b.WriteString(regexp.QuoteMeta(lo))
+		orbit := []string{regexp.QuoteMeta(string(c))}
+		for f := unicode.SimpleFold(c); f != c; f = unicode.SimpleFold(f) {
+			orbit = append(orbit, regexp.QuoteMeta(string(f)))
+		}
+		if len(orbit) == 1 {
+			b.WriteString(orbit[0])
 			continue
 		}
-		b.WriteString("[" + lo + up + "]")
+		slices.Sort(orbit)
+		b.WriteString("(" + strings.Join(orbit, "|") + ")")
 	}
 	return b.String()
+}
+
+// linkIntoScope reports why a protected path that is a link cannot be held by a
+// deny rule: it does not resolve, or its target or a link on the way is where
+// the seat may write. roots are the seat's writable folders.
+func linkIntoScope(p string, roots []string) error {
+	inScope := func(q string) bool {
+		return slices.ContainsFunc(roots, func(r string) bool { return within(q, r) })
+	}
+	at := p
+	for hops := 0; ; hops++ {
+		fi, err := os.Lstat(at)
+		if err != nil {
+			if at == p {
+				return nil // absent: the name itself is denied
+			}
+			return fmt.Errorf("%q is a link that does not resolve", p)
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			break
+		}
+		to, err := os.Readlink(at)
+		if err != nil || hops > 16 {
+			return fmt.Errorf("%q is a link that does not resolve", p)
+		}
+		if !filepath.IsAbs(to) {
+			to = filepath.Join(filepath.Dir(at), to)
+		}
+		at = to
+		if fi, err := os.Lstat(at); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			if real, err := filepath.EvalSymlinks(filepath.Dir(at)); err != nil || inScope(filepath.Join(real, filepath.Base(at))) {
+				return fmt.Errorf("%q is a link through %q, which the seat may write", p, at)
+			}
+		}
+	}
+	if at == p {
+		return nil
+	}
+	real, err := filepath.EvalSymlinks(at)
+	if err != nil || inScope(real) {
+		return fmt.Errorf("%q is a link to %q, which the seat may write or cannot be resolved", p, at)
+	}
+	return nil
 }
 
 // granted is the filters of the names open in a listed git folder.
@@ -133,7 +181,7 @@ func writeBlock(r writeRule) (string, error) {
 	var protected []string
 	for _, e := range r.Scope.Entries {
 		if e.Folder {
-			for _, name := range protectedNames {
+			for _, name := range api.ProtectedNames {
 				protected = append(protected, filepath.Join(e.Path, name))
 			}
 		}
@@ -142,6 +190,18 @@ func writeBlock(r writeRule) (string, error) {
 		protected = append(protected, git)
 	}
 	protected = unique(protected)
+	roots := []string{r.HarnessHome}
+	if r.HandoffDir != "" {
+		roots = append(roots, r.HandoffDir)
+	}
+	for _, e := range r.Scope.Entries {
+		roots = append(roots, e.Path)
+	}
+	for _, p := range protected {
+		if err := linkIntoScope(p, roots); err != nil {
+			return "", err
+		}
+	}
 	if len(protected) > 0 {
 		var filters []string
 		for _, p := range protected {
@@ -164,7 +224,7 @@ func writeBlock(r writeRule) (string, error) {
 
 	// What must stay in place: it cannot be removed or renamed. The granted git
 	// files are left out, since git replaces them by renaming its lock file.
-	var stay []string
+	stay := []string{r.HarnessHome}
 	for _, e := range r.Scope.Entries {
 		stay = append(stay, e.Path)
 	}

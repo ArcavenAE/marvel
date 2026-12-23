@@ -1559,7 +1559,7 @@ func (m *Manager) Create(sess *api.Session) error {
 	}
 	// Decided once, here: a seat that names a profile now is never started
 	// from a plan that carries no sandbox (see unwrappedProfiledLaunch).
-	profiled := m.roleNamesSandbox(sess)
+	profiled := sess.NeedsSandbox || m.roleNamesSandbox(sess)
 	if err := m.checkSandbox(sess); err != nil {
 		return err
 	}
@@ -1689,6 +1689,12 @@ func (m *Manager) Create(sess *api.Session) error {
 			_ = os.Remove(plan.sandbox.copyPath)
 			return m.refuseSandbox(sess, fail)
 		}
+	}
+
+	if plan.sandbox != nil && plan.sandbox.scoped {
+		m.refusedMu.Lock()
+		delete(m.refused, sess.Workspace+"/"+sess.Team+"/"+sess.Role+sandboxRefusalSuffix)
+		m.refusedMu.Unlock()
 	}
 
 	// A seat placed in a container runs its prepared command under the runtime.
@@ -2554,13 +2560,18 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 	if hold := m.prepareSessionHome(lctx, adapter); hold != nil {
 		return launchPlan{homeRefusal: hold.why, homeRefusalKind: hold.kind}
 	}
+	// What was just prepared, to hold the render to the same folder.
+	var prepared os.FileInfo
+	if role != nil && role.WritePaths != nil && sess.HarnessHome != "" {
+		prepared, _ = os.Lstat(sess.HarnessHome)
+	}
 
 	// A role with write_paths is staged here, after the harness home is made,
 	// since the write block names it and the login link
 	// (docs/design/seat-write-scope.md section 5). Anything missing holds the
 	// launch; it is never started with the privacy deny alone or raw.
 	if role.WritePaths != nil {
-		scoped, fail := m.stageWriteScope(sess, lctx, adapter, team, *role, sbPlan)
+		scoped, fail := m.stageWriteScope(sess, lctx, adapter, team, *role, sbPlan, prepared)
 		if fail != nil {
 			return launchPlan{sandboxFail: fail}
 		}
@@ -2594,7 +2605,7 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 			// the watchdog and the posture refusal), and the profile alone does not
 			// replace them: a profiled role is refused, never given the fallback.
 			_ = os.Remove(sbPlan.copyPath)
-			return launchPlan{sandboxFail: &sandboxFailure{reason: RefusalSandboxPrepare, msg: fmt.Sprintf("not started: %s/%s names a sandbox profile and the %s adapter failed to prepare the launch: %v; the raw command is not used for a profiled role", sess.Team, sess.Role, adapter.Name(), err)}}
+			return launchPlan{sandboxFail: &sandboxFailure{reason: RefusalSandboxPrepare, msg: fmt.Sprintf("not started: %s/%s %s and the %s adapter failed to prepare the launch: %v; the raw command is not used for such a role", sess.Team, sess.Role, sandboxKey(*role), adapter.Name(), err)}}
 		}
 		return m.directPlan(sess)
 	}

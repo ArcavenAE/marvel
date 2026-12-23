@@ -306,6 +306,10 @@ type Session struct {
 	// applied, or does not apply to the seat. A launch sets it fresh, so a
 	// re-plan does not carry the previous launch's reason.
 	TCCDenyNote string `json:"tcc_deny_note,omitempty" toml:"tcc_deny_note,omitempty"`
+	// NeedsSandbox is set by whoever builds the session from a role that names
+	// a sandbox profile or write_paths, so that a role gone by the time of the
+	// launch still holds it.
+	NeedsSandbox bool `json:"needs_sandbox,omitempty" toml:"needs_sandbox,omitempty"`
 	// WriteBlock is the write rule this launch was staged with, empty for a
 	// role with no write_paths. marvel run-sandboxed composes a run from it.
 	WriteBlock string `json:"write_block,omitempty" toml:"write_block,omitempty"`

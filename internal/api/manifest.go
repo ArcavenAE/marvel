@@ -415,6 +415,9 @@ func unmarshalManifestYAML(data []byte) (*Manifest, error) {
 	if err := yaml.Unmarshal(data, &probe); err == nil {
 		probe.mark(&m)
 	}
+	if err := writePathsWritten(data); err != nil {
+		return nil, fmt.Errorf("parse yaml manifest: %w", err)
+	}
 	var shiftProbe shiftKeysProbe
 	if err := yaml.Unmarshal(data, &shiftProbe); err == nil {
 		shiftProbe.mark(&m)
@@ -444,6 +447,27 @@ func unmarshalManifestTOML(data []byte) (*Manifest, error) {
 		shiftProbe.mark(&m)
 	}
 	return &m, nil
+}
+
+// writePathsWritten refuses a YAML write_paths key with no value, which would
+// otherwise read as an absent key: no write rule and no message.
+func writePathsWritten(data []byte) error {
+	var doc struct {
+		Teams []struct {
+			Roles []map[string]any `yaml:"roles"`
+		} `yaml:"teams"`
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	for _, t := range doc.Teams {
+		for _, r := range t.Roles {
+			if v, written := r["write_paths"]; written && v == nil {
+				return fmt.Errorf("role %v: write_paths is written with no value; use [] or leave the key out", r["name"])
+			}
+		}
+	}
+	return nil
 }
 
 // replicasProbe reads only whether each role wrote a replicas key. Since 0

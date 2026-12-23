@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -45,6 +46,10 @@ func (m *Manager) ScopeHost() api.ScopeHost {
 	}
 	if o, ok := m.adapters.Resolve("codex").(runtime.PermissionMapper); ok {
 		h.CodexOverride = o.OverridingArg
+	}
+	_, h.HomeBases = harnessHomeDirs()
+	if m.HarnessHomeDir != "" {
+		h.HomeBases = append(h.HomeBases, m.HarnessHomeDir)
 	}
 	h.WorkspaceRoot = func(name string) string {
 		ws, err := m.store.GetWorkspace(name)
@@ -104,7 +109,7 @@ func makeNoLink(dir string) error {
 // stageWriteScope stages the profile of a role with write_paths: the role's own
 // profile when it names one (own, already staged), then the write block, then
 // the privacy block.
-func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext, adapter runtime.Adapter, team api.Team, role api.Role, own *sandboxPlan) (*sandboxPlan, *sandboxFailure) {
+func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext, adapter runtime.Adapter, team api.Team, role api.Role, own *sandboxPlan, prepared os.FileInfo) (*sandboxPlan, *sandboxFailure) {
 	fail := func(format string, a ...any) (*sandboxPlan, *sandboxFailure) {
 		if own != nil {
 			_ = os.Remove(own.copyPath)
@@ -124,6 +129,9 @@ func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext
 	if err := api.CheckScopeAtStart(m.ScopeHost(), team, role, m.store.ListTeams()); err != nil {
 		return fail("its scope is not as apply recorded it: %v", err)
 	}
+	if !samePreparedHome(sess.HarnessHome, prepared) {
+		return fail("its harness home is not the folder that was prepared")
+	}
 	// The kernel compares real paths.
 	home, err := api.RealPath(sess.HarnessHome)
 	if err != nil {
@@ -136,7 +144,7 @@ func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext
 			return fail("its handoff path: %v", err)
 		}
 		rule.HandoffDir = filepath.Dir(path)
-		if err := api.CheckSeatsHandoff(m.ScopeHost(), rule.HandoffDir, *sess, m.store.ListSessions()); err != nil {
+		if err := api.CheckHandoffOwner(m.ScopeHost(), rule.HandoffDir, *sess, m.store.ListSessions(), m.store.ListTeams()); err != nil {
 			return fail("its handoff folder: %v", err)
 		}
 		if err := makeNoLink(rule.HandoffDir); err != nil {
@@ -166,6 +174,9 @@ func (m *Manager) stageWriteScope(sess *api.Session, lctx *runtime.LaunchContext
 	if own != nil {
 		if base, err = os.ReadFile(own.copyPath); err != nil {
 			return fail("the role's staged profile: %v", err)
+		}
+		if opensByName(string(base)) {
+			return fail("a role's own profile cannot use import or a narrower file-write allow with write_paths")
 		}
 	}
 	src := string(base) + "\n" + block + privacy
@@ -238,4 +249,27 @@ func loginFile(lctx *runtime.LaunchContext, adapter runtime.Adapter, home string
 		return path, nil
 	}
 	return "", nil
+}
+
+// samePreparedHome reports whether home is still a folder, not a link, and the
+// one that was prepared for this launch.
+func samePreparedHome(home string, prepared os.FileInfo) bool {
+	now, err := os.Lstat(home)
+	if err != nil || !now.IsDir() {
+		return false
+	}
+	return prepared == nil || os.SameFile(prepared, now)
+}
+
+var (
+	sbplComment = regexp.MustCompile(`(?m);.*$`)
+	// An import, or an allow that names one file-write operation: a later deny
+	// of the whole class may not take it back.
+	sbplByName = regexp.MustCompile(`\(\s*import\b|\(\s*allow\s[^()]*\bfile-write-`)
+)
+
+// opensByName reports whether a role's own profile holds something the write
+// block cannot be judged against.
+func opensByName(profile string) bool {
+	return sbplByName.MatchString(sbplComment.ReplaceAllString(profile, ""))
 }

@@ -26,7 +26,7 @@ func TestRunChecksStoredGitFolders(t *testing.T) {
 	}}}); err != nil {
 		t.Fatal(err)
 	}
-	params, err := json.Marshal(map[string]any{"workspace": "w", "role": "one", "runtime_command": "/bin/sh", "work_dir": work})
+	params, err := json.Marshal(map[string]any{"workspace": "w", "role": "one", "runtime_command": "/bin/sh", "workdir": work})
 	if err != nil {
 		t.Fatal(err)
 	}

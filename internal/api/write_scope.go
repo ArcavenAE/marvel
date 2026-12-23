@@ -103,6 +103,11 @@ func (h ScopeHost) forbidden(p string) error {
 	case h.MarvelHome != "" && (pathWithin(p, marvel) || pathWithin(marvel, p)):
 		return fmt.Errorf("%q is, contains or lies inside marvel's home %q", p, marvel)
 	}
+	for _, base := range h.HomeBases {
+		if b := realOr(base); pathWithin(p, b) || pathWithin(b, p) {
+			return fmt.Errorf("%q is, contains or lies inside a harness home base, %q", p, b)
+		}
+	}
 	return nil
 }
 
@@ -118,6 +123,28 @@ func linkCount(fi fs.FileInfo) uint64 {
 // the daemon already holds. Nothing is followed, so a scope moves only when
 // somebody writes another path in the manifest.
 func (m *Manifest) RecordWriteScopes(h ScopeHost, existing []Team) error {
+	replaced := map[string]bool{}
+	for _, t := range m.Teams {
+		for _, r := range t.Roles {
+			replaced[m.Workspace.Name+"/"+t.Name+"/"+r.Name] = true
+		}
+	}
+	for _, t := range m.Teams {
+		for _, r := range t.Roles {
+			paths := []string{m.workDirOf(t, r)}
+			if r.WritePaths != nil {
+				for _, p := range *r.WritePaths {
+					if !filepath.IsAbs(p) {
+						p = filepath.Join(paths[0], p)
+					}
+					paths = append(paths, p)
+				}
+			}
+			if err := CheckStoredGit(h, paths, existing, replaced); err != nil {
+				return fmt.Errorf("team %q role %q: %w", t.Name, r.Name, err)
+			}
+		}
+	}
 	for i := range m.Teams {
 		for j := range m.Teams[i].Roles {
 			r := &m.Teams[i].Roles[j]
@@ -233,20 +260,72 @@ func (m *Manifest) recordScope(h ScopeHost, t ManifestTeam, r ManifestRole, exis
 // nothing of its own in it.
 const seatsFolder = "seats"
 
-// CheckSeatsHandoff holds a start whose handoff folder is in marvel's home and
-// is not this session's own, or is also another live session's. sessions are
-// every session of the daemon.
-func CheckSeatsHandoff(h ScopeHost, folder string, sess Session, sessions []Session) error {
-	if h.MarvelHome == "" || !pathWithin(folder, realOr(h.MarvelHome)) {
-		return nil
-	}
-	if folder != filepath.Join(realOr(h.MarvelHome), seatsFolder, sess.Name) {
+// CheckHandoffOwner holds a start whose per-session handoff folder is also
+// another live session's, or, inside marvel's home, is not this session's own.
+func CheckHandoffOwner(h ScopeHost, folder string, sess Session, sessions []Session, teams []Team) error {
+	inMarvel := h.MarvelHome != "" && pathWithin(folder, realOr(h.MarvelHome))
+	if inMarvel && folder != filepath.Join(realOr(h.MarvelHome), seatsFolder, sess.Name) {
 		return fmt.Errorf("%q is not this session's folder under %s/", folder, seatsFolder)
 	}
-	// The path holds no workspace, so two workspaces can share a session name.
 	for _, o := range sessions {
-		if o.Name == sess.Name && o.Workspace != sess.Workspace && o.State.CountsAsAlive() {
+		if o.Key() == sess.Key() || !o.State.CountsAsAlive() {
+			continue
+		}
+		// Under seats/ the name is the folder; elsewhere the other seat's
+		// own template says where its handoff goes.
+		if theirs, known := handoffFolderOf(o, teams); (inMarvel && o.Name == sess.Name) || (known && realOr(theirs) == folder) {
 			return fmt.Errorf("another live session has the same handoff folder, %s/%s", o.Workspace, o.Name)
+		}
+	}
+	return nil
+}
+
+// handoffFolderOf is where a session's role has it write its handoff.
+func handoffFolderOf(s Session, teams []Team) (string, bool) {
+	for _, t := range teams {
+		if t.Workspace != s.Workspace || t.Name != s.Team {
+			continue
+		}
+		for _, r := range t.Roles {
+			if r.Name != s.Role || r.Shift == nil || r.Shift.Handoff == "" {
+				continue
+			}
+			p, err := ExpandHandoffPath(r.Shift.Handoff, s.Name)
+			if err != nil {
+				return "", false
+			}
+			return filepath.Dir(p), true
+		}
+	}
+	return "", false
+}
+
+// ProtectedNames are refused at the top of each write path (section 4).
+var ProtectedNames = []string{".git", ".agents", ".codex", ".aws"}
+
+// inProtectedName reports whether any element of p is a protected name, in any
+// spelling the volume folds to it.
+func inProtectedName(p string) bool {
+	return slices.ContainsFunc(strings.Split(p, "/"), func(c string) bool {
+		return slices.ContainsFunc(ProtectedNames, func(n string) bool { return strings.EqualFold(c, n) })
+	})
+}
+
+// CheckStoredGit refuses a working directory or write path that reaches a clone
+// whose git folder a stored role lists. skip holds the roles being replaced.
+func CheckStoredGit(h ScopeHost, paths []string, teams []Team, skip map[string]bool) error {
+	for _, t := range teams {
+		for _, r := range t.Roles {
+			owner := t.Workspace + "/" + t.Name + "/" + r.Name
+			if skip[owner] || r.WriteScope == nil || r.WriteScope.GitDir == "" {
+				continue
+			}
+			clone := r.WriteScope.WorkDir
+			for _, p := range paths {
+				if real := realOr(p); p != "" && (pathWithin(real, clone) || pathWithin(clone, real)) {
+					return fmt.Errorf("%q is in the clone of %s, which lists its git folder, is that clone or contains it", real, owner)
+				}
+			}
 		}
 	}
 	return nil
@@ -261,8 +340,16 @@ func (h ScopeHost) recordHandoff(t ManifestTeam, r ManifestRole, scope *WriteSco
 		return err
 	}
 	path := policy.Handoff
+	// "~/" is the home marvel itself reads the handoff from (ExpandHandoffPath).
 	if rest, ok := strings.CutPrefix(path, "~/"); ok {
-		path = filepath.Join(h.Home, rest)
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		path = filepath.Join(home, rest)
+	}
+	if inProtectedName(filepath.Dir(path)) {
+		return fmt.Errorf("%q is in a protected path (%s)", path, strings.Join(ProtectedNames, ", "))
 	}
 	if !cleanBytes(path) {
 		return errors.New("it holds a quote, a backslash or a control character")
@@ -402,9 +489,16 @@ func checkGitFolder(git, work string, replicas int, self string, roles []scopeRo
 			return fmt.Errorf("%q %s", git, what)
 		}
 	}
-	names, err := filepath.Glob(filepath.Join(git, "next-index-*.lock"))
+	// Listed and matched by name: the clone's path is not a pattern.
+	var names []string
+	listing, err := os.ReadDir(git)
 	if err != nil {
 		return err
+	}
+	for _, e := range listing {
+		if n := e.Name(); strings.HasPrefix(n, "next-index-") && strings.HasSuffix(n, ".lock") {
+			names = append(names, filepath.Join(git, n))
+		}
 	}
 	for _, f := range gitFiles {
 		names = append(names, filepath.Join(git, f), filepath.Join(git, f+".lock"))

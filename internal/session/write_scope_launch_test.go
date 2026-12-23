@@ -58,7 +58,7 @@ func staged(t *testing.T, plan launchPlan) string {
 
 func TestWriteBlockOrder(t *testing.T) {
 	t.Parallel()
-	for _, own := range []string{"(version 1)\n(allow file-write*)\n", "(version 1)\n(allow file-write-data (literal \"/x\"))\n"} {
+	for _, own := range []string{"(version 1)\n(allow file-write*)\n", "(version 1)\n(allow file-write* (literal \"/x\"))\n"} {
 		r, sess := scopeLaunch(t, true)
 		writeFile(t, r.profile, own, 0o644)
 		plan, why := started(r, sess)
