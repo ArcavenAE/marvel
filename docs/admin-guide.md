@@ -1193,7 +1193,7 @@ A refused launch exits 78 and prints `marvel: freehand launch refused: <reason>`
 | `role-env-conflict` | remove `FREEHAND_HOME` from the env of the role and of any account it fails over to |
 | `command` | make `runtime.command` one plain path or name and put the words after it in `runtime.args` |
 | `no-role` | start freehand from a team role, not as an ad hoc session |
-| `model-route` | name `openai.gpt-oss-*` or GPT 5.4 or later, pass no `--provider`, `--api-base` or `--api-key-env`, and use a region of the commercial or government partitions |
+| `model-route` | name `openai.gpt-oss-*` or GPT 5.4 or later, pass no `--provider`, `--api-base` or `--api-key-env`, and use a region of the commercial or government partitions. The check reads only the shape of the name, so a name that is no real region, such as `us-north-1`, passes and the seat fails after it starts |
 | `role-args` | pass only `--model` and `--effort`, one value each |
 | `key-source` | with `key_source = "command"`, set a `command` not named `freehand` and leave the key out of `seat_secrets` |
 | `no-credential` | supply the key and its mapping |
