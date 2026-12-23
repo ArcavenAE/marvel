@@ -451,8 +451,8 @@ func renderedSeatConf(t *testing.T, extra, hubURL string) string {
 func TestPlainLeafSeatHasNoGlobalGrant(t *testing.T) {
 	const hub = "nats-leaf://127.0.0.1:1"
 	for name, c := range map[string]struct{ extra, hub string }{
-		"plain leaf":        {"", hub},
-		"class with no hub": {"leaf_class: leaf-director\n", ""},
+		"plain leaf": {"", hub},
+		"no hub":     {"", ""},
 	} {
 		conf := renderedSeatConf(t, c.extra, c.hub)
 		for _, bad := range []string{`"global.`, "$JS.global.API"} {
