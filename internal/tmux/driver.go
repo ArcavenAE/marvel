@@ -478,7 +478,11 @@ func (d *Driver) sessionExistsUntil(name string, until time.Time) (bool, error) 
 
 // SessionAttached reports whether a tmux client is attached to the session.
 func (d *Driver) SessionAttached(name string) (bool, error) {
-	return false, nil
+	out, err := d.cmd("list-clients", "-t", sessionTarget(name), "-F", "#{client_name}").CombinedOutput()
+	if err != nil {
+		return false, fmt.Errorf("list-clients %s: %s: %w", name, strings.TrimSpace(string(out)), err)
+	}
+	return strings.TrimSpace(string(out)) != "", nil
 }
 
 // ListSessions returns the names of every tmux session on the server.
