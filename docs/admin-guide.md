@@ -691,8 +691,13 @@ boundary between your own users on that broker. The link's credential on the hub
 must also be of the `leaf-director` class. Leave the key out everywhere else.
 
 The key needs both `seat` and `hub`. Any other value, or the key without them,
-refuses the cluster's service list: the daemon starts, logs why, and runs no
-bus. A change to `leaf_class` takes effect only after a daemon reexec. A cluster
+refuses the cluster's service list: the daemon starts, logs why, and attaches no
+bus. After a reexec, a broker that was already running is left as it was, with
+its old grants and nothing supervising it: connected seats keep working, new
+seats get no bus, and the class line in `nats-server.conf` still shows the
+earlier render. Fix the key and reexec again.
+
+A change to `leaf_class` takes effect only after a daemon reexec. A cluster
 with a `hub` says which class it renders in `nats-server.conf`, so check the line
 before relying on it: `# leaf_class: leaf-director`, or `# leaf_class: none`.
 
@@ -704,16 +709,34 @@ manager starts it again, or a `RunAtLoad` job brings it back at the next login,
 and it holds the port that marvel needs. Marvel refuses to adopt a stranger on
 its port, and that refusal is not a check you should rely on. In this order:
 
-1. Move the old job's service file aside to a directory you keep, so a restart
+1. Check the new config on a copy, and leave the live file alone for now. A
+   daemon that restarts with a managed entry while the old broker still holds the
+   port does not start at all. Copy `~/.marvel/config.yaml` (or the one in your
+   marvel home) into an empty scratch directory with a short path, keeping the
+   name `config.yaml`; marvel refuses a home too long for its socket path. In the
+   copy, write the
+   `mode: managed` entry in place of any bus entry the cluster has; a second one
+   under another name passes this check and then stops the daemon from starting,
+   so look for one by eye. Run the new build by its path, with an absolute path for the directory:
+
+   ```bash
+   <new marvel> --marvel-home <scratch directory> config list
+   ```
+
+   It reads the copy, refuses a bad bus entry and prints why, without touching the
+   daemon. The step passes only when it exits 0 and lists your own cluster's name:
+   with no `config.yaml` there it lists a default cluster and exits 0. An older build ignores a key it does not know, so a check with one
+   proves nothing about that key.
+2. Move the old job's service file aside to a directory you keep, so a restart
    or login does not load it again and you can put it back.
-2. Stop the job through the service manager (`launchctl bootout <domain>/<label>`,
+3. Stop the job through the service manager (`launchctl bootout <domain>/<label>`,
    `systemctl stop <unit>`), not with `kill`. A killed job that is set to
    restart comes back.
-3. Check the port is free (`lsof -nP -iTCP:<port> -sTCP:LISTEN` prints nothing).
+4. Check the port is free (`lsof -nP -iTCP:<port> -sTCP:LISTEN` prints nothing).
    Do not start the managed broker while it is occupied.
-4. Add the `mode: managed` entry and restart the daemon, which reads its
-   config only at start.
-5. If the cluster leafs into a hub, push the leaf seed again
+5. Keep the old `config.yaml`, put the checked copy in its place, and restart
+   the daemon, which reads its config only at start.
+6. If the cluster leafs into a hub, push the leaf seed again
    (`marvel credential put bus/leaf --value-file <seed file>`); a stop and
    start of the daemon drops it.
 
