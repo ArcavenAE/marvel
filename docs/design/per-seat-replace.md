@@ -114,7 +114,9 @@ not its replica count. Every path that counts or deletes a role's seats
   `seat-gone`. The predecessor is not recreated.
 - **Successor gone before ready:** the replacement tick recreates it with
   `Predecessor` set, under the same deadline (D6). Plain reconcile does not
-  spawn for it.
+  spawn for it. While a hibernate mark blocks the role, the tick starts
+  nothing and the entry stands; a wake lets the successor start, unless the
+  deadline cleared the entry first.
 
 ### D5. Mutual exclusion
 

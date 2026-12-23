@@ -334,6 +334,12 @@ func (c *Controller) checkReplaceable(t *api.Team, role *api.Role, pred api.Sess
 // (D4, and shiftLaunch). A held gate leaves the entry standing and the next
 // tick tries again.
 func (c *Controller) makeSuccessor(t *api.Team, role *api.Role, e api.Replacement) {
+	// A hibernated team starts nothing until wake (marvel#1857). The entry
+	// stands: a wake lets the successor start, under the same gate as any
+	// other spawn, and the deadline (D6) still ends an entry left too long.
+	if blocked, _ := c.hibernateBlocks(t, role); blocked {
+		return
+	}
 	if held, reason := c.exposureVerdict(t, role); held {
 		c.latchExposureHold(t, role.Name, reason)
 		return
