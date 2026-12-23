@@ -39,6 +39,9 @@ func launchCodex(t *testing.T, mgr *Manager) string {
 	if plan := mgr.planLaunch(sess); plan.homeRefusal != "" {
 		t.Fatalf("launch refused: %s", plan.homeRefusal)
 	}
+	if sess.HarnessHome == "" {
+		t.Fatal("the launch got no codex home")
+	}
 	return sess.HarnessHome
 }
 
@@ -194,7 +197,7 @@ func crash(t *testing.T, mgr *Manager) {
 	t.Helper()
 	defer func() {
 		if recover() == nil {
-			t.Fatal("the launch did not reach the step")
+			t.Fatal("the launch ran to the end, so it does not record the home and link it before launching")
 		}
 	}()
 	mgr.planLaunch(sessionFor("coder", "codex"))
@@ -310,6 +313,13 @@ func restarted(t *testing.T, path, homes string) *Manager {
 	mgr.HarnessHomeDir = homes
 	mgr.store = api.NewStore()
 	if err := mgr.store.OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	m, err := api.ParseManifestBytes([]byte(sessionIDManifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Apply(mgr.store); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = mgr.store.CloseBolt() })
