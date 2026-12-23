@@ -155,3 +155,14 @@ func TestFreehandTaskIsLastArg(t *testing.T) {
 		t.Errorf("args = %q, want the task last, as one --print= argument", args)
 	}
 }
+
+// A guard that is named is seeded, whether or not it can run at the moment of
+// the seed: the launch test is what refuses a guard that cannot.
+func TestFreehandSeedsWheneverAGuardIsNamed(t *testing.T) {
+	t.Parallel()
+	guard := filepath.Join(t.TempDir(), "not-there-yet")
+	_, cfg := seedFreehand(t, func(rt *api.Runtime) { rt.Freehand = &api.FreehandRuntime{Guard: guard} })
+	if cfg["hooks"] == nil {
+		t.Error("no hook seeded for a named guard")
+	}
+}
