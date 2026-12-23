@@ -1436,17 +1436,23 @@ running is deleted at once.
 
 ## Finished rows of roles out of service
 
-A succeeded, failed or crashed row is a record of a run. When its role is out of
-service, marvel deletes it seven days after it ended and records
-`session.expired`. A role is out of service when it has been removed from the
+A succeeded, failed or crashed row with no pane is a record of a run. When its
+role is out of service, marvel deletes it seven days after it ended and records
+`session.expired`. A failed row that still has a live pane is a seat, not a
+record: it is never expired, and removing its role ends it at once. A role is out of service when it has been removed from the
 manifest, or is declared at `replicas = 0` and the row holds no replica slot. A
 role declared at `replicas` above 0 never loses a row to age. The seven days are
 fixed; there is no setting for them.
 
 - A row that had already finished when marvel first recorded end times counts
   its seven days from that first sight.
-- A removed role's finished rows stay listed for the seven days. Declaring the
-  role again deletes them, so it starts clean.
+- A removed role's finished rows stay listed for the seven days. The one
+  exception: declaring the role again deletes them at once, so it starts clean.
+- Scaling a role to 0 is unchanged. It removes one row for each seat it sheds,
+  oldest first, so it can delete a failed row at once. The seven days apply to
+  the rows it leaves.
+- A scheduled role at `replicas = 0` counts a row's slot by firing, so a past
+  run expires.
 - A scheduled role keeps its run history in `describe team`. An unscheduled
   row leaves only the event.
 - Rows made by `marvel run` are yours and are never expired.

@@ -61,8 +61,8 @@ const (
 	KindSessionInjectUnconfirmed Kind = "session.inject-unconfirmed"
 	KindSessionCreated           Kind = "session.created"
 	KindSessionDeleted           Kind = "session.deleted"
-	// KindSessionExpired is a finished row of a role out of service, deleted
-	// by age.
+	// KindSessionExpired is a finished row deleted by age, its role being out
+	// of service, or deleted because its removed role was declared again.
 	KindSessionExpired Kind = "session.expired"
 	KindSessionCrashed Kind = "session.crashed"
 	// KindSessionLimited and KindSessionUnlimited record the transitions of the

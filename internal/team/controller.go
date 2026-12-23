@@ -1154,7 +1154,7 @@ func (c *Controller) reconcileOrphanedSessions(t *api.Team) {
 		}
 		// A finished row stays as a record until it ages out. It is marked
 		// once, which is also what finishes the role on this pass.
-		if sess.State.Finished() {
+		if finishedRow(sess) {
 			if !sess.RoleRemoved && c.setRoleRemoved(sess.Key()) {
 				dropped[sess.Role] = true
 			}

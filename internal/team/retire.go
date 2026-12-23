@@ -410,7 +410,7 @@ func (c *Controller) roleRemains(t *api.Team, role string) bool {
 	}
 	for _, s := range c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role) {
 		// A finished row of a removed role is a record, not a seat.
-		if s.Generation != 0 && !s.State.Finished() {
+		if s.Generation != 0 && !finishedRow(s) {
 			return true
 		}
 	}
