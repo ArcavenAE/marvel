@@ -105,6 +105,14 @@ var profiles = map[string]profile{
 	},
 }
 
+// Metered reports whether marvel counts a harness's tokens. A harness can
+// publish a stream and have no profile here, and then a token ceiling on it
+// never moves.
+func Metered(harness string) bool {
+	_, ok := profiles[harness]
+	return ok
+}
+
 func profileFor(harness string) (profile, bool) {
 	p, ok := profiles[harness]
 	return p, ok

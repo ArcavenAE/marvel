@@ -16,7 +16,7 @@ This table is derived from the registry by a test, so it cannot drift. A new ada
 <!-- adapter-capabilities:begin -->
 | Capability | claude | codex | opencode | forestage | simulator | generic | goose | freehand |
 |---|---|---|---|---|---|---|---|---|
-| StreamCapable | yes | yes | yes | no | no | no | yes | no |
+| StreamCapable | yes | yes | yes | no | no | no | yes | yes |
 | SessionIDAssigner | yes | no | no | no | no | no | no | no |
 | SessionHomeAssigner | no | yes | yes | no | no | no | yes | yes |
 | StatuslineFeeder | yes | no | no | yes | no | no | no | no |
@@ -73,7 +73,7 @@ How each harness reports tokens (headless only; a seat with no token stream show
 | forestage | no | none, it is not stream-capable | n/a | `internal/usage/doc.go:79` |
 | simulator | no | its heartbeat carries no tokens | n/a | `internal/simulator/engine.go:117-119` |
 | goose | headless: parsed, not metered. The parser reads `complete` into `session.ended`, and the usage accountant has no goose profile | none in the stream; cumulative totals arrive once, on `complete` | n/a | `internal/runtime/goose/mapping.md:75` |
-| freehand | no | none; no parser reads its stream yet | n/a | `internal/runtime/freehand.go` |
+| freehand | headless: parsed, not metered. The parser reads `result` into `session.ended`, and the usage accountant has no freehand profile | none in the stream; cumulative totals arrive once, on `result` | n/a | `internal/runtime/freehand/mapping.md` |
 | generic | no | none | n/a | `internal/runtime/generic.go:5-8` |
 
 Whether the codex total resets at a turn boundary or runs for the whole session is not settled, and the code treats both the same (`internal/usage/profiles.go:55-71`).
@@ -132,7 +132,7 @@ Evidence:
 
 **goose column.** This is the adapter core and its stream parser: `StreamCapable` is `yes` for a headless launch, and every token and context cell still waits on a usage profile and on the sessions-database reader (`docs/design/goose-adapter-v1.md:118-120`). A headless goose seat runs under the watchdog wrapper (`marvel goose-watch`, wall-clock and idle limits, exit 124 on a kill), because goose streams without a bound; on a container placement, or where the marvel binary cannot be found, it is refused with the exit-78 stub (`watchdog-unavailable`) and never launched unbounded. What ran is read from tool results alone, because a refused tool call exited 0 and the model said it ran (`docs/design/goose-adapter-v1.1.md:93-109`); interactive goose launches plain. `handoff put` and `max-age rotation` are `unknown` because no goose composer has been measured. `completion semantics` is `partial`: the pane exit status decides it, and an exit 0 with no `complete` line is not yet told apart.
 
-**freehand column.** This is the launch rules and the private home, in `internal/runtime/freehand.go`; no parser reads freehand's stream yet. The cells that read `yes` are rows with no harness branch, on the evidence above. `no`: the adapter is not `StreamCapable`, `StatuslineFeeder`, `ForegroundRule` or `SessionIDAssigner`, so no context, token, account or key-sending path reaches it; `ProjectionFor` reports no projection surface; a role that sets a restrictive `permissions` value or a `policy` is refused, so neither is passed on; and the seeded `config.json` holds no `projects` entry, so no folder trust is seeded. `bus join` is `partial`: the adapter builds the same base env and seeds no director server. `prompt delivery` is `partial`: the headless request only, as one `--print=` argument. `completion semantics` is `partial`: the pane exit status decides it, and no result line is read. `max-age rotation`, `handoff put` and bus presence are `unknown` because nothing measured them.
+**freehand column.** This is the launch rules and the private home, in `internal/runtime/freehand.go`, and the stream parser in `internal/runtime/freehand`: `StreamCapable` is `yes` for a headless launch. The cells that read `yes` are rows with no harness branch, on the evidence above. `no`: the adapter is not `StatuslineFeeder`, `ForegroundRule` or `SessionIDAssigner`, so no context, token, account or key-sending path reaches it; `ProjectionFor` reports no projection surface; a role that sets a restrictive `permissions` value or a `policy` is refused, so neither is passed on; and the seeded `config.json` holds no `projects` entry, so no folder trust is seeded. `bus join` is `partial`: the adapter builds the same base env and seeds no director server. `prompt delivery` is `partial`: the headless request only, as one `--print=` argument. `completion semantics` is `partial`: the pane exit status decides it, and a result status other than `done` is recorded on `session.ended` only. `max-age rotation`, `handoff put` and bus presence are `unknown` because nothing measured them.
 
 ## Not adapted
 

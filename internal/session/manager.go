@@ -2138,8 +2138,9 @@ type launchPlan struct {
 // adapter whose harness keeps all of its state under one relocatable
 // directory.
 //
-// The directory is per session KEY, not per launch, so a restart lands back
-// in the same place: the point is to separate this agent's state from every
+// The directory is per session KEY unless the adapter asks for a new home at
+// each launch (spec.Fresh, freehand), so a restart otherwise lands back in the
+// same place: the point is to separate this agent's state from every
 // other agent's, not to discard it between respawns. A session whose record
 // already names a home that is still a private directory of this user keeps
 // it, so moving the default base never moves a seat that is already running
@@ -2694,6 +2695,16 @@ func (m *Manager) CanStreamRole(r api.ManifestRole) bool {
 		Session: &api.Session{Runtime: rt},
 		Role:    &api.Role{Name: r.Name, Replicas: r.Replicas, Runtime: rt},
 	})
+}
+
+// CanMeterRole reports whether a manifest role would launch a session whose
+// tokens marvel counts: its harness streams and usage has a profile for it.
+func (m *Manager) CanMeterRole(r api.ManifestRole) bool {
+	name := r.Runtime.Image
+	if name == "" {
+		name = r.Runtime.Command
+	}
+	return m.CanStreamRole(r) && usage.Metered(m.adapters.Resolve(name).Name())
 }
 
 // CanFeedContextRole reports whether a role's harness can honour

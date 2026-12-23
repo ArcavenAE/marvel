@@ -9,6 +9,7 @@ import (
 	"github.com/arcavenae/marvel/internal/runtime/claudecode"
 	"github.com/arcavenae/marvel/internal/runtime/codex"
 	"github.com/arcavenae/marvel/internal/runtime/events"
+	"github.com/arcavenae/marvel/internal/runtime/freehand"
 	"github.com/arcavenae/marvel/internal/runtime/goose"
 	"github.com/arcavenae/marvel/internal/runtime/opencode"
 )
@@ -36,6 +37,10 @@ const StreamFormatOpenCodeJSON StreamFormat = "opencode/json"
 // StreamFormatGooseJSON is the line-delimited JSON stream goose writes under
 // `goose run --output-format stream-json`.
 const StreamFormatGooseJSON StreamFormat = "goose/stream-json"
+
+// StreamFormatFreehandJSON is the line-delimited JSON stream freehand writes
+// under `--json`.
+const StreamFormatFreehandJSON StreamFormat = "freehand/jsonl"
 
 // StreamSpec is an adapter's report that it wired its harness's
 // structured output to Path. The adapter fills this in only when the
@@ -98,6 +103,12 @@ func NewStreamParser(format StreamFormat, cfg StreamParserConfig) (StreamParser,
 		}), nil
 	case StreamFormatGooseJSON:
 		return goose.NewParser(goose.Config{
+			AgentID:   cfg.AgentID,
+			Workspace: cfg.Workspace,
+			Clock:     cfg.Clock,
+		}), nil
+	case StreamFormatFreehandJSON:
+		return freehand.NewParser(freehand.Config{
 			AgentID:   cfg.AgentID,
 			Workspace: cfg.Workspace,
 			Clock:     cfg.Clock,
