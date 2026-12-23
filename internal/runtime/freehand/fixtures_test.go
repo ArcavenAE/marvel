@@ -6,9 +6,12 @@ package freehand
 import (
 	"encoding/json"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -84,43 +87,269 @@ func facts(t *testing.T) map[string]fact {
 	return out
 }
 
-// Exit status does not tell a run's outcome on its own: several result
-// statuses share a code, and three exits carry no result line at all.
-func TestFreehandExitAndResultStatus(t *testing.T) {
+// table returns the rows of the mapping.md table under heading, one slice of
+// cells per row, without the header and divider rows.
+func table(t *testing.T, heading string) [][]string {
+	t.Helper()
+	b, err := os.ReadFile("mapping.md")
+	if err != nil {
+		t.Fatalf("mapping.md: %v", err)
+	}
+	_, rest, found := strings.Cut(string(b), "\n## "+heading+"\n")
+	if !found {
+		t.Errorf("mapping.md has no %q section", heading)
+		return nil
+	}
+	rest, _, _ = strings.Cut(rest, "\n## ")
+	var rows [][]string
+	for _, line := range strings.Split(rest, "\n") {
+		if !strings.HasPrefix(line, "|") {
+			if len(rows) > 0 {
+				break
+			}
+			continue
+		}
+		cells := strings.Split(strings.Trim(line, "|"), "|")
+		for i := range cells {
+			cells[i] = strings.TrimSpace(strings.ReplaceAll(cells[i], "**", ""))
+		}
+		rows = append(rows, cells)
+	}
+	if len(rows) < 3 {
+		t.Errorf("mapping.md %q: no table rows", heading)
+		return nil
+	}
+	return rows[2:]
+}
+
+var backticked = regexp.MustCompile("`([^`]+)`")
+
+// names returns the backticked words of a cell.
+func names(cell string) []string {
+	var out []string
+	for _, m := range backticked.FindAllStringSubmatch(cell, -1) {
+		out = append(out, m[1])
+	}
+	return out
+}
+
+func first(cell string) string {
+	if n := names(cell); len(n) > 0 {
+		return n[0]
+	}
+	return ""
+}
+
+func exitCode(cell string) (int, bool) {
+	if sig, ok := strings.CutPrefix(cell, "killed by signal "); ok {
+		n, err := strconv.Atoi(sig)
+		return -n, err == nil
+	}
+	n, err := strconv.Atoi(cell)
+	return n, err == nil
+}
+
+func streamNames(t *testing.T) []string {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join("testdata", "*.stdout.jsonl"))
+	if err != nil || len(paths) == 0 {
+		t.Fatalf("no stream fixtures: %v", err)
+	}
+	for i, p := range paths {
+		paths[i] = strings.TrimSuffix(filepath.Base(p), ".stdout.jsonl")
+	}
+	return paths
+}
+
+// The stream table lists each line type with exactly the fields the fixtures
+// carry, and marks a row no fixture produced as read from source.
+func TestFreehandStreamTableMatchesFixtures(t *testing.T) {
+	seen := map[string]map[string]bool{}
+	for _, name := range streamNames(t) {
+		b, err := os.ReadFile(filepath.Join("testdata", name+".stdout.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+			var e map[string]any
+			if line == "" || json.Unmarshal([]byte(line), &e) != nil {
+				continue
+			}
+			typ, _ := e["type"].(string)
+			if seen[typ] == nil {
+				seen[typ] = map[string]bool{}
+			}
+			for k := range e {
+				if k != "type" {
+					seen[typ][k] = true
+				}
+			}
+		}
+	}
+	listed := map[string]bool{}
+	for _, row := range table(t, "Stream lines") {
+		typ := first(row[0])
+		listed[typ] = true
+		fields, ok := seen[typ]
+		if !ok {
+			if !strings.Contains(row[1], "from source") {
+				t.Errorf("%s: no fixture has this line and the row does not say it is from source", typ)
+			}
+			continue
+		}
+		got := names(row[1])
+		slices.Sort(got)
+		want := slices.Sorted(maps.Keys(fields))
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: table lists %v, fixtures carry %v", typ, got, want)
+		}
+	}
+	for typ := range seen {
+		if !listed[typ] {
+			t.Errorf("%s: in the fixtures and not in the table", typ)
+		}
+	}
+}
+
+// Exit status does not tell a run's outcome on its own, so every case the
+// exit table names is held to what was recorded.
+func TestFreehandExitTableMatchesFixtures(t *testing.T) {
 	got := facts(t)
-	for name, want := range map[string]struct {
-		exit   int
-		status string
-	}{
-		"exit-ok":             {0, "done"},
-		"denial":              {0, "done"},
-		"context-full":        {0, "context_full"},
-		"exit-provider-error": {1, "error"},
-		"usage-limit":         {1, "stopped_usage_limit"},
-		"http-429-then-ok":    {0, "done"},
-		"http-429-always":     {1, "error"},
-		"http-429-no-retry":   {1, "error"},
-		"exception":           {1, ""},
-		"exception-late":      {1, ""},
-		"exit-bad-flag":       {2, ""},
-		"exit-sigint":         {130, ""},
-		"exit-sigterm":        {-15, ""},
-	} {
+	listed := map[string]bool{}
+	for _, row := range table(t, "Exit status") {
+		cases := names(row[0])
+		if len(cases) != 1 {
+			t.Errorf("exit row %q names no single fixture", row[0])
+			continue
+		}
+		name := cases[0]
+		listed[name] = true
 		f, ok := got[name]
 		if !ok {
 			t.Errorf("%s: no recorded facts", name)
 			continue
 		}
-		events := readEvents(t, name)
-		r, _ := result(events)
+		if exit, ok := exitCode(row[1]); !ok || exit != f.Exit {
+			t.Errorf("%s: table exit %q, recorded %d", name, row[1], f.Exit)
+		}
+		r, _ := result(readEvents(t, name))
 		stream, _ := r.Status.(string)
-		if f.Exit != want.exit || f.ResultStatus != want.status || stream != want.status {
-			t.Errorf("%s: exit %d, recorded status %q, stream status %q; want %d, %q",
-				name, f.Exit, f.ResultStatus, stream, want.exit, want.status)
+		status := first(row[2])
+		if status == "" && row[2] != "no line" {
+			t.Errorf("%s: status cell %q", name, row[2])
+		}
+		if status != f.ResultStatus || status != stream {
+			t.Errorf("%s: table status %q, recorded %q, stream %q", name, status, f.ResultStatus, stream)
+		}
+		meta := first(row[3])
+		if meta == "" && !strings.HasPrefix(row[3], "no file") {
+			t.Errorf("%s: meta cell %q", name, row[3])
+		}
+		if meta != f.MetaStatus {
+			t.Errorf("%s: table meta status %q, recorded %q", name, meta, f.MetaStatus)
 		}
 	}
-	if s := got["exception-late"].MetaStatus; s != "running" {
-		t.Errorf("exception-late: meta status %q, want the run left at running", s)
+	for _, name := range []string{
+		"exit-ok", "usage-resumed", "denial", "context-full", "exit-provider-error",
+		"usage-limit", "http-429-then-ok", "http-429-always", "http-429-no-retry",
+		"exception", "exception-late", "exit-bad-flag", "exit-sigint", "exit-sigterm",
+	} {
+		if !listed[name] {
+			t.Errorf("%s: not in the exit table", name)
+		}
+	}
+}
+
+// Only a first run's done and a resumed run's replied are success. The status
+// table says so, and names every status that exits without being one.
+func TestFreehandStatusTableSaysWhatSucceeds(t *testing.T) {
+	got := facts(t)
+	listed := map[string]bool{}
+	var success []string
+	for _, row := range table(t, "Result statuses") {
+		status := first(row[0])
+		listed[status] = true
+		if row[1] == "yes" {
+			success = append(success, status)
+		} else if row[1] != "no" {
+			t.Errorf("%s: success cell %q", status, row[1])
+		}
+		fixtures := names(row[3])
+		if len(fixtures) == 0 {
+			if row[3] != "from source" {
+				t.Errorf("%s: no fixture named and not marked from source", status)
+			}
+			continue
+		}
+		for _, name := range fixtures {
+			events := readEvents(t, name)
+			r, _ := result(events)
+			if r.Status != status {
+				t.Errorf("%s: fixture %s reports %v", status, name, r.Status)
+			}
+			if exit, ok := exitCode(row[2]); !ok || exit != got[name].Exit {
+				t.Errorf("%s: table exit %q, %s recorded %d", status, row[2], name, got[name].Exit)
+			}
+			if row[1] == "yes" && len(events) > 0 && events[0].Resumed != (status == "replied") {
+				t.Errorf("%s: fixture %s resumed is %v", status, name, events[0].Resumed)
+			}
+		}
+	}
+	slices.Sort(success)
+	if want := []string{"done", "replied"}; !slices.Equal(success, want) {
+		t.Errorf("success statuses %v, want %v", success, want)
+	}
+	for _, name := range streamNames(t) {
+		if r, ok := result(readEvents(t, name)); ok {
+			if s, _ := r.Status.(string); !listed[s] {
+				t.Errorf("%s: status %q is not in the status table", name, s)
+			}
+		}
+	}
+	for _, s := range []string{"stopped_max_turns", "stopped_max_cost", "stopped_refusal"} {
+		if !listed[s] {
+			t.Errorf("%s: exits 0 by source and is not in the status table", s)
+		}
+	}
+	b, err := os.ReadFile("mapping.md")
+	if err != nil || !strings.Contains(string(b), "A status that is not in this table is not success.") {
+		t.Errorf("mapping.md does not say an unknown status is not success: %v", err)
+	}
+}
+
+// The fixtures name no OS release and no local UTC offset of the machine that
+// captured them, including the local time inside a session id.
+func TestFreehandFixturesCarryNoHostVersionOrOffset(t *testing.T) {
+	bad := map[string]*regexp.Regexp{
+		"OS version":            regexp.MustCompile(`macOS (?:[1-9]|0\.[1-9])[0-9.]*`),
+		"UTC offset":            regexp.MustCompile(`\d\d:\d\d:\d\d(?:\.\d+)?(?:[+-](?:0[1-9]|1\d):?\d\d)`),
+		"local time in session": regexp.MustCompile(`\b\d{8}-(?:[1-9]\d{5}|0[1-9]\d{4}|00[1-9]\d{3}|000[1-9]\d\d|0000[1-9]\d|00000[1-9])-[0-9a-f]{6}\b`),
+	}
+	seen := 0
+	err := filepath.WalkDir("testdata", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == "capture" {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		seen++
+		for what, re := range bad {
+			if m := re.Find(b); m != nil {
+				t.Errorf("%s carries a %s: %q", path, what, m)
+			}
+		}
+		return nil
+	})
+	if err != nil || seen == 0 {
+		t.Errorf("fixtures read: %d, %v", seen, err)
 	}
 }
 
