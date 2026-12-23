@@ -1440,7 +1440,7 @@ A succeeded, failed or crashed row with no pane is a record of a run. When its
 role is out of service, marvel deletes it seven days after the controller first
 sees it finished and records `session.expired`. A failed row that still has a live pane is a seat, not a
 record: it is never expired, and removing its role ends it at once.
-At `replicas = 0` a failed row with a live pane that the scale-down leaves keeps running until the session is deleted or the role is removed.
+At `replicas = 0` a failed row with a live pane that the scale-down leaves keeps running until something else ends it: deleting the session, a shift that covers the role, or removing the role.
 
 A role is out of service when it has been removed from the
 manifest, or is declared at `replicas = 0` and the row holds no replica slot. A
@@ -1452,12 +1452,13 @@ fixed; there is no setting for them.
   the first sight after it.
 - A removed role's finished rows stay listed until seven days after they were
   first seen, so a row first seen longer ago than that goes on the next pass.
-  The same holds when a role is set to 0. Besides the scale-down below, three
-  things delete them sooner: declaring a removed role again; a newer crash in
-  the same role, because marvel keeps one crashed row per role; and, for a role
-  set to 0, raising it again, which drops its crashed rows when marvel attempts
-  to start a seat. A bad apply that removes a role for even one reconciliation pass, followed by
-  its rollback, therefore deletes that role's kept rows.
+  The same holds when a role is set to 0.
+- Seven days is the longest marvel keeps such a row, not a promise to keep it
+  that long. A bad apply that removes a role for even one reconciliation pass,
+  followed by its rollback, declares the role again, and so deletes that role's
+  kept rows. Other actions delete it sooner, among them: declaring a removed role
+  again, a newer crash in the same role, raising a role from 0, a shift that
+  covers the role, and deleting the session or the team.
 - Scaling a role to 0 is unchanged. It deletes rows oldest first until no row
   holds a slot, so every finished row older than the last live seat is deleted
   over the following reconciliation passes. For a role without a schedule, a
