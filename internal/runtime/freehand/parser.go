@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,10 @@ const statusDone = "done"
 // A command can print the same text at the start of its own output, so what
 // this finds is a count and not evidence that the guard acted.
 const hookDenialPrefix = "bash: blocked by hook: "
+
+// bashExitZero is freehand's own last line of a bash command that ran and
+// exited 0. It adds that line after it cuts the output.
+var bashExitZero = regexp.MustCompile(`(^|\n)\[exit 0, [0-9]+(\.[0-9]+)?s\]$`)
 
 // Config carries the marvel-side context every emitted event needs. Clock
 // defaults to time.Now().UTC() when nil; override it for tests.
@@ -112,13 +117,18 @@ type streamLine struct {
 	Result  json.RawMessage `json:"result"`
 }
 
+// Usage is decoded on its own, so a field of another type there does not cost
+// the end of the run.
 type resultLine struct {
-	Status string `json:"status"`
-	Usage  struct {
-		InputTokens  int     `json:"input_tokens"`
-		OutputTokens int     `json:"output_tokens"`
-		CostUSD      float64 `json:"cost_usd"`
-	} `json:"usage"`
+	Status  string          `json:"status"`
+	Summary string          `json:"summary"`
+	Usage   json.RawMessage `json:"usage"`
+}
+
+type resultUsage struct {
+	InputTokens  int     `json:"input_tokens"`
+	OutputTokens int     `json:"output_tokens"`
+	CostUSD      float64 `json:"cost_usd"`
 }
 
 func (p *Parser) handleLine(line []byte, emit func(events.Event)) {
@@ -147,7 +157,9 @@ func (p *Parser) handleLine(line []byte, emit func(events.Event)) {
 	case "tool_start":
 		p.calls++
 		id := strconv.Itoa(p.calls)
-		p.open = append(p.open, id)
+		// freehand runs one tool at a time, so a call still open here never
+		// got its result.
+		p.open = append(p.open[:0], id)
 		emit(p.newEvent(events.KindToolCall, events.ToolCallData{Tool: l.Name, CallID: id, Input: bounded(l.Args)}, nil))
 	case "tool_end":
 		var id string
@@ -162,9 +174,12 @@ func (p *Parser) handleLine(line []byte, emit func(events.Event)) {
 		if denied {
 			p.denied = append(p.denied, events.PermissionDenial{Tool: l.Name, CallID: id})
 		}
+		// A bash command that failed, was killed or never ran has no exit 0
+		// line. Another tool's result says nothing, so it is not a failure.
+		ok := l.Name != "bash" || bashExitZero.MatchString(text)
 		emit(p.newEvent(events.KindToolResult, events.ToolResultData{
 			CallID: id,
-			OK:     !denied,
+			OK:     ok && !denied,
 			Output: bounded(l.Result),
 		}, nil))
 	case "result":
@@ -193,9 +208,24 @@ func (p *Parser) handleResult(raw json.RawMessage, emit func(events.Event)) {
 		emit(p.parseError(err, raw))
 		return
 	}
+	var usage resultUsage
+	if len(res.Usage) > 0 {
+		if err := json.Unmarshal(res.Usage, &usage); err != nil {
+			emit(p.parseError(err, raw))
+			usage = resultUsage{}
+		}
+	}
+	// The text lines are pieces of a reply, and a run record keeps the last
+	// message, so a done run says the whole reply once.
+	if res.Status == statusDone && res.Summary != "" {
+		emit(p.newEvent(events.KindMessageCompleted, events.MessageData{
+			Role: "assistant",
+			Text: events.TruncateString(res.Summary, events.MaxSummaryBytes),
+		}, nil))
+	}
 	data := events.SessionEndedData{
 		Reason: res.Status,
-		Usage:  events.Usage{In: res.Usage.InputTokens, Out: res.Usage.OutputTokens},
+		Usage:  events.Usage{In: usage.InputTokens, Out: usage.OutputTokens},
 	}
 	// A denial does not make a done run unclean, as with goose.
 	if res.Status != statusDone {
@@ -205,7 +235,7 @@ func (p *Parser) handleResult(raw json.RawMessage, emit func(events.Event)) {
 		data.Metering = &events.Metering{PermissionDenials: append([]events.PermissionDenial(nil), p.denied...)}
 	}
 	// freehand writes 0 for a model it has no price for: unknown, not free.
-	if cost := res.Usage.CostUSD; cost != 0 {
+	if cost := usage.CostUSD; cost != 0 {
 		data.Usage.Cost = &cost
 	}
 	emit(p.newEvent(events.KindSessionEnded, data, nil))

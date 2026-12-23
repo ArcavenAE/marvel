@@ -796,7 +796,7 @@ func (m *Manifest) ValidateBudgets(canStream StreamCapableRole) error {
 			}
 		}
 		if !reporter {
-			mute = append(mute, fmt.Sprintf("  team[%d=%s]: budget.max_tokens is declared but no role runs a stream-capable harness in headless mode, so no role can report token usage; marvel would never enforce this ceiling", ti, t.Name))
+			mute = append(mute, fmt.Sprintf("  team[%d=%s]: budget.max_tokens is declared but no role runs a metered harness in headless mode, so no role can report token usage; marvel would never enforce this ceiling", ti, t.Name))
 		}
 	}
 	if len(mute) > 0 {

@@ -28,10 +28,16 @@ every `--json` fixture parsed.
 | `compaction_start` | `tokens_before`, `reason` | none; a diagnostic |
 | `compaction` | `tokens_before`, `estimated_tokens_after`, `old_items`, `new_items`, `archive`, `reason`, `fallback` | none; a diagnostic |
 | `compaction_failed` | `error` (from source; no fixture has this line) | none; a diagnostic |
-| `result` | `status`, `summary`, `session`, `model`, `usage` | `session.ended` |
+| `result` | `status`, `summary`, `session`, `model`, `usage` | `message.completed` with `summary` when `status` is `done`, then `session.ended` |
 
 For the parser:
 
+- **`text` is a piece of a reply.** A `done` run's `summary` is the whole
+  reply. For another status `summary` is why the run stopped.
+- **A `bash` result ends with freehand's own line**, `[exit N, S.Ss]` or
+  `[killed after Ns timeout]`, added after the output is cut. A `bash` result
+  is OK only when it ends with `[exit 0, ...]`. The denial count goes by the
+  denial's start alone.
 - **`status` has two types:** a number on `retry`, a string on `result`.
 - **No call id.** `tool_start` and `tool_end` carry only the tool's name, so a
   result is paired with its call by order.
