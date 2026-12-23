@@ -106,6 +106,10 @@ func assertRefused(t *testing.T, ctx *LaunchContext, reason string) {
 		want += "models with a route: openai.gpt-oss-*, openai.gpt-5.4 and later (each may start with us.); " +
 			"the adapter sets --provider, --api-base and --api-key-env itself\n"
 	}
+	// So does a refused command, saying what a command may be.
+	if reason == "command" {
+		want += "runtime.command is one plain path or name; words after it go in runtime.args\n"
+	}
 	if stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
