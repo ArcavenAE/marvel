@@ -315,3 +315,26 @@ A headless run also passes `--no-profile --with-extension director:<path>`. At v
 `tools_allow` must name the director tools a role uses under `approve` or `smart_approve`.
 
 Not yet measurable: that a real goose seat starts the extension and calls its tools. goose is installed on corporate, so it becomes measurable there.
+
+### A director_command that cannot run
+
+goose logs "Failed to start extension" to the seat's stderr file and runs on without it. So marvel refuses the launch with the exit-78 stub (`director-command`) when the path is not an executable regular file. It is not checked in a container placement, where the path is the image's. The check does not prove the program connects.
+
+### What a sandbox profile must allow
+
+A headless goose seat needs a profile, and `examples/sandbox/goose-ollama.sb` does not admit the director. A profile for a seat with `director_command` must:
+
+- name the `DIRECTOR_MCP_BIN` parameter in a `process-exec` and a `file-read*` allow. marvel fills it from `director_command`, links resolved, and refuses the launch when the profile does not name it;
+- allow the bus: name `BUS_PORT`, allow outbound to that localhost port, and carry no deny of it (the example denies 4222);
+- name `BUS_PASS_FILE` and allow reading it, where the cluster's bus uses a password file.
+
+`opencode-local-bus.sb` shows those rules for another harness.
+
+Point `director_command` at the `director-mcp` binary where you can. `director-mcp-seat` is a bash script: a profile would also have to allow `/usr/bin/env`, the bash it finds, and reading and running the `director-mcp` the script execs, which sits under the real home and has no marvel parameter.
+
+A headless director role with no `extensions` runs with `--no-profile`, so it loses goose's default tools.
+
+### The check for the unmeasured row
+
+On corporate: start a goose seat with `director_command`, see it in `list_roster`, and see it receive a message with `wait_for_message`.
+

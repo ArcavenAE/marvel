@@ -81,6 +81,9 @@ func (g *GooseRuntime) Validate() error {
 	if c := g.DirectorCommand; c != "" && !plainAbsolutePath(c) {
 		return fmt.Errorf("runtime.goose.director_command must be one absolute path with no spaces, quotes, backslashes or \"=\"")
 	}
+	if g.DirectorCommand != "" && slices.Contains(g.Extensions, "director") {
+		return fmt.Errorf("runtime.goose.extensions names director, which director_command already loads under that name")
+	}
 	for _, list := range []struct {
 		name  string
 		items []string
