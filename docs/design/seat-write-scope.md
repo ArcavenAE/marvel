@@ -110,7 +110,7 @@ A helper that starts `codex sandbox` from inside the seat fails under this profi
 ## 8. What it does not stop
 
 - **Reading.** The seat can read what the user can, apart from the privacy folders, as today.
-- **Asking a process outside the profile to act.** marvel's tmux server and the daemon's socket are both reachable, and a command started through them is not in the profile. codex's sandbox with network on may allow the same today; that was not checked. Closing the tmux socket is separate work.
+- **Other processes.** It limits the seat's own processes and what they start, not what a separate process does.
 - **Changing the seat's own home.** The seat's commands can now write codex's home, its `config.toml` and rules file included. The write rule is held by the kernel and not by those files, so this does not widen the scope.
 - **Writing to another terminal** of the same user through `/dev`.
 
@@ -180,10 +180,10 @@ Flat tickets, filed when this is accepted.
 - a wrapper script writes a log outside the seat's folder: list that file;
 - a helper calls `codex sandbox`: use the plain command.
 
-## 12. Rulings needed
+## 12. Rulings
 
-None holds up W1. Each recommendation is valid until 2027-01-06; the architect role re-checks it then.
+Director answered 1 and 3 on 2026-12-23. Ruling 2 is open with the operator. None holds up W1. The open recommendation is valid until 2027-01-06; the architect role re-checks it then.
 
-1. **The key's name, `write_paths`.** Recommended. It is a new public manifest key.
+1. **The key's name, `write_paths`:** yes. It is a new public manifest key.
 2. **May a scoped seat write the login file its `auth.json` links to?** Recommended: yes. codex needs it to keep the login alive. The cost is that the seat's commands can write that file too, which codex's sandbox prevents today, because the kernel does not tell codex from a command it started. Needed before W2 merges. A role that signs in another way has no link and is not affected.
-3. **Codex roles whose commands have no network today.** They cannot have the write scope, the privacy deny and no network at once until the proxy above exists. Recommended: they stay as they are, with codex's sandbox and `tcc_deny = false`, and the proxy gets its own design if those roles are to stay. The other choices are to accept network for their commands, or to retire the roles. Nothing else waits on this.
+3. **Codex roles whose commands have no network today:** they keep codex's own sandbox, and `tcc_deny = false`, until a local proxy is designed. They cannot have the write scope, the privacy deny and no network at once before that.
