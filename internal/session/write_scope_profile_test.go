@@ -79,3 +79,22 @@ func TestProfileFileInAWritePathHoldsTheStart(t *testing.T) {
 		})
 	}
 }
+
+// The login file has a rule of its own against being linked.
+func TestLoginFileCannotBeLinked(t *testing.T) {
+	t.Parallel()
+	block, err := writeBlock(writeRule{HarnessHome: "/h", LoginFile: "/login/auth.json", Scope: api.WriteScope{WorkDir: "/w"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(block, `(deny file-link (literal "/login/auth.json"))`) {
+		t.Errorf("no rule against linking the login file:\n%s", block)
+	}
+	without, err := writeBlock(writeRule{HarnessHome: "/h", Scope: api.WriteScope{WorkDir: "/w"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(without, "file-link") {
+		t.Errorf("a link rule with no login file:\n%s", without)
+	}
+}
