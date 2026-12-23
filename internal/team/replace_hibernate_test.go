@@ -98,3 +98,30 @@ func TestHibernateSignOffDoesNotRecreateAnUnreadySuccessor(t *testing.T) {
 		t.Fatalf("mark is %s, but the replacement pass started %v", f.team().Hibernate.State, sessionKeys(f.created))
 	}
 }
+
+// A waking team starts no worker's successor before a supervisor heartbeats.
+func TestWakeHoldsAWorkerSuccessorForTheSupervisor(t *testing.T) {
+	f, succ := endedSuccessor(t, "hib-order")
+	if err := f.store.UpdateTeam(f.teamKey, func(l *api.Team) error {
+		l.Roles = append(l.Roles, api.Role{Name: "supervisor", Replicas: 1, Runtime: api.Runtime{Name: "claude", Command: "claude"}})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ctrl.Wake(f.teamKey, WakeOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	f.replacePass()
+	if len(f.created) != 0 {
+		t.Fatalf("started %v before any supervisor heartbeat", sessionKeys(f.created))
+	}
+	f.clock.Advance(time.Second)
+	seedSession(t, f.store, api.Session{
+		Name: "squad-supervisor-g1-0", Workspace: f.ws(), Team: "squad", Role: "supervisor",
+		Generation: 1, State: api.SessionRunning, CreatedAt: f.clock.Now(), LastHeartbeat: f.clock.Now(),
+	})
+	f.replacePass()
+	if got := sessionKeys(f.created); len(got) != 1 || got[0] != succ {
+		t.Fatalf("after the supervisor heartbeat the pass started %v, want %s", got, succ)
+	}
+}
