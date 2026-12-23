@@ -680,6 +680,7 @@ func (s *Supervisor) Reload() error {
 
 // signalReload sends the broker one SIGHUP and reads what it did with it. A
 // refusal is raised as bus.reload-refused and returned as ErrReloadRefused.
+// With no answer read it raises bus.reload-unanswered and returns nil.
 func (s *Supervisor) signalReload(child childproof.Child, pid int) error {
 	offset := s.logSize()
 	if err := s.prober.Signal(child, syscall.SIGHUP, false); err != nil {
@@ -689,11 +690,16 @@ func (s *Supervisor) signalReload(child childproof.Child, pid int) error {
 	// nats-server declines a whole reload when one setting that cannot be
 	// reloaded changed (server_name), so a user added in the same rewrite is
 	// not in force either. Read the answer instead of reporting success
-	// (aae-orc-mqvn5). No answer within the wait reads as success, as before.
-	if reason, refused := s.reloadRefusal(offset, reloadVerdictWait); refused {
+	// (aae-orc-mqvn5). No answer within the wait is not an error, as before.
+	reason, refused, answered := s.reloadRefusal(offset, reloadVerdictWait)
+	if refused {
 		msg := fmt.Sprintf("nats-server pid %d refused the reload and kept its old configuration: %s", pid, reason)
 		s.emit(events.KindBusReloadRefused, events.SeverityError, msg)
 		return fmt.Errorf("bus: %s: %w", msg, ErrReloadRefused)
+	}
+	if !answered {
+		s.emit(events.KindBusReloadUnanswered, events.SeverityWarning, fmt.Sprintf("nats-server pid %d was signalled to reload and no answer was read from %s", pid, s.logPath))
+		return nil
 	}
 	s.emit(events.KindBusReloaded, events.SeverityInfo, fmt.Sprintf("nats-server pid %d reloaded authorization", pid))
 	return nil
@@ -774,16 +780,16 @@ func (s *Supervisor) logSize() int64 {
 
 // reloadRefusal reads the broker's log from offset until it says it reloaded
 // or refused to, or the wait runs out. It returns the broker's reason when the
-// reload was refused. A log that cannot be opened is no answer and returns at
-// once, so a seat with no log pays no wait.
-func (s *Supervisor) reloadRefusal(offset int64, wait time.Duration) (string, bool) {
+// reload was refused, and whether any answer was read. A log that cannot be
+// opened is no answer and returns at once, so a seat with no log pays no wait.
+func (s *Supervisor) reloadRefusal(offset int64, wait time.Duration) (reason string, refused, answered bool) {
 	const refusedMark = "Failed to reload server configuration: "
 	const reloadedMark = "Reloaded server configuration"
 	deadline := time.Now().Add(wait)
 	for {
 		data, err := os.ReadFile(s.logPath)
 		if err != nil {
-			return "", false
+			return "", false, false
 		}
 		if int64(len(data)) > offset {
 			tail := string(data[offset:])
@@ -792,14 +798,14 @@ func (s *Supervisor) reloadRefusal(offset int64, wait time.Duration) (string, bo
 				if j := strings.IndexByte(reason, '\n'); j >= 0 {
 					reason = reason[:j]
 				}
-				return strings.TrimSpace(reason), true
+				return strings.TrimSpace(reason), true, true
 			}
 			if strings.Contains(tail, reloadedMark) {
-				return "", false
+				return "", false, true
 			}
 		}
 		if !time.Now().Before(deadline) {
-			return "", false
+			return "", false, false
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
