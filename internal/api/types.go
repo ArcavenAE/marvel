@@ -336,6 +336,8 @@ type Session struct {
 	PaneID        string       `toml:"-"`
 	PID           int          `toml:"-"`
 	LastHeartbeat time.Time    `toml:"-"`
+	// EndedAt is when the controller first saw the row finished.
+	EndedAt time.Time `json:"ended_at,omitzero" toml:"-"`
 	// ClockTolerance is the round trip of the read that produced this row, the
 	// slack the client allows a daemon stamp past its own clock before the
 	// stamp reads as a future one. The client sets it per read and per cluster;

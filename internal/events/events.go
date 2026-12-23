@@ -61,7 +61,10 @@ const (
 	KindSessionInjectUnconfirmed Kind = "session.inject-unconfirmed"
 	KindSessionCreated           Kind = "session.created"
 	KindSessionDeleted           Kind = "session.deleted"
-	KindSessionCrashed           Kind = "session.crashed"
+	// KindSessionExpired is a finished row of a role out of service, deleted
+	// by age.
+	KindSessionExpired Kind = "session.expired"
+	KindSessionCrashed Kind = "session.crashed"
 	// KindSessionLimited and KindSessionUnlimited record the transitions of the
 	// restart-neutral "limited" condition: a session's account reached a rate
 	// limit, and it ended. Once per transition. Limited is a warning so the
