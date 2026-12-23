@@ -110,9 +110,11 @@ func startLeafPair(t *testing.T) *leafPair {
 		t.Fatal(err)
 	}
 
-	client := "127.0.0.1:" + strconv.Itoa(freePort(t))
-	leafPort := strconv.Itoa(freePort(t))
-	monitor := "127.0.0.1:" + strconv.Itoa(freePort(t))
+	// The hub's three ports and the seat broker's one, taken together.
+	ports := freePorts(t, 4)
+	client := "127.0.0.1:" + strconv.Itoa(ports[0])
+	leafPort := strconv.Itoa(ports[1])
+	monitor := "127.0.0.1:" + strconv.Itoa(ports[2])
 	conf := filepath.Join(root, "hub.conf")
 	text := fmt.Sprintf(`server_name: scratchhub
 listen: %s
@@ -133,20 +135,31 @@ authorization { users: [
 	if err := hub.Start(); err != nil {
 		t.Fatal(err)
 	}
+	exited := make(chan struct{})
+	go func() {
+		_ = hub.Wait()
+		close(exited)
+	}()
+	// Read only once the hub has exited: hubErr is written until then.
+	hubLog := func() string {
+		b, _ := os.ReadFile(filepath.Join(root, "hub.log"))
+		return hubErr.String() + string(b)
+	}
 	t.Cleanup(func() {
 		_ = hub.Process.Kill()
-		_ = hub.Wait()
+		<-exited
 		if t.Failed() {
-			b, _ := os.ReadFile(filepath.Join(root, "hub.log"))
-			t.Logf("scratch hub log:\n%s%s", hubErr.String(), b)
+			t.Logf("scratch hub log:\n%s", hubLog())
 		}
 	})
 
 	var anc *nats.Conn
-	eventually(t, "the scratch hub to accept its admin", func() bool {
+	if werr := awaitServer(exited, hubLog, func() bool {
 		anc, err = nats.Connect("nats://"+client, nats.UserInfo("admin", "scratch-admin"))
 		return err == nil
-	})
+	}, 5*time.Second); werr != nil {
+		t.Fatalf("the scratch hub to accept its admin: %v", werr)
+	}
 	t.Cleanup(anc.Close)
 	admin, err := jetstream.New(anc)
 	if err != nil {
@@ -167,7 +180,7 @@ authorization { users: [
 	}
 
 	dir := filepath.Join(root, "state", "nats")
-	listen := "127.0.0.1:" + strconv.Itoa(freePort(t))
+	listen := "127.0.0.1:" + strconv.Itoa(ports[3])
 	rb := leafDirectorBus(t, "leaf_class: leaf-director\n", "nats-leaf://127.0.0.1:"+leafPort, dir, listen)
 	m, err := NewManager(dir, cluster, rb, &teams{}, func() bool { return true })
 	if err != nil {

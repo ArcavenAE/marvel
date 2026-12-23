@@ -78,7 +78,15 @@ func TestTakeNeverGivesAPortAnotherOneDerives(t *testing.T) {
 	if base == 0 {
 		t.Fatal("no free ports an offset apart between 30000 and 31000")
 	}
-	script := []string{addr(base), addr(base + offset)}
+	for _, order := range [][]int{{base, base + offset}, {base + offset, base}} {
+		takesNoDerivedPort(t, order, offset)
+	}
+}
+
+// takesNoDerivedPort offers Take the ports of script first, in that order.
+func takesNoDerivedPort(t *testing.T, offered []int, offset int) {
+	t.Helper()
+	script := []string{addr(offered[0]), addr(offered[1])}
 	listen := func() (net.Listener, error) {
 		if len(script) == 0 {
 			return testport.Loopback()
@@ -92,8 +100,8 @@ func TestTakeNeverGivesAPortAnotherOneDerives(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ports[1] == ports[0]+offset {
-		t.Fatalf("Take gave %v: the second is the port the first one's server derives at +%d", ports, offset)
+	if ports[1] == ports[0]+offset || ports[0] == ports[1]+offset {
+		t.Errorf("Take gave %v: one is the port the other one's server derives at +%d", ports, offset)
 	}
 }
 
