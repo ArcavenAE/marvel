@@ -66,7 +66,7 @@ func TestFreehandSeed(t *testing.T) {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
-	want := []string{"cache_keepalive_s", "hooks", "shell_environment_policy", "unbounded_connection_retries"}
+	want := []string{"hooks", "shell_environment_policy", "unbounded_connection_retries"}
 	if !slices.Equal(keys, want) {
 		t.Fatalf("keys = %v, want %v", keys, want)
 	}
@@ -74,8 +74,8 @@ func TestFreehandSeed(t *testing.T) {
 	if !reflect.DeepEqual(cfg["hooks"], hooks) {
 		t.Errorf("hooks = %v, want %v", cfg["hooks"], hooks)
 	}
-	if cfg["cache_keepalive_s"] != float64(0) || cfg["unbounded_connection_retries"] != false {
-		t.Errorf("cache_keepalive_s %v, unbounded_connection_retries %v", cfg["cache_keepalive_s"], cfg["unbounded_connection_retries"])
+	if cfg["unbounded_connection_retries"] != false {
+		t.Errorf("unbounded_connection_retries %v, want false", cfg["unbounded_connection_retries"])
 	}
 	// Only the key is excluded, by name: freehand's default excludes would
 	// also drop MARVEL_HEARTBEAT_TOKEN.

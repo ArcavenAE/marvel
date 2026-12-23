@@ -69,11 +69,11 @@ When marvel launches a session, it resolves a runtime adapter based on the
 `image` field in the manifest. Each adapter knows how to construct the
 execution environment for its runtime type.
 
-Seven adapters are registered. `claude`, `codex`, and `opencode` are the live
+Eight adapters are registered. `claude`, `codex`, and `opencode` are the live
 harness targets; `goose` has its adapter core and stream parser; `generic` is
 the fallback; `simulator` serves load tests; `forestage` is frozen as the
-deep-integration reference. freehand has no adapter yet, so marvel runs it
-through `generic` (proposed design: `docs/design/freehand-adapter-v1.md`).
+deep-integration reference. `freehand` has its launch rules and private home; its stream parser is not
+built yet (`docs/design/freehand-posture-f3.md`).
 
 | Adapter | Triggered by | What it does | Stream | Projection |
 |---------|-------------|--------------|--------|------------|
@@ -81,6 +81,7 @@ through `generic` (proposed design: `docs/design/freehand-adapter-v1.md`).
 | **codex** | `image: codex` | Env-var identity only. Headless becomes `codex exec --json --skip-git-repo-check <prompt>` with stdin from /dev/null, since codex appends piped stdin to its prompt and would otherwise hang on the pane tty. | headless only | no |
 | **opencode** | `image: opencode` | Env-var identity only. Headless becomes `opencode run --format json <message>`, stdin likewise closed. | headless only | no |
 | **goose** | `image: goose` | Gives each seat a private `GOOSE_PATH_ROOT` with a seeded config and permission file, and sets `GOOSE_MODE` from `runtime.goose.posture`. A seat with no posture, among other cases, is refused with an exit-78 stub and goose never runs. A headless seat needs posture `auto` and a sandbox profile: `approve`, `smart_approve`, unsandboxed `auto` and container placement are refused. Headless becomes `goose run --output-format stream-json -q -t <prompt>` under the `marvel goose-watch` wall-clock and idle limits. | headless only | no |
+| **freehand** | `image: freehand` | Refuses a role it cannot hold, gives the seat a private `FREEHAND_HOME` with a seeded `config.json`, and picks the Bedrock route from the model. Headless adds `--json --print=<prompt>` with stdin from /dev/null. | not yet | no |
 | **forestage** | `image: forestage` | The deepest surface: --persona, --identity, --role, --name, --workspace, --team, --socket, --permission-mode, --dangerously-skip-permissions, --script, then --settings and --append-system-prompt after the `--` claude passthrough. Retired to reference; the adapter stays as the deep-integration contract's reference implementation. | no | yes |
 | **simulator** | `image: simulator` | Injects the identity flags the simulator's heartbeat path needs (--name, --workspace, --team, --role, --socket, --script). Without them a simulator launched through the generic fallback never heartbeats and restart-loops under `restart_policy = always`. | no | no |
 | **generic** | Any other image | Passes command + args through unchanged. Env vars only (MARVEL_SESSION, MARVEL_ROLE, and the rest). Pane content is read on demand with `marvel capture`; `GenericScraper` (a capture-pane history scrape with a per-session high-water mark) is written and unit-tested but has no production call site yet. | no | no |

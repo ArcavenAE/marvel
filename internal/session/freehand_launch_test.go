@@ -45,10 +45,14 @@ func freehandLaunch(t *testing.T, src SeatSecretSource, wait time.Duration) (*Ma
 		t.Fatal(err)
 	}
 	work := t.TempDir()
+	// The plan, then the secret hand-over, in the order a spawn applies them.
 	return mgr, func(name string) launchPlan {
-		return mgr.planLaunch(&api.Session{
+		sess := &api.Session{
 			Name: name, Workspace: "w", Team: "squad", Role: "seat", Generation: 1, WorkDir: work, Runtime: rt,
-		})
+		}
+		plan := mgr.planLaunch(sess)
+		mgr.wrapSeatSecrets(sess, api.Role{Name: "seat", SeatSecrets: []string{"bedrock"}}, &plan)
+		return plan
 	}
 }
 
@@ -100,7 +104,8 @@ func TestFreehandSeatWithoutADeliveredKeyNeverStartsTheHarness(t *testing.T) {
 			_, plan := freehandLaunch(t, tc.src, wait)
 			p := plan("seat-g1-0")
 			if tc.late {
-				time.Sleep(time.Second)
+				// The writer gives up a second after the wait.
+				time.Sleep(wait + 2*time.Second)
 			}
 			code, stderr, seen, ran := runPane(t, p)
 			if tc.wantB {

@@ -9,7 +9,7 @@ management, and operational concerns.
 
 - **tmux 3.5 or later.** Every session runs in a tmux pane, so tmux is required. Version 3.5 gives a reliable exit status for a finished headless run; an older server loses the exit code for a share of exits, and marvel then treats the result as unknown and retries it, never as completion.
 - **nats-server, only for a managed bus.** A cluster that declares a managed message bus needs `nats-server` on the daemon's PATH. A cluster with no bus does not. marvel needs nats-server 2.14.0 or newer, the floor `marvel doctor` checks. The fleet is verified against 2.15.0, pinned in `mise.toml`, which is in a source checkout; from a source checkout `mise install` fetches it. An install user installs a release at or above 2.14.0 by any means (for example `brew install nats-server`).
-- **A logged-in harness, only for a real seat.** A seat that runs Claude Code, Codex, opencode, goose or freehand needs that harness installed and able to reach its model: logged in or, for goose, with a provider key in goose's own keychain entry or the seat's environment; goose's provider and model come from `GOOSE_PROVIDER` and `GOOSE_MODEL` in the role's env. marvel has an adapter for the first four; freehand has none yet, so marvel runs it as it runs any other command. The demo from `marvel example demo` and the simulator need no harness and no login.
+- **A logged-in harness, only for a real seat.** A seat that runs Claude Code, Codex, opencode, goose or freehand needs that harness installed and able to reach its model: logged in or, for goose, with a provider key in goose's own keychain entry or the seat's environment; goose's provider and model come from `GOOSE_PROVIDER` and `GOOSE_MODEL` in the role's env. marvel has an adapter for each; see "Freehand seats" for what freehand needs. The demo from `marvel example demo` and the simulator need no harness and no login.
 
 `marvel doctor` reads the host and prints one line per check, with a fix line under each failure. It writes nothing itself; a harness's own status command may write that harness's files. A `login` line that passes means a login is saved, not that the vendor still accepts it, and an unknown login does not fail the command. Claude's status may also count a key set in the environment doctor runs in, and opencode's login is not checked. goose has no status command that only reads, so doctor skips it. For freehand, only a saved login counts.
 
@@ -1155,6 +1155,45 @@ command's own `model` or its agent's comes first, or title generation, where
 `agent.title.model` comes first. Which one wins in the interactive TUI is not
 checked here. `opencode debug config` and `opencode debug agent <name>` show
 what a host resolves.
+
+## Freehand seats
+
+freehand has no permission mode and no sandbox of its own, so marvel starts it only for a role that does not rely on either. A guard that reads each shell command is required:
+
+```toml
+[team.role.runtime]
+command = "freehand"
+mode = "headless"
+prompt = "..."
+
+  [team.role.runtime.freehand]
+  guard = "/absolute/path/to/guard"
+```
+
+The guard is an executable that gets each command as JSON on stdin; a non-zero exit blocks the command. It reads the command text only, so it is a check and not containment. It does not see MCP tool calls.
+
+The role declares the Bedrock key by name (`seat_secrets = ["bedrock"]`), and the cluster's `seat_env.secrets` maps that name to `AWS_BEARER_TOKEN_BEDROCK`. Naming `seat_env.secrets` replaces marvel's default mapping, so keep the `bd` entry beside it if seats use bd.
+
+A role whose command reads its own key, from an operator's keychain for example, sets `key_source = "command"` in `[team.role.runtime.freehand]`. marvel then never holds the key, and `command` must name something other than `freehand`.
+
+A role may pass `--model` and `--effort` in `args`; everything else is refused. The task goes last, as `--print=<prompt>`.
+
+A refused launch exits 78 and prints `marvel: freehand launch refused: <reason>`:
+
+| Reason | What to change |
+|---|---|
+| `no-prompt` | give the headless role a prompt |
+| `relative-root` | the seat's private home could not be made |
+| `permission-mode` | drop `permissions` (or set `bypassPermissions`) and any `policy` |
+| `no-guard` | set `guard` to an absolute, executable file |
+| `tcc-deny-off` | remove `tcc_deny = false` |
+| `role-env-conflict` | remove `FREEHAND_HOME` from the role's env |
+| `model-route` | name `openai.gpt-oss-*` or GPT 5.4 or later, pass no `--provider`, `--api-base` or `--api-key-env`, and use a region that does not start with `cn-` |
+| `role-args` | pass only `--model` and `--effort`, one value each |
+| `key-source` | with `key_source = "command"`, set a `command` not named `freehand` |
+| `no-credential` | supply the key and its mapping |
+
+The routes were measured in `us-east-1` only. The home is reused across launches of a seat and `config.json` is written again at each one. The review folder stays untrusted, so its `AGENTS.md` and project skills are not loaded.
 
 ## Data directory
 

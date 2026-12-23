@@ -71,6 +71,7 @@ func launchEnvs(t *testing.T) (envs map[string]map[string]string, built map[stri
 	prep("opencode interactive", &OpenCode{}, oc)
 	prep("opencode headless", &OpenCode{}, headlessContext("opencode", "opencode", ""))
 	prep("simulator", &Simulator{}, simulatorContext())
+	prep("freehand", &Freehand{}, freehandContext(t, nil))
 	return envs, built
 }
 

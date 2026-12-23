@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -313,9 +314,37 @@ func freehandRefusalCommand(reason string) string {
 
 var _ Adapter = (*Freehand)(nil)
 
-// SessionHome gives every freehand seat a private home.
-func (f *Freehand) SessionHome(_ *LaunchContext) (SessionHomeSpec, bool) {
-	return SessionHomeSpec{Seed: func(dir string) error {
-		return os.WriteFile(filepath.Join(dir, "config.json"), []byte("{}"), 0o600)
-	}}, false
+// SessionHome gives every freehand seat a private home. Nothing is linked into
+// it from the operator's own, and the seed carries the guard, so a seed that
+// fails holds the launch.
+func (f *Freehand) SessionHome(ctx *LaunchContext) (SessionHomeSpec, bool) {
+	return SessionHomeSpec{EnvVar: freehandHomeEnv, Seed: freehandSeeder(ctx), SeedRequired: true}, true
+}
+
+// freehandSeeder writes config.json, over whatever a run left there. It names
+// the guard and the seat's rules and nothing else. A role with no usable guard
+// gets no file: Prepare refuses that launch.
+func freehandSeeder(ctx *LaunchContext) func(dir string) error {
+	rt := ctx.Session.Runtime
+	return func(dir string) error {
+		if rt.Freehand == nil || !isExecutableFile(rt.Freehand.Guard) {
+			return nil
+		}
+		data, err := json.MarshalIndent(map[string]any{
+			// freehand runs a hook through a shell, so the path is quoted.
+			"hooks": map[string]any{"pre_bash": []any{
+				map[string]any{"command": shellQuote(rt.Freehand.Guard)},
+			}},
+			"unbounded_connection_retries": false,
+			// Only the key is kept from the commands the model runs. freehand's
+			// default excludes would also drop MARVEL_HEARTBEAT_TOKEN.
+			"shell_environment_policy": map[string]any{
+				"inherit": "all", "ignore_default_excludes": true, "exclude": []string{freehandKeyEnv},
+			},
+		}, "", "  ")
+		if err != nil {
+			return fmt.Errorf("marshal config.json: %w", err)
+		}
+		return writeHomeFile(filepath.Join(dir, "config.json"), data)
+	}
 }

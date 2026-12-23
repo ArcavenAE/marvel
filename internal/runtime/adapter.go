@@ -452,6 +452,7 @@ func NewRegistry() *Registry {
 	r.Register(&Codex{})
 	r.Register(&OpenCode{})
 	r.Register(&Goose{})
+	r.Register(&Freehand{})
 	r.Register(&Simulator{})
 	r.Register(&Generic{})
 	return r
