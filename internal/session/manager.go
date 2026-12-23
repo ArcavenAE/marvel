@@ -193,6 +193,7 @@ type Manager struct {
 	// that is starting (home_starting.go). homeMu guards startingHomes.
 	homePrepMu    sync.Mutex
 	startingHomes map[string]string
+	removingHomes map[string]bool
 	// skipBaseCheck turns the spawn-time check of the base a home goes in
 	// (verifiedHomeBase) off. The check is on by default, so a constructor that
 	// forgets this field fails safe. It is unexported and unreachable from
@@ -2132,6 +2133,11 @@ func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtim
 	}
 	if spec.Socket != "" {
 		checkHomeSocket(lctx.Session.Key(), dir, spec.Socket)
+	}
+	// A codex home being removed was passed over above. Any other is named
+	// from the seat, so the seat waits for a later pass, not for the removal.
+	if m.beingRemoved(dir) {
+		return held("harness home %s is being removed; the seat starts on a later pass", dir)
 	}
 	m.markStarting(lctx.Session.Key(), dir) // Create drops the mark when it returns
 	lctx.HarnessHomePath = dir
