@@ -189,6 +189,10 @@ type Manager struct {
 	// step left and that could not be removed.
 	homeMu       sync.Mutex
 	pendingHomes map[string]string
+	// homePrepMu and startingHomes keep the home sweep off the home of a seat
+	// that is starting (home_starting.go). homeMu guards startingHomes.
+	homePrepMu    sync.Mutex
+	startingHomes map[string]string
 	// skipBaseCheck turns the spawn-time check of the base a home goes in
 	// (verifiedHomeBase) off. The check is on by default, so a constructor that
 	// forgets this field fails safe. It is unexported and unreachable from
@@ -1531,6 +1535,9 @@ func (m *Manager) Create(sess *api.Session) error {
 		return fmt.Errorf("ensure tmux session %s: %w", tmuxSess, err)
 	}
 
+	// The home the launch is given is kept from the sweep until this returns,
+	// by which time the session record names it.
+	defer m.doneStarting(sess.Key())
 	plan := m.planLaunch(sess)
 	if plan.sandboxFail != nil {
 		_ = m.store.DeleteSession(sess.Key())
@@ -2078,6 +2085,8 @@ func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtim
 	if !want || spec.EnvVar == "" {
 		return nil
 	}
+	m.homePrepMu.Lock()
+	defer m.homePrepMu.Unlock()
 	var dir string
 	if spec.PerLogin {
 		home, why := m.loginHome(lctx.Session.Key(), spec)
@@ -2124,6 +2133,7 @@ func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtim
 	if spec.Socket != "" {
 		checkHomeSocket(lctx.Session.Key(), dir, spec.Socket)
 	}
+	m.markStarting(lctx.Session.Key(), dir) // Create drops the mark when it returns
 	lctx.HarnessHomePath = dir
 	lctx.Session.HarnessHome = dir
 	// The login the private home links from, for the account key. The private

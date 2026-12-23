@@ -103,6 +103,10 @@ type homeSweeper struct {
 	prober      *childproof.Prober
 	// removed, when set, is told of each home the sweep removes.
 	removed func(path string)
+	// starting lists the homes of seats that are starting, and hold, taken
+	// before a confirmed sweep acts on a home, keeps another from being chosen.
+	starting func() []string
+	hold     func() (release func())
 	// owned reports whether a file belongs to this user. Nil means ownedByMe;
 	// a test sets it to reach a directory owned by another user, which a test
 	// cannot create without privilege.
@@ -145,6 +149,11 @@ func (m *Manager) homeSweeper() homeSweeper {
 		return out
 	}
 	s.recorded = s.recordedNow()
+	s.starting = m.starting
+	s.hold = func() func() {
+		m.homePrepMu.Lock()
+		return m.homePrepMu.Unlock
+	}
 	s.removed = func(home string) {
 		if err := m.store.DeleteCodexHomesAt(home); err != nil {
 			log.Printf("harness home %s: record not removed: %v", home, err)
@@ -323,6 +332,16 @@ func isRecorded(fi os.FileInfo, recorded []os.FileInfo) bool {
 
 func (s homeSweeper) sweepHome(home string, fi os.FileInfo, recorded []os.FileInfo, confirm bool) HomeEntry {
 	e := HomeEntry{Path: home}
+	if confirm && s.hold != nil {
+		defer s.hold()()
+		// Read again: the listing's records may be older than the hold.
+		recorded = statAll(s.recordedPaths())
+	}
+	if s.starting != nil && isRecorded(fi, statAll(s.starting())) {
+		e.State = HomeLive
+		e.Why = "its seat is starting"
+		return e
+	}
 	if isRecorded(fi, recorded) {
 		e.State = HomeLive
 		e.Why = "a session record names it"
