@@ -1,0 +1,51 @@
+{
+ "items": [
+  {
+   "role": "user",
+   "content": "<context>\n<environment>\ncwd: /scratch/work\nos: macOS 26.5.2 (arm64)\nshell: sh (commands run in bash -lc)\ndate: 2026-12-23\n</environment>\n</context>\n\nsay hello\n"
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "call_1",
+     "type": "function",
+     "function": {
+      "name": "bash",
+      "arguments": "{\"command\": \"echo one\", \"description\": \"fixture command\"}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_1",
+   "content": "one\n[exit 0, 0.0s]"
+  },
+  {
+   "role": "user",
+   "content": "[harness] turn 1 | context 1,000 / 200,000 tokens | total in 1,000 (cached 200) out 10 | 0.0 min elapsed"
+  },
+  {
+   "role": "assistant",
+   "content": "first done"
+  },
+  {
+   "role": "user",
+   "content": "[harness] turn 2 | context 1,100 / 200,000 tokens | total in 2,100 (cached 1,100) out 30 | 0.0 min elapsed"
+  },
+  {
+   "role": "user",
+   "content": "again"
+  },
+  {
+   "role": "assistant",
+   "content": "second done"
+  },
+  {
+   "role": "user",
+   "content": "[harness] turn 3 | context 1,300 / 200,000 tokens | total in 3,400 (cached 2,100) out 60 | 0.0 min elapsed"
+  }
+ ]
+}

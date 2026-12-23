@@ -1,0 +1,496 @@
+{
+  "broken-config": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call",
+      "tool_start",
+      "tool_end",
+      "model_call",
+      "tool_start",
+      "tool_end",
+      "model_call",
+      "tool_start",
+      "tool_end",
+      "model_call",
+      "text",
+      "result"
+    ],
+    "exit": 0,
+    "meta_status": "done",
+    "requests": 4,
+    "result_status": "done",
+    "result_usage": {
+      "cache_write_tokens": 0,
+      "cached_tokens": 0,
+      "cost_usd": 0.0,
+      "input_tokens": 400,
+      "model_calls": 4,
+      "output_tokens": 20,
+      "tool_calls": 3
+    },
+    "stdout_lines": 13,
+    "stdout_lines_not_json": 0,
+    "tool_end": [
+      {
+        "name": "bash",
+        "result": "bash: blocked by hook: fixture deny",
+        "type": "tool_end"
+      },
+      {
+        "name": "bash",
+        "result": "two\n[exit 0, 0.1s]",
+        "type": "tool_end"
+      },
+      {
+        "name": "bash",
+        "result": "FORBIDDEN\n[exit 0, 0.1s]",
+        "type": "tool_end"
+      }
+    ]
+  },
+  "child-sigint": {
+    "auth_json_in_home": false,
+    "child_ran_to_its_end": false,
+    "child_started": true,
+    "event_types": [
+      "session",
+      "model_call",
+      "tool_start"
+    ],
+    "exit": 130,
+    "meta_status": "interrupted",
+    "requests": 1,
+    "result_status": null,
+    "result_usage": null,
+    "stdout_lines": 3,
+    "stdout_lines_not_json": 0
+  },
+  "child-sigkill": {
+    "auth_json_in_home": false,
+    "child_ran_to_its_end": true,
+    "child_started": true,
+    "event_types": [
+      "session",
+      "model_call",
+      "tool_start"
+    ],
+    "exit": -9,
+    "meta_status": null,
+    "requests": 1,
+    "result_status": null,
+    "result_usage": null,
+    "stdout_lines": 3,
+    "stdout_lines_not_json": 0
+  },
+  "child-sigterm": {
+    "auth_json_in_home": false,
+    "child_ran_to_its_end": true,
+    "child_started": true,
+    "event_types": [
+      "session",
+      "model_call",
+      "tool_start"
+    ],
+    "exit": -15,
+    "meta_status": null,
+    "requests": 1,
+    "result_status": null,
+    "result_usage": null,
+    "stdout_lines": 3,
+    "stdout_lines_not_json": 0
+  },
+  "compaction": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call",
+      "tool_start",
+      "tool_end",
+      "compaction_start",
+      "compaction",
+      "model_call",
+      "tool_start",
+      "tool_end",
+      "compaction_start",
+      "compaction",
+      "model_call",
+      "text",
+      "result"
+    ],
+    "exit": 0,
+    "meta_status": "done",
+    "requests": 6,
+    "result_status": "done",
+    "result_usage": {
+      "cache_write_tokens": 0,
+      "cached_tokens": 0,
+      "cost_usd": 0.0,
+      "input_tokens": 24400,
+      "model_calls": 6,
+      "output_tokens": 261,
+      "tool_calls": 2
+    },
+    "stdout_lines": 14,
+    "stdout_lines_not_json": 0
+  },
+  "context-full": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call",
+      "result"
+    ],
+    "exit": 0,
+    "meta_status": "context_full",
+    "requests": 1,
+    "result_status": "context_full",
+    "result_usage": {
+      "cache_write_tokens": 0,
+      "cached_tokens": 0,
+      "cost_usd": 0.0,
+      "input_tokens": 0,
+      "model_calls": 0,
+      "output_tokens": 0,
+      "tool_calls": 0
+    },
+    "stdout_lines": 3,
+    "stdout_lines_not_json": 0
+  },
+  "denial": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call",
+      "tool_start",
+      "tool_end",
+      "model_call",
+      "text",
+      "result"
+    ],
+    "exit": 0,
+    "meta_status": "done",
+    "requests": 2,
+    "result_status": "done",
+    "result_usage": {
+      "cache_write_tokens": 0,
+      "cached_tokens": 0,
+      "cost_usd": 0.0,
+      "input_tokens": 200,
+      "model_calls": 2,
+      "output_tokens": 10,
+      "tool_calls": 1
+    },
+    "stdout_lines": 7,
+    "stdout_lines_not_json": 0
+  },
+  "exception": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call"
+    ],
+    "exit": 1,
+    "meta_status": null,
+    "requests": 1,
+    "result_status": null,
+    "result_usage": null,
+    "stdout_lines": 2,
+    "stdout_lines_not_json": 0
+  },
+  "exception-late": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call",
+      "tool_start",
+      "tool_end",
+      "model_call"
+    ],
+    "exit": 1,
+    "meta_status": "running",
+    "requests": 2,
+    "result_status": null,
+    "result_usage": null,
+    "stdout_lines": 5,
+    "stdout_lines_not_json": 0
+  },
+  "exit-bad-flag": {
+    "auth_json_in_home": false,
+    "event_types": [],
+    "exit": 2,
+    "meta_status": null,
+    "requests": 0,
+    "result_status": null,
+    "result_usage": null,
+    "stdout_lines": 0,
+    "stdout_lines_not_json": 0
+  },
+  "exit-ok": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call",
+      "text",
+      "result"
+    ],
+    "exit": 0,
+    "meta_status": "done",
+    "requests": 1,
+    "result_status": "done",
+    "result_usage": {
+      "cache_write_tokens": 0,
+      "cached_tokens": 0,
+      "cost_usd": 0.0,
+      "input_tokens": 100,
+      "model_calls": 1,
+      "output_tokens": 5,
+      "tool_calls": 0
+    },
+    "stdout_lines": 4,
+    "stdout_lines_not_json": 0
+  },
+  "exit-provider-error": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call",
+      "result"
+    ],
+    "exit": 1,
+    "meta_status": "error",
+    "requests": 1,
+    "result_status": "error",
+    "result_usage": {
+      "cache_write_tokens": 0,
+      "cached_tokens": 0,
+      "cost_usd": 0.0,
+      "input_tokens": 0,
+      "model_calls": 0,
+      "output_tokens": 0,
+      "tool_calls": 0
+    },
+    "stdout_lines": 3,
+    "stdout_lines_not_json": 0
+  },
+  "exit-sigint": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call"
+    ],
+    "exit": 130,
+    "meta_status": "interrupted",
+    "requests": 1,
+    "result_status": null,
+    "result_usage": null,
+    "stdout_lines": 2,
+    "stdout_lines_not_json": 0
+  },
+  "exit-sigterm": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call"
+    ],
+    "exit": -15,
+    "meta_status": null,
+    "requests": 1,
+    "result_status": null,
+    "result_usage": null,
+    "stdout_lines": 2,
+    "stdout_lines_not_json": 0
+  },
+  "http-429-always": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call",
+      "retry",
+      "retry",
+      "retry",
+      "retry",
+      "retry",
+      "result"
+    ],
+    "exit": 1,
+    "meta_status": "error",
+    "requests": 6,
+    "result_status": "error",
+    "result_usage": {
+      "cache_write_tokens": 0,
+      "cached_tokens": 0,
+      "cost_usd": 0.0,
+      "input_tokens": 0,
+      "model_calls": 0,
+      "output_tokens": 0,
+      "tool_calls": 0
+    },
+    "stdout_lines": 8,
+    "stdout_lines_not_json": 0
+  },
+  "http-429-no-retry": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call",
+      "result"
+    ],
+    "exit": 1,
+    "meta_status": "error",
+    "requests": 1,
+    "result_status": "error",
+    "result_usage": {
+      "cache_write_tokens": 0,
+      "cached_tokens": 0,
+      "cost_usd": 0.0,
+      "input_tokens": 0,
+      "model_calls": 0,
+      "output_tokens": 0,
+      "tool_calls": 0
+    },
+    "stdout_lines": 3,
+    "stdout_lines_not_json": 0
+  },
+  "http-429-then-ok": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call",
+      "retry",
+      "text",
+      "result"
+    ],
+    "exit": 0,
+    "meta_status": "done",
+    "requests": 2,
+    "result_status": "done",
+    "result_usage": {
+      "cache_write_tokens": 0,
+      "cached_tokens": 0,
+      "cost_usd": 0.0,
+      "input_tokens": 100,
+      "model_calls": 1,
+      "output_tokens": 5,
+      "tool_calls": 0
+    },
+    "stdout_lines": 5,
+    "stdout_lines_not_json": 0
+  },
+  "mcp-daemon": {
+    "auth_json_in_home": false,
+    "capture_process_exec_bin_ps": "refused: Operation not permitted",
+    "daemon_stop_replies": [
+      "{\"ok\":true}"
+    ],
+    "event_types": [],
+    "exit": 0,
+    "meta_status": null,
+    "probe_server": [
+      {
+        "exec_bin_ps": "refused: Operation not permitted",
+        "pid": 29030,
+        "session_id_differs_from_seat": true
+      }
+    ],
+    "requests": 0,
+    "result_status": null,
+    "result_usage": null,
+    "stdout_lines": 1,
+    "stdout_lines_not_json": 1
+  },
+  "session-folder": {
+    "session_files": [
+      ".state/meta.json",
+      ".state/session.lock",
+      ".state/transcript.last_good.json",
+      "config.json",
+      "log/harness.log",
+      "log/journal.jsonl",
+      "log/outputs/t001_c1.txt",
+      "log/result.md",
+      "prompt.md",
+      "session.json",
+      "task.md",
+      "transcript.json"
+    ],
+    "trace_files": [
+      "blobs.jsonl",
+      "requests.jsonl"
+    ]
+  },
+  "usage-first": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call",
+      "tool_start",
+      "tool_end",
+      "model_call",
+      "text",
+      "result"
+    ],
+    "exit": 0,
+    "meta_status": "done",
+    "requests": 2,
+    "result_status": "done",
+    "result_usage": {
+      "cache_write_tokens": 60,
+      "cached_tokens": 1100,
+      "cost_usd": 0.0,
+      "input_tokens": 2100,
+      "model_calls": 2,
+      "output_tokens": 30,
+      "tool_calls": 1
+    },
+    "stdout_lines": 7,
+    "stdout_lines_not_json": 0
+  },
+  "usage-limit": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call",
+      "result"
+    ],
+    "exit": 1,
+    "meta_status": "stopped_usage_limit",
+    "requests": 1,
+    "result_status": "stopped_usage_limit",
+    "result_usage": {
+      "cache_write_tokens": 0,
+      "cached_tokens": 0,
+      "cost_usd": 0.0,
+      "input_tokens": 0,
+      "model_calls": 0,
+      "output_tokens": 0,
+      "tool_calls": 0
+    },
+    "stdout_lines": 3,
+    "stdout_lines_not_json": 0
+  },
+  "usage-resumed": {
+    "auth_json_in_home": false,
+    "event_types": [
+      "session",
+      "model_call",
+      "text",
+      "result"
+    ],
+    "exit": 0,
+    "meta_status": "idle",
+    "requests": 3,
+    "result_status": "replied",
+    "result_usage": {
+      "cache_write_tokens": 65,
+      "cached_tokens": 2100,
+      "cost_usd": 0.0,
+      "input_tokens": 3400,
+      "model_calls": 3,
+      "output_tokens": 60,
+      "tool_calls": 1
+    },
+    "stdout_lines": 4,
+    "stdout_lines_not_json": 0
+  }
+}

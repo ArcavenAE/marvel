@@ -1,0 +1,13 @@
+{"type": "session", "schema": 1, "id": "20261223-005121-ff921d", "path": "/scratch/fh/sessions/20261223-005121-ff921d", "version": "0.1.5", "resumed": false}
+{"type": "model_call", "turn": 1}
+{"type": "tool_start", "name": "bash", "args": {"command": "echo FORBIDDEN", "description": "fixture command"}}
+{"type": "tool_end", "name": "bash", "result": "bash: blocked by hook: fixture deny"}
+{"type": "model_call", "turn": 2}
+{"type": "tool_start", "name": "bash", "args": {"command": "echo two", "description": "fixture command"}}
+{"type": "tool_end", "name": "bash", "result": "two\n[exit 0, 0.1s]"}
+{"type": "model_call", "turn": 3}
+{"type": "tool_start", "name": "bash", "args": {"command": "echo FORBIDDEN", "description": "fixture command"}}
+{"type": "tool_end", "name": "bash", "result": "FORBIDDEN\n[exit 0, 0.1s]"}
+{"type": "model_call", "turn": 4}
+{"type": "text", "delta": "done"}
+{"type": "result", "status": "done", "summary": "done", "session": "/scratch/fh/sessions/20261223-005121-ff921d", "model": "fake-model", "usage": {"model_calls": 4, "tool_calls": 3, "input_tokens": 400, "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 20, "cost_usd": 0.0}}
