@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -33,6 +34,7 @@ const (
 	freehandRefuseRoleEnvConflict = "role-env-conflict"
 	freehandRefuseModelRoute      = "model-route"
 	freehandRefuseRoleArgs        = "role-args"
+	freehandRefuseCommand         = "command"
 	freehandRefuseNoCredential    = "no-credential"
 	freehandRefuseKeySource       = "key-source"
 )
@@ -49,7 +51,9 @@ var freehandOwnedFlags = []string{"--model", "--provider", "--api-base", "--api-
 var (
 	freehandGPTOSS = regexp.MustCompile(`^(us\.)?openai\.gpt-oss-`)
 	freehandGPT    = regexp.MustCompile(`^(us\.)?openai\.gpt-(\d)(?:\.(\d+))?(-|$)`)
-	awsRegion      = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-\d+$`)
+	// The commercial and government partitions, whose hosts end in
+	// amazonaws.com. A region outside them has no route here.
+	awsRegion = regexp.MustCompile(`^(us(-gov)?|eu|ap|sa|ca|me|af|il|mx)-(north|south|east|west|central|northeast|northwest|southeast|southwest)-\d+$`)
 )
 
 // freehandBedrockBase is the OpenAI-compatible Bedrock endpoint of a region. It
@@ -92,15 +96,15 @@ func (f *Freehand) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 	}
 	env[freehandHomeEnv] = ctx.HarnessHomePath
 
-	args := append([]string(nil), rt.Args...)
-	if route.addModel {
-		args = append(args, "--model", route.model)
-	}
+	// The model is always written as two words, whatever form the role used.
+	args := append(freehandWithoutModel(rt.Args), "--model", route.model)
 	args = append(args, "--provider", route.provider, "--api-base", route.base, "--api-key-env", freehandKeyEnv)
 	result := &LaunchResult{Env: env}
 	headless := rt.Mode == api.RuntimeModeHeadless
 	if headless {
-		// One argument, so a prompt is read as the task whatever it holds.
+		// One argument, so a prompt is never read as a flag. freehand still
+		// expands a slash command's name at its start, and reads a lone "-"
+		// from stdin, which is refused above.
 		args = append(args, "--json", "--print="+rt.Prompt)
 		result.FirstPrompt = newFirstPrompt(FirstPromptRole, rt.Prompt)
 	}
@@ -110,7 +114,7 @@ func (f *Freehand) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 	if !freehandCommandSuppliesKey(rt) {
 		script = freehandKeyTest() + script
 	}
-	cmd := "/bin/sh -c " + shellQuote(script) + " sh " + buildCommand(binary, args)
+	cmd := "/bin/sh -c " + shellQuote(script) + " sh " + buildCommand(shellQuote(binary), args)
 	if headless {
 		// The task is the last argument, so stdin is never read.
 		cmd += " < " + shellQuote(os.DevNull)
@@ -127,7 +131,7 @@ func (f *Freehand) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 func freehandCheck(ctx *LaunchContext) (freehandRoute, string) {
 	rt := ctx.Session.Runtime
 	switch {
-	case rt.Mode == api.RuntimeModeHeadless && strings.TrimSpace(rt.Prompt) == "":
+	case rt.Mode == api.RuntimeModeHeadless && (strings.TrimSpace(rt.Prompt) == "" || strings.TrimSpace(rt.Prompt) == "-"):
 		return freehandRoute{}, freehandRefuseNoPrompt
 	case !filepath.IsAbs(ctx.HarnessHomePath):
 		return freehandRoute{}, freehandRefuseRelativeRoot
@@ -142,6 +146,9 @@ func freehandCheck(ctx *LaunchContext) (freehandRoute, string) {
 	}
 	if _, set := rt.Env[freehandHomeEnv]; set {
 		return freehandRoute{}, freehandRefuseRoleEnvConflict
+	}
+	if !freehandPlainWord.MatchString(resolveCommand(&rt)) {
+		return freehandRoute{}, freehandRefuseCommand
 	}
 	route, ok := freehandRouteFor(rt)
 	if !ok {
@@ -165,8 +172,30 @@ func freehandCommandSuppliesKey(rt api.Runtime) bool {
 // freehandHasOwnCommand reports whether the role names a command other than
 // freehand itself, which could read no key.
 func freehandHasOwnCommand(rt api.Runtime) bool {
-	words := strings.Fields(rt.Command)
-	return len(words) > 0 && filepath.Base(words[0]) != "freehand"
+	return rt.Command != "" && filepath.Base(rt.Command) != "freehand"
+}
+
+// freehandPlainWord is a command that is one plain path or name: no blank,
+// quote or shell character, and no leading dash.
+var freehandPlainWord = regexp.MustCompile(`^[A-Za-z0-9._/+@][A-Za-z0-9._/+@-]*$`)
+
+// freehandEfforts are the values freehand takes for --effort.
+var freehandEfforts = []string{"none", "low", "medium", "high", "xhigh", "max"}
+
+// freehandWithoutModel returns args, already allowed, less the role's --model.
+func freehandWithoutModel(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		name, _, joined := strings.Cut(args[i], "=")
+		if name == "--model" {
+			if !joined {
+				i++
+			}
+			continue
+		}
+		out = append(out, args[i])
+	}
+	return out
 }
 
 // freehandRoleArgsAllowed reports whether args hold only what a role may pass:
@@ -189,6 +218,9 @@ func freehandRoleArgsAllowed(args []string) bool {
 		if value == "" || strings.HasPrefix(value, "-") {
 			return false
 		}
+		if name == "--effort" && !slices.Contains(freehandEfforts, value) {
+			return false
+		}
 	}
 	return true
 }
@@ -205,8 +237,6 @@ func isExecutableFile(path string) bool {
 
 type freehandRoute struct {
 	model, provider, base string
-	// addModel is set when the role named no model, so the adapter passes one.
-	addModel bool
 }
 
 // freehandModel reads the role's --model from its args. ok is false when the
@@ -247,8 +277,8 @@ func freehandRouteFor(rt api.Runtime) (freehandRoute, bool) {
 	if !ok {
 		return freehandRoute{}, false
 	}
-	route := freehandRoute{model: model, addModel: model == ""}
-	if route.addModel {
+	route := freehandRoute{model: model}
+	if route.model == "" {
 		route.model = freehandDefaultModel
 	}
 	switch gpt := freehandGPT.FindStringSubmatch(route.model); {
@@ -266,9 +296,7 @@ func freehandRouteFor(rt api.Runtime) (freehandRoute, bool) {
 	if region == "" {
 		region = freehandDefaultRegion
 	}
-	// A cn- region is in a partition whose hosts end differently, so it has
-	// no route here.
-	if !awsRegion.MatchString(region) || strings.HasPrefix(region, "cn-") {
+	if !awsRegion.MatchString(region) {
 		return freehandRoute{}, false
 	}
 	route.base = freehandBedrockBase(region)
@@ -295,8 +323,27 @@ func freehandKeyTest() string {
 const freehandRouteHint = "models with a route: openai.gpt-oss-*, openai.gpt-5.4 and later (each may start with us.); " +
 	"the adapter sets --provider, --api-base and --api-key-env itself"
 
+// FreehandKeySourceRefusal is the launch of a freehand seat that names two
+// sources for its key: its command, and a seat secret under the key's name. It
+// returns "" for a seat that names at most one. name maps a need to the
+// variable it is delivered as.
+func FreehandKeySourceRefusal(rt api.Runtime, needs []string, name func(need string) (string, bool)) string {
+	if rt.Name != "freehand" || !freehandCommandSuppliesKey(rt) {
+		return ""
+	}
+	for _, need := range needs {
+		if v, ok := name(need); ok && v == freehandKeyEnv {
+			return freehandRefusalCommand(freehandRefuseKeySource)
+		}
+	}
+	return ""
+}
+
 func freehandRefusalLine(reason string) string {
 	lines := []string{"marvel: freehand launch refused: " + reason}
+	if reason == freehandRefuseCommand {
+		lines = append(lines, "runtime.command is one plain path or name; words after it go in runtime.args")
+	}
 	if reason == freehandRefuseModelRoute {
 		lines = append(lines, freehandRouteHint)
 	}

@@ -31,9 +31,10 @@ func freehandLaunches(t *testing.T) map[string]string {
 			c.Session.Runtime.Command = "/opt/bin/wrapper"
 			c.Session.Runtime.Freehand = &api.FreehandRuntime{Guard: guard, KeySource: api.FreehandKeyCommand}
 		},
-		"refused for no prompt": func(c *marvelruntime.LaunchContext) { c.Session.Runtime.Prompt = "" },
-		"refused for tcc_deny":  func(c *marvelruntime.LaunchContext) { c.Role.TCCDeny = &off },
-		"refused for the model": func(c *marvelruntime.LaunchContext) { c.Session.Runtime.Args = []string{"--model", "x"} },
+		"refused for the command": func(c *marvelruntime.LaunchContext) { c.Session.Runtime.Command = "true; freehand" },
+		"refused for no prompt":   func(c *marvelruntime.LaunchContext) { c.Session.Runtime.Prompt = "" },
+		"refused for tcc_deny":    func(c *marvelruntime.LaunchContext) { c.Role.TCCDeny = &off },
+		"refused for the model":   func(c *marvelruntime.LaunchContext) { c.Session.Runtime.Args = []string{"--model", "x"} },
 	} {
 		rt := api.Runtime{
 			Name: "freehand", Command: "freehand", Mode: api.RuntimeModeHeadless,

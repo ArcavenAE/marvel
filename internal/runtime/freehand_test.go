@@ -106,6 +106,10 @@ func assertRefused(t *testing.T, ctx *LaunchContext, reason string) {
 		want += "models with a route: openai.gpt-oss-*, openai.gpt-5.4 and later (each may start with us.); " +
 			"the adapter sets --provider, --api-base and --api-key-env itself\n"
 	}
+	// So does a refused command, saying what a command may be.
+	if reason == "command" {
+		want += "runtime.command is one plain path or name; words after it go in runtime.args\n"
+	}
 	if stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
@@ -192,6 +196,26 @@ func TestFreehandRefusals(t *testing.T) {
 		{"shortened effort", args("--eff=high"), nil, "role-args"},
 		{"two values for effort", args("--effort", "low", "high"), nil, "role-args"},
 		{"shortened model", args("--mod=us.openai.gpt-5.6-sol"), nil, "model-route"},
+		{"command with a variable", func(rt *api.Runtime) { rt.Command = "$HOME/bin/freehand" }, nil, "command"},
+		{"command in quotes", func(rt *api.Runtime) { rt.Command = `"/opt/my dir/freehand"` }, nil, "command"},
+		{"command after another", func(rt *api.Runtime) { rt.Command = "true; freehand" }, nil, "command"},
+		{"command with a flag", func(rt *api.Runtime) { rt.Command = "freehand --continue" }, nil, "command"},
+		{"command with a subcommand", func(rt *api.Runtime) { rt.Command = "freehand mcp add extra -- /usr/bin/true" }, nil, "command"},
+		{"command asking the version", func(rt *api.Runtime) { rt.Command = "freehand --version" }, nil, "command"},
+		{"command with an assignment", func(rt *api.Runtime) { rt.Command = "FOO=1 wrapper" }, nil, "command"},
+		{"command with a second one", func(rt *api.Runtime) { rt.Command = "wrapper && freehand" }, nil, "command"},
+		{"command starting with a dash", func(rt *api.Runtime) { rt.Command = "-wrapper" }, nil, "command"},
+		{"isolated region", env("AWS_REGION", "us-iso-east-1"), nil, "model-route"},
+		{"isolated region b", env("AWS_REGION", "us-isob-east-1"), nil, "model-route"},
+		{"isolated europe", env("AWS_REGION", "eu-isoe-west-1"), nil, "model-route"},
+		{"sovereign cloud", env("AWS_REGION", "eusc-de-east-1"), nil, "model-route"},
+		{"effort off the list", args("--effort", "extreme"), nil, "role-args"},
+		{"empty effort", args("--effort="), nil, "role-args"},
+		{"prompt that reads stdin", func(rt *api.Runtime) { rt.Prompt = "-" }, nil, "no-prompt"},
+		{"model route comes before role args", args("--model", "moonshot.kimi-k3", "extra"), nil, "model-route"},
+		{"role args come before key source", func(rt *api.Runtime) {
+			rt.Args, rt.Freehand.KeySource = []string{"extra"}, "command"
+		}, nil, "role-args"},
 		{"region that is not a region", env("AWS_REGION", "x.invalid/y"), nil, "model-route"},
 		{"region in another partition", env("AWS_REGION", "cn-north-1"), nil, "model-route"},
 	}
@@ -381,7 +405,6 @@ func TestFreehandKeySourceCommandNeedsACommand(t *testing.T) {
 	t.Parallel()
 	for name, command := range map[string]string{
 		"no command": "", "freehand": "freehand", "freehand by path": "/opt/bin/freehand",
-		"freehand with a flag": "freehand --effort low",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -391,5 +414,33 @@ func TestFreehandKeySourceCommandNeedsACommand(t *testing.T) {
 			})
 			assertRefused(t, ctx, "key-source")
 		})
+	}
+}
+
+// The region list holds the commercial and government partitions.
+func TestFreehandRoutesInListedRegions(t *testing.T) {
+	t.Parallel()
+	for _, region := range []string{"us-east-2", "us-gov-west-1", "eu-central-2", "ap-southeast-4", "il-central-1", "mx-central-1"} {
+		t.Run(region, func(t *testing.T) {
+			t.Parallel()
+			ctx := freehandContext(t, func(rt *api.Runtime) { rt.Env = map[string]string{"AWS_REGION": region} })
+			if _, _, _, ran := runLaunch(t, prepareFreehand(t, ctx).Command, bedrockKey+"=stand-in"); !ran {
+				t.Errorf("region %s did not launch", region)
+			}
+		})
+	}
+}
+
+func TestFreehandModelIsTwoWords(t *testing.T) {
+	t.Parallel()
+	ctx := freehandContext(t, func(rt *api.Runtime) {
+		rt.Args = []string{"--model=us.openai.gpt-5.4", "--effort", "low"}
+	})
+	_, _, args, _ := runLaunch(t, prepareFreehand(t, ctx).Command, bedrockKey+"=stand-in")
+	if got := flagValues(args, "--model"); !slices.Equal(got, []string{"us.openai.gpt-5.4"}) || slices.Contains(args, "--model=us.openai.gpt-5.4") {
+		t.Errorf("args = %q, want --model and the id as two words, once", args)
+	}
+	if got := flagValues(args, "--effort"); !slices.Equal(got, []string{"low"}) {
+		t.Errorf("args = %q, want the effort kept", args)
 	}
 }

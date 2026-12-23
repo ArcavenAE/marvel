@@ -126,6 +126,8 @@ type unheldSecrets struct{ name string }
 
 func (u unheldSecrets) SeatSecret(string) (string, []byte, bool) { return u.name, nil, false }
 
+func (u unheldSecrets) SeatSecretName(string) (string, bool) { return u.name, true }
+
 func TestFreehandSeatsDoNotShareAHome(t *testing.T) {
 	mgr, plan := freehandLaunch(t, fakeSecrets{}, time.Second)
 	a, b := plan("seat-g1-0").env["FREEHAND_HOME"], plan("seat-g1-1").env["FREEHAND_HOME"]
