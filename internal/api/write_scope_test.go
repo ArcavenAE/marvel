@@ -329,3 +329,48 @@ func TestListedGitFolder(t *testing.T) {
 		}
 	})
 }
+
+// The one place in marvel's home a handoff may be: <marvel home>/seats/{session}/.
+func TestHandoffFolderInMarvelHome(t *testing.T) {
+	t.Parallel()
+	with := func(r *scopeRig, handoff string) *Manifest {
+		m := r.manifest()
+		m.Teams[0].Roles[0].Shift = &ManifestShift{Handoff: handoff, HandoffMarker: "X"}
+		return m
+	}
+	t.Run("accepted", func(t *testing.T) {
+		t.Parallel()
+		r := newScopeRig(t)
+		if err := with(r, r.host.MarvelHome+"/seats/{session}/handoff.md").RecordWriteScopes(r.host, nil); err != nil {
+			t.Errorf("refused: %v", err)
+		}
+	})
+	t.Run("accepted under another marvel home", func(t *testing.T) {
+		t.Parallel()
+		r := newScopeRig(t)
+		r.host.MarvelHome = filepath.Join(r.root, "elsewhere")
+		r.mkdir(r.host.MarvelHome)
+		if err := with(r, r.host.MarvelHome+"/seats/{session}/handoff.md").RecordWriteScopes(r.host, nil); err != nil {
+			t.Errorf("refused: %v", err)
+		}
+	})
+	for _, rest := range []string{
+		"{session}/h.md", "seats/h.md", "seats/x/{session}/h.md", "seats/{session}/x/h.md",
+		"seats/a-{session}/h.md", "run/{session}/h.md", "state/seats/{session}/h.md", "seats/fixed/h.md",
+	} {
+		t.Run("refused "+strings.ReplaceAll(rest, "/", " "), func(t *testing.T) {
+			t.Parallel()
+			r := newScopeRig(t)
+			r.refused(with(r, r.host.MarvelHome+"/"+rest), nil, "only seats/{session}/ may hold a handoff there")
+		})
+	}
+	for _, rest := range []string{"seats", "seats/seat-g1-0"} {
+		t.Run("refused as an entry "+strings.ReplaceAll(rest, "/", " "), func(t *testing.T) {
+			t.Parallel()
+			r := newScopeRig(t)
+			p := filepath.Join(r.host.MarvelHome, rest)
+			r.mkdir(p)
+			r.refused(r.manifest(p), nil, "lies inside marvel's home")
+		})
+	}
+}
