@@ -322,6 +322,9 @@ type ManifestRuntime struct {
 	// Goose is the runtime.goose table for a role on the goose adapter. See
 	// api.GooseRuntime.
 	Goose *GooseRuntime `toml:"goose,omitempty" yaml:"goose,omitempty"`
+	// Freehand is the runtime.freehand table for a role on the freehand
+	// adapter. See api.FreehandRuntime.
+	Freehand *FreehandRuntime `toml:"freehand,omitempty" yaml:"freehand,omitempty"`
 }
 
 // ManifestEndpoint is an endpoint section of a manifest.
