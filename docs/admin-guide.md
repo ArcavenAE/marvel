@@ -11,7 +11,7 @@ management, and operational concerns.
 - **nats-server, only for a managed bus.** A cluster that declares a managed message bus needs `nats-server` on the daemon's PATH. A cluster with no bus does not. marvel needs nats-server 2.14.0 or newer, the floor `marvel doctor` checks. The fleet is verified against 2.15.0, pinned in `mise.toml`, which is in a source checkout; from a source checkout `mise install` fetches it. An install user installs a release at or above 2.14.0 by any means (for example `brew install nats-server`).
 - **A logged-in harness, only for a real seat.** A seat that runs Claude Code, Codex or opencode needs that harness installed and logged in. The demo from `marvel example demo` and the simulator need no harness and no login.
 
-`marvel doctor` reads the host and prints one line per check, with a fix line under each failure. It writes nothing.
+`marvel doctor` reads the host and prints one line per check, with a fix line under each failure. It writes nothing itself; a harness's own status command may write that harness's files. A `login` line that passes means a login is saved, not that the vendor still accepts it, and an unknown login does not fail the command.
 
 ### The host must stay awake
 

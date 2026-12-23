@@ -6,7 +6,7 @@ import (
 	"io/fs"
 	"os/exec"
 	"regexp"
-	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -16,15 +16,19 @@ const doctorRunTimeout = 10 * time.Second
 
 var errDoctorTimeout = errors.New("timed out")
 
-// runBounded runs a program and returns its combined output. WaitDelay closes
-// the pipes if a child of the killed program still holds them.
+// runBounded runs a program and returns its combined output. The program gets
+// its own process group, so a timeout takes its children with it, and
+// WaitDelay closes the pipes if one still holds them. A program that ended on
+// its own as the limit passed is not a timeout.
 func runBounded(name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), doctorRunTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
 	out, err := cmd.CombinedOutput()
-	if ctx.Err() != nil {
+	if err != nil && ctx.Err() != nil {
 		return string(out), errDoctorTimeout
 	}
 	return string(out), err
@@ -43,29 +47,30 @@ const (
 // harnessLogin is a harness's own read-only status command and how to read its
 // answer. read gets the output and whether the command exited 0. An answer it
 // does not recognize is loginUnknown, never loginIn. The output can name an
-// account, so none of it is ever printed.
+// account, so none of it is ever printed. loginIn means a login is saved: none
+// of these commands is known to test it with the vendor.
 type harnessLogin struct {
 	args  []string
 	login string
 	read  func(out string, ok bool) loginState
+	// notRun says why doctor runs nothing for this harness.
+	notRun string
 }
 
 var (
-	claudeLoggedIn      = regexp.MustCompile(`"loggedIn"\s*:\s*(true|false)`)
-	codexLoggedIn       = regexp.MustCompile(`(?m)^(Logged in using |API key configured)`)
-	codexLoggedOut      = regexp.MustCompile(`(?m)^Not logged in`)
-	opencodeCredentials = regexp.MustCompile(`\b(\d+) credentials?\b`)
-	opencodeEnvKeys     = regexp.MustCompile(`\b\d+ environment variables?\b`)
-	freehandLoggedIn    = regexp.MustCompile(`(?m)^(Signed in with ChatGPT|API key \S+: |GitHub Copilot: configured)`)
-	freehandSignedOut   = regexp.MustCompile(`(?m)^Not signed in with ChatGPT`)
-	freehandNoKeys      = regexp.MustCompile(`(?m)^No API keys`)
+	claudeLoggedIn    = regexp.MustCompile(`"loggedIn"\s*:\s*(true|false)`)
+	codexLoggedIn     = regexp.MustCompile(`(?m)^(Logged in using |API key configured)`)
+	codexLoggedOut    = regexp.MustCompile(`(?m)^Not logged in`)
+	freehandSaved     = regexp.MustCompile(`(?m)^(Signed in with ChatGPT|API key \S+: saved)`)
+	freehandSignedOut = regexp.MustCompile(`(?m)^Not signed in with ChatGPT`)
+	freehandNoKeys    = regexp.MustCompile(`(?m)^No API keys`)
 )
 
 // harnessLogins maps a harness program to its status command. doctor asks only
 // that command and never reads a credential file. A harness absent from the map
 // has no status command doctor knows, and reads as skipped.
 var harnessLogins = map[string]harnessLogin{
-	"claude": {[]string{"auth", "status"}, "claude auth login", func(out string, ok bool) loginState {
+	"claude": {args: []string{"auth", "status"}, login: "claude auth login", read: func(out string, ok bool) loginState {
 		m := claudeLoggedIn.FindStringSubmatch(out)
 		switch {
 		case m == nil:
@@ -77,7 +82,7 @@ var harnessLogins = map[string]harnessLogin{
 		}
 		return loginUnknown
 	}},
-	"codex": {[]string{"login", "status"}, "codex login", func(out string, ok bool) loginState {
+	"codex": {args: []string{"login", "status"}, login: "codex login", read: func(out string, ok bool) loginState {
 		switch {
 		case ok && codexLoggedIn.MatchString(out):
 			return loginIn
@@ -86,27 +91,14 @@ var harnessLogins = map[string]harnessLogin{
 		}
 		return loginUnknown
 	}},
-	// opencode exits 0 whatever it holds, so the count is the answer. A provider
-	// key in doctor's own environment says nothing about a seat's.
-	"opencode": {[]string{"auth", "list"}, "opencode auth login", func(out string, ok bool) loginState {
-		m := opencodeCredentials.FindStringSubmatch(out)
-		if !ok || m == nil {
-			return loginUnknown
-		}
-		n, err := strconv.Atoi(m[1])
+	// opencode creates its directories on every run, and doctor writes
+	// nothing.
+	"opencode": {notRun: "unknown: not checked, since its status command writes to disk"},
+	// A key in doctor's own environment, or Copilot alone, says nothing about a
+	// seat's login, so only a saved one counts.
+	"freehand": {args: []string{"status"}, login: "freehand login", read: func(out string, ok bool) loginState {
 		switch {
-		case err != nil:
-			return loginUnknown
-		case n > 0:
-			return loginIn
-		case opencodeEnvKeys.MatchString(out):
-			return loginUnknown
-		}
-		return loginOut
-	}},
-	"freehand": {[]string{"status"}, "freehand login", func(out string, ok bool) loginState {
-		switch {
-		case ok && freehandLoggedIn.MatchString(out):
+		case ok && freehandSaved.MatchString(out):
 			return loginIn
 		case !ok && freehandSignedOut.MatchString(out) && freehandNoKeys.MatchString(out):
 			return loginOut
@@ -129,7 +121,7 @@ func askLogin(r *doctorReport, in doctorInput, base, prog string, h harnessLogin
 	}
 	switch h.read(out, err == nil) {
 	case loginIn:
-		r.line(statPass, name, "logged in", "")
+		r.line(statPass, name, "login saved, not checked with the vendor", "")
 	case loginOut:
 		r.line(statFail, name, "not logged in", "log in with `"+h.login+"`")
 	default:

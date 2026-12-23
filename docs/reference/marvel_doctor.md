@@ -21,9 +21,11 @@ MARVEL_ROLE_LIBRARY_DIR, under the job name in MARVEL_ROLE_LIBRARY_JOB; with
 neither set the line reads "not configured". They compare nothing with a remote, never read as a failure, and read
 "not installed" or "unreadable" where a record is missing or cannot be read.
 
-doctor is read-only: it writes nothing and changes no setting. It never reads
-a credential file; a harness login is asked of the harness's own status
-command. It prints no command text and no env value from a manifest.
+doctor is read-only: it writes nothing itself and changes no setting. It never
+reads a credential file; a harness login is asked of the harness's own status
+command, which is that program and may write its own files. A login that reads
+PASS is one the harness has saved, not one checked with the vendor, so it may
+still be expired or revoked. An unknown login does not fail the command. It prints no command text and no env value from a manifest.
 
 The live seats are read only from a daemon on a local unix socket. For a remote
 cluster (an mrvl:// or ssh:// address) the seats read SKIP and nothing is
