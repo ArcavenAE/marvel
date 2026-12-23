@@ -1,6 +1,6 @@
 # Feature matrix: what marvel does for which harness
 
-Which marvel features work for which harness, and which of them need another service to work at all. Its evidence was first written against main at commit 5d22165, with marvel#927, and later changes have added to it; a test checks the adapter capability table against the code. Every cell is backed in the Evidence list under its table, by a code location or by a finding that measured it. Where nothing established a cell it says `unknown`; nothing here is a guess.
+Which marvel features work for which harness, and which of them need another service to work at all. Its evidence was first written against main at commit 988cd9a (marvel#760), and later changes have added to it; a test checks the adapter capability table against the code. Every cell is backed in the Evidence list under its table, by a code location or by a finding that measured it. Where nothing established a cell it says `unknown`; nothing here is a guess.
 
 ## How to read it
 
