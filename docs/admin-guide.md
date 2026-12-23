@@ -1201,7 +1201,7 @@ A refused launch exits 78 and prints `marvel: freehand launch refused: <reason>`
 | `key-source` | with `key_source = "command"`, set a `command` not named `freehand` and leave the key out of `seat_secrets` |
 | `no-credential` | supply the key and its mapping |
 
-The routes were measured in `us-east-1` only. Each launch starts in a new home. The seat's work folder stays untrusted, so its `AGENTS.md` and project skills are not loaded.
+The routes were measured in `us-east-1` only. Each launch starts in a new home. The home and its transcript stay after the run, and the home sweep lists a used one as `kept-history`. The seat's work folder stays untrusted, so its `AGENTS.md` and project skills are not loaded.
 
 ## Data directory
 

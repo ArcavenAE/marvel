@@ -274,7 +274,7 @@ teams:
           command: sleep
           args: ["300"]
 `,
-			wantErr:   "no role runs a stream-capable harness in headless mode",
+			wantErr:   "no role runs a metered harness in headless mode",
 			workspace: "mutebudget",
 		},
 		{
@@ -298,8 +298,52 @@ teams:
           mode: headless
           prompt: "review the diff"
 `,
-			wantErr:   "no role runs a stream-capable harness in headless mode",
+			wantErr:   "no role runs a metered harness in headless mode",
 			workspace: "mutegeneric",
+		},
+		{
+			// It streams, and nothing meters its tokens.
+			name: "a headless goose role is still a mute gate",
+			manifest: `
+workspace:
+  name: mutegoose
+teams:
+  - name: crew
+    budget:
+      max_tokens: 2000000
+    roles:
+      - name: crew
+        replicas: 1
+        runtime:
+          image: goose
+          command: sleep
+          mode: headless
+          prompt: "review the diff"
+`,
+			wantErr:   "no role runs a metered harness in headless mode",
+			workspace: "mutegoose",
+		},
+		{
+			// It streams, and nothing meters its tokens.
+			name: "a headless freehand role is still a mute gate",
+			manifest: `
+workspace:
+  name: mutefreehand
+teams:
+  - name: crew
+    budget:
+      max_tokens: 2000000
+    roles:
+      - name: crew
+        replicas: 1
+        runtime:
+          image: freehand
+          command: sleep
+          mode: headless
+          prompt: "review the diff"
+`,
+			wantErr:   "no role runs a metered harness in headless mode",
+			workspace: "mutefreehand",
 		},
 	}
 	for _, tt := range tests {

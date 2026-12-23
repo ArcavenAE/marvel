@@ -1723,7 +1723,7 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 	// capability predicate comes from the session manager's adapter
 	// registry: mode alone does not answer it, since a generic role can
 	// declare headless and still have no stream path.
-	if err := m.ValidateBudgets(d.sessMgr.CanStreamRole); err != nil {
+	if err := m.ValidateBudgets(d.sessMgr.CanMeterRole); err != nil {
 		return daemonrpc.Response{Error: err.Error()}
 	}
 
