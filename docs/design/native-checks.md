@@ -65,7 +65,7 @@ Events carry no email, organization, subscription detail beyond its type, or pat
 
 - `marvel get vitals`: a threshold row "login expiry", line "72 hours", state `over` when any key is `expiring` or `lapsed`, `gap` while no login has been read or one is unreadable, `under` otherwise, with the soonest expiry and its key in its detail. The row appears only while the login service is on. Built.
 - `marvel get account-logins` (new, beside `get account-readings`): one row per key with state, expiry, hours left, the last good read and, for a failed read, its fixed reason and when the run of failures began (`failing_since`). Table and `-o json`. Never a row of zeros for an unread key; an unread key says why. A daemon whose switch is off says so and does not answer an empty list. Built, with the vitals row and the doctor line.
-- `marvel doctor`: one `login <key>` line per login the daemon holds, PASS while `ok`, WARN when `expiring` or `unreadable`, FAIL when `lapsed`, in place of claude's exit-status check. With the service off, no login read yet or no daemon, today's exit-status check runs. Built.
+- `marvel doctor`: one `login <key>` line per login the daemon holds, PASS while `ok`, WARN when `expiring` or `unreadable`, FAIL when `lapsed`, in place of claude's exit-status check. With the service off, no login read yet or no daemon, today's exit-status check runs. Built. The status check reads the answer of claude, codex and freehand as login saved, logged out or unknown. Saved is not checked with the vendor, an unknown answer is a WARN, never a PASS, and opencode is not run because its command writes to disk.
 
 ### 2.6 Switch
 

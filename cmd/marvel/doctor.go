@@ -159,6 +159,10 @@ func checkTmux(r *doctorReport, in doctorInput) {
 		return
 	}
 	out, err := in.Run("tmux", "-V")
+	if errors.Is(err, errDoctorTimeout) {
+		r.line(statFail, "tmux", "found, but `tmux -V` did not answer within "+doctorRunTimeout.String(), "run doctor again when the host is less busy")
+		return
+	}
 	if err != nil {
 		r.line(statFail, "tmux", "found, but `tmux -V` did not answer", "reinstall it: brew reinstall tmux")
 		return
@@ -238,13 +242,6 @@ func roleOnly(line string) string {
 		}
 	}
 	return "a role's program does not resolve"
-}
-
-// harnessStatusCommands maps a harness program to its own login status command.
-// doctor asks only that command and never reads a credential file. A harness
-// absent from the map has no status command doctor knows, and reads as skipped.
-var harnessStatusCommands = map[string][]string{
-	"claude": {"auth", "status"},
 }
 
 // harnessOf reads the program a role's command starts, past `env`, its flags and
@@ -329,7 +326,7 @@ func checkLogins(r *doctorReport, in doctorInput) {
 	for _, t := range in.Manifest.Teams {
 		for _, role := range t.Roles {
 			path, base, ok := harnessOf(role.Runtime.Command)
-			args, known := harnessStatusCommands[base]
+			h, known := harnessLogins[base]
 			if !ok || !known {
 				other++
 				continue
@@ -338,6 +335,10 @@ func checkLogins(r *doctorReport, in doctorInput) {
 				continue
 			}
 			asked[path] = true
+			if h.notRun != "" {
+				r.line(statSkip, "login "+base, h.notRun, "")
+				continue
+			}
 			if base == "claude" && daemon != nil {
 				if !daemonShown {
 					daemonShown = true
@@ -345,21 +346,16 @@ func checkLogins(r *doctorReport, in doctorInput) {
 				}
 				continue
 			}
-			name := "login " + base
 			prog := path
 			if !filepath.IsAbs(path) {
 				found, err := in.LookPath(path)
 				if err != nil {
-					r.line(statSkip, name, "not found on PATH, so its login was not asked", "")
+					r.line(statSkip, "login "+base, loginNotFound, "")
 					continue
 				}
 				prog = found
 			}
-			if _, err := in.Run(prog, args...); err != nil {
-				r.line(statFail, name, "not logged in, or its status command failed", "log in with `"+base+" auth login`")
-				continue
-			}
-			r.line(statPass, name, "logged in", "")
+			askLogin(r, in, base, prog, h)
 		}
 	}
 	if other > 0 {
@@ -439,6 +435,10 @@ func checkNats(r *doctorReport, in doctorInput) {
 		return
 	}
 	out, err := in.Run("nats-server", "--version")
+	if errors.Is(err, errDoctorTimeout) {
+		r.line(statFail, "bus", "nats-server found, but `--version` did not answer within "+doctorRunTimeout.String(), "run doctor again when the host is less busy")
+		return
+	}
 	if err != nil {
 		r.line(statFail, "bus", "nats-server found, but `--version` did not answer", fix)
 		return
@@ -649,9 +649,14 @@ MARVEL_ROLE_LIBRARY_DIR, under the job name in MARVEL_ROLE_LIBRARY_JOB; with
 neither set the line reads "not configured". They compare nothing with a remote, never read as a failure, and read
 "not installed" or "unreadable" where a record is missing or cannot be read.
 
-doctor is read-only: it writes nothing and changes no setting. It never reads
-a credential file; a harness login is asked of the harness's own status
-command. It prints no command text and no env value from a manifest.
+doctor is read-only: it writes nothing itself and changes no setting. It never
+reads a credential file; a harness login is asked of the harness's own status
+command, which is that program and may write its own files. A login that reads
+PASS is one the harness reports as saved, not one checked with the vendor, so it
+may still be expired or revoked. Claude's status may also count a key set in
+doctor's own environment. opencode is not checked, since its status command
+writes to disk. An unknown login does not fail the command. It prints no command
+text and no env value from a manifest.
 
 The live seats are read only from a daemon on a local unix socket. For a remote
 cluster (an mrvl:// or ssh:// address) the seats read SKIP and nothing is
@@ -704,12 +709,9 @@ func hostDoctorInput(args []string, remote bool) (doctorInput, error) {
 	}
 	in := doctorInput{
 		LookPath: exec.LookPath,
-		Run: func(name string, a ...string) (string, error) {
-			out, err := exec.Command(name, a...).CombinedOutput()
-			return string(out), err
-		},
-		Home:   layout,
-		Socket: layout.RuntimeSocket(),
+		Run:      runBounded,
+		Home:     layout,
+		Socket:   layout.RuntimeSocket(),
 	}
 	addr := ""
 	if a, _, derr := resolveDaemonAddr(); derr == nil && a != "" {
