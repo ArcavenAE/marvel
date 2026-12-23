@@ -305,3 +305,13 @@ There are no new tickets. v1's tickets change as follows:
 - **K:** takes the sandbox definition in section 6, decision 2, and adds the two `LaunchContext`
   fields it names (the resolved placement and the sandbox-exec profile path).
 - **H:** stands as written.
+
+## Addendum 2026-12-22: the director server on a goose seat
+
+`runtime.goose.director_command` is a fifth key of the goose table: the absolute path of the program that serves the director tools. marvel writes it to the seat's `config.yaml` as a stdio extension named `director`, so the tools are `director__<tool>`. The child inherits goose's environment, which carries the `DIRECTOR_*` and `NATS_URL` values marvel sets on every seat. Director chose this over a manifest-supplied `--with-extension` argument (I-1338).
+
+A headless run also passes `--no-profile --with-extension director:<path>`. At v1.57.0 two explicitly named extensions of one name stop the launch (`disambiguate_stdio_extension_names`), so the config entry and the flag must never both load. A headless director role with no `extensions` therefore has the director tools and no others.
+
+`tools_allow` must name the director tools a role uses under `approve` or `smart_approve`.
+
+Not yet measurable: that a real goose seat starts the extension and calls its tools. goose is installed on corporate, so it becomes measurable there.

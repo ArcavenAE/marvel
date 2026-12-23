@@ -77,8 +77,17 @@ func TestGooseSeededDirectorReachesAScratchBroker(t *testing.T) {
 	seat := startMCP(t, entry.Cmd, entry.Args, env(nil))
 	peer := startMCP(t, entry.Cmd, entry.Args, env(map[string]string{"DIRECTOR_AGENT_ID": "squad-peer-g1-0"}))
 
-	if roster := peer.call(t, "list_roster", map[string]any{}); !strings.Contains(roster, ctx.Session.Name) {
-		t.Fatalf("roster does not list the goose seat %s: %s", ctx.Session.Name, roster)
+	// The server connects to the bus after it starts answering, so both seats
+	// appear in the roster some time later.
+	var roster string
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		roster = peer.request(t, "tools/call", map[string]any{"name": "list_roster", "arguments": map[string]any{}})
+		if strings.Contains(roster, ctx.Session.Name) && strings.Contains(roster, "squad-peer-g1-0") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("roster does not list the goose seat %s: %s", ctx.Session.Name, roster)
+		}
 	}
 	const body = "hello goose seat"
 	peer.call(t, "send_message", map[string]any{

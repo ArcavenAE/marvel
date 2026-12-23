@@ -2,8 +2,10 @@ package api
 
 import (
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -19,7 +21,7 @@ const (
 )
 
 // GooseRuntime is the runtime.goose table of a role on the goose adapter. It is
-// read only by that adapter, and only these four keys exist; an unknown key
+// read only by that adapter, and only these five keys exist; an unknown key
 // inside the table is refused at apply, while the manifest as a whole stays
 // lenient about keys it does not know.
 type GooseRuntime struct {
@@ -40,7 +42,7 @@ type GooseRuntime struct {
 }
 
 // gooseKeys are the keys a runtime.goose table may carry.
-var gooseKeys = []string{"posture", "tools_allow", "tools_deny", "extensions"}
+var gooseKeys = []string{"posture", "tools_allow", "tools_deny", "extensions", "director_command"}
 
 // unknownGooseKeyError names a key the goose table does not take, without
 // echoing a value.
@@ -48,7 +50,7 @@ func unknownGooseKeyError(key string) error {
 	return fmt.Errorf("runtime.goose: unknown key %q (valid: %s)", key, strings.Join(gooseKeys, ", "))
 }
 
-// UnmarshalYAML refuses a key outside the four the table takes. Unlike the TOML
+// UnmarshalYAML refuses a key outside the ones the table takes. Unlike the TOML
 // path, which reads the decoder's undecoded keys, the table decodes itself, so
 // the check sits with the type.
 func (g *GooseRuntime) UnmarshalYAML(n *yaml.Node) error {
@@ -76,6 +78,9 @@ func (g *GooseRuntime) Validate() error {
 		return fmt.Errorf("runtime.goose.posture %q is not valid (valid: %s, %s, %s)",
 			g.Posture, GoosePostureApprove, GoosePostureSmartApprove, GoosePostureAuto)
 	}
+	if c := g.DirectorCommand; c != "" && !plainAbsolutePath(c) {
+		return fmt.Errorf("runtime.goose.director_command must be one absolute path with no spaces, quotes, backslashes or \"=\"")
+	}
 	for _, list := range []struct {
 		name  string
 		items []string
@@ -87,6 +92,16 @@ func (g *GooseRuntime) Validate() error {
 		}
 	}
 	return nil
+}
+
+// plainAbsolutePath reports whether p is an absolute path goose's
+// --with-extension string reads as one command: that string is split on
+// whitespace with shell-like quoting, and a first word holding "=" is an env
+// assignment.
+func plainAbsolutePath(p string) bool {
+	return filepath.IsAbs(p) && !strings.ContainsFunc(p, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune(`"'\=`, r)
+	})
 }
 
 // clone returns a copy that shares no slice with g.
@@ -112,6 +127,7 @@ func (g *GooseRuntime) equal(o *GooseRuntime) bool {
 		b = *o
 	}
 	return a.Posture == b.Posture &&
+		a.DirectorCommand == b.DirectorCommand &&
 		slices.Equal(a.ToolsAllow, b.ToolsAllow) &&
 		slices.Equal(a.ToolsDeny, b.ToolsDeny) &&
 		slices.Equal(a.Extensions, b.Extensions)
