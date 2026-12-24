@@ -171,3 +171,39 @@ func TestCPAuditLineAfterAShortWriteStartsANewLine(t *testing.T) {
 		}
 	}
 }
+
+// A half line left by a write before a restart must not take the next line.
+func TestCPAuditOpenStartsANewLineAfterAHalfLine(t *testing.T) {
+	for name, c := range map[string]struct {
+		left  string
+		lines int
+	}{
+		"half line":  {`{"rule":"old`, 2},
+		"whole line": {`{"rule":"old"}` + "\n", 2},
+		"empty file": {"", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "cp-audit.jsonl")
+			if err := os.WriteFile(path, []byte(c.left), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			a, err := openCPAudit(path, cpAuditOptions{DaemonID: "d"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = a.Close() })
+			if err := a.Append(cpAuditLine{Rule: "new"}); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+			var got cpAuditLine
+			if len(lines) != c.lines || json.Unmarshal([]byte(lines[len(lines)-1]), &got) != nil || got.Rule != "new" {
+				t.Errorf("file = %q, want %d lines, the last one the whole new line", data, c.lines)
+			}
+		})
+	}
+}

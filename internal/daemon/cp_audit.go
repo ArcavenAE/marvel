@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -98,7 +99,24 @@ func openCPAudit(path string, opts cpAuditOptions) (*cpAudit, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open the cp audit file: %w", err)
 	}
-	return &cpAudit{w: w, id: opts.DaemonID, now: opts.Now, lock: opts.Lock}, nil
+	return &cpAudit{w: w, id: opts.DaemonID, now: opts.Now, lock: opts.Lock, torn: cpEndsMidLine(path)}, nil
+}
+
+// cpEndsMidLine reports whether path holds text whose last byte is not a
+// newline, as a write that stopped before a restart leaves it.
+func cpEndsMidLine(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+		return false
+	}
+	last := make([]byte, 1)
+	_, err = f.ReadAt(last, fi.Size()-1)
+	return err == nil && last[0] != '\n'
 }
 
 // Append stamps the line with the time and the daemon and writes it as one

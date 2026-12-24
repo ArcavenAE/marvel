@@ -54,7 +54,8 @@ type CPWiring struct {
 }
 
 // attachCP builds the cp service (P8). With no policy file it still exists, so
-// a refused call writes its audit line. An audit file that cannot be opened
+// a refused call writes its audit line, with the exceptions U1 names
+// (docs/design/marvel-cp.md). An audit file that cannot be opened
 // leaves cp unbuilt, and every call is refused (U1).
 func (d *Daemon) attachCP() {
 	w := d.cpWiring
