@@ -432,9 +432,8 @@ nothing is written. To hand someone a key that can only push, list and
 delete credentials, add `--scope credential-push`; the command prints
 `authorized <fingerprint> scope=<scope>` when it succeeds. `--scope file`
 makes a key that may only call `marvel cp`, and only where the daemon owner's
-cp policy also allows it; every cp call is refused (A2) until the daemon
-wires in its cp policy, audit file and protected roots, which it does not do
-yet.
+cp policy also allows it (see [The cp policy](#the-cp-policy)). Today every cp
+call is refused.
 
 ```bash
 marvel keys authorize --scope credential-push /path/to/client.pub
@@ -1202,6 +1201,60 @@ A refused launch exits 78 and prints `marvel: freehand launch refused: <reason>`
 | `no-credential` | supply the key and its mapping |
 
 The routes were measured in `us-east-1` only. Each launch starts in a new home. The home and its transcript stay after the run, and the home sweep lists a used one as `kept-history`. The seat's work folder stays untrusted, so its `AGENTS.md` and project skills are not loaded.
+
+## The cp policy
+
+`marvel cp` is off until the host's owner installs a policy file. The daemon
+looks for one file per host, and no flag or variable moves it:
+
+| Host | Path |
+|---|---|
+| Linux | `/etc/marvel/cp.toml` |
+| macOS | `/private/etc/marvel/cp.toml` (`/etc` is a link there) |
+
+The file and every directory above it must belong to a user other than the
+daemon's and must not be writable by the daemon's user, so create it with
+administrator rights. It is read on every call: removing it, or setting
+`enabled = false`, takes effect on the next one.
+
+**Do not install a policy with `enabled = true` yet.** It changes nothing
+today. When the reader check is built, a policy already installed starts to
+let calls through with no further step.
+
+```bash
+sudo install -d -m 0755 -o root /etc/marvel
+sudo install -m 0644 -o root cp.toml /etc/marvel/cp.toml
+```
+
+```toml
+enabled = true
+
+[workspaces.build]
+jail = "/srv/marvel-cp/build"
+directions = ["put", "get"]
+
+[[workspaces.build.callers]]
+id = "SHA256:..."   # a key fingerprint; read the warning on "local" below
+directions = ["put", "get"]
+```
+
+A caller row with `id = "local"` names the daemon's own socket, which every
+seat on the host holds: it allows any of them, and marvel cannot yet tell one
+from another (A5). Name `local` for nothing unless that is what you mean.
+
+The schema and each refusal are in [`design/marvel-cp.md`](design/marvel-cp.md)
+(A1 to A8). Daemons on one host share the file, and it names workspaces, so two
+daemons with a workspace of the same name get the same rule. A daemon protects
+its own home only, so list a second daemon's home in `refuse_roots`.
+
+Every call is still refused: with no policy as A2, with a valid one as A8,
+until the reader check is built. Each refusal writes one line to
+`~/.marvel/log/cp-audit.jsonl`, including a key whose scope does not allow the
+method and a request whose parameters do not parse. Three kinds write none,
+because the daemon is not serving the call: one made while it is adopting at
+start or held by a suspend, and a request too large to be read. If the daemon
+cannot open the audit file it says so in its log and refuses every call, also
+without a line.
 
 ## Data directory
 

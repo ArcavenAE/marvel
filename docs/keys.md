@@ -169,9 +169,9 @@ daemon log names the one it refused.
 `--scope` sets the authority the key gets: `admin` (the default, every
 method), `credential-push` (push, list and delete credentials only) or
 `file` (the two `marvel cp` calls only, and only where the daemon owner's cp
-policy also allows the key). Every cp call is refused (A2) until the daemon
-wires in its cp policy, audit file and protected roots, which it does not do
-yet:
+policy also allows the key). Every cp call is still refused, because the
+check on who can read the receiving directory is not built; see
+[the cp policy](admin-guide.md#the-cp-policy):
 
 ```bash
 marvel keys authorize --scope credential-push /path/to/client.pub

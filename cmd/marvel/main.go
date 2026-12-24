@@ -481,6 +481,7 @@ Examples:
 
 				AccountSeriesDir:       seriesDir,
 				AccountSeriesRetention: seriesRetention,
+				CP:                     daemon.CPWiringFor(layout),
 			})
 			if err != nil {
 				return lockedStateHint(err, pidFilePath, cmd.Root())

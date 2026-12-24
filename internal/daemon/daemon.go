@@ -146,11 +146,13 @@ type Daemon struct {
 	seatStripLate  bool
 	seatSecretVars map[string]string
 	teamCtrl       *team.Controller
-	// cp serves file.put (docs/design/marvel-cp.md). Nil until the daemon is
-	// given a policy path, an audit file and the list of its own roots, and a
-	// nil cp refuses the method.
-	cp     *cpService
-	driver *tmux.Driver
+	// cp serves file.put and file.get (docs/design/marvel-cp.md). Start builds
+	// it from cpWiring; a daemon with none refuses both methods. Its audit file
+	// is not closed at shutdown, since a request handler can still be between a
+	// put's intent line and its outcome line.
+	cp       *cpService
+	cpWiring CPWiring
+	driver   *tmux.Driver
 
 	// vitals is the host vitals sampler. It is built off unless the cluster
 	// config turns it on, and metricsPass drives it every VitalsEvery passes.
@@ -441,6 +443,8 @@ type Options struct {
 	// Build is the build this daemon reports over MethodVersion and in its
 	// startup log line. The CLI stamps it from its own -ldflags values.
 	Build Build
+	// CP wires file.put and file.get. The CLI sets it from the layout.
+	CP CPWiring
 }
 
 // New creates a new daemon with default options.
@@ -609,6 +613,7 @@ func NewWithOptions(opts Options) (*Daemon, error) {
 
 	d := &Daemon{
 		build:         opts.Build,
+		cpWiring:      opts.CP,
 		startedAt:     time.Now().UTC(),
 		store:         store,
 		sessMgr:       sessMgr,
@@ -820,6 +825,9 @@ func (d *Daemon) Start(socketPath string) (err error) {
 			return err
 		}
 	}
+
+	// After the guards that stop a second daemon, and before any request.
+	d.attachCP()
 
 	// The bus comes up after the pidfile guard and before the reconcile
 	// loop: a daemon that lost the pidfile race must never reach another
@@ -1502,6 +1510,8 @@ const unknownMethodPrefix = "unknown method: "
 
 func (d *Daemon) dispatchUntimed(req daemonrpc.Request, c caller) daemonrpc.Response {
 	if resp, refused := d.scopeRefusal(req, c); refused {
+		// A key trying the file channel without the scope is in the record (U1).
+		d.auditCPEarly(req.Method, c, cpRefuseCheck("A4", "scope", "the key's scope may not call cp"))
 		return resp
 	}
 	if d.suspendHeld.Load() && !startingAllows(req) {

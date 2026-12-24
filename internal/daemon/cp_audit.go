@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,8 +25,8 @@ type cpAuditLine struct {
 	Caller    string `json:"caller"`
 	Scope     string `json:"scope"`
 	Direction string `json:"direction"`
-	Workspace string `json:"workspace"`
-	Path      string `json:"path"`
+	Workspace string `json:"workspace,omitempty"`
+	Path      string `json:"path,omitempty"`
 	// A path or a workspace name past its limit (C2's 1024 bytes and 255 bytes)
 	// is not written: the line carries its digest and its length, so a caller's
 	// padding cannot rotate the owner's record out of the file.
@@ -68,11 +70,16 @@ const (
 // daemon's user and can rewrite it, and rotation drops the oldest lines once
 // the cap is reached.
 type cpAudit struct {
-	w      *rlog.Writer
+	w      io.WriteCloser
 	id     string
 	now    func() time.Time
 	lock   sync.Locker
 	closed atomic.Bool
+
+	// mu keeps torn with the write it describes. torn is set when a write
+	// stopped part way through a line, so the next one starts on a new line.
+	mu   sync.Mutex
+	torn bool
 }
 
 func openCPAudit(path string, opts cpAuditOptions) (*cpAudit, error) {
@@ -92,7 +99,24 @@ func openCPAudit(path string, opts cpAuditOptions) (*cpAudit, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open the cp audit file: %w", err)
 	}
-	return &cpAudit{w: w, id: opts.DaemonID, now: opts.Now, lock: opts.Lock}, nil
+	return &cpAudit{w: w, id: opts.DaemonID, now: opts.Now, lock: opts.Lock, torn: cpEndsMidLine(path)}, nil
+}
+
+// cpEndsMidLine reports whether path holds text whose last byte is not a
+// newline, as a write that stopped before a restart leaves it.
+func cpEndsMidLine(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 {
+		return false
+	}
+	last := make([]byte, 1)
+	_, err = f.ReadAt(last, fi.Size()-1)
+	return err == nil && last[0] != '\n'
 }
 
 // Append stamps the line with the time and the daemon and writes it as one
@@ -105,7 +129,17 @@ func (a *cpAudit) Append(l cpAuditLine) error {
 	if err != nil {
 		return err
 	}
-	_, err = a.w.Write(append(b, '\n'))
+	b = append(b, '\n')
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.torn {
+		b = append([]byte{'\n'}, b...)
+	}
+	// A write that put nothing down leaves the file as it was.
+	n, err := a.w.Write(b)
+	if n > 0 {
+		a.torn = b[n-1] != '\n'
+	}
 	return err
 }
 
