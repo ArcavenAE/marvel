@@ -186,6 +186,18 @@ func TestCPWiredDaemonRefusesAPolicyItsUserCanWrite(t *testing.T) {
 	}
 }
 
+func TestCPWiredDaemonWithNoAuditFileRefusesEveryCall(t *testing.T) {
+	l := startCPDaemon(t, func(w *CPWiring) {
+		// A directory cannot be opened as the audit file.
+		w.AuditFile = w.Home
+		ownerHeld(w)
+	})
+	l.writePolicy(t, 0o644)
+	if got, want := l.call(t, daemonrpc.MethodFilePut), "refused: A2 (cp is not set up on this daemon)"; got != want {
+		t.Errorf("error = %q, want %q", got, want)
+	}
+}
+
 func TestCPWiredDaemonChecksJailsAgainstMarvelsOwnRoots(t *testing.T) {
 	l := startCPDaemon(t, nil)
 	if l.d.cp == nil || l.d.cp.guard.env.Roots == nil {
