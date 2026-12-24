@@ -84,6 +84,17 @@ func TestCPWiredDaemonAuditsACallAKeysScopeRefuses(t *testing.T) {
 	}
 }
 
+// A scope the daemon does not know is refused the same way.
+func TestCPWiredDaemonAuditsACallAnUnknownScopeRefuses(t *testing.T) {
+	l := startCPDaemon(t, nil)
+	req := daemonrpc.Request{Method: daemonrpc.MethodFilePut, Params: json.RawMessage(`{"path":"` + cpMarker + `"}`)}
+	resp := l.d.dispatchAs(req, caller{scope: "bogus", fingerprint: cpTestFP})
+	if want := `method "file.put" is not permitted for a bogus key`; resp.Error != want {
+		t.Errorf("error = %q, want %q", resp.Error, want)
+	}
+	l.wantOneRefusal(t, events.KindFilePut, cpAuditLine{Caller: cpTestFP, Scope: "bogus", Direction: "put", Rule: "A4"})
+}
+
 func TestCPWiredDaemonAuditsParamsThatDoNotParse(t *testing.T) {
 	for method, c := range map[string]struct {
 		dir  string
@@ -104,17 +115,21 @@ func TestCPWiredDaemonAuditsParamsThatDoNotParse(t *testing.T) {
 	}
 }
 
-// halfWriter writes half of the first line and fails, as a disk that fills does.
+// halfWriter writes half of the first line and fails, then fails once more with
+// nothing written, as a disk that fills and stays full does.
 type halfWriter struct {
 	io.WriteCloser
-	failed bool
+	writes int
 }
 
 func (w *halfWriter) Write(p []byte) (int, error) {
-	if w.failed {
+	w.writes++
+	switch {
+	case w.writes == 2:
+		return 0, errors.New("no space left on device")
+	case w.writes > 2:
 		return w.WriteCloser.Write(p)
 	}
-	w.failed = true
 	n, err := w.WriteCloser.Write(p[:len(p)/2])
 	if err != nil {
 		return n, err
@@ -132,6 +147,9 @@ func TestCPAuditLineAfterAShortWriteStartsANewLine(t *testing.T) {
 	a.w = &halfWriter{WriteCloser: a.w}
 	if err := a.Append(cpAuditLine{Rule: "first"}); err == nil {
 		t.Fatal("a half-written line was reported as written")
+	}
+	if err := a.Append(cpAuditLine{Rule: "lost"}); err == nil {
+		t.Fatal("a line that wrote nothing was reported as written")
 	}
 	for _, rule := range []string{"second", "third"} {
 		if err := a.Append(cpAuditLine{Rule: rule}); err != nil {
