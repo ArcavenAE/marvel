@@ -1572,7 +1572,7 @@ func (m *Manager) Create(sess *api.Session) error {
 	}
 	// Decided once, here: a seat that names a profile now is never started
 	// from a plan that carries no sandbox (see unwrappedProfiledLaunch).
-	profiled := m.roleNamesSandbox(sess)
+	profiled := sess.NeedsSandbox || m.roleNamesSandbox(sess)
 	if err := m.checkSandbox(sess); err != nil {
 		return err
 	}
@@ -1631,6 +1631,21 @@ func (m *Manager) Create(sess *api.Session) error {
 		return m.refuseSeatDir(sess, plan.dirRefusal)
 	}
 	m.clearSeatDirRefusal(sess)
+
+	// A seat's record is stored before it starts: on the pending row, ahead of
+	// the wait and the pane, so a later apply or start sees it from here on and
+	// a daemon that stops in between still has it. No record, no start.
+	if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
+		live.Started = sess.Started
+		return nil
+	}); err != nil {
+		_ = m.store.DeleteSession(sess.Key())
+		m.teardownViews(sess.Key())
+		if plan.sandbox != nil {
+			_ = os.Remove(plan.sandbox.copyPath)
+		}
+		return fmt.Errorf("create session %s: store the start record: %w", sess.Key(), err)
+	}
 
 	// Layer A: write the per-session backend overlay for a role that declared a
 	// non-default backend, and stamp its path so cast-launch.sh passes it as
@@ -1704,6 +1719,12 @@ func (m *Manager) Create(sess *api.Session) error {
 		}
 	}
 
+	if plan.sandbox != nil && plan.sandbox.scoped {
+		m.refusedMu.Lock()
+		delete(m.refused, sess.Workspace+"/"+sess.Team+"/"+sess.Role+sandboxRefusalSuffix)
+		m.refusedMu.Unlock()
+	}
+
 	// A seat placed in a container runs its prepared command under the runtime.
 	// This wraps whatever planLaunch built, the direct fallbacks included, so no
 	// branch of it can start the seat on the host.
@@ -1751,6 +1772,15 @@ func (m *Manager) Create(sess *api.Session) error {
 		// windows keep closing on exit, as before.
 		KeepOnExit: sess.Runtime.Mode == api.RuntimeModeHeadless,
 	})
+	// The last act before the launch: a scoped seat's home is compared once
+	// more, since its rule is written for that path.
+	if plan.sandbox != nil && plan.sandbox.homeUnchanged != nil && !plan.sandbox.homeUnchanged() {
+		_ = m.store.DeleteSession(sess.Key())
+		m.sweepBackendOverlay(*sess)
+		m.teardownViews(sess.Key())
+		_ = os.Remove(plan.sandbox.copyPath)
+		return m.refuseSandbox(sess, scopeFailure(sess, "its harness home is not the folder that was prepared"))
+	}
 	if err := inst.Spawn(context.Background()); err != nil {
 		// Clean up store on failure. The overlay goes with it: this path never
 		// reaches Delete, so without this the file outlives the failed spawn at
@@ -1831,6 +1861,8 @@ func commitLaunchRecord(live, sess *api.Session, paneID string, pid int) {
 	live.SystemPromptSha256 = sess.SystemPromptSha256
 	// Why this launch started without the privacy-folder deny, kept for doctor.
 	live.TCCDenyNote = sess.TCCDenyNote
+	live.WriteBlock = sess.WriteBlock
+	live.Started = sess.Started
 	// Why this launch started without a secret its role declares, for doctor.
 	live.SecretNote = sess.SecretNote
 }
@@ -2447,6 +2479,9 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 	// The reason a launch started without the privacy-folder deny is the launch's
 	// too, set where the deny is dropped and read by marvel doctor.
 	sess.TCCDenyNote = ""
+	// The write rule is this launch's too: run-sandboxed composes from it.
+	sess.WriteBlock = ""
+	sess.Started = &api.StartRecord{}
 	// Look up team and role for full adapter context. Store returns
 	// snapshots — taking addresses of these locals is safe because the
 	// adapter is read-only and the LaunchContext doesn't outlive this
@@ -2478,6 +2513,14 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 	// cannot be built is an event, never a failed launch.
 	if m.Views != nil && len(role.Views) > 0 {
 		m.Views.Build(*sess, role.Views)
+	}
+
+	// The per-session handoff folder this launch is given, kept so a later
+	// start sees it whatever the role says by then.
+	if role.Shift != nil && strings.Contains(filepath.Dir(role.Shift.Handoff), "{session}") {
+		if p, err := api.ExpandHandoffPath(role.Shift.Handoff, sess.Name); err == nil {
+			sess.Started.HandoffDir = filepath.Dir(p)
+		}
 	}
 
 	adapter := m.adapters.Resolve(sess.Runtime.Name)
@@ -2541,7 +2584,9 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 		// No profile of its own: the default deny of the privacy folders, staged
 		// alone. It is not handed to the adapter as a profile in force, since it
 		// is not containment.
-		sbPlan = m.stageTCCOnly(sess)
+		if role.WritePaths == nil {
+			sbPlan = m.stageTCCOnly(sess)
+		}
 	} else if lctx.Placement != api.PlacementContainer && m.tccWanted(*role) {
 		// The deny is wanted and sandbox-exec is not there, so the seat starts
 		// without it and says so, the same as a staging failure.
@@ -2599,6 +2644,28 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 	if hold := m.prepareSessionHome(lctx, adapter); hold != nil {
 		return launchPlan{homeRefusal: hold.why, homeRefusalKind: hold.kind}
 	}
+	// What was just prepared, to hold the render and the launch to the same
+	// folder. With no snapshot nothing can be compared, so the start is held.
+	var prepared *preparedHome
+	if role.WritePaths != nil && sess.HarnessHome != "" {
+		p, err := snapshotHome(sess.HarnessHome)
+		if err != nil {
+			return launchPlan{sandboxFail: scopeFailure(sess, fmt.Sprintf("its harness home is not the folder that was prepared: %v", err))}
+		}
+		prepared = p
+	}
+
+	// A role with write_paths is staged here, after the harness home is made,
+	// since the write block names it and the login link
+	// (docs/design/seat-write-scope.md section 5). Anything missing holds the
+	// launch; it is never started with the privacy deny alone or raw.
+	if role.WritePaths != nil {
+		scoped, fail := m.stageWriteScope(sess, lctx, adapter, team, *role, sbPlan, prepared)
+		if fail != nil {
+			return launchPlan{sandboxFail: fail}
+		}
+		sbPlan = scoped
+	}
 
 	// Ask before building: an adapter that never streams (or one asked
 	// for an interactive launch) should cost no filesystem work.
@@ -2627,12 +2694,26 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 			// the watchdog and the posture refusal), and the profile alone does not
 			// replace them: a profiled role is refused, never given the fallback.
 			_ = os.Remove(sbPlan.copyPath)
-			return launchPlan{sandboxFail: &sandboxFailure{reason: RefusalSandboxPrepare, msg: fmt.Sprintf("not started: %s/%s names a sandbox profile and the %s adapter failed to prepare the launch: %v; the raw command is not used for a profiled role", sess.Team, sess.Role, adapter.Name(), err)}}
+			return launchPlan{sandboxFail: &sandboxFailure{reason: RefusalSandboxPrepare, msg: fmt.Sprintf("not started: %s/%s %s and the %s adapter failed to prepare the launch: %v; the raw command is not used for such a role", sess.Team, sess.Role, sandboxKey(*role), adapter.Name(), err)}}
 		}
 		return m.directPlan(sess)
 	}
 
 	plan := launchPlan{command: result.Command, env: result.Env, firstPrompt: result.FirstPrompt, sandbox: sbPlan}
+	if sbPlan != nil && sbPlan.scoped {
+		if plan.env == nil {
+			plan.env = map[string]string{}
+		}
+		for k, v := range sbPlan.env {
+			if plan.env[k] == "" {
+				plan.env[k] = v
+			}
+		}
+		if why := tmpOutside(plan.env, sbPlan.writable); why != "" {
+			_ = os.Remove(sbPlan.copyPath)
+			return launchPlan{sandboxFail: scopeFailure(sess, why)}
+		}
+	}
 	if byFile && tokenFile == "" {
 		delete(plan.env, api.HeartbeatTokenEnv)
 	}

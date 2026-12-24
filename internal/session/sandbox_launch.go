@@ -282,6 +282,14 @@ type sandboxPlan struct {
 	// that names no profile of its own. It is not containment, so it is never
 	// handed to an adapter as the profile in force.
 	tccOnly bool
+	// scoped marks a plan that carries the write block. env is what the block
+	// needs set, and writable the folders a temporary directory may lie in.
+	scoped   bool
+	env      map[string]string
+	writable []string
+	// homeUnchanged says whether the home the block names is still the one
+	// that was prepared. Asked as the last act before the launch.
+	homeUnchanged func() bool
 }
 
 // roleOf finds the role a session belongs to.
@@ -333,7 +341,7 @@ func (m *Manager) sandboxDir() (string, error) {
 // carries no sandbox.
 func (m *Manager) roleNamesSandbox(sess *api.Session) bool {
 	role, ok := m.roleOf(sess)
-	return ok && role.SandboxProfile != ""
+	return ok && (role.SandboxProfile != "" || role.WritePaths != nil)
 }
 
 // unwrappedProfiledLaunch is the fail-closed check after planLaunch. A seat
@@ -348,7 +356,7 @@ func (m *Manager) unwrappedProfiledLaunch(sess *api.Session, profiled bool, plan
 	}
 	return &sandboxFailure{
 		reason: RefusalSandboxChanged,
-		msg: fmt.Sprintf("not started: %s/%s named a sandbox profile when it was checked, and the planned launch carries none (its team, role or workspace changed before the launch was planned); nothing is started unsandboxed",
+		msg: fmt.Sprintf("not started: %s/%s was to start under a sandbox when it was checked, and the planned launch carries none (its team, role or workspace changed before the launch was planned); nothing is started unsandboxed",
 			sess.Team, sess.Role),
 	}
 }
@@ -491,6 +499,11 @@ func (m *Manager) checkSandbox(sess *api.Session) error {
 	key := sess.Workspace + "/" + sess.Team + "/" + sess.Role + sandboxRefusalSuffix
 	_, fail := m.resolveSandbox(sess)
 	if fail == nil {
+		// A scoped role's standing refusal ends when a launch gets through,
+		// not here: this check does not look at write_paths.
+		if role, ok := m.roleOf(sess); ok && role.WritePaths != nil {
+			return nil
+		}
 		m.refusedMu.Lock()
 		delete(m.refused, key)
 		m.refusedMu.Unlock()
@@ -524,7 +537,8 @@ func (m *Manager) stageSandboxProfile(sess *api.Session, l *sandboxLaunch) (*san
 	}
 	// The default deny of the privacy folders goes last, so a rule of the role's
 	// own cannot allow a folder back (docs/design/seat-tcc-deny.md).
-	if role, ok := m.roleOf(sess); ok && m.tccApplies(role) {
+	// A scoped role's blocks are added later, after the harness home is made.
+	if role, ok := m.roleOf(sess); ok && role.WritePaths == nil && m.tccApplies(role) {
 		block, berr := m.tccBlock(sess)
 		if berr != nil {
 			return nil, f("the privacy-folder deny: %v", berr)
@@ -594,6 +608,13 @@ func (m *Manager) wrapInSandbox(sess *api.Session, plan *launchPlan) *sandboxFai
 	sb := plan.sandbox
 	if sb.tccOnly {
 		m.wrapTCCOnly(sess, plan)
+		return nil
+	}
+	if sb.scoped && sb.launch.profile == "" {
+		if issue := shapeIssue(plan.command, true); issue != "" {
+			return scopeFailure(sess, "the launch command holds "+issue)
+		}
+		plan.command = closeDescriptors + shellQuote(m.sandboxExecPath()) + " -f " + shellQuote(sb.copyPath) + " " + plan.command
 		return nil
 	}
 	f := func(reason, format string, a ...any) *sandboxFailure {
@@ -681,6 +702,9 @@ func (m *Manager) wrapInSandbox(sess *api.Session, plan *launchPlan) *sandboxFai
 		b.WriteString(" -D " + shellQuote(k+"="+params[k]))
 	}
 	plan.command = b.String() + " " + plan.command
+	if sb.scoped {
+		plan.command = closeDescriptors + plan.command
+	}
 	return nil
 }
 
@@ -854,4 +878,12 @@ func ParseSandboxEventSuffix(msg string) (copyPath, sha string, ok bool) {
 		return "", "", false
 	}
 	return mm[1], mm[2], true
+}
+
+// sandboxKey says which key of a role calls for a sandbox.
+func sandboxKey(r api.Role) string {
+	if r.SandboxProfile != "" {
+		return "names a sandbox profile"
+	}
+	return "sets write_paths"
 }

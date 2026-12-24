@@ -186,6 +186,9 @@ type ManifestRole struct {
 	// TCCDeny opts a role out of the default deny of the macOS privacy folders
 	// and network volumes (docs/design/seat-tcc-deny.md). Absent means on.
 	TCCDeny *bool `toml:"tcc_deny,omitempty" yaml:"tcc_deny,omitempty"`
+	// WritePaths limits where this role's seats may write, on darwin. Absent
+	// means no write rule; [] means only what every seat needs.
+	WritePaths *[]string `toml:"write_paths,omitempty" yaml:"write_paths,omitempty"`
 	// SeatSecrets names the secrets this role's seats need, such as bd. A name,
 	// never a value: the cluster's seat_env.secrets maps it to a variable.
 	SeatSecrets []string `toml:"seat_secrets,omitempty" yaml:"seat_secrets,omitempty"`
@@ -194,6 +197,8 @@ type ManifestRole struct {
 	// an any key at all.
 	shiftKeyErr     error
 	shiftAnyPresent bool
+	// writeScope is what RecordWriteScopes found, carried to Role.WriteScope.
+	writeScope *WriteScope
 	// replicasAbsent is set when the source document has no replicas key
 	// for this role. An omitted count must not read as 0, which parks the
 	// role (marvel#335). A role built in code is taken as declared.
@@ -413,6 +418,9 @@ func unmarshalManifestYAML(data []byte) (*Manifest, error) {
 	if err := yaml.Unmarshal(data, &probe); err == nil {
 		probe.mark(&m)
 	}
+	if err := writePathsWritten(data); err != nil {
+		return nil, fmt.Errorf("parse yaml manifest: %w", err)
+	}
 	var shiftProbe shiftKeysProbe
 	if err := yaml.Unmarshal(data, &shiftProbe); err == nil {
 		shiftProbe.mark(&m)
@@ -445,6 +453,27 @@ func unmarshalManifestTOML(data []byte) (*Manifest, error) {
 		shiftProbe.mark(&m)
 	}
 	return &m, nil
+}
+
+// writePathsWritten refuses a YAML write_paths key with no value, which would
+// otherwise read as an absent key: no write rule and no message.
+func writePathsWritten(data []byte) error {
+	var doc struct {
+		Teams []struct {
+			Roles []map[string]any `yaml:"roles"`
+		} `yaml:"teams"`
+	}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	for _, t := range doc.Teams {
+		for _, r := range t.Roles {
+			if v, written := r["write_paths"]; written && v == nil {
+				return fmt.Errorf("role %v: write_paths is written with no value; use [] or leave the key out", r["name"])
+			}
+		}
+	}
+	return nil
 }
 
 // replicasProbe reads only whether each role wrote a replicas key. Since 0
@@ -1383,6 +1412,8 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 				ContainerImage:       mr.ContainerImage,
 				SandboxProfile:       mr.SandboxProfile,
 				TCCDeny:              mr.TCCDeny,
+				WritePaths:           mr.WritePaths,
+				WriteScope:           mr.writeScope,
 				Task:                 mr.Task,
 				SettingsSources:      mr.SettingsSources,
 				Writes:               normalizeWrites(mr.Writes),

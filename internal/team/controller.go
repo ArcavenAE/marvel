@@ -1680,15 +1680,16 @@ func (c *Controller) applyRolePlan(t *api.Team, role *api.Role, plan RolePlan) {
 		for i := 0; i < plan.Spawn; i++ {
 			name := fmt.Sprintf("%s-%s-g%d-%d", t.Name, plan.Role, plan.Generation, c.nextIndex(t, role, plan.Generation))
 			sess := &api.Session{
-				Name:       name,
-				Workspace:  t.Workspace,
-				Team:       t.Name,
-				Role:       plan.Role,
-				Generation: plan.Generation,
-				Runtime:    role.Runtime,
-				WorkDir:    c.placement(t, role),
-				Task:       role.Task,
-				Firing:     plan.Firing,
+				Name:         name,
+				Workspace:    t.Workspace,
+				Team:         t.Name,
+				Role:         plan.Role,
+				Generation:   plan.Generation,
+				Runtime:      role.Runtime,
+				NeedsSandbox: role.SandboxProfile != "" || role.WritePaths != nil,
+				WorkDir:      c.placement(t, role),
+				Task:         role.Task,
+				Firing:       plan.Firing,
 			}
 			if i < len(preds) {
 				sess.Predecessor = preds[i]
@@ -2826,14 +2827,15 @@ func (c *Controller) shiftLaunch(t *api.Team, role *api.Role) {
 		for i := len(live); i < desired; i++ {
 			name := fmt.Sprintf("%s-%s-g%d-%d", t.Name, role.Name, t.Generation, c.nextIndex(t, role, t.Generation))
 			sess := &api.Session{
-				Name:       name,
-				Workspace:  t.Workspace,
-				Team:       t.Name,
-				Role:       role.Name,
-				Generation: t.Generation,
-				Runtime:    role.Runtime,
-				WorkDir:    c.placement(t, role),
-				Task:       role.Task,
+				Name:         name,
+				Workspace:    t.Workspace,
+				Team:         t.Name,
+				Role:         role.Name,
+				Generation:   t.Generation,
+				Runtime:      role.Runtime,
+				NeedsSandbox: role.SandboxProfile != "" || role.WritePaths != nil,
+				WorkDir:      c.placement(t, role),
+				Task:         role.Task,
 			}
 			if i < len(predecessors) {
 				sess.Predecessor = predecessors[len(predecessors)-1-i].Key()

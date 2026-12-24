@@ -104,7 +104,7 @@ func (d *Daemon) handleRunSandboxed(ctx context.Context, params json.RawMessage)
 	if !found {
 		return daemonrpc.Response{Error: "run.sandboxed: the seat's role is not known"}
 	}
-	roleText, err := session.RoleProfileText(role)
+	roleText, err := session.RunProfileText(sess, role)
 	if err != nil {
 		return daemonrpc.Response{Error: "run.sandboxed: " + err.Error()}
 	}

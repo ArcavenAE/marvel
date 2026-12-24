@@ -363,6 +363,7 @@ func (c *Controller) makeSuccessor(t *api.Team, role *api.Role, e api.Replacemen
 		Role:               role.Name,
 		Generation:         pred.Generation,
 		Runtime:            role.Runtime,
+		NeedsSandbox:       role.SandboxProfile != "" || role.WritePaths != nil,
 		WorkDir:            c.placement(t, role),
 		Task:               role.Task,
 		Predecessor:        e.Predecessor,

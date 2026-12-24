@@ -106,6 +106,34 @@ permitted"); such a role carries the same deny rules in its own profile. A role
 that names `sandbox_profile` gets the deny rules appended after its profile.
 Linux hosts are unchanged. The design is in `docs/design/seat-tcc-deny.md`.
 
+## Limiting where a seat writes
+
+`write_paths` on a role limits what its seats may write, on macOS. It adds a
+deny rule to the seat's profile, before the privacy-folder rule.
+
+| Value | Meaning |
+|---|---|
+| absent | No write rule |
+| `[]` | Only what every seat needs: its private harness home, its handoff folder, `/dev` |
+| `["."]` | The working directory as well |
+| more entries | A clean path, absolute or relative to the working directory |
+
+Every entry and the working directory must be written as its real path (`/tmp`
+is a link to `/private/tmp`, so write the latter). The refusals and the rules
+for a listed `.git` folder are in `docs/design/seat-write-scope.md`, sections 3
+and 4. Apply records each entry. A start that finds a path changed holds the
+seat and says why, as it does when the profile cannot be staged.
+
+The one place in marvel's home a handoff may be is
+`<marvel home>/seats/{session}/<file>`; marvel makes that folder, and holds a
+seat whose folder another live session has. A handoff path with `{session}` in
+its folder part needs no entry; any other must be covered by `write_paths`.
+
+The key is for codex seats. A seat with no private harness home, such as a
+claude seat, is held. Codex's
+own sandbox is not yet switched off by this key, so do not add it to a codex
+role until marvel does.
+
 ## Starting the daemon
 
 ### Local only (default)
