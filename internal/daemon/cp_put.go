@@ -18,6 +18,7 @@ func (d *Daemon) handleFilePut(params json.RawMessage, c caller) daemonrpc.Respo
 	}
 	var req api.FilePutRequest
 	if err := json.Unmarshal(params, &req); err != nil {
+		d.auditCPEarly(daemonrpc.MethodFilePut, c, cpBadParams())
 		return daemonrpc.Response{Error: fmt.Sprintf("bad params: %v", err)}
 	}
 	res, err := d.cp.Put(c, req)

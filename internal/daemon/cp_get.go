@@ -42,6 +42,7 @@ func (d *Daemon) handleFileGet(params json.RawMessage, c caller) daemonrpc.Respo
 	}
 	var req api.FileGetRequest
 	if err := json.Unmarshal(params, &req); err != nil {
+		d.auditCPEarly(daemonrpc.MethodFileGet, c, cpBadParams())
 		return daemonrpc.Response{Error: fmt.Sprintf("bad params: %v", err)}
 	}
 	res, err := d.cp.Get(c, req)

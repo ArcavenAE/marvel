@@ -1222,7 +1222,7 @@ today. When the reader check is built, a policy already installed starts to
 let calls through with no further step.
 
 ```bash
-sudo mkdir -p /etc/marvel
+sudo install -d -m 0755 -o root /etc/marvel
 sudo install -m 0644 -o root cp.toml /etc/marvel/cp.toml
 ```
 
@@ -1248,12 +1248,13 @@ daemons with a workspace of the same name get the same rule. A daemon protects
 its own home only, so list a second daemon's home in `refuse_roots`.
 
 Every call is still refused: with no policy as A2, with a valid one as A8,
-until the reader check is built. A refusal by the cp checks writes one line to
-`~/.marvel/log/cp-audit.jsonl`. These refusals happen before those checks and
-write none: a key whose scope does not allow the method, a call while the
-daemon is starting or suspended, and a request that is too large or whose
-parameters do not parse. If the daemon cannot open the audit file it says so in
-its log and refuses every call, also without a line.
+until the reader check is built. Each refusal writes one line to
+`~/.marvel/log/cp-audit.jsonl`, including a key whose scope does not allow the
+method and a request whose parameters do not parse. Three kinds write none,
+because the daemon is not serving the call: one made while it is adopting at
+start or held by a suspend, and a request too large to be read. If the daemon
+cannot open the audit file it says so in its log and refuses every call, also
+without a line.
 
 ## Data directory
 

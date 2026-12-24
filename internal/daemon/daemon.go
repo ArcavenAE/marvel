@@ -1510,6 +1510,8 @@ const unknownMethodPrefix = "unknown method: "
 
 func (d *Daemon) dispatchUntimed(req daemonrpc.Request, c caller) daemonrpc.Response {
 	if resp, refused := d.scopeRefusal(req, c); refused {
+		// A key trying the file channel without the scope is in the record (U1).
+		d.auditCPEarly(req.Method, c, cpRefuseCheck("A4", "scope", "the key's scope may not call cp"))
 		return resp
 	}
 	if d.suspendHeld.Load() && !startingAllows(req) {

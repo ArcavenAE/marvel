@@ -24,8 +24,8 @@ type cpAuditLine struct {
 	Caller    string `json:"caller"`
 	Scope     string `json:"scope"`
 	Direction string `json:"direction"`
-	Workspace string `json:"workspace"`
-	Path      string `json:"path"`
+	Workspace string `json:"workspace,omitempty"`
+	Path      string `json:"path,omitempty"`
 	// A path or a workspace name past its limit (C2's 1024 bytes and 255 bytes)
 	// is not written: the line carries its digest and its length, so a caller's
 	// padding cannot rotate the owner's record out of the file.
@@ -74,6 +74,11 @@ type cpAudit struct {
 	now    func() time.Time
 	lock   sync.Locker
 	closed atomic.Bool
+
+	// mu keeps torn with the write it describes. torn is set when a write
+	// stopped part way through a line, so the next one starts on a new line.
+	mu   sync.Mutex
+	torn bool
 }
 
 func openCPAudit(path string, opts cpAuditOptions) (*cpAudit, error) {
@@ -106,7 +111,17 @@ func (a *cpAudit) Append(l cpAuditLine) error {
 	if err != nil {
 		return err
 	}
-	_, err = a.w.Write(append(b, '\n'))
+	b = append(b, '\n')
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.torn {
+		b = append([]byte{'\n'}, b...)
+	}
+	// A write that put nothing down leaves the file as it was.
+	n, err := a.w.Write(b)
+	if n > 0 {
+		a.torn = b[n-1] != '\n'
+	}
 	return err
 }
 

@@ -82,3 +82,20 @@ func (d *Daemon) attachCP() {
 	}
 	d.cp = newCPService(newCPGuard(w.PolicyPath, env, audit, log.Printf, d.events), audit)
 }
+
+// auditCPEarly writes the line and event for a file.put or file.get refused
+// before the cp service reads the request (U1). Its workspace and path are not
+// known, and nothing the caller sent is copied into the line. Any other method,
+// and a daemon with no cp service, write nothing.
+func (d *Daemon) auditCPEarly(method string, c caller, r *cpRefusal) {
+	dir := cpDirection(method)
+	if d.cp == nil || dir == "" {
+		return
+	}
+	// The answer is the caller's own; refuse logs a line it could not write.
+	_ = d.cp.guard.refuse(cpCall{Method: method, Caller: c}, dir, r)
+}
+
+func cpBadParams() *cpRefusal {
+	return cpRefuseCheck("params", "parse", "the request parameters do not parse")
+}
