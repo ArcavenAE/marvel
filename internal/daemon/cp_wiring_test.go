@@ -198,6 +198,88 @@ func TestCPWiredDaemonWithNoAuditFileRefusesEveryCall(t *testing.T) {
 	}
 }
 
+// The list is only worth what the jail check does with it, so a jail is put
+// against it: the call a put makes to open one.
+func TestCPWiredDaemonRefusesAJailThatMeetsItsRoots(t *testing.T) {
+	l := startCPDaemon(t, nil)
+	if l.d.cp == nil {
+		t.Fatal("the daemon built no cp service")
+	}
+	root := filepath.Dir(l.jail)
+	work := filepath.Join(root, "work")
+	inHome := filepath.Join(l.w.Home, "jail")
+	for _, d := range []string{work, inHome} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := l.d.store.CreateSession(&api.Session{Name: "s1", Workspace: "ws", WorkDir: work}); err != nil {
+		t.Fatal(err)
+	}
+	open := func(jail string) string {
+		call := cpCall{Method: daemonrpc.MethodFilePut, Workspace: "ws", Path: "a.txt", Caller: caller{local: true, scope: ScopeAdmin}}
+		j, err := l.d.cp.guard.OpenJail(call, &cpAdmission{Workspace: "ws", Direction: "put", Jail: jail})
+		if err != nil {
+			return err.Error()
+		}
+		_ = j.Close()
+		return ""
+	}
+	if got := open(l.jail); got != "" {
+		t.Errorf("a jail apart from every root: %q, want it to open", got)
+	}
+	for jail, want := range map[string]string{
+		work:     "refused: C12 (the jail is the seat workdir)",
+		inHome:   "refused: C12 (the jail sits inside the marvel home)",
+		l.w.Home: "refused: C12 (the jail is the marvel home)",
+	} {
+		if got := open(jail); got != want {
+			t.Errorf("jail %s: %q, want %q", jail, got, want)
+		}
+	}
+}
+
+// A daemon that loses a second-daemon guard must not open the audit file.
+func TestCPWiredSecondDaemonOpensNoAuditFile(t *testing.T) {
+	skipIfNoTmux(t)
+	for _, guard := range []string{"root lock", "socket lock"} {
+		t.Run(guard, func(t *testing.T) {
+			scratch := t.TempDir()
+			sock := testSocket(t, "cpsecond")
+			audit := filepath.Join(scratch, "log", "cp-audit.jsonl")
+			opts := Options{CP: CPWiring{AuditFile: audit, Home: scratch, RunDir: scratch, CompanyStore: scratch}}
+			if guard == "root lock" {
+				opts.RootLock = filepath.Join(scratch, "daemon.lock")
+				held, err := lockRoot(opts.RootLock)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer held.release()
+			} else {
+				held, err := lockSocketPath(sock)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer held.release()
+			}
+			d, err := NewWithOptions(opts)
+			if err != nil {
+				t.Fatalf("new daemon: %v", err)
+			}
+			if err := d.Start(sock); err == nil {
+				d.Detach()
+				t.Fatal("a daemon started past a held guard")
+			}
+			if _, err := os.Stat(audit); !os.IsNotExist(err) {
+				t.Errorf("the refused daemon opened its audit file (stat err = %v)", err)
+			}
+			if d.cp != nil {
+				t.Error("the refused daemon built a cp service")
+			}
+		})
+	}
+}
+
 func TestCPWiredDaemonChecksJailsAgainstMarvelsOwnRoots(t *testing.T) {
 	l := startCPDaemon(t, nil)
 	if l.d.cp == nil || l.d.cp.guard.env.Roots == nil {
