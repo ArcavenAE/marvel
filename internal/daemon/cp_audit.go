@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -68,7 +69,7 @@ const (
 // daemon's user and can rewrite it, and rotation drops the oldest lines once
 // the cap is reached.
 type cpAudit struct {
-	w      *rlog.Writer
+	w      io.WriteCloser
 	id     string
 	now    func() time.Time
 	lock   sync.Locker
