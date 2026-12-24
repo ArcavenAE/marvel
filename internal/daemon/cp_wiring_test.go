@@ -155,6 +155,16 @@ func TestCPWiredDaemonWithAPolicyRefusesA8UntilItIsRemoved(t *testing.T) {
 	}
 }
 
+// No seam at all: the daemon's own owner read and user id. The test's user
+// wrote the policy, and it is the daemon's user.
+func TestCPWiredDaemonRefusesAPolicyItsUserOwns(t *testing.T) {
+	l := startCPDaemon(t, nil)
+	l.writePolicy(t, 0o444)
+	if got, want := l.call(t, daemonrpc.MethodFilePut), "refused: A1 (the policy file is owned by the daemon's user)"; got != want {
+		t.Errorf("a policy the daemon's user wrote: error = %q, want %q", got, want)
+	}
+}
+
 // The write check here is the kernel's own, not the seam: only the owner is
 // faked, since a test cannot create a file another user owns.
 func TestCPWiredDaemonRefusesAPolicyItsUserCanWrite(t *testing.T) {
@@ -182,7 +192,12 @@ func TestCPWiredDaemonChecksJailsAgainstMarvelsOwnRoots(t *testing.T) {
 		t.Fatal("the daemon built no cp service with a list of marvel's own roots")
 	}
 	work := t.TempDir()
-	// The seat starts after the daemon did: the list is read on each call.
+	for _, r := range l.d.cp.guard.env.Roots() {
+		if r.Class == "seat workdir" {
+			t.Fatalf("a daemon with no seat lists the workdir %q", r.Path)
+		}
+	}
+	// The seat starts after the list was first read: it is read on each call.
 	if err := l.d.store.CreateSession(&api.Session{Name: "s1", Workspace: "ws", WorkDir: work}); err != nil {
 		t.Fatal(err)
 	}
