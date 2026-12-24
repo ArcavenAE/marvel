@@ -760,11 +760,11 @@ type SessionContext struct {
 	// ContextWindowMatched is which window the producer's percentage agreed
 	// with (HeartbeatRequest.ContextWindowMatched). ContextPercent is always
 	// against ContextLimit, whichever matched.
-	ContextWindowMatched string
+	ContextWindowMatched string `json:",omitempty"`
 	// ContextInDoubt says the producer marked this reading refused
 	// (HeartbeatRequest.ContextRefused): the harness's percentage matched no
 	// window. The tokens are the measured ones. The next reading clears it.
-	ContextInDoubt bool
+	ContextInDoubt bool `json:",omitempty"`
 	ContextTokens  int
 	ContextLimit   int
 	// ContextLimitSource names the rung of the resolution ladder that

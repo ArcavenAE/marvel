@@ -996,6 +996,26 @@ func (s *Store) UpdateSessionHeartbeat(r HeartbeatRequest) (HeartbeatAuth, error
 	if err != nil {
 		return "", fmt.Errorf("session %s: %w", r.SessionKey, err)
 	}
+	// A beat with no tokens and 0 percent is no reading when the context is in
+	// doubt, on this beat or the last: it must not be stored as an empty
+	// context. Everything else the beat carries stands.
+	if r.ContextTokens == 0 && r.ContextPercent == 0 && (r.ContextRefused || sess.ContextInDoubt) {
+		sess.ContextInDoubt = true
+		prevTotals := sess.TotalsChangedAt
+		sess.LastHeartbeat = time.Now().UTC()
+		recordTotals(sess, r, false)
+		recordHarnessVersion(sess, r)
+		if r.Model != "" {
+			sess.ContextModel = r.Model
+		}
+		if sess.ReadingChangedAt.IsZero() || !sess.TotalsChangedAt.Equal(prevTotals) {
+			sess.ReadingChangedAt = sess.LastHeartbeat
+		}
+		if err := s.persistPut(bucketSessions, sess.Key(), sess); err != nil {
+			return "", err
+		}
+		return auth, nil
+	}
 	// A heartbeat is a COMPLETE reading of its own shape, not a partial
 	// update layered over whatever the accountant left behind. Writing
 	// only the percentage used to leave the accountant's ContextRequests
@@ -1012,6 +1032,11 @@ func (s *Store) UpdateSessionHeartbeat(r HeartbeatRequest) (HeartbeatAuth, error
 		ContextSource:  ContextSourceHeartbeat,
 		ContextPercent: r.ContextPercent,
 		ContextModel:   sess.ContextModel,
+		ContextInDoubt: r.ContextRefused,
+	}
+	// Seat-reported, so only the two known names are kept.
+	if m := r.ContextWindowMatched; m == ContextWindowModel || m == ContextWindowAutoCompact {
+		reading.ContextWindowMatched = m
 	}
 	// The heartbeat used to produce a bare percentage and nothing else,
 	// and that shape WAS the discriminator telling the two CTX% producers

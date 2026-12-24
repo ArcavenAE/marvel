@@ -24,6 +24,9 @@ func TestHealthStaysHealthyOnDoubtedBeatsOnly(t *testing.T) {
 			HealthCheck:   &api.HealthCheck{Type: api.HealthCheckHeartbeat, Timeout: time.Second, FailureThreshold: 1},
 		},
 	})
+	store.SetContextLimitResolver(func(_, _, _ string, _ []string, _, feedLimit int, _ api.BackendRedirection) (int, string) {
+		return feedLimit, "feed"
+	})
 	ctrl.ReconcileOnce()
 	sessions := store.ListSessionsByTeamRole("test-doubted", "squad", "worker")
 	if len(sessions) != 1 {
@@ -31,7 +34,7 @@ func TestHealthStaysHealthyOnDoubtedBeatsOnly(t *testing.T) {
 	}
 	key := sessions[0].Key()
 	if err := store.UpdateSession(key, func(live *api.Session) error {
-		live.HeartbeatTokenHash, live.ContextLimit = "", 1000000
+		live.HeartbeatTokenHash = ""
 		return nil
 	}); err != nil {
 		t.Fatalf("prepare session: %v", err)
