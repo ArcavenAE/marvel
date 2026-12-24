@@ -1,0 +1,74 @@
+# One team across harnesses: a claude supervisor and an opencode seat.
+# This team has not yet been run with the real harnesses.
+#
+#   export PATH="$PWD/bin:$PATH"
+#   ./bin/marvel daemon &
+#   ./bin/marvel work examples/mixed-team.toml
+#   ./bin/marvel inject mixed/crew-supervisor-g1-0 \
+#     "Run marvel get sessions, then ask mixed/crew-opencode-g1-0 to reply with one line." -e
+#   ./bin/marvel capture mixed/crew-supervisor-g1-0
+#
+# The supervisor runs marvel by name, so marvel must be on PATH when the daemon
+# starts; the export above does that for a build in this checkout.
+#
+# The supervisor may run marvel get, inject, capture and kill. It loads project
+# settings only, so your own user allow rules do not come in; a project settings
+# file in the working folder, or managed settings, can still add rules. Settings
+# you keep at user level, such as provider variables, do not reach it either.
+#
+# The seats work in the folder that holds this manifest unless it names a root
+# or a workdir. If that is your home folder, the project settings file there is
+# ~/.claude/settings.json, by default your user settings file, so keep the
+# manifest in a project folder.
+#
+# The opencode seat denies its tools. Your own opencode settings are merged with
+# these and can still allow a tool.
+#
+# codex and goose are not in this team yet. docs/media/mixed1.tape records it
+# with simulators.
+
+[workspace]
+name = "mixed"
+
+[[team]]
+name = "crew"
+
+  [[team.role]]
+  name = "supervisor"
+  replicas = 1
+  restart_policy = "never"
+  settings_sources = ["project"]
+
+    [team.role.runtime]
+    image = "claude"
+    command = "claude"
+    context_feed = "statusline"
+    # After marvel shift the opencode seat's name changes, so the rules below
+    # need the new name.
+    args = [
+      "--model", "sonnet",
+      "--tools", "Bash",
+      "--permission-mode", "dontAsk",
+      "--strict-mcp-config",
+      "--allowedTools",
+      "Bash(marvel get:*)",
+      "Bash(marvel inject mixed/crew-opencode-g1-0:*)",
+      "Bash(marvel capture mixed/crew-opencode-g1-0)",
+      "Bash(marvel kill mixed/crew-opencode-g1-0)",
+    ]
+
+  [[team.role]]
+  name = "opencode"
+  replicas = 1
+  restart_policy = "always"
+
+    [team.role.runtime]
+    image = "opencode"
+    command = "opencode"
+    # A free model, so the seat needs no login.
+    args = ["-m", "opencode/deepseek-v4-flash-free"]
+
+      [team.role.runtime.env]
+      OPENCODE_PERMISSION = '{"*":"deny","bash":"deny","edit":"deny","read":"deny","glob":"deny","grep":"deny","task":"deny","webfetch":"deny"}'
+      OPENCODE_CONFIG_CONTENT = '{"share":"disabled"}'
+      OPENCODE_DISABLE_CLAUDE_CODE = "1"

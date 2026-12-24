@@ -1,0 +1,51 @@
+$ echo "SIMULATED: each seat is marvel-simulator; no model answers, CTX% is made up"
+SIMULATED: each seat is marvel-simulator; no model answers, CTX% is made up
+
+$ grep 'command =' examples/mixed-team.toml
+    command = "claude"
+    command = "opencode"
+
+$ marvel work $MIXED/mixed-team.toml
+workspace/mixed ready
+
+$ marvel get sessions --columns name,role,state,age
+AGENT NAME            ROLE        STATE    AGE
+crew-opencode-g1-0    opencode    running  0s
+crew-supervisor-g1-0  supervisor  running  0s
+
+$ marvel inject mixed/crew-supervisor-g1-0 "list the team" -e
+injected 13 bytes and Enter into mixed/crew-supervisor-g1-0
+
+$ marvel capture mixed/crew-supervisor-g1-0
+[agent crew-supervisor-g1-0] starting | workspace=mixed team=crew role=superviso
+r tick=3000ms
+list the team
+[agent crew-supervisor-g1-0] received: list the team
+
+$ marvel inject mixed/crew-opencode-g1-0 "say ready" -e
+injected 9 bytes and Enter into mixed/crew-opencode-g1-0
+
+$ marvel capture mixed/crew-opencode-g1-0
+[agent crew-opencode-g1-0] starting | workspace=mixed team=crew role=opencode ti
+ck=3000ms
+say ready
+[agent crew-opencode-g1-0] received: say ready
+
+$ marvel kill mixed/crew-opencode-g1-0
+session/mixed/crew-opencode-g1-0 killed
+
+$ marvel get sessions --columns name,role,state,age
+AGENT NAME            ROLE        STATE    AGE
+crew-opencode-g1-0    opencode    running  6s
+crew-supervisor-g1-0  supervisor  running  9s
+
+$ marvel inject mixed/crew-opencode-g1-0 "say again" -e
+injected 9 bytes and Enter into mixed/crew-opencode-g1-0
+
+$ marvel capture mixed/crew-opencode-g1-0
+[agent crew-opencode-g1-0] starting | workspace=mixed team=crew role=opencode ti
+ck=3000ms
+[agent crew-opencode-g1-0] context: 1.4% | tick 1 | 2026-12-23T07:25:14Z
+[agent crew-opencode-g1-0] context: 3.3% | tick 2 | 2026-12-23T07:25:17Z
+say again
+[agent crew-opencode-g1-0] received: say again
