@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func refusedBeat(token string, tokens int) HeartbeatRequest {
 	cost, apiMS, version := 2.5, int64(1200), "2.1.319"
@@ -79,5 +82,26 @@ func TestHeartbeatRefusedContextWithNoTokensIsNoReading(t *testing.T) {
 	}
 	if !got.ContextInDoubt || got.CostTotalUSD == nil || got.LastHeartbeat.IsZero() {
 		t.Errorf("doubt %v, cost %v, heartbeat %v, want all set", got.ContextInDoubt, got.CostTotalUSD, got.LastHeartbeat)
+	}
+}
+
+// Doubt belongs to the refused beat's own feed. A reading the usage accountant
+// wrote is not the one in doubt, and a refused beat with no tokens leaves it
+// unmarked.
+func TestHeartbeatRefusedContextLeavesAnAccountantReadingUnmarked(t *testing.T) {
+	s, tok := windowStore(t)
+	if err := s.UpdateSession(gradedSessionKey, func(live *Session) error {
+		live.ContextSource, live.ContextPercent = ContextSourceAccountant, 30
+		live.ContextTokens, live.ContextAt = 300000, time.Now().UTC()
+		return nil
+	}); err != nil {
+		t.Fatalf("store the accountant reading: %v", err)
+	}
+	got := sendBeat(t, s, refusedBeat(tok, 0))
+	if got.ContextInDoubt {
+		t.Errorf("the accountant's %v%% reading is marked in doubt", got.ContextPercent)
+	}
+	if got.ContextPercent != 30 || got.ContextTokens != 300000 || got.CostTotalUSD == nil {
+		t.Errorf("reading = %v%%, %d, cost %v, want 30%%, 300000 and a cost", got.ContextPercent, got.ContextTokens, got.CostTotalUSD)
 	}
 }

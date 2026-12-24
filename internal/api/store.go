@@ -1000,7 +1000,11 @@ func (s *Store) UpdateSessionHeartbeat(r HeartbeatRequest) (HeartbeatAuth, error
 	// doubt, on this beat or the last: it must not be stored as an empty
 	// context. Everything else the beat carries stands.
 	if r.ContextTokens == 0 && r.ContextPercent == 0 && (r.ContextRefused || sess.ContextInDoubt) {
-		sess.ContextInDoubt = true
+		// The mark goes on this feed's reading, or on none. One the usage
+		// accountant wrote is not the figure in doubt.
+		if sess.ContextSource != ContextSourceAccountant {
+			sess.ContextInDoubt = true
+		}
 		prevTotals := sess.TotalsChangedAt
 		sess.LastHeartbeat = time.Now().UTC()
 		recordTotals(sess, r, false)
