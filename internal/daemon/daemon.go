@@ -441,6 +441,8 @@ type Options struct {
 	// Build is the build this daemon reports over MethodVersion and in its
 	// startup log line. The CLI stamps it from its own -ldflags values.
 	Build Build
+	// CP wires file.put and file.get. The CLI sets it from the layout.
+	CP CPWiring
 }
 
 // New creates a new daemon with default options.
