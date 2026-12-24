@@ -374,10 +374,6 @@ type Session struct {
 	BusRefusedAt    time.Time `toml:"-"`
 	BusRefusedCause string    `toml:"-"`
 	BusRefusedHeld  bool      `toml:"-"`
-	// ContextRefusedAt is when a heartbeat last said its context figure was in
-	// doubt. It is current while it is later than ContextAt: the reading held
-	// is then the last trusted one, and ages from ContextAt.
-	ContextRefusedAt time.Time `toml:"-"`
 	// CostTotalUSD and APIDurationMS are the statusline feed's running totals
 	// for this session, and TotalsChangedAt is when either last moved. They sit
 	// outside SessionContext on purpose: that block is replaced whole by each
@@ -765,8 +761,12 @@ type SessionContext struct {
 	// with (HeartbeatRequest.ContextWindowMatched). ContextPercent is always
 	// against ContextLimit, whichever matched.
 	ContextWindowMatched string
-	ContextTokens        int
-	ContextLimit         int
+	// ContextInDoubt says the producer marked this reading refused
+	// (HeartbeatRequest.ContextRefused): the harness's percentage matched no
+	// window. The tokens are the measured ones. The next reading clears it.
+	ContextInDoubt bool
+	ContextTokens  int
+	ContextLimit   int
 	// ContextLimitSource names the rung of the resolution ladder that
 	// produced ContextLimit, so a consumer can tell a measured window
 	// from a table guess. Values are usage.LimitSource.

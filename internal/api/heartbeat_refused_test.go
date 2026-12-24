@@ -2,10 +2,11 @@ package api
 
 import "testing"
 
-func refusedBeat(token string) HeartbeatRequest {
+func refusedBeat(token string, tokens int) HeartbeatRequest {
 	cost, apiMS, version := 2.5, int64(1200), "2.1.319"
-	r := NewHeartbeatRequestWithToken(gradedSessionKey, token, 24, "Example")
-	r.ContextRefused = true
+	pct := 100 * float64(tokens) / 1000000
+	r := NewHeartbeatRequestWithToken(gradedSessionKey, token, pct, "Example")
+	r.ContextTokens, r.ContextWindow, r.ContextRefused = tokens, 1000000, true
 	r.CostTotalUSD, r.APIDurationMS, r.HarnessVersion = &cost, &apiMS, &version
 	return r
 }
@@ -30,45 +31,48 @@ func sendBeat(t *testing.T, s *Store, r HeartbeatRequest) Session {
 	return got
 }
 
-func TestHeartbeatRefusedContextKeepsTotalsAndTheLastReading(t *testing.T) {
+func TestHeartbeatRefusedContextIsStoredInDoubt(t *testing.T) {
 	s, tok := windowStore(t)
-	good := NewHeartbeatRequestWithToken(gradedSessionKey, tok, 24, "Example")
-	good.ContextTokens, good.ContextWindow, good.ContextWindowMatched = 240000, 1000000, ContextWindowAutoCompact
-	before := sendBeat(t, s, good)
 	// The 500k and 1M pair: the harness read 48 percent of 500k, and the
 	// stored reading is the same tokens against the 1M window.
-	if before.ContextTokens != 240000 || before.ContextPercent != 24 || before.ContextWindowMatched != ContextWindowAutoCompact {
-		t.Fatalf("reading = %d tokens, %v%%, matched %q, want 240000, 24, auto-compact",
-			before.ContextTokens, before.ContextPercent, before.ContextWindowMatched)
+	good := NewHeartbeatRequestWithToken(gradedSessionKey, tok, 24, "Example")
+	good.ContextTokens, good.ContextWindow, good.ContextWindowMatched = 240000, 1000000, ContextWindowAutoCompact
+	got := sendBeat(t, s, good)
+	if got.ContextTokens != 240000 || got.ContextPercent != 24 || got.ContextInDoubt || got.ContextWindowMatched != ContextWindowAutoCompact {
+		t.Fatalf("reading = %d tokens, %v%%, doubt %v, matched %q, want 240000, 24, false, auto-compact",
+			got.ContextTokens, got.ContextPercent, got.ContextInDoubt, got.ContextWindowMatched)
 	}
 
-	got := sendBeat(t, s, refusedBeat(tok))
-	if got.ContextTokens != 240000 || got.ContextPercent != 24 || !got.ContextAt.Equal(before.ContextAt) {
-		t.Errorf("reading after a refusal = %d, %v, at %v, want the last one unchanged", got.ContextTokens, got.ContextPercent, got.ContextAt)
-	}
-	if !got.ContextRefusedAt.After(got.ContextAt) {
-		t.Errorf("refused at %v is not after the reading at %v", got.ContextRefusedAt, got.ContextAt)
-	}
-	if got.CostTotalUSD == nil || *got.CostTotalUSD != 2.5 || !got.LastHeartbeat.After(before.LastHeartbeat) {
-		t.Errorf("cost, heartbeat = %v, %v, want 2.5 and a later beat", got.CostTotalUSD, got.LastHeartbeat)
+	got = sendBeat(t, s, refusedBeat(tok, 300000))
+	if got.ContextTokens != 300000 || got.ContextPercent != 30 || !got.ContextInDoubt {
+		t.Errorf("doubted reading = %d, %v%%, doubt %v, want 300000, 30, true", got.ContextTokens, got.ContextPercent, got.ContextInDoubt)
 	}
 
-	// A payload with no usage classes reads 0 percent. After a refusal that
-	// is no reading, and it does not replace the last one.
+	// A payload with no usage classes reads 0 percent. After a doubted beat
+	// that is no reading, and it does not replace the last one.
+	cost := 3.5
 	zero := NewHeartbeatRequestWithToken(gradedSessionKey, tok, 0, "Example")
+	zero.CostTotalUSD = &cost
 	got = sendBeat(t, s, zero)
-	if got.ContextPercent != 24 || got.ContextTokens != 240000 {
-		t.Errorf("reading after an empty beat = %v%%, %d, want 24%% and 240000", got.ContextPercent, got.ContextTokens)
+	if got.ContextPercent != 30 || got.ContextTokens != 300000 || !got.ContextInDoubt {
+		t.Errorf("reading after an empty beat = %v%%, %d, doubt %v, want 30%%, 300000, true", got.ContextPercent, got.ContextTokens, got.ContextInDoubt)
+	}
+	if got.CostTotalUSD == nil || *got.CostTotalUSD != 3.5 {
+		t.Errorf("cost after an empty beat = %v, want 3.5", got.CostTotalUSD)
+	}
+
+	if got = sendBeat(t, s, good); got.ContextInDoubt {
+		t.Errorf("a trusted beat left the reading in doubt")
 	}
 }
 
-func TestHeartbeatRefusedContextIsNeverStoredAsAReading(t *testing.T) {
+func TestHeartbeatRefusedContextWithNoTokensIsNoReading(t *testing.T) {
 	s, tok := windowStore(t)
-	got := sendBeat(t, s, refusedBeat(tok))
-	if !got.ContextAt.IsZero() || got.ContextPercent != 0 || got.ContextSource != ContextSourceNone {
-		t.Errorf("a refused first beat stored a reading: %v%% at %v from %q", got.ContextPercent, got.ContextAt, got.ContextSource)
+	got := sendBeat(t, s, refusedBeat(tok, 0))
+	if !got.ContextAt.IsZero() || got.ContextSource != ContextSourceNone {
+		t.Errorf("a doubted beat with no tokens stored a reading: %v%% at %v", got.ContextPercent, got.ContextAt)
 	}
-	if got.ContextRefusedAt.IsZero() || got.CostTotalUSD == nil {
-		t.Errorf("refused at %v, cost %v, want both set", got.ContextRefusedAt, got.CostTotalUSD)
+	if !got.ContextInDoubt || got.CostTotalUSD == nil || got.LastHeartbeat.IsZero() {
+		t.Errorf("doubt %v, cost %v, heartbeat %v, want all set", got.ContextInDoubt, got.CostTotalUSD, got.LastHeartbeat)
 	}
 }

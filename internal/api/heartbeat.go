@@ -215,9 +215,9 @@ type HeartbeatRequest struct {
 	// it. It is seat-reported, so a reader treats it as a claim, not a probe.
 	HarnessVersion *string `json:"harness_version,omitempty"`
 	// ContextRefused says the producer doubts its context figure: the harness's
-	// percentage matched no window it could check. The rest of the beat stands.
-	// A producer sending it also sends its own recompute as ContextPercent and
-	// no tokens, so a daemon older than this field never stores 0% for it.
+	// percentage matched no window it could check. The tokens, window and the
+	// rest of the beat stand. ContextPercent is then the producer's own
+	// recompute, so a daemon older than this field never stores 0% for it.
 	ContextRefused bool `json:"context_refused,omitempty"`
 	// ContextWindowMatched names the window the harness's percentage agreed
 	// with, "" when nothing was checked.

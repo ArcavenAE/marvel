@@ -67,8 +67,8 @@ func TestCtxForwardAcceptsThePercentageOfEitherWindow(t *testing.T) {
 	}
 }
 
-// A percentage that matches no window still sends cost, API time and version,
-// with the context marked refused. A bad or missing compaction window matches
+// A percentage that matches no window still sends tokens, cost, API time and
+// version, with the context marked refused. A bad or missing compaction window matches
 // nothing.
 func TestCtxForwardSendsTotalsWhenTheContextIsInDoubt(t *testing.T) {
 	for _, env := range []string{"", "abc", "-500000", "0", "2000000", "300000"} {
@@ -78,8 +78,8 @@ func TestCtxForwardSendsTotalsWhenTheContextIsInDoubt(t *testing.T) {
 			if !ok {
 				t.Fatalf("no heartbeat was sent: cost and version were withheld with the context")
 			}
-			if !hb.ContextRefused || hb.ContextTokens != 0 || hb.ContextWindowMatched != "" {
-				t.Errorf("refused, tokens, matched = %v, %d, %q, want true, 0, empty", hb.ContextRefused, hb.ContextTokens, hb.ContextWindowMatched)
+			if !hb.ContextRefused || hb.ContextTokens != 240000 || hb.ContextWindow != 1000000 || hb.ContextWindowMatched != "" {
+				t.Errorf("refused, tokens, matched = %v, %d, %q, want true, 240000, empty", hb.ContextRefused, hb.ContextTokens, hb.ContextWindowMatched)
 			}
 			// A daemon that does not know the flag stores this, never 0.
 			if hb.ContextPercent != 24 {
@@ -95,23 +95,21 @@ func TestCtxForwardSendsTotalsWhenTheContextIsInDoubt(t *testing.T) {
 	}
 }
 
-func TestSessionRowMarksARefusedContext(t *testing.T) {
+func TestSessionRowMarksAContextInDoubt(t *testing.T) {
 	now := time.Now().UTC()
 	read := api.Session{}
-	read.ContextSource, read.ContextPercent, read.ContextAt = api.ContextSourceHeartbeat, 24, now.Add(-time.Minute)
-
-	refused := read
-	refused.ContextRefusedAt = now
-	if got := newSessionRow(refused, nil).context; got != "?" {
-		t.Errorf("context after a refusal = %q, want ?", got)
+	read.ContextSource, read.ContextPercent, read.ContextAt = api.ContextSourceHeartbeat, 24, now.Add(-time.Second)
+	if got := newSessionRow(read, nil).context; got != "24%" {
+		t.Errorf("trusted context = %q, want 24%%", got)
 	}
-	never := api.Session{ContextRefusedAt: now}
+	doubted := read
+	doubted.ContextInDoubt = true
+	if got := newSessionRow(doubted, nil).context; got != "24%?" {
+		t.Errorf("doubted context = %q, want 24%%?", got)
+	}
+	never := api.Session{}
+	never.ContextInDoubt = true
 	if got := newSessionRow(never, nil).context; got != "?" {
-		t.Errorf("context never read and refused = %q, want ?", got)
-	}
-	cleared := read
-	cleared.ContextRefusedAt = now.Add(-time.Hour)
-	if got := newSessionRow(cleared, nil).context; got != "24%" {
-		t.Errorf("context read after a refusal = %q, want 24%%", got)
+		t.Errorf("context never read and in doubt = %q, want ?", got)
 	}
 }
