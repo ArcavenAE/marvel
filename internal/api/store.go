@@ -1009,7 +1009,10 @@ func (s *Store) UpdateSessionHeartbeat(r HeartbeatRequest) (HeartbeatAuth, error
 		sess.LastHeartbeat = time.Now().UTC()
 		recordTotals(sess, r, false)
 		recordHarnessVersion(sess, r)
-		if r.Model != "" {
+		// The totals and version are the seat's and follow the beat. The
+		// model belongs to the reading: one already held keeps the model its
+		// tokens were measured for.
+		if r.Model != "" && sess.ContextAt.IsZero() {
 			sess.ContextModel = r.Model
 		}
 		if sess.ReadingChangedAt.IsZero() || !sess.TotalsChangedAt.Equal(prevTotals) {

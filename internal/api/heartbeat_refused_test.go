@@ -93,6 +93,7 @@ func TestHeartbeatRefusedContextLeavesAnAccountantReadingUnmarked(t *testing.T) 
 	if err := s.UpdateSession(gradedSessionKey, func(live *Session) error {
 		live.ContextSource, live.ContextPercent = ContextSourceAccountant, 30
 		live.ContextTokens, live.ContextAt = 300000, time.Now().UTC()
+		live.ContextModel = "model-a"
 		return nil
 	}); err != nil {
 		t.Fatalf("store the accountant reading: %v", err)
@@ -100,6 +101,9 @@ func TestHeartbeatRefusedContextLeavesAnAccountantReadingUnmarked(t *testing.T) 
 	got := sendBeat(t, s, refusedBeat(tok, 0))
 	if got.ContextInDoubt {
 		t.Errorf("the accountant's %v%% reading is marked in doubt", got.ContextPercent)
+	}
+	if got.ContextModel != "model-a" {
+		t.Errorf("model = %q beside tokens measured for model-a", got.ContextModel)
 	}
 	if got.ContextPercent != 30 || got.ContextTokens != 300000 || got.CostTotalUSD == nil {
 		t.Errorf("reading = %v%%, %d, cost %v, want 30%%, 300000 and a cost", got.ContextPercent, got.ContextTokens, got.CostTotalUSD)
