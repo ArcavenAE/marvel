@@ -214,7 +214,21 @@ type HeartbeatRequest struct {
 	// value outside HarnessVersionPattern is dropped by the store whoever sent
 	// it. It is seat-reported, so a reader treats it as a claim, not a probe.
 	HarnessVersion *string `json:"harness_version,omitempty"`
+	// ContextRefused says the producer doubts its context figure: the harness's
+	// percentage matched no window it could check. The rest of the beat stands.
+	// A producer sending it also sends its own recompute as ContextPercent and
+	// no tokens, so a daemon older than this field never stores 0% for it.
+	ContextRefused bool `json:"context_refused,omitempty"`
+	// ContextWindowMatched names the window the harness's percentage agreed
+	// with, "" when nothing was checked.
+	ContextWindowMatched string `json:"context_window_matched,omitempty"`
 }
+
+// The windows a harness percentage can be checked against.
+const (
+	ContextWindowModel       = "model"
+	ContextWindowAutoCompact = "auto-compact"
+)
 
 // HarnessVersionPattern is the shape a forwarded harness version must have: a
 // bare x.y.z of ASCII digits. A pre-release suffix, a leading v, a missing
