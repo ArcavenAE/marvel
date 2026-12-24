@@ -3844,6 +3844,9 @@ func newSessionRow(s api.Session, homes serviceHomes) sessionRow {
 	ctx := "-"
 	switch {
 	case s.ContextAt.IsZero():
+		if s.ContextInDoubt {
+			ctx = "?"
+		}
 	case s.ContextAt.After(lastActiveClock().Add(rowTolerance(s))):
 		// A stamp later than the client's clock allows: the reading's age
 		// cannot be told, so it reads ? (aae-orc-nprld).
@@ -3860,6 +3863,10 @@ func newSessionRow(s api.Session, homes serviceHomes) sessionRow {
 		ctx = "?"
 	default:
 		ctx = fmt.Sprintf("%.0f%%", s.ContextPercent)
+		// The harness's own figure matched no window: shown, marked.
+		if s.ContextInDoubt {
+			ctx += "?"
+		}
 	}
 	// Likewise for the sampler: a session the sampler has not
 	// reached (no pid, or a platform with no process table reader)

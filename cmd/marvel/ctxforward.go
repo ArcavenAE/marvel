@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -284,6 +285,43 @@ func recomputeUsedPercent(w *contextWindow) (pct float64, ok bool) {
 	return math.Min(100, math.Max(0, raw)), true
 }
 
+// autoCompactWindow is the compaction window set in the seat's environment,
+// or 0 when it is unset, not a positive integer, or not smaller than the
+// model window.
+func autoCompactWindow(modelWindow int) int {
+	n, err := strconv.Atoi(os.Getenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW"))
+	if err != nil || n <= 0 || n >= modelWindow {
+		return 0
+	}
+	return n
+}
+
+// judgeContext checks the harness's percentage against marvel's recompute. The
+// harness may divide by the model window or, with a smaller compaction window
+// set, by that one, so a match with either passes, each within the tolerance.
+// matched names the window, "" when there is nothing to check. mine is always
+// marvel's recompute against the model window. refused means neither matched.
+func judgeContext(w *contextWindow) (matched string, mine float64, refused bool) {
+	if w == nil || w.UsedPercentage == nil {
+		return "", 0, false
+	}
+	mine, ok := recomputeUsedPercent(w)
+	if !ok {
+		return "", 0, false
+	}
+	if math.Abs(mine-*w.UsedPercentage) <= harnessPercentTolerance {
+		return api.ContextWindowModel, mine, false
+	}
+	if compact := autoCompactWindow(w.ContextWindowSize); compact > 0 {
+		smaller := *w
+		smaller.ContextWindowSize = compact
+		if alt, ok := recomputeUsedPercent(&smaller); ok && math.Abs(alt-*w.UsedPercentage) <= harnessPercentTolerance {
+			return api.ContextWindowAutoCompact, mine, false
+		}
+	}
+	return "", mine, true
+}
+
 // formatRateLimits renders the account's headroom for the pane, or "" when
 // the payload carries none. Both windows are labelled `acct` because the
 // figure describes the account rather than the session whose pane it is
@@ -421,7 +459,7 @@ func renderForward(raw []byte) (line string, pct float64, model string, tokens i
 	// path and its failure posture is otherwise silent, so the pane is
 	// the only place a human will see that the cross-check tripped. A
 	// silent blank would look like an ordinary gap in the feed.
-	if mine, ok := recomputeUsedPercent(p.ContextWindow); ok && math.Abs(mine-pct) > harnessPercentTolerance {
+	if _, mine, refused := judgeContext(p.ContextWindow); refused {
 		return withAcct(fmt.Sprintf("%s · CTX ? harness %.0f%% vs recomputed %.0f%% · $%.2f",
 			orUnknown(p.Model.DisplayName), pct, mine, p.Cost.TotalCostUSD)), 0, "", 0, 0, false
 	}
@@ -509,8 +547,27 @@ func newCtxForwardCmd() *cobra.Command {
 			windows := claudeAccountWindows(raw)
 			stamp := observationStamp(filepath.Dir(socket), workspace, session, windows, time.Now().UTC())
 			sendAccountLimits(socket, workspace, session, windows, stamp)
-			if !send {
+			// A doubted context figure withholds the percentage's standing and
+			// nothing else: the tokens, totals and version still go.
+			var j statuslinePayload
+			var matched string
+			var mine float64
+			var refused bool
+			if json.Unmarshal(raw, &j) == nil && len(j.Tasks) == 0 {
+				matched, mine, refused = judgeContext(j.ContextWindow)
+			}
+			if !send && !refused {
 				return nil
+			}
+			if refused {
+				model = j.Model.DisplayName
+				tokens, _ = occupancyTokens(j.ContextWindow)
+				window = j.ContextWindow.ContextWindowSize
+			}
+			// Against the model window, whichever window matched: the wire
+			// percentage, tokens and window always agree with each other.
+			if refused || matched == api.ContextWindowAutoCompact {
+				pct = mine
 			}
 			// The constructor reads the token marvel minted for this
 			// session at spawn. It is what lets the daemon tell this
@@ -519,6 +576,7 @@ func newCtxForwardCmd() *cobra.Command {
 			// tokens existed) the daemon admits the beat and says so on
 			// the ring.
 			p := api.NewHeartbeatRequest(workspace+"/"+session, pct, model)
+			p.ContextRefused, p.ContextWindowMatched = refused, matched
 			// The numerator and the denominator behind the harness's own
 			// percentage. Forwarding both turns this into a GRADED reading:
 			// UpdateSessionHeartbeat routes the window through usage.Resolve

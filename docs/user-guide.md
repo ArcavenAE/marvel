@@ -673,6 +673,15 @@ install by hand.
 
 What to know before relying on it:
 
+- **Two windows are accepted.** `ctx-forward` checks Claude Code's
+  percentage against the model window and, when the seat has a smaller
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, against that one too. `CTX%` is always
+  against the window marvel resolves, so it can read about half of what the
+  pane shows.
+- **A percentage that matches neither is in doubt.** `CTX%` reads with a `?`
+  after it (`24%?`, or `?` alone). The token count, cost and version are
+  still recorded, the beat still counts as a heartbeat, and the tokens can
+  still arm a context-pressure shift.
 - **The main hook carries `refreshInterval = 15`.** Statusline updates
   are event-driven and go quiet between prompts, so without the interval
   an idle session would stop beating and starve a heartbeat healthcheck

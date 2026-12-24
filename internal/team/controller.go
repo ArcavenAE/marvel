@@ -2544,11 +2544,17 @@ roles:
 				// Handoff-first (marvel#442, the operator's ruling of 2026-10-04):
 				// no handoff is worse than autocompaction, so pressure asks and
 				// never shifts by itself.
+				// Tokens are measured even when the harness's percentage is in
+				// doubt, so they arm the trigger, and the detail says so.
+				doubt := ""
+				if sess.ContextInDoubt {
+					doubt = " (context percentage in doubt)"
+				}
 				c.requestHandoff(t, role, cond, sess, handoffAsk{
 					notice: pressureNotice,
 					origin: NoticeContextPressure,
-					detail: fmt.Sprintf("session %s at %d/%d tokens, remainder %d <= headroom %d",
-						sessKey, tokens, limit, limit-tokens, cond.HeadroomTokens),
+					detail: fmt.Sprintf("session %s at %d/%d tokens, remainder %d <= headroom %d%s",
+						sessKey, tokens, limit, limit-tokens, cond.HeadroomTokens, doubt),
 				}, now)
 				continue roles
 			case api.ShiftTriggerMaxAge:
