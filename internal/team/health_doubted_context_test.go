@@ -8,7 +8,7 @@ import (
 )
 
 // A seat whose every beat marks its context refused is alive: its heartbeat
-// health check stays healthy, and its tokens can still arm a pressure shift.
+// health check stays healthy, and its tokens still arm a pressure shift.
 // The daemon side of this holds with or without the flag being read; the test
 // keeps it that way.
 func TestHealthStaysHealthyOnDoubtedBeatsOnly(t *testing.T) {
@@ -52,5 +52,13 @@ func TestHealthStaysHealthyOnDoubtedBeatsOnly(t *testing.T) {
 	}
 	if got.HealthState != api.HealthHealthy || got.FailureCount != 0 {
 		t.Errorf("health = %s, failures %d, want healthy and 0", got.HealthState, got.FailureCount)
+	}
+	team, err := store.GetTeam("test-doubted/squad")
+	if err != nil {
+		t.Fatalf("get team: %v", err)
+	}
+	over, tokens, _, ok := ctrl.firstSessionOverRemainder(&team, &team.Roles[0], 200000)
+	if !ok || over != key || tokens != 900000 {
+		t.Errorf("over the headroom = %q, %d, %v, want %q, 900000, true", over, tokens, ok, key)
 	}
 }

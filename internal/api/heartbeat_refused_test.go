@@ -39,7 +39,7 @@ func TestHeartbeatRefusedContextIsStoredInDoubt(t *testing.T) {
 	good.ContextTokens, good.ContextWindow, good.ContextWindowMatched = 240000, 1000000, ContextWindowAutoCompact
 	got := sendBeat(t, s, good)
 	if got.ContextTokens != 240000 || got.ContextPercent != 24 || got.ContextInDoubt || got.ContextWindowMatched != ContextWindowAutoCompact {
-		t.Fatalf("reading = %d tokens, %v%%, doubt %v, matched %q, want 240000, 24, false, auto-compact",
+		t.Errorf("reading = %d tokens, %v%%, doubt %v, matched %q, want 240000, 24, false, auto-compact",
 			got.ContextTokens, got.ContextPercent, got.ContextInDoubt, got.ContextWindowMatched)
 	}
 
@@ -61,8 +61,13 @@ func TestHeartbeatRefusedContextIsStoredInDoubt(t *testing.T) {
 		t.Errorf("cost after an empty beat = %v, want 3.5", got.CostTotalUSD)
 	}
 
-	if got = sendBeat(t, s, good); got.ContextInDoubt {
-		t.Errorf("a trusted beat left the reading in doubt")
+	got = sendBeat(t, s, good)
+	if got.ContextInDoubt || got.ContextTokens != 240000 || got.ContextPercent != 24 {
+		t.Errorf("trusted beat after doubt = %d, %v%%, doubt %v, want 240000, 24, false", got.ContextTokens, got.ContextPercent, got.ContextInDoubt)
+	}
+	// With nothing in doubt a 0 percent beat is stored as it always was.
+	if got = sendBeat(t, s, zero); got.ContextPercent != 0 || got.ContextTokens != 0 {
+		t.Errorf("an ordinary empty beat = %v%%, %d, want 0 and 0", got.ContextPercent, got.ContextTokens)
 	}
 }
 

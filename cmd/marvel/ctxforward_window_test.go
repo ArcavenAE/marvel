@@ -71,7 +71,7 @@ func TestCtxForwardAcceptsThePercentageOfEitherWindow(t *testing.T) {
 // version, with the context marked refused. A bad or missing compaction window matches
 // nothing.
 func TestCtxForwardSendsTotalsWhenTheContextIsInDoubt(t *testing.T) {
-	for _, env := range []string{"", "abc", "-500000", "0", "2000000", "300000"} {
+	for _, env := range []string{"", "abc", "-500000", "0", "2000000", "300000", "480000", "520000"} {
 		t.Run("window="+env, func(t *testing.T) {
 			t.Setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", env)
 			hb, ok := forwardedBeat(t, windowPayload(240000, 48))
