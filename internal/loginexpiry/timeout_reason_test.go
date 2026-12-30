@@ -72,7 +72,7 @@ func TestAskCutOffByTheBoundReportsTimedOut(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			marker := filepath.Join(t.TempDir(), "exited")
-			prog := stub(t, fmt.Sprintf(`exec '%s' %s '%s' %s %s`, os.Args[0], lateExitArg, marker, bound, c.group))
+			prog := stub(t, fmt.Sprintf(`exec '%s' %s '%s' %s %s`, os.Args[0], lateExitArg, marker, bound+500*time.Millisecond, c.group))
 
 			rd, err := Ask(context.Background(), prog, "", bound)
 
