@@ -475,9 +475,6 @@ type Service struct {
 	body *yaml.Node
 	// bus is the provider body of a lifted bus: block.
 	bus *Bus
-	// Extra keeps the keys this release does not know, so Save writes them
-	// back.
-	Extra map[string]any `yaml:",inline"`
 }
 
 // UnmarshalYAML decodes the common fields and keeps the mapping, so the
