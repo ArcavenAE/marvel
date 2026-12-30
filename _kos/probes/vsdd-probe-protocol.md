@@ -184,8 +184,8 @@ rc.25's workflow asks for three model families (Claude, GPT-5.4 and Gemini) at t
 | the reasons name | the run is |
 |---|---|
 | a model family, alone or with anything else | a model-gate stop |
-| MCP servers, and no model family | an MCP stop |
-| neither, for example only a missing tool or key | an ordinary stall |
+| MCP servers and nothing else | an MCP stop |
+| anything else, such as a missing tool or key, with or without MCP servers | an ordinary stall |
 
 When the reasons name both a model family and MCP servers, the run is a model-gate stop, because MCP servers alone would not have cleared the gate. It is counted once. The table of MCP stops shows, beside its own count, how many model-gate stops also named MCP servers.
 
@@ -208,7 +208,7 @@ A run that goes on past a gate is not this outcome. Its record says what the age
 - The smoke result goes to director before any pilot spend, and the pilot also needs the operator's word on its cost.
 - If the smoke run stops over MCP servers, alone or with a model family, the no-servers setting goes back to director before the pilot.
 
-**A run that waits for a person. PROPOSED, NOT YET RULED.** Nobody answers it. When no session of the run has made a model request or had a tool call running for 30 minutes, and no usage-limit or rate-limit retry is under way, the probe operator ends the run: it stops every live session of the run's team and confirms each one is terminal. The run is then classed by what it was waiting on: a model-gate stop or an MCP stop if it meets the tests above, otherwise an ordinary stall. Its record says the operator ended it, because marvel may then show it as crashed. Either way it counts at its full cost and is not retried.
+**A run that waits for a person. PROPOSED, NOT YET RULED.** Nobody answers it. When no session of the run has made a model request or had a tool call running for 30 minutes, and no usage-limit or rate-limit retry is under way, the probe operator ends the run: it stops every live session of the run's team and confirms each one is terminal. The run is then classed by what it was waiting on: a model-gate stop or an MCP stop if it meets the tests above, otherwise an ordinary stall. Its record says the probe operator ended it, because marvel may then show it as crashed. Either way it counts at its full cost and is not retried.
 
 **Branch seats do not run the preflight.** In arm B it belongs to the orchestrator seat. A branch seat is told to run only `per-story-delivery.md` step 2, items a to g, for its own stories (brief s3). The preflight is not among them: it comes earlier, as step P3-01 of `greenfield-sequence.md`. Phase 4 also runs in the orchestrator seat. Nothing technical prevents a branch seat from starting a preflight, so the step trace is checked for one, and any found is a fidelity record.
 
