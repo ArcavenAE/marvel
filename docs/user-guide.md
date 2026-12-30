@@ -1276,7 +1276,7 @@ accounts arrives. A disabled policy is not evaluated.
 
 ```sh
 marvel get failovers                  # ON, DECISION, READING and PROPOSED per policy
-marvel describe failover demo/nights  # the policy and its last 20 decisions
+marvel describe failover demo/nights  # the policy and its last 20 changes
 marvel events                         # failover.proposed, failback.proposed, failover.proposal-ended
 ```
 
@@ -1298,6 +1298,10 @@ not a number of moves. With `when: reset` a failback proposal rests on the reset
 recorded at failover and has no percentage (section 6 of the design). Read
 `decisions.jsonl` to judge a week of dry run. `get failovers` shows dashes after
 a restart until the first evaluation.
+
+A line that cannot be written is kept and retried, and `get failovers` shows
+`(2 lines owed)` beside the decision until it is written. A dry-run decision
+line owed when the daemon stops may be lost.
 
 Readings come from the seats running on an account. An account no seat runs on
 has none, so it shows `no-reading` or `stale` and is never proposed as a metered

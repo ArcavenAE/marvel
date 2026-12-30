@@ -42,21 +42,32 @@ const (
 // failoverPolicyState is what the evaluator remembers of one policy.
 type failoverPolicyState struct {
 	evaluation *api.FailoverEvaluation
-	// recent is the newest failoverRecentKept lines of the decision log, oldest
-	// first.
+	// recent is the newest failoverRecentKept changes in the decision log,
+	// oldest first; an hourly repeat is not one.
 	recent []api.FailoverRecord
+	// lastAt is the time of the last decision line, repeat or change.
+	lastAt time.Time
 	// proposal is the open proposal, nil when there is none.
 	proposal *api.FailoverRecord
 	// saidAt is when the open proposal was last put on the event ring.
 	saidAt time.Time
-	// owed is the log lines not yet written, oldest first.
-	owed []failoverLine
+	// owed is each log's lines not yet written, oldest first.
+	owed map[string][]api.FailoverRecord
 }
 
-// failoverLine is one record and the log it belongs in.
-type failoverLine struct {
-	file   string
-	record api.FailoverRecord
+// owedLines is how many lines the policy's logs are behind.
+func (st *failoverPolicyState) owedLines() int {
+	n := 0
+	for _, lines := range st.owed {
+		n += len(lines)
+	}
+	return n
+}
+
+// sameFailoverDecision reports whether b says nothing a does not: a new
+// percentage or age alone is no change.
+func sameFailoverDecision(a, b api.FailoverRecord) bool {
+	return a.Decision == b.Decision && a.Detail == b.Detail && a.From == b.From && a.To == b.To && a.On == b.On && a.Mode == b.Mode
 }
 
 // failoverEvaluator holds the per-policy state. dir is the root of the logs,
@@ -77,7 +88,14 @@ func (e *failoverEvaluator) state(p api.Failover) *failoverPolicyState {
 	if st, ok := e.policies[p.Key()]; ok {
 		return st
 	}
-	st := &failoverPolicyState{recent: e.read(p, failoverDecisionsFile)}
+	st := &failoverPolicyState{owed: map[string][]api.FailoverRecord{}}
+	logged := e.read(p, failoverDecisionsFile)
+	for i, r := range logged {
+		if i == 0 || !sameFailoverDecision(logged[i-1], r) {
+			st.recent = append(st.recent, r)
+		}
+		st.lastAt = r.At
+	}
 	st.recent = st.recent[max(0, len(st.recent)-failoverRecentKept):]
 	if lines := e.read(p, failoverProposalsFile); len(lines) > 0 {
 		if last := lines[len(lines)-1]; last.Event == failoverProposalEntered {
@@ -127,22 +145,24 @@ func (e *failoverEvaluator) read(p api.Failover, file string) []api.FailoverReco
 	return out
 }
 
-// record puts a line behind any the policy still owes and writes what it can.
+// record puts a line behind any its log still owes and writes what it can.
 func (e *failoverEvaluator) record(p api.Failover, st *failoverPolicyState, file string, r api.FailoverRecord) {
-	st.owed = append(st.owed, failoverLine{file, r})
+	st.owed[file] = append(st.owed[file], r)
 	e.flush(p, st)
 }
 
-// flush writes the owed lines in order. A write that fails is said in the
-// daemon log; that line and those after it wait for the next evaluation.
+// flush writes each log's owed lines in order. A write that fails is said in
+// the daemon log; that line and those after it in the same log wait for the
+// next evaluation.
 func (e *failoverEvaluator) flush(p api.Failover, st *failoverPolicyState) {
-	for len(st.owed) > 0 {
-		l := st.owed[0]
-		if err := e.append(p, l.file, l.record); err != nil {
-			log.Printf("warning: failover %s: append to %s: %v", p.Key(), l.file, err)
-			return
+	for _, file := range []string{failoverDecisionsFile, failoverProposalsFile} {
+		for len(st.owed[file]) > 0 {
+			if err := e.append(p, file, st.owed[file][0]); err != nil {
+				log.Printf("warning: failover %s: append to %s: %v", p.Key(), file, err)
+				break
+			}
+			st.owed[file] = st.owed[file][1:]
 		}
-		st.owed = st.owed[1:]
 	}
 }
 
@@ -206,11 +226,14 @@ func (e *failoverEvaluator) endProposal(em events.Emitter, p api.Failover, st *f
 	})
 }
 
-// keep adds a line to the decision log and to the ones describe gives.
+// keep adds a line to the decision log, and a change to what describe gives.
 func (e *failoverEvaluator) keep(p api.Failover, st *failoverPolicyState, r api.FailoverRecord) {
 	e.record(p, st, failoverDecisionsFile, r)
-	st.recent = append(st.recent, r)
-	st.recent = st.recent[max(0, len(st.recent)-failoverRecentKept):]
+	st.lastAt = r.At
+	if n := len(st.recent); n == 0 || !sameFailoverDecision(st.recent[n-1], r) {
+		st.recent = append(st.recent, r)
+		st.recent = st.recent[max(0, len(st.recent)-failoverRecentKept):]
+	}
 }
 
 // observe takes one decision of an enabled policy: it keeps it, logs a change
@@ -222,10 +245,7 @@ func (e *failoverEvaluator) observe(em events.Emitter, p api.Failover, on string
 		At: now, Decision: dec.String(), Detail: dec.Detail, Mode: p.Mode, On: on,
 		From: dec.From, To: dec.To, Percent: dec.Percent, ReadAt: dec.ReadAt, ResetsAt: dec.ResetsAt,
 	}
-	same := func(o api.FailoverRecord) bool {
-		return o.Decision == rec.Decision && o.Detail == rec.Detail && o.From == rec.From && o.To == rec.To && o.On == rec.On && o.Mode == rec.Mode
-	}
-	if n := len(st.recent); n == 0 || !same(st.recent[n-1]) || now.Sub(st.recent[n-1].At) > failoverRepeatAfter {
+	if n := len(st.recent); n == 0 || !sameFailoverDecision(st.recent[n-1], rec) || now.Sub(st.lastAt) > failoverRepeatAfter {
 		e.keep(p, st, rec)
 	}
 
@@ -340,7 +360,12 @@ func (d *Daemon) failoverViews() []api.FailoverView {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for i := range views {
-		if st, ok := e.policies[views[i].Key()]; ok && st.evaluation != nil && views[i].Enabled {
+		st, ok := e.policies[views[i].Key()]
+		if !ok {
+			continue
+		}
+		views[i].OwedLines = st.owedLines()
+		if st.evaluation != nil && views[i].Enabled {
 			ev := *st.evaluation
 			views[i].Evaluation = &ev
 		}

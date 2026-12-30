@@ -37,6 +37,12 @@ func printFailovers(data json.RawMessage) error {
 			accounts[i] = tally.key(a)
 		}
 		on, decision, reading, proposed := evaluationCells(p.Evaluation, &tally)
+		switch {
+		case p.OwedLines == 1:
+			decision += " (1 line owed)"
+		case p.OwedLines > 1:
+			decision += fmt.Sprintf(" (%d lines owed)", p.OwedLines)
+		}
 		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", tally.key(p.Name), scope, tally.draw(p.Status()), holdCell(p, &tally), on, decision, reading, proposed, strings.Join(accounts, ","), tally.draw(p.Action))
 	}
 	return flushWithNote(w, os.Stdout, &tally)

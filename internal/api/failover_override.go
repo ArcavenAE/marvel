@@ -228,6 +228,8 @@ type FailoverView struct {
 	// Evaluation is what the daemon's last evaluation of the policy said,
 	// absent before the first one and for a disabled policy.
 	Evaluation *FailoverEvaluation `json:"evaluation,omitempty"`
+	// OwedLines is how many lines the policy's logs could not yet be written.
+	OwedLines int `json:"owed_lines,omitempty"`
 }
 
 // FailoverEvaluation is one evaluation of a policy: the decision, the reading
