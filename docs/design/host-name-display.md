@@ -11,7 +11,7 @@ It is built as one chain, in this order:
 
 - **A.** The daemon reports its computer's name. `describe daemon`, the `get sessions` header and `get vitals` show it.
 - **B.** `get sessions` gains an optional `hostname` column, and `--columns cluster` shows the name when one cluster is read.
-- **C.** `get vitals` across clusters groups by computer: the computer's figures once, seat memory added up, as a range where two clusters may be one daemon.
+- **C.** `get vitals` across clusters groups by computer: the computer's figures once, seat memory added up, or `unknown` where two clusters may be one daemon.
 
 Not in scope: a Host resource, a new default column, and choosing which computer a team runs on.
 
@@ -71,7 +71,7 @@ It is read once at daemon start, and again on request if that read failed. An em
 
 The `host.vitals` reply becomes the snapshot's fields plus one `identity` object: the hashed boot id, the daemon's pid and its start time. The client decodes the two into separate values and prints only the snapshot. The JSON views cannot print the identity, because the type they print does not hold it. An older client ignores the object.
 
-A malformed `identity` counts as no id: the snapshot still prints and the cluster stands alone. Its decode error can quote the value, so that error is dropped and never reaches a cause, an error or a log.
+A malformed `identity`, or one whose pid or start time is missing or zero, counts as no id: the snapshot still prints and the cluster stands alone. Its decode error can quote the value, so that error is dropped and never reaches a cause, an error or a log.
 
 The pid and start time are the ones `version` reports. The client also keeps the verified host key of each vitals read, as `get sessions` does, because section 3.3 needs it.
 
@@ -81,36 +81,36 @@ The snapshot gains two optional fields, `seat_count` and `seat_rss_bytes`. Today
 
 1. A cluster that gave no answer keeps its GAP line, outside every group. Its computer is unknown.
 2. Clusters with equal, non-empty ids form one group. A cluster with no id stands alone.
-3. **One daemon, proven.** Two members are one daemon only when they share evidence a daemon cannot forge, and then report the same pid and start time. The evidence is the one `samedaemon.go` uses: the same address, the same socket inode or the same verified host key. Its seats count once, from the newer sample, and the output says `b is the same daemon as a`.
-4. **Maybe one daemon.** Two members that share the evidence or the pid, but do not meet rule 3, are never merged. The output says `b may be the same daemon as a`, and the seat sum is a range (section 3.4).
+3. **One daemon, proven.** Two members are one daemon only when they share evidence a daemon cannot forge, and then report the same pid and start time. The evidence is the one `samedaemon.go` uses: the same address, the same socket inode, or the same verified host key and remote path. Its seats count once, from the newer sample, and the output says `b is the same daemon as a`.
+4. **Maybe one daemon.** Two members that share the evidence or the pid, but do not meet rule 3, are never merged. The output says `b may be the same daemon as a`, and the group's seat count and memory print `unknown` (section 3.4).
 5. Any other two members are two daemons, and their seats are added.
 
 Rule 4 covers three cases:
 
 - One daemon reached by its socket and by `mrvl://`. The two give different evidence, a socket inode and a host key, so nothing proves they are one, although pid and start time agree.
 - A daemon that re-executed between the two reads: same pid, different start time.
-- Two containers under one kernel whose daemons have the same pid.
+- Two containers under one kernel whose daemons have the same pid. That is common, since both are often pid 1, so such a group often prints `unknown` even when the daemons are separate.
 
 ### 3.4 What a group prints
 
 | Rows | Source |
 |---|---|
 | swap, memory pressure, fseventsd, load, CPU | the member with the newest sample, named with its age; rows are never mixed across members |
-| seat memory | added across members, naming the clusters counted; a range when rule 4 applies |
+| seat memory | added across members, naming the clusters counted; `unknown` when rule 4 applies |
 | process RSS, disk free, login expiry, orphan CPU, orphan memory, and any row name the client does not know | one row per cluster, labelled |
 | top processes | each cluster's own list, labelled |
 | orphans | each cluster's own list, labelled, with no group total |
 
-Each daemon samples once a minute, so members can be about a minute apart. That is why one member supplies all of the computer's figures. Process RSS and the top list are per cluster because a daemon in a container sees only that container's processes, so one member's figures could hide another's breach.
+Each daemon samples once a minute, so members can be about a minute apart. That is why one member supplies all of the computer's figures. Process RSS and the top list are per cluster because a daemon in a container sees only that container's processes, so one member's figures could hide another's breach. Entries proven to be one daemon print their per-cluster rows once, under both names.
 
 **Which name the heading shows.** The heading and the JSON `hostname` show the name reported by the member in `figures_from`, and any member that reported a different name is listed with it: `computer box-one (a, b), b reports box-two`. If that member reported no name, the heading says `host not reported` and the key is absent. The newest sample supplies the figures, and on a tie the cluster named first does.
 
-**The seat range.** Members linked by rule 4, directly or through another member, form a set. The high figure adds every member. The low figure takes only the largest member of each set, as if the set were one daemon. Count and memory are worked out separately. If `a` and `b` may be one daemon with 3 seats, the line reads `3 to 6 seats, 12.0 to 24.0 GiB, b may be the same daemon as a`, with no percentage. The range is printed even when a re-executed daemon's own two figures differ.
+**One number or `unknown`.** Proven entries are folded into one daemon first. If any two of the daemons left may be one (rule 4), the line reads `seat memory unknown: b may be the same daemon as a`, with no count and no figure. This holds even when every daemon has reported: one daemon reached by its socket and by `mrvl://` answers twice, and a plain sum would count its seats twice. Otherwise the line is one number.
 
 Three things would be false without care:
 
 - **SEAT in the top list.** A daemon knows only its own seats, so another cluster's seat would show `-`, which reads as "not a seat". In a group of several daemons an unmatched row shows `?`, and the list's label says whose seats it knows: `top processes, a (seats known to a only)`.
-- **A partial seat sum.** If a member has vitals off, has not sampled or sent no figure, the line says `at least` and names it, and the percentage is dropped. With a range as well, it says `at least` and the low figure only. A daemon still adopting its seats is one of these: its sampling loop starts after adoption ends, so it has no sample to send. The sum is never called "all seats on this computer": the client knows only the clusters in its config.
+- **A partial seat sum.** If a member has vitals off, has not sampled or sent no figure, the line says `at least` and names it, and the percentage is dropped. A daemon still adopting its seats is one of these: its sampling loop starts after adoption ends, so it has no sample to send. When a pair is in doubt, the line says `unknown` instead. The sum is never called "all seats on this computer": the client knows only the clusters in its config.
 - **Old orphans.** When a daemon cannot read the process table it keeps its last orphan list under a new sample time. A member whose orphan rows read `gap` prints no orphan list.
 
 If no member has sampled, the group prints no figures and says why. A group of one prints as today, with its name.
@@ -123,10 +123,10 @@ Existing keys stay as they are. Each snapshot in `vitals` gains the two optional
 {"hostname": "box-one", "clusters": ["a", "b"], "figures_from": "a",
  "other_hostnames": [{"cluster": "b", "hostname": "box-two"}],
  "same_daemon": [], "maybe_same_daemon": [["a", "b"]],
- "seats": {"count_min": 3, "count_max": 6, "rss_bytes_min": 12884901888, "rss_bytes_max": 25769803776, "complete": true}}
+ "seats": {"complete": false}}
 ```
 
-`same_daemon` and `maybe_same_daemon` list sets of clusters. The two ends of a range are equal when nothing is in doubt. `complete` is false when the text says `at least`, and the high figure is then not a limit.
+`same_daemon` and `maybe_same_daemon` list sets of clusters. Here `a` and `b` may be one daemon, so `seats` has no figures. With nothing in doubt it reads `{"count": 5, "rss_bytes": 21474836480, "complete": true}`. `complete` is false when the text says `at least` or `unknown`.
 
 Membership shows the grouping, so no reader needs the id.
 
@@ -163,12 +163,12 @@ None of these tests exists yet. A test marked *guard* would pass on main once ad
 | `TestVitalsGroupUsesTheNewestSample` | same | the newest member's figures, with its cluster named |
 | `TestVitalsGroupMarksAPartialSeatSum` | same | `at least`, the missing member named, no percentage; zero seats is not missing |
 | `TestVitalsGroupCountsAProvenDaemonOnce` | same | one socket under two names, equal pid and start time: 3 seats read 3 |
-| `TestVitalsGroupPrintsARangeWhenOneDaemonIsNotProven` | same | equal pid and start time with no shared evidence, and equal pid with another start time: each reads 3 to 6, never 3 or 6 alone |
+| `TestVitalsGroupSeatsAreUnknownWhenOneDaemonIsNotProven` | same | three cases, each `unknown` with its reason and no `count` or `rss_bytes`: equal pid and start time with no shared evidence; equal pid, another start time, 5 seats then 2; a proven pair plus a third entry that may be the same daemon |
 | `TestVitalsGroupNamesTheFiguresMember` | same | two names: heading and `hostname` follow `figures_from`, the other is listed; swapping which sample is newer swaps them |
-| `TestVitalsGroupKeepsProcessRowsPerCluster` | same | the older member's process RSS breach and its top list still print |
+| `TestVitalsGroupKeepsProcessRowsPerCluster` | same | the older member's process RSS breach and its top list still print, and `computers` has one entry for both clusters |
 | `TestVitalsGroupLabelsWhatOneDaemonCannotKnow` | same | `?` for an unmatched seat; no orphan list from a member whose orphan rows are `gap`; login expiry kept per cluster |
 | `TestVitalsNeverPrintsTheIdentity` | same | sentinel id, pid and start time appear in no text or JSON view, while `computers` groups the clusters |
-| `TestVitalsMalformedIdentityIsNoID` | same | a malformed identity holding a sentinel: the figures print, the cluster stands alone, the sentinel is in no output, error or log |
+| `TestVitalsMalformedIdentityIsNoID` | same | a malformed identity holding a sentinel: the figures print, `computers` has an entry for that cluster alone, the sentinel is in no output, error or log |
 | `TestSnapshotCarriesSeatCountAndBytes` | `internal/hostvitals/vitals_memory_test.go` | set from the table, absent when it was not read |
 | `TestBootIDIsHashedAndNeverEmpty` | new, beside the reader | same input, same value; the raw value never appears; empty, zero and failed reads give none |
 | `TestBootIDReadsOnlyTheBootSource` | same | the fake fails on any other source, so `kern.uuid` cannot return |
@@ -198,3 +198,4 @@ Additive on the wire: older clients and older daemons keep working, and existing
 - No Linux host was used. The Linux facts come from the code and general knowledge, including how containers and cloned machines behave.
 - The boot id was seen to hold across sleep on one Mac only.
 - Nothing was run with two daemons on one computer.
+- The boot id is the daemon's own word. A false one can join a group and supply its figures and heading, so the grouping is for reading and is not proof.
