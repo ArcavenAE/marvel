@@ -18,6 +18,7 @@ priced at the 5-minute rate (the pin makes 1-hour writes under 0.1%).
 import argparse
 import json
 import os
+import re
 import sys
 from decimal import Decimal as D
 
@@ -30,6 +31,7 @@ CLASSES = ledger.CLASSES
 MILLION = D(1000000)
 OTEL_CLASSES = ("input", "creation", "read", "output")
 REFUSED = 4
+DATE_SUFFIX = re.compile(r"-[0-9]{8}")
 
 
 class InputError(Exception):
@@ -53,8 +55,9 @@ def load_prices(path):
 
 
 def price_key(model, table):
-    for prefix, name in table.match:
-        if model.startswith(prefix):
+    # the listed id, or that id plus a date: a later model must not take an earlier one's price
+    for listed, name in table.match:
+        if model == listed or (model.startswith(listed) and DATE_SUFFIX.fullmatch(model[len(listed):])):
             return name
     return None
 
