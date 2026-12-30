@@ -1,7 +1,7 @@
 # Which computer a cluster runs on: design and build plan
 
 - **Status:** Proposal, 2026-12-30, for review. It changes no code.
-- **Asked for in:** #1413 (the `hostname` column). Parts A and C have no issue yet.
+- **Asked for in:** #1881 (A), #1413 (B, the `hostname` column) and #1882 (C).
 - **How it was made:** a three-round design panel (reliability, security, runtime platform, test architecture). Code claims that decide something here were checked against the source; section 7 lists what was not.
 - **Code read at:** marvel `9fc9cad4`.
 
