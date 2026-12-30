@@ -16,7 +16,8 @@ A second set ships: `claude/2.1.310/dev-channels-consent`, a `parked` pattern
 with reason `other` for the development-channels consent prompt a seat shows at
 startup, captured on 2026-10-24 from three seats on 2.1.310. It covers 2.1.310
 only. Its reason is `other` because none of trust, permission or update names
-that prompt.
+that prompt. The same prompt ships again as `claude/2.1.345` and
+`claude/2.1.358`, each from its own capture and covering that version only.
 
 A pattern may carry `state: parked` and a `reason` (trust, permission, update or
 other) for a harness waiting at a prompt that needs a person; with no `state` it

@@ -47,6 +47,11 @@ type Deps struct {
 	Sleep func(time.Duration)
 }
 
+// Look reads the pane afresh and classifies it, for the same harness version as
+// the verdict the answer was handed. It errors when the screen cannot be read or
+// the version is no longer that one.
+type Look func() (screen string, res panestate.Result, err error)
+
 // Answerer answers the prompt once per seat per appearance. A seat is its key
 // together with its creation time and pane, so a seat deleted and recreated under
 // the same key is a new seat and is answered on its own.
@@ -72,7 +77,7 @@ func New(d Deps) *Answerer {
 // Parked is called when the watchdog reads a seat as parked, with the captured
 // screen and the verdict. It does nothing for any verdict but a parked
 // PatternID, and it acts once per appearance of the prompt.
-func (a *Answerer) Parked(sess api.Session, screen string, res panestate.Result) {
+func (a *Answerer) Parked(sess api.Session, screen string, res panestate.Result, again Look) {
 	if res.State != panestate.StateParked || res.PatternID != PatternID {
 		return
 	}
@@ -91,6 +96,13 @@ func (a *Answerer) Parked(sess api.Session, screen string, res panestate.Result)
 	}
 	if why := refusal(screen); why != "" {
 		a.warn(sess, "dev-channels prompt not answered: "+why+"; nothing was sent")
+		return
+	}
+	// The verdict is from an earlier read. Read again just before the key, and
+	// on a refusal leave the seat unmarked so a later pass can answer it.
+	if why := secondLook(again, res); why != "" {
+		a.Cleared(sess)
+		a.warn(sess, "dev-channels prompt not answered on the second look: "+why+"; nothing was sent")
 		return
 	}
 	if err := a.deps.Send(sess.PaneID); err != nil {
@@ -122,6 +134,23 @@ func (a *Answerer) Forget(seen map[string]bool) {
 			delete(a.done, k)
 		}
 	}
+}
+
+// secondLook is why the key may not go after reading the pane again, or empty
+// when it may: the same prompt at full match, passing the checks the first
+// screen passed. It fails closed.
+func secondLook(again Look, first panestate.Result) string {
+	if again == nil {
+		return "the screen cannot be read again"
+	}
+	screen, res, err := again()
+	switch {
+	case err != nil:
+		return err.Error()
+	case res.State != panestate.StateParked || res.PatternID != first.PatternID || res.Confidence != panestate.ConfHigh:
+		return "the screen is no longer that prompt"
+	}
+	return refusal(screen)
 }
 
 // refusal is why the screen may not be answered, or empty when it may. The one
