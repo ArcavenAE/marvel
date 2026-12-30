@@ -1,6 +1,6 @@
 # Probe brief: vsdd-factory as a marvel team, one session per parallel branch
 
-**Status:** proposed; the operator ruled its open decisions on 2026-10-15, except the probe host. Nothing in this brief has run.
+**Status:** proposed; the operator ruled its open decisions on 2026-10-15 and the probe host on 2026-10-16, on a condition (s0.1, R3). No pilot or series run has started. `vsdd-probe-protocol.md` holds the step-0 reads and records one step-0 smoke run on 2026-11-20, which made model requests.
 **Question:** `_kos/nodes/frontier/question-vsdd-factory-as-marvel-team.yaml`
 **Idea:** `_kos/ideas/vsdd-factory-as-marvel-team-pack.md`
 **Origin:** the operator's idea, worked by a twelve-seat design party on 2026-10-14. Every cite below was checked by one command during that party.
@@ -25,13 +25,13 @@
 
 ## 0.1 Operator rulings
 
-The operator ruled on 2026-10-15. One ruling is still open: R3, the probe host. No step on either track spends on models before R3 is ruled: M3 is track M's first model spend, and B2 is track B's.
+The operator ruled on 2026-10-15, and on R3, the probe host, on 2026-10-16. R3 holds only if three checks on the host pass. No step on either track spends on models until those three checks are recorded as passed, with the date of each, in the `probe host` row of `vsdd-probe-protocol.md`, section 2. M3 is track M's first model spend, and B2 is track B's. The checks need no model request: the signing check is one signed commit made unattended on the host, and S15 repeats it during M3, from a branch seat started by the probe's own daemon. The step-0 smoke run of 2026-11-20 does not stand in for the checks.
 
 | ruling | ruled | gates |
 |---|---|---|
 | R1. Spend | the full ceiling (s11). The pilot card (M6) still reports, and every stop rule in s8.5 still binds | M3 and B2, each track's first model spend; B3 follows B2 |
 | R2. The decision metric | a separate verdict per axis (s9.3, s9.4), not one primary | M1, which freezes it into the protocol |
-| R3. The probe host | **open.** The candidates are two named fleet hosts. The host must keep the account quiet (s6, inter-run gap) and sign unattended (S15) | M3 and B2, since the live tests and the drill run on the probe host |
+| R3. The probe host | corporate, provided its three checks pass: the account, unattended signing and the versions (card vsdd-c6-host, 2026-10-16). The host need not keep the account quiet: the operator dropped that on 2026-11-20, and section 6 of the protocol file says what replaces it | M3 and B2, since the live tests and the drill run on the probe host |
 | R4. The permission mode | `auto`, the same in both arms, with classifier requests metered (s11) | M1 |
 | R5. The marvel CLI surface | the flags and verb in s4, behind an experimental flag | B1 |
 
@@ -51,14 +51,14 @@ Track M (measurement) and track B (the arm B build) start together and join at s
 |---|---|---|---|
 | M1. Pre-register (s8) | this brief merged; R2 and R4 ruled | protocol file at a sha | none |
 | M2. Test project and suite (s9, s12) | M1 | both frozen at a sha; canary planted | none |
-| M3. Smoke (s5) | pack verified; R1 and R3 ruled | every smoke check passes | (a), if hooks cannot load headless |
+| M3. Smoke (s5) | pack verified; R1 ruled; R3 ruled and its three checks recorded as passed | every smoke check passes | (a), if hooks cannot load headless |
 | M3b. Ledger and meter (s10, s11) | M3 | the reader passes its fixture and reconciles one smoke run | none |
 | M4. Seed (s12) | M2, M3 | Phase 2 snapshot at a sha, its wave widths recorded; exit check S8 (resume) | (a), if the seed cannot meet s12 after two revisions of the brief. A brief revision returns the probe to M2; the suite is re-frozen before the next seed. |
 | M4b. Suite mapping | M4 | scenarios tagged with the seed's story ids, or with the brief's features if S8 failed (s12), and frozen; the seed snapshot, or the test project's start commit, fails every scenario | none |
 | M5. Pilot | M3b, M4b; prices frozen; token ceiling set | 3 arm A runs: noise floor per axis, serial estimate per wave | (b), by s8.5's blind stop |
 | M6. Pilot card | M5 | spend; computed n (reported only); the spread with its 80% and 95% intervals; per-run cost and accepted stories, naming any run with zero accepted; the serial estimate beside rate-limit retries in the node; blocks per weekly window the quota allows, and the projected series end date | none; R1 approved the full ceiling, so the series goes on unless a stop rule fires |
 | B1. marvel PR (s4) | R5 ruled | merged and tested | none |
-| B2. Patch and shim (s3, s4) | B1; R1 and R3 ruled | arm B pack at a sha | none |
+| B2. Patch and shim (s3, s4) | B1; R1 ruled; R3 ruled and its three checks recorded as passed | arm B pack at a sha | none |
 | B3. Entry drill (s7) | B2 | D1 to D5 pass | none; a failure is a defect to fix |
 | 8. Fidelity run | M6 go, B3 | one arm B run, outside the statistics; checklist from transcripts | (a), if a step cannot be reproduced |
 | 9. Paired series | 8 | 7 blocks of one run per arm, order by the protocol, no interim looks | none |
@@ -221,7 +221,7 @@ Unit tests (shell, with a fake `marvel` on PATH):
 | S12 | the answer file: a headless run reaches one approval step | it applies the file's answer for that step name |
 | S13 | result-line coverage | subagent tokens appear in the headless result line; if not, the s11 cross-check is main-thread only |
 | S14 | sharing control, run before any other smoke check that makes model requests: after 65 idle minutes on the account, two branch seats with one trivial prompt, the second launched within 60 seconds of the first's first response | the first's first-request read is recorded in the protocol file as the cold reference (s6 gap row), the second's as the sharing ceiling |
-| S15 | signing: a branch seat makes one signed commit unattended in a scratch repository | the commit verifies (`git log --show-signature -1`). If signing needs a touch or fails, the probe stops; signing is never turned off |
+| S15 | signing: a branch seat, started by the probe's own daemon, makes one signed commit unattended in a scratch repository. A commit signed from any other seat on the host does not meet this check | the commit verifies (`git log --show-signature -1`). If signing needs a touch or fails, the probe stops; signing is never turned off |
 
 **5.3 Records per run:**
 - the pack and patch sha256;
@@ -421,20 +421,25 @@ The record comes from transcripts, cross-checked against the headless result lin
 
 **marvel's `max_tokens` is a runaway guard, not the meter.** It sums prompt and output tokens without price weights (`internal/daemon/admission.go:36-39`), and `max_cost_usd` is not implemented (`internal/api/budget.go:68-70`).
 
-**Price table, frozen before the pilot,** from platform.claude.com/docs/en/about-claude/pricing, read 2026-10-14. Per million tokens:
+**Price table, frozen before the pilot,** from platform.claude.com/docs/en/about-claude/pricing, read 2026-10-14 and again on 2026-12-30. Per million tokens:
 
 | model | input | 5m write | 1h write | read | output |
 |---|---|---|---|---|---|
 | Opus 5.5 | $4 | $5 | $8 | $0.20 | $20 |
 | Sonnet 5.5 | $2 | $2.50 | $4 | $0.10 | $10 |
+| Opus 5.6 | $4 | $5 | $8 | $0.20 | $20 |
+| Sonnet 5.6 | $2 | $2.50 | $4 | $0.10 | $10 |
+| Sonnet 5 (the auto mode classifier) | $2 | $2.50 | $4 | $0.20 | $10 |
+
+The probe runs on the 5.6 models (re-pinned 2026-12-30). Their listed prices equal the 5.5 prices in every class, so the budget and ceiling below stand. The Sonnet 5 row is not in `prices.json` yet: `meter.py` matches models by prefix, so a `claude-sonnet-5` entry would also price any later Sonnet 5.x. Until the match is exact, the meter refuses a run that has classifier requests. Both arms run in `auto`, so any run can have them. The exact match is therefore needed before any run that has to be priced, the smoke run included.
 
 The smoke run reads which full model ids the factory's `sonnet` and `opus` aliases resolve to.
 
 **Quota.** The weekly percent is read from an idle interactive seat on the same account, before and after each run, through marvel's account-window reading of the statusline (`cmd/marvel/accountlimits.go`); a stale reading is marked stale. It is attributed only when no other session used the account during the run.
 
-**Budget (inferred; the pilot replaces it).** About 385M read, 14.6M 5-minute write and 1M output tokens per full run gives $85 (all Sonnet 5.5) to $170 (all Opus 5.5). The seed lowers series runs, which start at Phase 3.
+**Budget (inferred; the pilot replaces it).** About 385M read, 14.6M 5-minute write and 1M output tokens per full run gives $85 (all Sonnet 5.6) to $170 (all Opus 5.6). The seed lowers series runs, which start at Phase 3.
 
-**Ceiling, approved by R1:** 3 pilot and 14 series runs, plus the seed, fidelity, reference and drill runs, about 21 full-run equivalents; 3 spares for voided blocks and seed revisions; and the defaults block's 2 runs at the 1-hour write rate. That is about 26 full-run equivalents: $2,254 (all Sonnet 5.5) to $4,508 (all Opus 5.5), from 24 runs at $85 and $170 plus the defaults block's 2 runs at $107 and $214, an upper bound since series runs start at Phase 3. Each voided block or seed revision draws on the spares, and the pilot card reports the spares left.
+**Ceiling, approved by R1:** 3 pilot and 14 series runs, plus the seed, fidelity, reference and drill runs, about 21 full-run equivalents; 3 spares for voided blocks and seed revisions; and the defaults block's 2 runs at the 1-hour write rate. That is about 26 full-run equivalents: $2,254 (all Sonnet 5.6) to $4,508 (all Opus 5.6), from 24 runs at $85 and $170 plus the defaults block's 2 runs at $107 and $214, an upper bound since series runs start at Phase 3. Each voided block or seed revision draws on the spares, and the pilot card reports the spares left.
 
 Before the pilot, the pilot ceiling is the smoke runs, arm B's live tests and entry drill, the seed and 3 runs, priced at the all-Opus figure ($680 for the seed and 3 runs), and re-priced once the smoke, live-test and drill counts are in the protocol file. The ceiling is re-stated before the first block from the pilot's median for arm A and the fidelity run for arm B, with cache deaths per run (s10, output 5) shown for each. Reaching it pauses the series for an operator card (s8.5).
 
