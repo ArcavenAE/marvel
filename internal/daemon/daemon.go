@@ -2190,14 +2190,19 @@ func (d *Daemon) handleScale(params json.RawMessage) daemonrpc.Response {
 	// instead of "role not found". The scan reads the snapshot GetTeam
 	// already returned.
 	old := -1
+	var unknown []string
 	for _, r := range t.Roles {
 		if r.Name == p.Role {
-			old = r.Replicas
+			old, unknown = r.Replicas, r.UnknownKeys
 			break
 		}
 	}
 	if old < 0 {
 		return daemonrpc.Response{Error: fmt.Sprintf("role %s not found in team %s", p.Role, p.TeamKey)}
+	}
+	// Nothing could bring back a seat a scale-down of a held role ended.
+	if len(unknown) > 0 && p.Replicas < old {
+		return daemonrpc.Response{Error: fmt.Sprintf("team %s: role %s is held for keys this release does not know (%s); it cannot be scaled down", p.TeamKey, p.Role, strings.Join(unknown, ", "))}
 	}
 
 	// Structural validity first, before admission and before anything

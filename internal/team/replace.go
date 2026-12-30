@@ -411,6 +411,10 @@ func (c *Controller) advanceReplacements(t *api.Team) {
 }
 
 func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Replacement) {
+	// A held role's pair stays as it is until the hold ends.
+	if heldForKeys(role) {
+		return
+	}
 	now := c.nowUTC()
 	pred, perr := c.store.GetSession(e.Predecessor)
 	succ, serr := c.store.GetSession(e.Successor)

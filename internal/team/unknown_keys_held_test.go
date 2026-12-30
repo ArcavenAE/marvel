@@ -123,8 +123,8 @@ func TestAHeldRoleKeepsItsExcessSeats(t *testing.T) {
 	// A prune that was asked for still goes on.
 	tm := f.held()
 	tm.Pruning = &api.TeamPruning{Source: "test", At: listEpoch}
-	if plan := f.ctrl.planRole(&tm, &tm.Roles[0], 1); len(plan.Delete) != 1 {
-		t.Errorf("plan while pruning = %+v, want one seat shed", plan)
+	if plan := f.ctrl.planRole(&tm, &tm.Roles[0], 1); len(plan.Delete) != 2 {
+		t.Errorf("plan while pruning = %+v, want both seats shed", plan)
 	}
 
 	// The way out: the hold ends and the role returns to its count.

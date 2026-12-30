@@ -226,6 +226,9 @@ type Controller struct {
 	// jitter draws a firing's random delay up to its schedule's jitter;
 	// nil means a uniform draw. Tests set it to return zero.
 	jitter func(max time.Duration) time.Duration
+
+	// heldNoted holds the roles whose hold has been reported. Guarded by mu.
+	heldNoted map[string]bool
 }
 
 // Snapshotter supplies the measured state one admission check evaluates.
@@ -1112,6 +1115,8 @@ func (c *Controller) reconcileTeam(t *api.Team) {
 	// (docs/design/per-seat-replace.md D1, D5).
 	c.advanceReplacements(t)
 
+	c.noteHeldRoles(t)
+
 	// Tell each seat whose view moved, on the handoff timing, during a shift too.
 	c.deliverViewNotices(t)
 
@@ -1570,6 +1575,11 @@ func (c *Controller) planRole(t *api.Team, role *api.Role, generation int64) Rol
 		// No budget (or mid-shift): converge the whole deficit.
 		plan.Spawn = desired - actual
 		plan.Action = RoleSpawn
+		return plan
+
+	case actual > desired && heldForKeys(role) && t.Pruning == nil:
+		// A held role starts nothing, so an excess seat of it is kept. A
+		// prune that was asked for goes on.
 		return plan
 
 	case actual > desired:
@@ -2679,7 +2689,21 @@ func (c *Controller) reconcileShift(t *api.Team) {
 	// (ShiftState.StartedAt was written and read by nothing). On expiry we
 	// abort the shift; see abortStuckShift for the rollback rationale.
 	// See aae-orc-qkfl.
-	if !t.Shift.StartedAt.IsZero() && c.nowUTC().Sub(t.Shift.StartedAt) > c.shiftTimeout() {
+	// A held role is passed over first, keeping all its seats, so neither the
+	// drain nor the timeout's rollback ends one.
+	skipped := false
+	for t.Shift.RoleIndex < len(t.Shift.Roles) && heldForKeys(roleOf(t, t.Shift.Roles[t.Shift.RoleIndex])) {
+		_ = c.store.UpdateTeam(t.Key(), func(live *api.Team) error {
+			live.Shift.RoleIndex++
+			live.Shift.Phase = api.ShiftLaunching
+			return nil
+		})
+		t.Shift.RoleIndex++
+		t.Shift.Phase = api.ShiftLaunching
+		skipped = true
+	}
+	finished := skipped && t.Shift.RoleIndex >= len(t.Shift.Roles)
+	if !finished && !t.Shift.StartedAt.IsZero() && c.nowUTC().Sub(t.Shift.StartedAt) > c.shiftTimeout() {
 		c.abortStuckShift(t)
 		return
 	}
@@ -3253,4 +3277,36 @@ func (c *Controller) recordRefusedFiring(t *api.Team, role *api.Role, sess *api.
 		Workspace: t.Workspace, Team: t.Name, Role: role.Name,
 		Message: fmt.Sprintf("firing %s not started: %v; recorded as a failed run", sess.Firing, cause),
 	})
+}
+
+// heldForKeys says whether a role is held for stored keys this release does
+// not know. marvel starts no session of such a role and ends none by itself,
+// apart from a scheduled run's own deadline and an end already asked for.
+func heldForKeys(r *api.Role) bool { return r != nil && len(r.UnknownKeys) > 0 }
+
+// noteHeldRoles reports each held role once per hold. Caller holds c.mu.
+func (c *Controller) noteHeldRoles(t *api.Team) {
+	for i := range t.Roles {
+		role := &t.Roles[i]
+		key := t.Key() + "/" + role.Name
+		if !heldForKeys(role) {
+			delete(c.heldNoted, key)
+			continue
+		}
+		if c.heldNoted[key] {
+			continue
+		}
+		if c.heldNoted == nil {
+			c.heldNoted = map[string]bool{}
+		}
+		c.heldNoted[key] = true
+		events.Emit(c.Events, events.Event{
+			Kind:      events.KindRoleHeld,
+			Severity:  events.SeverityWarning,
+			Workspace: t.Workspace,
+			Team:      t.Name,
+			Role:      role.Name,
+			Message:   role.Held,
+		})
+	}
 }
