@@ -475,6 +475,29 @@ class GitRoot(unittest.TestCase):
                 self.assertIn("core.commitGraph=false", call.args[0])
                 self.assertEqual(call.kwargs["env"].get("GIT_REF_PARANOIA"), "1")
 
+    def detached_token_worktree(self, d):
+        """A token held only by the detached HEAD of a linked worktree."""
+        repo, linked = self.with_linked_worktree(d)
+        blob = self.git(d, linked, "hash-object", "-w", "--stdin", stdin=("note " + TOKEN + "\n").encode())
+        tree = self.git(d, linked, "mktree", stdin=("100644 blob %s\tnote\n" % blob).encode())
+        commit = self.git(d, linked, "commit-tree", tree, "-m", "detached")
+        self.git(d, linked, "update-ref", "--no-deref", "HEAD", commit)
+        return repo, linked
+
+    def test_a_linked_worktree_entry_without_a_usable_gitdir_is_not_read_as_clean(self):
+        for how in ("missing", "empty"):
+            with self.subTest(how=how), tempfile.TemporaryDirectory() as d:
+                repo, linked = self.detached_token_worktree(d)
+                gitdir = os.path.join(self.git(d, linked, "rev-parse", "--absolute-git-dir"), "gitdir")
+                if how == "missing":
+                    os.rename(gitdir, gitdir + ".moved")
+                else:
+                    with open(gitdir, "w", encoding="ascii"):
+                        pass
+                rc, rep = self.scan(repo)
+                self.assertEqual((rc, rep["roots"][0]["unreadable"]), (3, [repo]),
+                                 "a linked worktree entry whose gitdir file is %s must be reported unreadable" % how)
+
     # Guards: these hold before and after the change.
     def test_guard_a_ref_whose_object_is_gone_is_not_read_as_clean(self):
         with tempfile.TemporaryDirectory() as d:
@@ -495,6 +518,12 @@ class GitRoot(unittest.TestCase):
             commit = self.git(d, repo, "commit-tree", tree, "-m", "fixture")
             self.git(d, repo, "worktree", "add", "-q", "--detach", os.path.join(d, "linked"), commit)
             self.assertEqual(self.git(d, repo, "for-each-ref"), "", "no ref may hold the commit")
+            self.assert_scanned(repo)
+
+    def test_guard_a_linked_worktree_whose_folder_was_moved_away_is_still_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo, linked = self.detached_token_worktree(d)
+            os.rename(linked, linked + ".moved")
             self.assert_scanned(repo)
 
     def test_guard_a_clean_repository_with_a_linked_worktree_exits_0(self):
