@@ -81,3 +81,29 @@ func TestDevChannelsPromptAnsweredOrQuotedIsNotParked(t *testing.T) {
 		}
 	}
 }
+
+// The prompt captured on 2.1.358 reads parked there and nowhere beside it.
+func TestDevChannelsPromptAt2_1_358(t *testing.T) {
+	sets, _, _ := devChannelsSet(t)
+	var raw string
+	for _, p := range sets {
+		if p.ID == "dev-channels-consent" && p.HarnessVersion == "2.1.358" {
+			var err error
+			if raw, err = EmbeddedSample(p); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if raw == "" {
+		t.Fatal("no shipped dev-channels-consent sample for claude 2.1.358")
+	}
+	r := Classify(sets, "claude", "2.1.358", rows(raw))
+	if r.State != StateParked || r.Confidence != ConfHigh || r.Reason != "other" {
+		t.Fatalf("result = %+v, want parked/high/other", r)
+	}
+	for _, v := range []string{"2.1.357", "2.1.359"} {
+		if r := Classify(sets, "claude", v, rows(raw)); r.State != StateUnknown {
+			t.Errorf("claude %s: %+v, want unknown", v, r)
+		}
+	}
+}
