@@ -4,11 +4,14 @@
 package changedtests
 
 import (
+	"bytes"
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/parser"
 	"go/scanner"
 	"go/token"
+	"io"
 	"maps"
 	"path"
 	"slices"
@@ -20,6 +23,10 @@ import (
 
 // Count is how many times CI repeats a selected test.
 const Count = 20
+
+// Timeout is go test's limit for one package's repeats. Its own default of 10
+// minutes fails a test that takes over 30 seconds.
+const Timeout = "20m"
 
 // File is one _test.go file at both ends of a change. Base is nil for a file
 // the change adds, and Head is nil for one it removes.
@@ -123,9 +130,22 @@ func words(src []byte) string {
 	}
 }
 
-// Plan groups the selected tests of every file by package directory.
+// builtOnLinux reports whether the CI job's go test -race compiles the file, by
+// its name suffix and build constraint.
+func builtOnLinux(name string, src []byte) (bool, error) {
+	ctx := build.Default
+	ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled = "linux", "amd64", true
+	ctx.BuildTags = []string{"race"}
+	ctx.OpenFile = func(string) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(src)), nil }
+	return ctx.MatchFile(path.Dir(name), path.Base(name))
+}
+
+// Plan groups the selected tests of every file by package directory, and lists
+// what it leaves out. A test is taken only from a file that linux builds, so
+// an unchanged test of the same name never stands in for a changed one.
 func Plan(files []File) ([]Run, []Skip, error) {
 	byDir := map[string][]string{}
+	var skipped []Skip
 	for _, f := range files {
 		if f.Head == nil {
 			continue
@@ -134,10 +154,22 @@ func Plan(files []File) ([]Run, []Skip, error) {
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", f.Path, err)
 		}
-		if len(names) > 0 {
-			dir := path.Dir(f.Path)
-			byDir[dir] = append(byDir[dir], names...)
+		if len(names) == 0 {
+			skipped = append(skipped, Skip{Path: f.Path, Reason: unchanged})
+			continue
 		}
+		built, err := builtOnLinux(f.Path, f.Head)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", f.Path, err)
+		}
+		if !built {
+			for _, name := range names {
+				skipped = append(skipped, Skip{Path: f.Path, Test: name, Reason: notBuilt})
+			}
+			continue
+		}
+		dir := path.Dir(f.Path)
+		byDir[dir] = append(byDir[dir], names...)
 	}
 	var runs []Run
 	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
@@ -145,13 +177,13 @@ func Plan(files []File) ([]Run, []Skip, error) {
 		slices.Sort(names)
 		runs = append(runs, Run{Dir: dir, Tests: slices.Compact(names)})
 	}
-	return runs, nil, nil
+	return runs, skipped, nil
 }
 
 // Args are the go command's arguments for the run.
 func (r Run) Args() []string {
 	return []string{
-		"test", "-race", "-count=" + strconv.Itoa(Count),
+		"test", "-race", "-count=" + strconv.Itoa(Count), "-timeout=" + Timeout,
 		"-run", "^(" + strings.Join(r.Tests, "|") + ")$", "./" + r.Dir,
 	}
 }

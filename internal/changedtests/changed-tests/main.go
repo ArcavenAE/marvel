@@ -35,10 +35,17 @@ func run(base string) error {
 	if err != nil {
 		return err
 	}
-	runs, _, err := changedtests.Plan(files)
+	runs, skipped, err := changedtests.Plan(files)
 	if err != nil {
 		return err
 	}
+	for _, r := range runs {
+		fmt.Println("changed-tests: picked", r.Dir, strings.Join(r.Tests, " "))
+	}
+	for _, s := range skipped {
+		fmt.Println("changed-tests: skipped", strings.TrimSpace(s.Path+" "+s.Test)+":", s.Reason)
+	}
+	fmt.Println("changed-tests: not looked at: helpers, fixtures, package-level tables, TestMain, fuzz and example functions, and tests in renamed or moved files that did not change")
 	if len(runs) == 0 {
 		fmt.Println("changed-tests: no new or edited test function")
 		return nil

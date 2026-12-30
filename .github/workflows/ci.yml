@@ -193,10 +193,12 @@ jobs:
           "${RUNNER_TEMP}/nats-bin/nats-server" --version
 
       - name: Repeat the new and edited tests
+        # HEAD is GitHub's merge of the pull request into the current base
+        # branch, so its first parent is that base. The pull request's
+        # recorded base sha can lag it.
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           MARVEL_REQUIRED_TOOLS: nats-server
-        run: go run ./internal/changedtests/changed-tests -base "$BASE_SHA"
+        run: go run ./internal/changedtests/changed-tests -base HEAD^1
 
   view-macos:
     # The view swap and seal behavior differs by OS (a lookup through a symlink
