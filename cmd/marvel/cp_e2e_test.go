@@ -58,8 +58,15 @@ directions = ["put", "get"]
 		RunDir:       filepath.Join(root, "cphome", "run"),
 		CompanyStore: filepath.Join(root, "companies"),
 		Host: &daemon.CPHost{
-			UID:      func() int { return os.Geteuid() + 1 },
-			OwnerOf:  func(os.FileInfo) int { return 0 },
+			UID: func() int { return os.Geteuid() + 1 },
+			// Root owns every file but the reserved directory, which the daemon
+			// makes itself (C13).
+			OwnerOf: func(fi os.FileInfo) int {
+				if fi.Name() == ".marvel-cp-tmp" {
+					return os.Geteuid() + 1
+				}
+				return 0
+			},
 			Writable: func(string) (bool, error) { return false, nil },
 		},
 	}})

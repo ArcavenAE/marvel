@@ -61,10 +61,16 @@ func startCPDaemon(t *testing.T, edit func(*CPWiring)) *cpLive {
 }
 
 // ownerHeld fakes a policy installed by another user: the daemon is uid 4242,
-// every file is uid 0 and nothing is writable.
+// every file is uid 0 but the reserved directory, which the daemon makes itself
+// (C13), and nothing is writable.
 func ownerHeld(w *CPWiring) {
 	w.env.UID = func() int { return cpTestDaemonUID }
-	w.env.OwnerOf = func(os.FileInfo) int { return 0 }
+	w.env.OwnerOf = func(fi os.FileInfo) int {
+		if fi.Name() == cpReservedDir {
+			return cpTestDaemonUID
+		}
+		return 0
+	}
 	w.env.Writable = func(string) (bool, error) { return false, nil }
 }
 
