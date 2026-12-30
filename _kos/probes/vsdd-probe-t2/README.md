@@ -39,9 +39,9 @@ comparison). The causes:
 | `bad_otel` | an OTEL line was not JSON |
 | `otel_bad_model` | an OTEL event's model is not a string |
 | `transcript_bad_model` | a transcript record's model is not a string |
-| `transcript_bad_usage` | a record's usage is not an object, a token count is not a number, or one is negative (a `<synthetic>` record: any number anywhere in it) |
-| `otel_bad_tokens` | an OTEL token count is not a number, or is negative |
-| `conflicting_duplicates` | two copies of one message have different usage, for any model |
+| `transcript_bad_usage` | a record's usage is not an object, a token count is not a number (NaN and infinity included), or one is negative (a `<synthetic>` record: any number anywhere in it) |
+| `otel_bad_tokens` | an OTEL token count is not a number (NaN and infinity included), or is negative |
+| `conflicting_duplicates` | two copies of one message have different usage or a different model |
 | `no_otel_events` | the OTEL file has no `api_request` event |
 | `unpriced_model` | a transcript or OTEL model has no price in `prices.json` |
 | `undeclared_otel_source` | an OTEL source is in neither `source_map` group nor `otel_only` |
@@ -105,12 +105,14 @@ These are readings, not rulings. Each is a line in `ledger.py` or `meter.py`.
   with a timestamp from a wave's first dispatch to its last terminal state,
   inclusive; turns whose tool calls are all `await` (by tool name, or a Bash
   command matching `await_pattern`); and their union by `message.id`.
-- **Dedupe.** The first copy of a `message.id` is kept. Copies whose usage
+- **Dedupe.** The first copy of a `message.id` is kept. Copies whose usage or model
   differs are counted (`conflicting_duplicates`; `meter.py cost` refuses any),
   and tool calls from every
   copy are merged, since one API message can span several transcript records.
 - **A write with no 5-minute/1-hour split** is kept as 5-minute and listed
   under `unsplit_writes`.
+- **A 1-hour write count above the write total** is kept with the split as recorded, so the
+  5-minute count is never negative.
 - **OTEL-only pricing.** OTEL has no write split, so creation tokens are
   priced at the 5-minute rate.
 - **Reconcile.** Per class (input, creation, read, output), main thread and

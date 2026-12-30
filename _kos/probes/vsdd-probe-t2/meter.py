@@ -132,7 +132,7 @@ def read_otel(path):
                                      % (os.path.basename(path), n))
                 for k in OTEL_TOKEN_FIELDS:
                     v = e.get(k)
-                    if v is not None and not (ledger.is_number(v) and v >= 0):
+                    if v is not None and not (ledger.is_number(v) and ledger.is_finite(v) and v >= 0):
                         raise InputError("otel_bad_tokens", "%s line %d: %s is not a count"
                                          % (os.path.basename(path), n, k))
                 events.append(e)
@@ -223,7 +223,7 @@ def refusals(led, events, table, source_map, run, pct=1.0):
         out.append(("bad_lines", "%d transcript line(s) were not JSON" % led["dedupe"]["bad_lines"]))
     if led["dedupe"]["conflicting_duplicates"]:
         out.append(("conflicting_duplicates",
-                    "%d copy(ies) of a message had different usage" % led["dedupe"]["conflicting_duplicates"]))
+                    "%d copy(ies) of a message had different usage or model" % led["dedupe"]["conflicting_duplicates"]))
     if not events:
         out.append(("no_otel_events", "no api_request event was read"))
     unpriced = cost_run(led, table)["unpriced_models"]

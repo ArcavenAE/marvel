@@ -13,6 +13,7 @@ with each .meta.json giving the agentType.
 """
 import argparse
 import json
+import math
 import os
 import sys
 from datetime import datetime
@@ -49,6 +50,11 @@ def numbers(x):
             yield from numbers(v)
 
 
+def is_finite(x):
+    """False for NaN and the infinities. An int is always finite, however large."""
+    return not isinstance(x, float) or math.isfinite(x)
+
+
 def bad_usage(usage, synthetic):
     """Why usage cannot be read, or None. A missing or null token count reads as zero, as before."""
     if not isinstance(usage, dict):
@@ -57,7 +63,8 @@ def bad_usage(usage, synthetic):
     counts = [usage.get(k) for k in KNOWN_FIELDS]
     if isinstance(split, dict):
         counts += [split.get("ephemeral_5m_input_tokens"), split.get("ephemeral_1h_input_tokens")]
-    if any(v is not None and not is_number(v) for v in counts):
+    if any(v is not None and not (is_number(v) and is_finite(v)) for v in counts) or (
+            synthetic and not all(is_finite(n) for n in numbers(usage))):
         return "a token count that is not a number"
     if any(v is not None and v < 0 for v in counts) or (synthetic and any(n < 0 for n in numbers(usage))):
         return "a negative number"
@@ -101,7 +108,9 @@ def tokens_of(usage):
     if isinstance(split, dict) and "ephemeral_5m_input_tokens" in split:
         w1 = split.get("ephemeral_1h_input_tokens", 0) or 0
         w5 = split["ephemeral_5m_input_tokens"] or 0
-        if w5 + w1 != total_w:
+        # a 1-hour count above the total: taking it from the total would leave a negative 5-minute
+        # count, so the split is kept as recorded
+        if w5 + w1 != total_w and w1 <= total_w:
             unsplit = True
             w5 = total_w - w1
     else:
@@ -148,10 +157,11 @@ def load_transcript(sp, seen, stats):
             if model == SYNTHETIC and nothing_to_price(usage):
                 model = LEFT_OUT
             tok, unsplit = tokens_of(usage)
+            recorded_model = msg.get("model", "")
             if mid in seen:
                 kept = seen[mid]
                 stats["duplicates_dropped"] += 1
-                if kept["usage"] != usage:
+                if kept["usage"] != usage or kept["recorded_model"] != recorded_model:
                     stats["conflicting_duplicates"] += 1
                 if model == SYNTHETIC and kept["model"] == LEFT_OUT:
                     kept["model"] = SYNTHETIC
@@ -159,7 +169,8 @@ def load_transcript(sp, seen, stats):
                     if t not in kept["tools"]:
                         kept["tools"].append(t)
                 continue
-            req = {"id": mid, "ts": parse_ts(r["timestamp"]), "model": model, "usage": usage,
+            req = {"id": mid, "ts": parse_ts(r["timestamp"]), "model": model, "recorded_model": recorded_model,
+                   "usage": usage,
                    "version": r.get("version"), "side": bool(r.get("isSidechain")),
                    "tokens": tok, "unsplit": unsplit, "tools": tools_of(msg),
                    "error": bool(r.get("isApiErrorMessage") or r.get("error")),
