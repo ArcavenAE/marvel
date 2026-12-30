@@ -69,3 +69,16 @@ func TestPrintFailoversShowsOwedLines(t *testing.T) {
 		t.Errorf("a policy that owes nothing says it does: %s", lines[2])
 	}
 }
+
+// The sign shows with no decision to stand beside.
+func TestPrintFailoversShowsOwedLinesWithNoEvaluation(t *testing.T) {
+	data := json.RawMessage(`[{"workspace":"demo","name":"off","team":"alpha","owed_lines":1}]`)
+	out := captureStdout(t, func() {
+		if err := printFailovers(data); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(out, "- (1 line owed)") {
+		t.Errorf("want the owed line beside a dash:\n%s", out)
+	}
+}

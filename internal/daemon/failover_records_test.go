@@ -296,3 +296,68 @@ func TestDescribeFailoverKeepsChangesThroughHourlyRepeats(t *testing.T) {
 		t.Errorf("decision lines a minute after the last one = %d, want %d", n, lines)
 	}
 }
+
+// The other way round: a failing proposal log holds no decision line.
+func TestFailoverAFailingProposalLogDoesNotHoldDecisions(t *testing.T) {
+	dir := t.TempDir()
+	d := evalDaemon(t, nil, dir)
+	foPolicy(t, d, nil)
+	if err := os.MkdirAll(filepath.Join(dir, "demo", "alpha-off-ultra", "proposals.jsonl"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	over(t, d, foT0)
+	if n := len(foRecords(t, dir, "decisions.jsonl")); n != 1 {
+		t.Errorf("decision lines while proposals cannot be written = %d, want 1", n)
+	}
+}
+
+// describe lists a new reason under the same decision.
+func TestDescribeFailoverListsANewReason(t *testing.T) {
+	d := evalDaemon(t, nil, t.TempDir())
+	foPolicy(t, d, nil)
+	d.evaluateFailovers(foT0) // no reading
+	foRead(t, d, "ultra-b", 10, foT0)
+	foPolicy(t, d, func(p *api.Failover) { p.Accounts = []string{"ultra-x", "ultra-b"} })
+	d.evaluateFailovers(foT0.Add(time.Minute)) // no-reading for another reason
+	got, err := d.describeFailover(foKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Recent) != 2 || got.Recent[0].Decision != got.Recent[1].Decision || got.Recent[0].Detail == got.Recent[1].Detail {
+		t.Errorf("recent = %+v, want one decision twice with two reasons", got.Recent)
+	}
+}
+
+// A disabled policy still shows what it owes, and writes it.
+func TestFailoverADisabledPolicyShowsAndWritesWhatItOwes(t *testing.T) {
+	dir := t.TempDir()
+	d := evalDaemon(t, nil, dir)
+	foPolicy(t, d, nil)
+	blocker := filepath.Join(dir, "demo", "alpha-off-ultra")
+	if err := os.MkdirAll(filepath.Dir(blocker), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	over(t, d, foT0)
+	foPolicy(t, d, func(p *api.Failover) { p.Enabled = false })
+	d.evaluateFailovers(foT0.Add(time.Minute))
+	b, err := json.Marshal(d.failoverViews())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"owed_lines":4`) {
+		t.Errorf("view of the disabled policy = %s, want owed_lines 4", b)
+	}
+	if err := os.Rename(blocker, blocker+".aside"); err != nil {
+		t.Fatal(err)
+	}
+	d.evaluateFailovers(foT0.Add(2 * time.Minute))
+	if got, want := foDecisions(t, dir), "propose: failover|disabled"; got != want {
+		t.Errorf("recorded decisions = %q, want %q", got, want)
+	}
+	if n := len(foRecords(t, dir, "proposals.jsonl")); n != 2 {
+		t.Errorf("proposal lines = %d, want entered and left", n)
+	}
+}
