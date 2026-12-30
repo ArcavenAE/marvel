@@ -106,7 +106,9 @@ These are readings, not rulings. Each is a line in `ledger.py` or `meter.py`.
 ## Not done here
 
 - **Reconciling one smoke run with OTEL.** It runs on the probe host and
-  waits on the probe host ruling (brief section 0.1, R3). `meter.py reconcile-smoke` exits 3 and says so.
+  waits on a smoke run, which waits on the host's three checks being recorded
+  as passed (brief section 0.1, R3). `meter.py reconcile-smoke` still exits 3,
+  and its message still names the host ruling.
   The `reconcile` command and its tests do cover the comparison itself, on
   the fixture. The real `query_source` names (the classifier's, the
   subagent's) and the `source_map` are unknown until a smoke run shows them;
