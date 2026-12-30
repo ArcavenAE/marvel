@@ -1,14 +1,12 @@
 package session
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -887,9 +885,7 @@ func TestDeleteAndReapReapsNothingWhenThePaneCannotBeKilled(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	var logged bytes.Buffer
-	log.SetOutput(&logged)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	logged := captureLog(t)
 
 	if err := mgr.DeleteAndReap(key); err == nil {
 		t.Fatal("a delete whose kill failed reported success")

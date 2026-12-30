@@ -1,9 +1,7 @@
 package session
 
 import (
-	"bytes"
 	"fmt"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -719,10 +717,7 @@ func TestReapDeadCapsCrashedMarkersAcrossOnePass(t *testing.T) {
 	// Capture the reap pass's own logging: the second consequence of the
 	// stale snapshot was a warning line describing normal operation, in a log
 	// an operator is meant to read. Installed here so setup noise stays out.
-	var logs bytes.Buffer
-	restore := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(restore) })
+	logs := captureLog(t)
 
 	if reaped := mgr.ReapDead(); len(reaped) != 2 {
 		t.Fatalf("expected both replicas reaped in one pass, got %d", len(reaped))
