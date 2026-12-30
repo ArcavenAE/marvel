@@ -11,7 +11,7 @@ nothing.
 
 The scanner is given hashes, never tokens. Roots are directory trees or files
 (`--tree`: transcripts, hook and OTEL logs, a working tree) and git
-repositories (`--git`: every object reachable from every ref). The check is
+repositories (`--git`: the objects reachable from its refs, while nothing writes to it). The check is
 exact: a token embedded in a longer hex run is found, and a token split by a
 line break or changed by one character is not.
 
@@ -36,9 +36,14 @@ ignored. A clean exit says nothing about reflog entries (older stashes among the
 objects, files staged in an index, submodule repositories or history cut off by a shallow clone. It
 also says nothing about what only a pseudoref names, in the main repository or a linked worktree:
 `ORIG_HEAD`, `FETCH_HEAD`, `MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REBASE_HEAD`, `REVERT_HEAD`,
-`BISECT_HEAD` and `AUTO_MERGE`.
+`BISECT_HEAD`, `AUTO_MERGE` and `MERGE_AUTOSTASH`.
 
-Exit 0 means no hit and everything was read, 1 a hit, 2 a usage error, and 3 no hit but something
-could not be read (a missing root, a directory that cannot be listed, a file that cannot be
-opened, a git failure). A scan that could not read everything never exits 0, because it proves
-nothing about what it did not read.
+Exit 0 holds only if nothing writes to the repository or the scanned folders during the scan. Run the
+scan after the seats that write there have stopped: a ref, worktree or file added while it runs can be
+missed, and the scan does not detect that.
+
+Within that limit, exit 0 means no hit and nothing unreadable, 1 a hit, 2 a usage error, and 3 no
+hit but something could not be read (a missing root, a directory that cannot be listed, a file that
+cannot be opened, a linked worktree entry with a missing or empty `gitdir` file, a git failure). A
+scan that could not read everything never exits 0, because it proves nothing about what it did not
+read.

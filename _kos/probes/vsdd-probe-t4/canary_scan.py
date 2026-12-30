@@ -7,12 +7,14 @@ targets. A token embedded in a longer hex run is found; a token split by a line
 break or changed by one character is not (the check is exact).
 
 Roots: a directory tree or a file (--tree), and a git repository (--git), where
-every object reachable from every ref is read (`git rev-list --all --objects`
+the objects reachable from its refs are read (`git rev-list --all --objects`
 into `git cat-file --batch`), with replace refs ignored. A linked worktree or a submodule folder
 is refused. A clean exit says nothing about reflog entries, unreachable objects, submodule
 repositories or history cut off by a shallow clone. It reads only. The report gives each hit's file
 or object and offset, the windows scanned and the bytes read. No content is
-printed. Exit 0 for no hit and nothing unreadable, 1 for a hit, 2 for a usage error, and 3
+printed. Exit 0 holds only if nothing writes to the repository or the scanned folders during the
+scan, so run it after the seats that write there have stopped; the scan does not detect a write.
+Exit 0 for no hit and nothing unreadable, 1 for a hit, 2 for a usage error, and 3
 when there was no hit but something could not be read (a missing root, a directory that
 cannot be listed, a file that cannot be opened, a --git path that is not a repository itself, a git failure): such a scan proves nothing
 about what it did not read, so it never exits 0.
@@ -127,13 +129,19 @@ def _rev_lists(repo, common, env):
     linked = os.path.join(common, "worktrees")
     if os.path.isdir(linked):
         own = ["--glob=refs/bisect", "--glob=refs/worktree", "--glob=refs/rewritten"]
-        commands += [["git", "--git-dir", os.path.join(linked, name), *walk, *own] for name in sorted(os.listdir(linked))]
+        for name in sorted(os.listdir(linked)):
+            entry = os.path.join(linked, name)
+            # with this file missing or empty, --all leaves the worktree's HEAD out and git reports no error
+            with open(os.path.join(entry, "gitdir"), "rb") as f:
+                if not f.read():
+                    raise OSError("linked worktree entry with an empty gitdir file: " + entry)
+            commands.append(["git", "--git-dir", entry, *walk, *own])
     return b"".join(subprocess.run(c, capture_output=True, check=True, env=env).stdout for c in commands)
 
 
 def scan_git(repo, targets):
-    """Scan every object reachable from every ref. It never raises on a git failure: the report
-    keeps every hit found so far and lists the repo under "unreadable", so a hit found before a
+    """Scan the objects reachable from the refs, in a repository nothing is writing to. It never
+    raises on a git failure: the report keeps every hit found so far and lists the repo under "unreadable", so a hit found before a
     failure is not lost and a failure is not read as clean."""
     rep = {"hits": [], "objects": 0, "bytes": 0, "windows": 0, "missing": 0, "unreadable": []}
     # GIT_DIR and its kind would make git read another repository than the one named
