@@ -1,7 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
+	"net"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +13,7 @@ import (
 	"github.com/arcavenae/marvel/internal/config"
 	"github.com/arcavenae/marvel/internal/daemonrpc"
 	"github.com/arcavenae/marvel/internal/hostvitals"
+	"github.com/arcavenae/marvel/internal/shorttmp"
 )
 
 // `marvel get vitals --all-clusters` reads host.vitals from every cluster in
@@ -336,6 +341,34 @@ func wantIn(t *testing.T, text string, wants ...string) {
 	}
 }
 
+// everything runs get vitals over the set and over its first cluster, in text
+// and JSON, and returns all of stdout, stderr and the log.
+func everything(t *testing.T, first string) string {
+	t.Helper()
+	var all, logged bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&logged)
+	defer log.SetOutput(old)
+	all.WriteString(captureStderr(t, func() {
+		for _, args := range [][]string{
+			{"get", "vitals", "--all-clusters"},
+			{"get", "vitals", "--all-clusters", "-o", "json"},
+			{"get", "vitals", "--cluster", first},
+			{"get", "vitals", "--cluster", first, "-o", "json"},
+		} {
+			clusterName = ""
+			code, out, errOut := runFanGet(t, args...)
+			if code != 0 {
+				t.Errorf("%v: exit %d; stderr %q", args, code, errOut)
+			}
+			all.WriteString(out + errOut)
+		}
+	}))
+	clusterName = ""
+	all.Write(logged.Bytes())
+	return all.String()
+}
+
 // seatsOf is the seats object of the only computers entry.
 func seatsOf(t *testing.T, computers []map[string]any) map[string]any {
 	t.Helper()
@@ -506,10 +539,11 @@ func TestVitalsNeverPrintsTheIdentity(t *testing.T) {
 	const id, pid, started = "SENTINEL-ID", 424242, "2031-07-08T09:10:11Z"
 	a := socketOf(t, member{host: "box-one", id: id, pid: pid, started: started, seats: 1})
 	b := socketOf(t, member{host: "box-one", id: id, pid: pid + 1, started: started, seats: 1})
-	text, doc, computers := readGroups(t, cluster("a", a), cluster("b", b))
+	_, _, computers := readGroups(t, cluster("a", a), cluster("b", b))
+	all := everything(t, "a")
 	for _, secret := range []string{id, "424242", "424243", "2031-07-08", "identity", "boot_id"} {
-		if strings.Contains(text, secret) || strings.Contains(doc, secret) {
-			t.Errorf("%q is printed:\n%s\n%s", secret, text, doc)
+		if strings.Contains(all, secret) {
+			t.Errorf("%q is printed:\n%s", secret, all)
 		}
 	}
 	if len(computers) != 1 {
@@ -529,8 +563,8 @@ func TestVitalsMalformedIdentityIsNoID(t *testing.T) {
 			a := socketOf(t, member{host: "box-one", id: secret, pid: 1, seats: 1})
 			b := socketOf(t, member{host: "box-one", identity: identity, seats: 1})
 			text, doc, computers := readGroups(t, cluster("a", a), cluster("b", b))
-			if strings.Contains(text, secret) || strings.Contains(doc, secret) {
-				t.Errorf("the malformed identity is printed:\n%s\n%s", text, doc)
+			if all := doc + everything(t, "b"); strings.Contains(all, secret) {
+				t.Errorf("the malformed identity is printed:\n%s", all)
 			}
 			wantIn(t, text, "cluster b:", "swap used")
 			if len(computers) != 2 {
@@ -560,5 +594,132 @@ func TestVitalsWithoutAnIDNeverGroups(t *testing.T) {
 	wantIn(t, text, "cluster a:", "cluster b:")
 	if strings.Contains(text, "computer ") || len(computers) == 1 {
 		t.Errorf("clusters with no id were grouped:\n%s\n%v", text, computers)
+	}
+}
+
+// socketInTurn serves each reply in turn, over and over, on one socket.
+func socketInTurn(t *testing.T, members ...member) string {
+	t.Helper()
+	replies := make([]daemonrpc.Response, len(members))
+	for i, m := range members {
+		replies[i] = m.reply(t)
+	}
+	socket := filepath.Join(shorttmp.Dir(t), "s.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for i := 0; ; i++ {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			var req daemonrpc.Request
+			if err := json.NewDecoder(c).Decode(&req); err == nil {
+				_ = json.NewEncoder(c).Encode(replies[i%len(replies)])
+			}
+			_ = c.Close()
+		}
+	}()
+	return socket
+}
+
+// One socket under two names that answers with two pids: shared evidence alone
+// does not prove one daemon.
+func TestVitalsGroupSharedEvidenceWithAnotherPidIsNotProven(t *testing.T) {
+	one := member{host: "box-one", id: "id1", pid: 9, seats: 5}
+	two := one
+	two.pid, two.seats = 10, 2
+	sock := socketInTurn(t, one, two)
+	text, _, computers := readGroups(t, cluster("a", sock), cluster("b", sock))
+	wantIn(t, text, "seat memory unknown: b may be the same daemon as a")
+	if _, ok := seatsOf(t, computers)["count"]; ok {
+		t.Errorf("computers = %v, want no count", computers)
+	}
+}
+
+func TestVitalsGroupDoubtBeatsAPartialSum(t *testing.T) {
+	a := socketOf(t, member{host: "box-one", id: "id1", pid: 9, seats: 5})
+	b := socketOf(t, member{host: "box-one", id: "id1", pid: 9, seats: 5})
+	c := socketOf(t, member{host: "box-one", id: "id1", pid: 3, seats: -1})
+	text, _, computers := readGroups(t, cluster("a", a), cluster("b", b), cluster("c", c))
+	wantIn(t, text, "seat memory unknown: b may be the same daemon as a")
+	if strings.Contains(text, "at least") {
+		t.Errorf("a doubtful sum reads at least:\n%s", text)
+	}
+	if _, ok := seatsOf(t, computers)["count"]; ok {
+		t.Errorf("computers = %v, want no count", computers)
+	}
+}
+
+func TestVitalsGroupWithNoSamplePrintsNoFigures(t *testing.T) {
+	off := socketOf(t, member{host: "box-one", id: "id1", pid: 1, seats: -1, edit: func(s *hostvitals.Snapshot) { *s = hostvitals.Snapshot{} }})
+	early := socketOf(t, member{host: "box-one", id: "id1", pid: 2, seats: -1, edit: func(s *hostvitals.Snapshot) { *s = hostvitals.Snapshot{Enabled: true} }})
+	text, _, computers := readGroups(t, cluster("a", off), cluster("b", early))
+	wantIn(t, text, "computer box-one (a, b)", "no figures: a: vitals are off; b: no sample yet")
+	for _, not := range []string{"swap used", "seat memory", "0 seats"} {
+		if strings.Contains(text, not) {
+			t.Errorf("a group with no sample prints %q:\n%s", not, text)
+		}
+	}
+	seats := seatsOf(t, computers)
+	_, count := seats["count"]
+	_, size := seats["rss_bytes"]
+	if count || size || seats["complete"] != false {
+		t.Errorf("seats = %v, want no figures and complete false", seats)
+	}
+	if from, ok := computers[0]["figures_from"]; ok {
+		t.Errorf("figures_from = %v with no sample", from)
+	}
+}
+
+func TestVitalsGroupListsSameAndMaybe(t *testing.T) {
+	one := member{host: "box-one", id: "id1", pid: 9, seats: 1}
+	shared := socketOf(t, one)
+	for _, tt := range []struct{ b, same, maybe string }{
+		{shared, `[["a","b"]]`, `[]`},
+		{socketOf(t, one), `[]`, `[["a","b"]]`},
+	} {
+		a := shared
+		_, _, computers := readGroups(t, cluster("a", a), cluster("b", tt.b))
+		if len(computers) != 1 {
+			t.Fatalf("computers = %v, want one entry", computers)
+		}
+		for key, want := range map[string]string{"same_daemon": tt.same, "maybe_same_daemon": tt.maybe} {
+			got, _ := json.Marshal(computers[0][key])
+			if string(got) != want {
+				t.Errorf("%s = %s, want %s", key, got, want)
+			}
+		}
+	}
+}
+
+// The ssh form of the evidence is the verified host key with the remote path,
+// whatever address reached it.
+func TestGroupVitalsSSHEvidence(t *testing.T) {
+	started := memberAt.Add(-time.Hour)
+	entry := func(name, addr, key string, pid int) vitalsMember {
+		return vitalsMember{
+			cluster: name, id: "id1", pid: pid, started: started, sampled: memberAt,
+			evidence: []string{addr, daemonKey(addr, key)},
+		}
+	}
+	a := entry("a", "ssh://op@one/run/m.sock", "SHA256:k", 9)
+	for _, tt := range []struct {
+		name           string
+		b              vitalsMember
+		daemons, maybe int
+	}{
+		{"same key and path, another address", entry("b", "ssh://op@two/run/m.sock", "SHA256:k", 9), 1, 0},
+		{"same key, another path", entry("b", "ssh://op@two/run/other.sock", "SHA256:k", 9), 2, 1},
+		{"same key and path, another pid", entry("b", "ssh://op@two/run/m.sock", "SHA256:k", 10), 2, 1},
+		{"another key and pid", entry("b", "ssh://op@two/run/m.sock", "SHA256:j", 10), 2, 0},
+	} {
+		got := groupVitals([]vitalsMember{a, tt.b})
+		if len(got) != 1 || len(got[0].daemons) != tt.daemons || len(got[0].maybe) != tt.maybe {
+			t.Errorf("%s: groups = %+v, want one group of %d daemons with %d doubts", tt.name, got, tt.daemons, tt.maybe)
+		}
 	}
 }
