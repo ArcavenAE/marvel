@@ -48,9 +48,22 @@ type CPWiring struct {
 	RunDir       string
 	CompanyStore string
 
+	// Host is nil in the marvel command. See CPHost.
+	Host *CPHost
+
 	// env replaces the guard's seams to the host, so a test can say who owns a
 	// file without privileges.
 	env cpEnv
+}
+
+// CPHost replaces what the policy checks ask the host (A1): the daemon's user
+// id, who owns a file and whether the daemon can write a path. It is for tests,
+// which cannot create a file another user owns. The marvel command never sets
+// it, and no flag, variable or config key reaches it.
+type CPHost struct {
+	UID      func() int
+	OwnerOf  func(fi os.FileInfo) int
+	Writable func(path string) (bool, error)
 }
 
 // attachCP builds the cp service (P8). With no policy file it still exists, so
@@ -72,6 +85,9 @@ func (d *Daemon) attachCP() {
 		return
 	}
 	env := w.env
+	if h := w.Host; h != nil {
+		env.UID, env.OwnerOf, env.Writable = h.UID, h.OwnerOf, h.Writable
+	}
 	env.Roots = func() []cpRoot {
 		var workdirs []string
 		for _, s := range d.store.ListSessions() {
