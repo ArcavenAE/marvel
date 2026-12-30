@@ -575,8 +575,27 @@ func checkKeys(r *doctorReport, in doctorInput) {
 }
 
 // checkHeldRoles names each stored role held for a key this release does not
-// know.
-func checkHeldRoles(*doctorReport, doctorInput) {}
+// know, and each team that stores one.
+func checkHeldRoles(r *doctorReport, in doctorInput) {
+	if in.Teams == nil {
+		return
+	}
+	teams, err := in.Teams()
+	if err != nil {
+		r.line(statSkip, "unknown-keys", "no team read from the daemon", "")
+		return
+	}
+	for _, t := range teams {
+		if len(t.UnknownKeys) > 0 {
+			r.line(statWarn, "unknown-keys", fmt.Sprintf("team %s stores keys this release does not know, kept as they are: %s", t.Key(), strings.Join(t.UnknownKeys, ", ")), "")
+		}
+		for _, role := range t.Roles {
+			if len(role.UnknownKeys) > 0 {
+				r.line(statWarn, "held-role", fmt.Sprintf("team %s role %s is held for keys this release does not know: %s", t.Key(), role.Name, strings.Join(role.UnknownKeys, ", ")), "apply an entry without them")
+			}
+		}
+	}
+}
 
 func checkSeats(r *doctorReport, in doctorInput) {
 	if in.Sessions == nil {
@@ -736,6 +755,30 @@ func hostDoctorInput(args []string, remote bool) (doctorInput, error) {
 		in.Clusters = cfg.Clusters
 	}
 	in.Installs = hostInstallSource()
+	in.Teams = func() ([]api.Team, error) {
+		if isRemoteAddr(addr) && !remote {
+			return nil, errRemoteNotDialed
+		}
+		// The dial would create an empty known_hosts; doctor creates nothing.
+		if isRemoteAddr(addr) {
+			if _, err := os.Stat(layout.KnownHosts()); errors.Is(err, os.ErrNotExist) {
+				return nil, errKnownHostsAbsent
+			}
+		}
+		params, _ := json.Marshal(map[string]any{"resource_type": "teams"})
+		resp, err := send(daemonrpc.Request{Method: "get", Params: params})
+		if err != nil {
+			return nil, err
+		}
+		if resp.Error != "" {
+			return nil, fmt.Errorf("daemon refused the read")
+		}
+		var teams []api.Team
+		if err := json.Unmarshal(resp.Result, &teams); err != nil {
+			return nil, err
+		}
+		return teams, nil
+	}
 	in.Sessions = func() ([]api.Session, error) {
 		if isRemoteAddr(addr) && !remote {
 			return nil, errRemoteNotDialed

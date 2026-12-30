@@ -1039,6 +1039,10 @@ type Role struct {
 	// UnknownKeys names the keys of a stored role that this release does not
 	// know.
 	UnknownKeys []string `toml:"-" json:"-"`
+	// extra and raw keep those keys, and the role as it was read, so that a
+	// rewrite loses nothing. See unknown_keys.go.
+	extra []extraKey
+	raw   []byte
 	// MaxRestarts caps the number of restarts for any single replica
 	// slot in this role before the reconciler gives up and leaves the
 	// session in SessionFailed. Zero means unlimited; negative values
@@ -1422,9 +1426,10 @@ type Team struct {
 	// UnknownKeys names the stored team keys, with their paths, that this
 	// release does not know.
 	UnknownKeys []string `toml:"-" json:"-"`
-	Name        string   `toml:"name"`
-	Workspace   string   `toml:"workspace"`
-	Roles       []Role   `toml:"role"`
+	extra       []extraKey
+	Name        string `toml:"name"`
+	Workspace   string `toml:"workspace"`
+	Roles       []Role `toml:"role"`
 	// WorkDir is where the team's sessions run unless a role declares its
 	// own; empty means the workspace root. Absolute once applied.
 	WorkDir string `toml:"workdir,omitempty"`

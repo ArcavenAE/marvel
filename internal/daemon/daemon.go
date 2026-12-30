@@ -841,6 +841,7 @@ func (d *Daemon) Start(socketPath string) (err error) {
 	d.loadHostVitals(socketPath)
 	d.loadCredentialReveal(socketPath)
 	d.loadRemoteAttach(socketPath)
+	d.loadUnknownKeys(socketPath)
 	d.loadAccountWarn(socketPath)
 	d.loadSeatEnv(socketPath)
 	d.loadLoginExpiry(socketPath)
@@ -1673,6 +1674,10 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 	if err := api.ScheduleHistoryCap(m, d.scheduleHistoryMax); err != nil {
 		return daemonrpc.Response{Error: "parse manifest: " + err.Error()}
 	}
+	if unknown := m.UnknownKeys(); d.refuseUnknownKeys && len(unknown) > 0 {
+		return daemonrpc.Response{Error: "apply manifest: keys this release does not know: " +
+			strings.Join(unknown, "; ") + "; nothing was applied (team_file_unknown_keys is refuse)"}
+	}
 	// A prune with no source to own the teams is refused before anything is
 	// stored.
 	if p.Prune && strings.TrimSpace(p.ManifestSource) == "" {
@@ -1922,7 +1927,7 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 	out := map[string]any{
 		"status":     "applied",
 		"workspace":  m.Workspace.Name,
-		"advisories": append(append(append(workDirAdvisories, advisories...), scheduleAdvisories...), backlogAdvisories...),
+		"advisories": append(append(append(append(workDirAdvisories, advisories...), scheduleAdvisories...), backlogAdvisories...), unknownKeyNotes(m)...),
 		// Sessions of the applied teams still on an older runtime than their
 		// role's. Information, not a warning: under operator ruling D4 this
 		// is the normal state right after an apply.

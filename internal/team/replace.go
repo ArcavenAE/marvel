@@ -275,6 +275,9 @@ func (c *Controller) ReplaceSession(teamKey, sessionKey string, opts ShiftOpts) 
 	if role == nil {
 		return fmt.Errorf("team %s: role %s of session %s is not declared", teamKey, sess.Role, sessionKey)
 	}
+	if len(role.UnknownKeys) > 0 {
+		return fmt.Errorf("team %s: role %s is held for keys this release does not know (%s); its sessions are not replaced", teamKey, role.Name, strings.Join(role.UnknownKeys, ", "))
+	}
 	if e, ok := replacementOf(&t, sessionKey); ok {
 		return fmt.Errorf("team %s: session %s is already in the replacement of %s by %s", teamKey, sessionKey, e.Predecessor, e.Successor)
 	}

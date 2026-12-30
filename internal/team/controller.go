@@ -1300,6 +1300,9 @@ const (
 	// HoldScheduleRefused means the role is a stored scheduled role that is
 	// refused now, so it never launches (aae-orc-iyun3 part c).
 	HoldScheduleRefused HoldReason = "schedule_refused"
+	// HoldUnknownKeys means the stored role carries keys this release does not
+	// know.
+	HoldUnknownKeys HoldReason = "unknown_keys"
 	// HoldSchedule means the role is on a schedule and its firing record
 	// allows no spawn now: no firing is due yet, the firing settled, a
 	// retry is backing off, or on_failure froze the schedule. Without it a
@@ -1448,6 +1451,11 @@ func (c *Controller) planRole(t *api.Team, role *api.Role, generation int64) Rol
 	}
 
 	switch {
+	case actual < desired && len(role.UnknownKeys) > 0:
+		plan.Action = RoleHold
+		plan.Hold = HoldUnknownKeys
+		plan.HoldDetail = role.Held
+		return plan
 	case actual < desired && role.Held != "":
 		// A stored scheduled role that apply would refuse now never launches,
 		// a due firing included. Live seats are not touched (aae-orc-iyun3 c).
@@ -2224,6 +2232,10 @@ func (c *Controller) applyRestartPolicy(sess *api.Session, t *api.Team, role *ap
 //
 // Ref: ArcavenAE/marvel#11, aae-orc-xhk.
 func (c *Controller) restartSession(sess *api.Session, t *api.Team, role *api.Role) {
+	// A restart removes the session first, and a held role gets no new one.
+	if len(role.UnknownKeys) > 0 {
+		return
+	}
 	roleKey := t.Workspace + "/" + t.Name + "/" + role.Name
 	rh := c.getRoleHealth(roleKey)
 	now := c.nowUTC()
@@ -2344,6 +2356,12 @@ func (c *Controller) initiateShiftLocked(teamKey, role string) error {
 	// replacement's pair (D5).
 	if why, ok := ReplacementRefusal(&t); ok {
 		return fmt.Errorf("team %s: %s; a shift starts when it is done", teamKey, why)
+	}
+	// A shift ends running seats and starts none for a held role.
+	for _, r := range t.Roles {
+		if (role == "" || r.Name == role) && len(r.UnknownKeys) > 0 {
+			return fmt.Errorf("team %s: role %s is held for keys this release does not know (%s); it starts no shift", teamKey, r.Name, strings.Join(r.UnknownKeys, ", "))
+		}
 	}
 	// A pruning team starts no shift, from marvel shift or a trigger, so no
 	// drain can bypass the prune (docs/design/work-prune.md section 5).

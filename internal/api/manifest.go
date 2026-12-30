@@ -65,6 +65,9 @@ type Manifest struct {
 	// Failovers says when a team moves between accounts (I-1076 FO3). Parsed,
 	// validated and stored; nothing acts on it yet.
 	Failovers []ManifestFailover `toml:"failover" yaml:"failovers"`
+	// unknown and removed back UnknownKeys and RemovedKeys.
+	unknown []string
+	removed []string
 }
 
 // ManifestPolicy is a policy section of a manifest — a named Claude Code
@@ -388,14 +391,6 @@ func ParseManifestBytes(data []byte) (*Manifest, error) {
 	return validateManifest(ym)
 }
 
-// UnknownKeys names the team and role keys of the file that this release does
-// not know.
-func (m *Manifest) UnknownKeys() []string { return nil }
-
-// RemovedKeys names the stored team keys that the last apply of this file
-// replaced.
-func (m *Manifest) RemovedKeys() []string { return nil }
-
 func parseManifestYAML(data []byte) (*Manifest, error) {
 	m, err := unmarshalManifestYAML(data)
 	if err != nil {
@@ -425,6 +420,10 @@ func unmarshalManifestYAML(data []byte) (*Manifest, error) {
 	if err := yaml.Unmarshal(data, &shiftProbe); err == nil {
 		shiftProbe.mark(&m)
 	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(data, &doc); err == nil {
+		m.unknown = unknownManifestKeys(doc, "yaml")
+	}
 	return &m, nil
 }
 
@@ -451,6 +450,10 @@ func unmarshalManifestTOML(data []byte) (*Manifest, error) {
 	var shiftProbe shiftKeysProbe
 	if err := toml.Unmarshal(data, &shiftProbe); err == nil {
 		shiftProbe.mark(&m)
+	}
+	var doc map[string]any
+	if err := toml.Unmarshal(data, &doc); err == nil {
+		m.unknown = unknownManifestKeys(doc, "toml")
 	}
 	return &m, nil
 }
@@ -1253,6 +1256,7 @@ func (m *Manifest) Apply(store *Store) error {
 // sweep under one lock hold, after the team loop succeeds.
 func (m *Manifest) ApplyFrom(store *Store, source string) error {
 	now := time.Now().UTC()
+	m.removed = nil
 	// A policy whose scope meets another of the same manifest is refused at
 	// parse, in validateFailovers. A policy that another manifest source
 	// declares or holds the scope of is refused here, before anything is
@@ -1477,6 +1481,9 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 		// edited role list takes effect — the worst available split.
 		if _, err := store.GetTeam(team.Key()); err == nil {
 			if err := store.UpdateTeam(team.Key(), func(live *Team) error {
+				for _, k := range live.dropUnknown() {
+					m.removed = append(m.removed, team.Key()+": "+k)
+				}
 				live.Roles = roles
 				live.Budget = budget
 				live.ResumeOnBoot = cloneBoolPtr(mt.ResumeOnBoot)

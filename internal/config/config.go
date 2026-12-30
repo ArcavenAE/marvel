@@ -258,6 +258,9 @@ type Config struct {
 	// It is not part of the file; a display mistake never reaches the caller as a
 	// load error, so no caller can mistake it for an unreadable config.
 	AccountNamesRefused error `yaml:"-"`
+	// Extra keeps the keys this release does not know, so Save writes them
+	// back.
+	Extra map[string]any `yaml:",inline"`
 }
 
 // Display is the client's display preferences.
@@ -272,6 +275,9 @@ type Display struct {
 	// "cluster/id" to name the account on one cluster; a value is the text to
 	// show. Display text only: loading refuses a value shaped like a credential.
 	AccountNames map[string]string `yaml:"account_names,omitempty"`
+	// Extra keeps the keys this release does not know, so Save writes them
+	// back.
+	Extra map[string]any `yaml:",inline"`
 }
 
 // Watchdog is the harness-state watchdog's own settings.
@@ -279,6 +285,9 @@ type Watchdog struct {
 	// Window is how long a session must be quiet before it is a candidate, as
 	// a Go duration ("10m"). Empty means the default of ten minutes.
 	Window string `yaml:"window,omitempty"`
+	// Extra keeps the keys this release does not know, so Save writes them
+	// back.
+	Extra map[string]any `yaml:",inline"`
 }
 
 // WatchdogWindow parses Watchdog.Window. Zero with a nil error means the
@@ -306,6 +315,9 @@ type Watcher struct {
 	// local mail read per interactive seat every 60 seconds on a daemon with a
 	// managed bus.
 	Mode string `yaml:"mode,omitempty"`
+	// Extra keeps the keys this release does not know, so Save writes them
+	// back.
+	Extra map[string]any `yaml:",inline"`
 }
 
 // WatcherMode returns the configured mode: report when unset, and an error for
@@ -391,6 +403,9 @@ type Cluster struct {
 	// SeatEnv is the environment change the daemon makes for every seat pane it
 	// starts on this cluster (docs/admin-guide, seat environment).
 	SeatEnv *SeatEnv `yaml:"seat_env,omitempty"`
+	// Extra keeps the keys this release does not know, so Save writes them
+	// back.
+	Extra map[string]any `yaml:",inline"`
 }
 
 // DefaultLoginExpiry is the login expiry service's state on a cluster that sets
@@ -460,6 +475,9 @@ type Service struct {
 	body *yaml.Node
 	// bus is the provider body of a lifted bus: block.
 	bus *Bus
+	// Extra keeps the keys this release does not know, so Save writes them
+	// back.
+	Extra map[string]any `yaml:",inline"`
 }
 
 // UnmarshalYAML decodes the common fields and keeps the mapping, so the
@@ -742,6 +760,9 @@ type Bus struct {
 	// beside `supervisor`, which is admitted without being listed. A manifest
 	// can declare a role global only if the operator's config names it here.
 	GlobalRoles []string `yaml:"global_roles,omitempty"`
+	// Extra keeps the keys this release does not know, so Save writes them
+	// back.
+	Extra map[string]any `yaml:",inline"`
 }
 
 // LeafClassDirector is the one known bus.leaf_class value.
@@ -753,6 +774,9 @@ const LeafClassDirector = "leaf-director"
 type Seat struct {
 	Workspace string `yaml:"workspace"`
 	Team      string `yaml:"team"`
+	// Extra keeps the keys this release does not know, so Save writes them
+	// back.
+	Extra map[string]any `yaml:",inline"`
 }
 
 // Hub is the global tier a managed broker joins as a leaf: a Service
@@ -767,6 +791,9 @@ type Hub struct {
 	// CAFile trusts the hub's TLS listener from the rendered leaf remote
 	// (aae-orc-i9i23). Empty for a plaintext hub.
 	CAFile string `yaml:"ca_file,omitempty"`
+	// Extra keeps the keys this release does not know, so Save writes them
+	// back.
+	Extra map[string]any `yaml:",inline"`
 }
 
 // AllURLs is every hub address in order: urls when it is set, else the one
