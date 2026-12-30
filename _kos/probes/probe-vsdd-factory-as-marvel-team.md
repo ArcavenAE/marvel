@@ -25,7 +25,7 @@
 
 ## 0.1 Operator rulings
 
-The operator ruled on 2026-10-15, and on R3, the probe host, on 2026-10-16. R3 holds only if three checks on the host pass. No step on either track spends on models until those three checks are recorded as passed, with the date of each, in the `probe host` row of `vsdd-probe-protocol.md`, section 2. M3 is track M's first model spend, and B2 is track B's. The checks need no model request: the signing check is one signed commit made unattended on the host, and S15 repeats it during M3, from a branch seat started by the probe's own daemon. The step-0 smoke run of 2026-11-20 does not stand in for the checks.
+The operator ruled on 2026-10-15, and on R3, the probe host, on 2026-10-16. R3 holds only if three checks on the host pass. No step on either track spends on models until those three checks are recorded as passed, with the date of each, in the `probe host` row of `vsdd-probe-protocol.md`, section 2. M3 is track M's first model spend, and B2 is track B's. The checks need no model request: the signing check is one signed commit made unattended on the host, and S15 repeats it during M3, from a branch seat started by the probe's own daemon. The step-0 smoke run of 2026-11-20 does not stand in for the checks. The checks are not the only condition. Every probe or smoke spend, B2's included, also needs `meter.py` to meet the two conditions in s11, and director's word on the host and the spend (director, 2026-12-30). The pilot needs, beyond that, the operator's word on its cost.
 
 | ruling | ruled | gates |
 |---|---|---|
@@ -51,14 +51,14 @@ Track M (measurement) and track B (the arm B build) start together and join at s
 |---|---|---|---|
 | M1. Pre-register (s8) | this brief merged; R2 and R4 ruled | protocol file at a sha | none |
 | M2. Test project and suite (s9, s12) | M1 | both frozen at a sha; canary planted | none |
-| M3. Smoke (s5) | pack verified; R1 ruled; R3 ruled and its three checks recorded as passed | every smoke check passes | (a), if hooks cannot load headless |
+| M3. Smoke (s5) | pack verified; R1 ruled; R3 ruled and its three checks recorded as passed; `meter.py` meets s11's two conditions; director's word on the host and the spend | every smoke check passes | (a), if hooks cannot load headless |
 | M3b. Ledger and meter (s10, s11) | M3 | the reader passes its fixture and reconciles one smoke run | none |
 | M4. Seed (s12) | M2, M3 | Phase 2 snapshot at a sha, its wave widths recorded; exit check S8 (resume) | (a), if the seed cannot meet s12 after two revisions of the brief. A brief revision returns the probe to M2; the suite is re-frozen before the next seed. |
 | M4b. Suite mapping | M4 | scenarios tagged with the seed's story ids, or with the brief's features if S8 failed (s12), and frozen; the seed snapshot, or the test project's start commit, fails every scenario | none |
-| M5. Pilot | M3b, M4b; prices frozen; token ceiling set | 3 arm A runs: noise floor per axis, serial estimate per wave | (b), by s8.5's blind stop |
+| M5. Pilot | M3b, M4b; prices frozen; token ceiling set; the smoke result reported to director; director's word on the host and the spend; the operator's word on the cost | 3 arm A runs: noise floor per axis, serial estimate per wave | (b), by s8.5's blind stop |
 | M6. Pilot card | M5 | spend; computed n (reported only); the spread with its 80% and 95% intervals; per-run cost and accepted stories, naming any run with zero accepted; the serial estimate beside rate-limit retries in the node; blocks per weekly window the quota allows, and the projected series end date | none; R1 approved the full ceiling, so the series goes on unless a stop rule fires |
 | B1. marvel PR (s4) | R5 ruled | merged and tested | none |
-| B2. Patch and shim (s3, s4) | B1; R1 ruled; R3 ruled and its three checks recorded as passed | arm B pack at a sha | none |
+| B2. Patch and shim (s3, s4) | B1; R1 ruled; R3 ruled and its three checks recorded as passed; `meter.py` meets s11's two conditions; director's word on the host and the spend | arm B pack at a sha | none |
 | B3. Entry drill (s7) | B2 | D1 to D5 pass | none; a failure is a defect to fix |
 | 8. Fidelity run | M6 go, B3 | one arm B run, outside the statistics; checklist from transcripts | (a), if a step cannot be reproduced |
 | 9. Paired series | 8 | 7 blocks of one run per arm, order by the protocol, no interim looks | none |
@@ -432,6 +432,8 @@ The record comes from transcripts, cross-checked against the headless result lin
 | Sonnet 5 (the auto mode classifier) | $2 | $2.50 | $4 | $0.20 | $10 |
 
 The probe runs on the 5.6 models (re-pinned 2026-12-30). Their listed prices equal the 5.5 prices in every class, so the budget and ceiling below stand. `prices.json` holds the Sonnet 5 row, and `meter.py` matches a model id only as the listed id, or that id plus a `-YYYYMMDD` date, so the row prices no later Sonnet 5.x.
+
+**Two conditions on `meter.py` before any spend.** It prices `claude-sonnet-5` by exact id, which it does since marvel#1890. And it does not refuse a run over a zero-token `<synthetic>` record, which Claude Code writes when a request fails. That fix is marvel#1892, which must be merged before any spend. A `<synthetic>` record that holds tokens is still refused.
 
 The smoke run reads which full model ids the factory's `sonnet` and `opus` aliases resolve to.
 
