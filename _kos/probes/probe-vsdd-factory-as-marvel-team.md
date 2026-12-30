@@ -431,7 +431,7 @@ The record comes from transcripts, cross-checked against the headless result lin
 | Sonnet 5.6 | $2 | $2.50 | $4 | $0.10 | $10 |
 | Sonnet 5 (the auto mode classifier) | $2 | $2.50 | $4 | $0.20 | $10 |
 
-The probe runs on the 5.6 models (re-pinned 2026-12-30). Their listed prices equal the 5.5 prices in every class, so the budget and ceiling below stand. The Sonnet 5 row is not in `prices.json` yet: `meter.py` matches models by prefix, so a `claude-sonnet-5` entry would also price any later Sonnet 5.x. Until the match is exact, the meter refuses a run that has classifier requests. Both arms run in `auto`, so any run can have them. The exact match is therefore needed before any run that has to be priced, the smoke run included.
+The probe runs on the 5.6 models (re-pinned 2026-12-30). Their listed prices equal the 5.5 prices in every class, so the budget and ceiling below stand. `prices.json` holds the Sonnet 5 row, and `meter.py` matches a model id only as the listed id, or that id plus a `-YYYYMMDD` date, so the row prices no later Sonnet 5.x.
 
 The smoke run reads which full model ids the factory's `sonnet` and `opus` aliases resolve to.
 
