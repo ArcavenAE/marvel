@@ -306,9 +306,9 @@ class GitRoot(unittest.TestCase):
         self.git(d, repo, "update-ref", "refs/factory-artifacts/notes", blob)
         return repo
 
-    def scan(self, root):
+    def scan(self, root, cwd=None):
         r = subprocess.run([sys.executable, "-I", "-B", os.path.join(HERE, "canary_scan.py"),
-                            "--hash", h(TOKEN), "--git", root], capture_output=True)
+                            "--hash", h(TOKEN), "--git", root], capture_output=True, cwd=cwd)
         return r.returncode, json.loads(r.stdout or "{}")
 
     def assert_refused(self, root):
@@ -347,7 +347,70 @@ class GitRoot(unittest.TestCase):
             with mock.patch.dict(os.environ, {"GIT_DIR": elsewhere}):
                 self.assert_refused(plain)
 
+    def test_an_empty_git_value_is_refused(self):
+        # git -C "" stays in the working directory, so a clean repository there reads as a clean run
+        with tempfile.TemporaryDirectory() as d:
+            self.git(d, d, "init", "-q")
+            rc, rep = self.scan("", cwd=d)
+            self.assertEqual(rc, 3, "an empty --git value must exit 3")
+            self.assertEqual(rep["roots"][0]["unreadable"], [""])
+
+    def redirected(self, d, how):
+        """A folder whose .git sends git to another repository, one that holds the token."""
+        other = self.repo_with_token(d)
+        root = os.path.join(d, "root")
+        os.makedirs(root)
+        gitdir = os.path.join(other, ".git")
+        if how == "symlink":
+            os.symlink(gitdir, os.path.join(root, ".git"))
+        else:
+            with open(os.path.join(root, ".git"), "w") as f:
+                f.write("gitdir: " + gitdir + "\n")
+        if how == "core.worktree":
+            self.git(d, other, "config", "core.worktree", root)
+        return root
+
+    def test_a_git_symlink_to_another_repository_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_refused(self.redirected(d, "symlink"))
+
+    def test_a_git_file_naming_another_repository_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_refused(self.redirected(d, "file"))
+
+    def test_a_git_file_with_core_worktree_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_refused(self.redirected(d, "core.worktree"))
+
+    def linked_worktree(self, d):
+        repo = self.repo_with_token(d)
+        tree = self.git(d, repo, "mktree", stdin=b"")
+        commit = self.git(d, repo, "commit-tree", tree, "-m", "fixture")
+        linked = os.path.join(d, "linked")
+        self.git(d, repo, "worktree", "add", "-q", "--detach", linked, commit)
+        return linked
+
+    def test_a_linked_worktree_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_refused(self.linked_worktree(d))
+
+    def test_a_repository_git_folder_scans(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_scanned(os.path.join(self.repo_with_token(d), ".git"))
+
+    def test_a_replaced_object_is_still_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = self.repo_with_token(d)
+            blob = self.git(d, repo, "rev-parse", "refs/factory-artifacts/notes")
+            clean = self.git(d, repo, "hash-object", "-w", "--stdin", stdin=b"no token here\n")
+            self.git(d, repo, "replace", blob, clean)
+            self.assert_scanned(repo)
+
     # Guards: these hold before and after the change.
+    def test_guard_a_folder_inside_the_git_folder_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_refused(os.path.join(self.repo_with_token(d), ".git", "objects"))
+
     def test_guard_a_repository_root_still_scans(self):
         with tempfile.TemporaryDirectory() as d:
             self.assert_scanned(self.repo_with_token(d))
@@ -361,15 +424,6 @@ class GitRoot(unittest.TestCase):
     def test_guard_a_bare_repository_still_scans(self):
         with tempfile.TemporaryDirectory() as d:
             self.assert_scanned(self.repo_with_token(d, "--bare"))
-
-    def test_guard_a_linked_worktree_root_still_scans(self):
-        with tempfile.TemporaryDirectory() as d:
-            repo = self.repo_with_token(d)
-            tree = self.git(d, repo, "mktree", stdin=b"")
-            commit = self.git(d, repo, "commit-tree", tree, "-m", "fixture")
-            linked = os.path.join(d, "linked")
-            self.git(d, repo, "worktree", "add", "-q", "--detach", linked, commit)
-            self.assert_scanned(linked)
 
 
 if __name__ == "__main__":
