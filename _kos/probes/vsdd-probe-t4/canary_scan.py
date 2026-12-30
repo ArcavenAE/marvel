@@ -109,15 +109,26 @@ def _object_chunks(pipe, size):
         yield b
 
 
-def _is_repository_root(repo, env):
-    """True when the repository git reads for repo is repo itself: its common git directory is
+def _repository_git_dir(repo, env):
+    """The common git directory of repo, when the repository git reads for repo is repo itself: it is
     repo (a bare repository, or a .git folder) or repo/.git. git searches upward and follows a
     .git file or symlink, so anything else could be answered with another repository."""
     r = subprocess.run(["git", "-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"],
                        capture_output=True, check=True, env=env)
     common = os.path.realpath(os.fsdecode(r.stdout.rstrip(b"\n")))
     root = os.path.realpath(repo)
-    return common in (root, os.path.join(root, ".git"))
+    return common if common in (root, os.path.join(root, ".git")) else None
+
+
+def _rev_lists(repo, common, env):
+    """One walk from every ref, then one inside each linked worktree for the refs only it can see."""
+    walk = ["-c", "core.commitGraph=false", "rev-list", "--objects"]
+    commands = [["git", "-C", repo, *walk, "--all"]]
+    linked = os.path.join(common, "worktrees")
+    if os.path.isdir(linked):
+        own = ["--glob=refs/bisect", "--glob=refs/worktree", "--glob=refs/rewritten"]
+        commands += [["git", "--git-dir", os.path.join(linked, name), *walk, *own] for name in sorted(os.listdir(linked))]
+    return b"".join(subprocess.run(c, capture_output=True, check=True, env=env).stdout for c in commands)
 
 
 def scan_git(repo, targets):
@@ -131,18 +142,20 @@ def scan_git(repo, targets):
     env["GIT_NO_REPLACE_OBJECTS"] = "1"
     # info/grafts would give a commit other parents and drop its history; the above does not cover it
     env["GIT_GRAFT_FILE"] = os.devnull
+    # a ref git cannot read must fail the walk rather than drop out of it, whatever git's default
+    env["GIT_REF_PARANOIA"] = "1"
     try:
         # git -C "" stays in the current directory, so an empty value is refused before git runs
-        if not repo or not _is_repository_root(repo, env):
+        common = _repository_git_dir(repo, env) if repo else None
+        if not common:
             rep["unreadable"].append(repo)
             return rep
-        rl = subprocess.run(["git", "-C", repo, "rev-list", "--all", "--objects"], capture_output=True, check=True,
-                            env=env)
+        listed = _rev_lists(repo, common, env)
     except (subprocess.CalledProcessError, OSError):
         rep["unreadable"].append(repo)
         return rep
     names = {}
-    for line in rl.stdout.decode("utf-8", "replace").splitlines():
+    for line in listed.decode("utf-8", "replace").splitlines():
         sha, _, path = line.partition(" ")
         names[sha] = path
     with tempfile.TemporaryFile() as lst:
