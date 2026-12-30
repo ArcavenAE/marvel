@@ -135,7 +135,7 @@ func TestAHeldRoleKeepsItsExcessSeats(t *testing.T) {
 	}
 }
 
-func TestAStandingReplacementOfAHeldRoleDoesNotMove(t *testing.T) {
+func TestAStandingReplacementOfAHeldRoleIsDroppedAndEndsNoSeat(t *testing.T) {
 	f, seats := heldFixture(t, "held-pair", maxAgeRole(""), 2)
 	pair := api.Replacement{
 		Predecessor: seats[0].Key(), Successor: seats[1].Key(), Role: testShiftRole,
@@ -147,8 +147,8 @@ func TestAStandingReplacementOfAHeldRoleDoesNotMove(t *testing.T) {
 	f.ctrl.advanceReplacement(&tm, &tm.Roles[0], pair)
 	f.ctrl.mu.Unlock()
 	f.wantSeats(seats)
-	if _, ok := f.held().Replacements[pair.Predecessor]; !ok {
-		t.Error("the replacement entry is gone, want it kept while the role is held")
+	if got := f.held().Replacements; len(got) != 0 {
+		t.Errorf("replacements = %v, want the held role's entry dropped", got)
 	}
 }
 
@@ -292,5 +292,79 @@ func TestGuardAStoredPruneStillEndsTheSeatsOfAHeldRole(t *testing.T) {
 	}
 	if _, err := f.store.GetSession(seats[0].Key()); err == nil {
 		t.Error("the seat is still there, want the prune to end it")
+	}
+}
+
+// standingPair is a held role with a replacement standing over its two seats.
+func standingPair(t *testing.T, ws string) (*listFixture, []api.Session) {
+	t.Helper()
+	f, seats := heldFixture(t, ws, maxAgeRole(""), 2)
+	f.update(func(tm *api.Team) {
+		tm.Replacements = map[string]api.Replacement{seats[0].Key(): {
+			Predecessor: seats[0].Key(), Successor: seats[1].Key(), Role: testShiftRole,
+			Cause: api.ShiftTriggerMaxAge, StartedAt: f.clock.Now(),
+		}}
+	})
+	return f, seats
+}
+
+func (f *listFixture) movePairs() {
+	f.t.Helper()
+	tm := f.held()
+	f.ctrl.mu.Lock()
+	defer f.ctrl.mu.Unlock()
+	f.ctrl.advanceReplacements(&tm)
+}
+
+func TestAPruneEndsAStandingPairOfAHeldRole(t *testing.T) {
+	f, seats := standingPair(t, "held-pair-prune")
+	f.update(func(tm *api.Team) { tm.Pruning = &api.TeamPruning{Source: "test", At: listEpoch} })
+	for i := 0; i < 3; i++ {
+		f.clock.Advance(api.DefaultShiftHandoffWindow)
+		f.movePairs()
+		tm := f.held()
+		f.ctrl.mu.Lock()
+		f.ctrl.reconcileRole(&tm, &tm.Roles[0])
+		f.ctrl.advanceRetirements(&tm, f.clock.Now())
+		f.ctrl.mu.Unlock()
+		f.ctrl.handoffProbes.wait()
+	}
+	for _, s := range seats {
+		if _, err := f.store.GetSession(s.Key()); err == nil {
+			t.Errorf("seat %s is still there, want the prune to end it", s.Key())
+		}
+	}
+}
+
+func TestAHealthyRoleStillShiftsBesideAHeldPair(t *testing.T) {
+	f, _ := standingPair(t, "held-pair-other")
+	other := maxAgeRole("")
+	other.Name = "healthy"
+	f.update(func(tm *api.Team) { tm.Roles = append(tm.Roles, other) })
+	f.movePairs()
+	tm := f.held()
+	if why, ok := ReplacementRefusal(&tm); ok {
+		t.Errorf("scale and shift are refused: %s", why)
+	}
+	if err := f.ctrl.InitiateShift(f.teamKey, "healthy"); err != nil {
+		t.Errorf("shift of the healthy role = %v, want it to start", err)
+	}
+}
+
+func TestAWakeDoesNotWaitOnAHeldRole(t *testing.T) {
+	f, _ := heldFixture(t, "held-wake", maxAgeRole(""), 0)
+	f.update(func(tm *api.Team) {
+		tm.Hibernate = &api.HibernateMark{State: api.HibernateWaking, Since: listEpoch, Mode: api.HibernateModeHandoff}
+	})
+	tm := f.held()
+	f.ctrl.mu.Lock()
+	f.ctrl.advanceWake(&tm)
+	f.ctrl.mu.Unlock()
+	if m := f.held().Hibernate; m != nil {
+		t.Errorf("hibernate mark = %+v, want the wake finished", m)
+		return
+	}
+	if msg := f.only(events.KindTeamWoken).Message; !strings.Contains(msg, testShiftRole) {
+		t.Errorf("woken message = %q, want the held role named", msg)
 	}
 }

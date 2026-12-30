@@ -99,3 +99,50 @@ func TestRedactSendsUnknownKeyNamesAndNotValues(t *testing.T) {
 		}
 	}
 }
+
+// TOML matches a key in any case, so the names in a hold must too.
+func TestAHoldIsKeptWhateverCaseNameIsWrittenIn(t *testing.T) {
+	for _, tc := range []struct{ label, team, role string }{
+		{"role", "name", "Name"},
+		{"team", "Name", "name"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			s := heldStore(t)
+			m, err := ParseManifestBytes([]byte("[workspace]\nname = \"ws\"\n[[team]]\n" + tc.team + " = \"crew\"\n[[team.role]]\n" + tc.role + " = \"new\"\nreplicas = 0\nlibrary = \"x\"\n[team.role.runtime]\ncommand = \"/bin/sleep\"\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := m.Apply(s); err != nil {
+				t.Fatal(err)
+			}
+			tm, err := s.GetTeam("ws/crew")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tm.Roles[0].Held == "" {
+				t.Errorf("the hold ended with an unknown key still in the entry (removed = %v)", m.RemovedKeys())
+			}
+		})
+	}
+}
+
+// A kept key inside a block the applied entry leaves out must survive a reload.
+func TestAKeptKeyUnderAnOmittedBlockSurvivesAReload(t *testing.T) {
+	var old Role
+	if err := json.Unmarshal([]byte(`{"Name":"new","Shift":{"Newthing":1}}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manifest{unknown: []string{"crew/new: library"}}
+	out := m.keepHolds(&Team{Name: "crew"}, []Role{old}, []Role{{Name: "new"}})
+	b, err := json.Marshal(out[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Role
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(back.UnknownKeys, []string{"Shift.Newthing"}) {
+		t.Errorf("unknown keys after a reload = %v, want [Shift.Newthing] and the hold kept", back.UnknownKeys)
+	}
+}
