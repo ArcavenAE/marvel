@@ -407,6 +407,19 @@ class GitRoot(unittest.TestCase):
             self.assert_scanned(repo)
 
     # Guards: these hold before and after the change.
+    def test_guard_a_commit_only_in_a_linked_worktree_is_found_from_the_main_repository(self):
+        # what makes refusing linked worktrees safe: their detached HEADs are read from the main one
+        with tempfile.TemporaryDirectory() as d:
+            repo = os.path.join(d, "repo")
+            os.makedirs(repo)
+            self.git(d, repo, "init", "-q")
+            blob = self.git(d, repo, "hash-object", "-w", "--stdin", stdin=("note " + TOKEN + "\n").encode())
+            tree = self.git(d, repo, "mktree", stdin=("100644 blob %s\tnote\n" % blob).encode())
+            commit = self.git(d, repo, "commit-tree", tree, "-m", "fixture")
+            self.git(d, repo, "worktree", "add", "-q", "--detach", os.path.join(d, "linked"), commit)
+            self.assertEqual(self.git(d, repo, "for-each-ref"), "", "no ref may hold the commit")
+            self.assert_scanned(repo)
+
     def test_guard_a_folder_inside_the_git_folder_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
             self.assert_refused(os.path.join(self.repo_with_token(d), ".git", "objects"))

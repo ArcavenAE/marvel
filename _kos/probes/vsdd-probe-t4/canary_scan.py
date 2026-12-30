@@ -8,11 +8,13 @@ break or changed by one character is not (the check is exact).
 
 Roots: a directory tree or a file (--tree), and a git repository (--git), where
 every object reachable from every ref is read (`git rev-list --all --objects`
-into `git cat-file --batch`). It reads only. The report gives each hit's file
+into `git cat-file --batch`), with replace refs ignored. A linked worktree or a submodule folder
+is refused. A clean exit says nothing about reflog entries, unreachable objects, submodule
+repositories or history cut off by a shallow clone. It reads only. The report gives each hit's file
 or object and offset, the windows scanned and the bytes read. No content is
 printed. Exit 0 for no hit and nothing unreadable, 1 for a hit, 2 for a usage error, and 3
 when there was no hit but something could not be read (a missing root, a directory that
-cannot be listed, a file that cannot be opened, a --git path that is not a repository root, a git failure): such a scan proves nothing
+cannot be listed, a file that cannot be opened, a --git path that is not a repository itself, a git failure): such a scan proves nothing
 about what it did not read, so it never exits 0.
 
 Standard library only. Usage:
@@ -108,16 +110,14 @@ def _object_chunks(pipe, size):
 
 
 def _is_repository_root(repo, env):
-    """True when repo is itself the repository git finds for it: a work tree's top level or a
-    bare repository's own directory. git searches upward, so a plain folder inside another
-    checkout would otherwise be answered with that checkout."""
-    def rev_parse(flag):
-        r = subprocess.run(["git", "-C", repo, "rev-parse", flag], capture_output=True, check=True, env=env)
-        return os.fsdecode(r.stdout.rstrip(b"\n"))
-
-    # inside a bare repository's subfolders git also answers "bare", so compare the paths either way
-    found = rev_parse("--absolute-git-dir" if rev_parse("--is-bare-repository") == "true" else "--show-toplevel")
-    return os.path.realpath(found) == os.path.realpath(repo)
+    """True when the repository git reads for repo is repo itself: its common git directory is
+    repo (a bare repository, or a .git folder) or repo/.git. git searches upward and follows a
+    .git file or symlink, so anything else could be answered with another repository."""
+    r = subprocess.run(["git", "-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                       capture_output=True, check=True, env=env)
+    common = os.path.realpath(os.fsdecode(r.stdout.rstrip(b"\n")))
+    root = os.path.realpath(repo)
+    return common in (root, os.path.join(root, ".git"))
 
 
 def scan_git(repo, targets):
@@ -127,8 +127,11 @@ def scan_git(repo, targets):
     rep = {"hits": [], "objects": 0, "bytes": 0, "windows": 0, "missing": 0, "unreadable": []}
     # GIT_DIR and its kind would make git read another repository than the one named
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    # a replace ref would have git read a substitute in place of the object that holds the text
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
     try:
-        if not _is_repository_root(repo, env):
+        # git -C "" stays in the current directory, so an empty value is refused before git runs
+        if not repo or not _is_repository_root(repo, env):
             rep["unreadable"].append(repo)
             return rep
         rl = subprocess.run(["git", "-C", repo, "rev-list", "--all", "--objects"], capture_output=True, check=True,

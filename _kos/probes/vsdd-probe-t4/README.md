@@ -22,9 +22,17 @@ python3 -I -B -m unittest discover -s _kos/probes/vsdd-probe-t4 -p 'test_*.py'
 python3 -I -B _kos/probes/vsdd-probe-t4/canary_scan.py --hash SHA256 --tree RUN_DIR --git REPO
 ```
 
-`--git` takes a repository root: a work tree's top level or a bare repository's own folder. Any
-other path, including a repository's own `.git` folder, is reported unreadable. `GIT_*` variables
-are not passed to git.
+`--git` takes a repository: a work tree's top level, its `.git` folder, or a bare repository's own
+folder. The path is accepted only when git's common directory for it is that path or its `.git`
+folder. Anything else is reported unreadable, including an empty value, a folder inside a
+repository, and a `.git` file or symlink that leads elsewhere.
+
+A linked worktree is refused: name the main repository instead. A submodule folder has a `.git`
+file, so it is refused with exit 3.
+
+`GIT_*` variables from the caller are not passed to git, and replace refs are ignored. A clean
+exit says nothing about reflog entries, unreachable objects, submodule repositories or history cut
+off by a shallow clone.
 
 Exit 0 means no hit and everything was read, 1 a hit, 2 a usage error, and 3 no hit but something
 could not be read (a missing root, a directory that cannot be listed, a file that cannot be
