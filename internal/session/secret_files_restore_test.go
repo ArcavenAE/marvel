@@ -1,8 +1,6 @@
 package session
 
 import (
-	"bytes"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -159,9 +157,7 @@ func TestRestoringSecretFilesNeverLogsASecretValue(t *testing.T) {
 	mgr := busTokenManager(t)
 	_, tokenPath, passPath := liveSeat(t, mgr, true)
 	purge(t, tokenPath, passPath)
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf := captureLog(t)
 
 	mgr.RestoreSecretFiles()
 
