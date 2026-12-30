@@ -49,3 +49,23 @@ func TestPrintFailoversShowsTheLastEvaluation(t *testing.T) {
 		t.Errorf("a policy with no evaluation shows one: %s", lines[2])
 	}
 }
+
+// A policy with lines still to be written says so beside its decision.
+func TestPrintFailoversShowsOwedLines(t *testing.T) {
+	data := json.RawMessage(`[{"workspace":"demo","name":"owing","enabled":true,"team":"alpha","owed_lines":2,
+		"evaluation":{"at":"2026-12-04T12:00:00Z","decision":"hold: below"}},
+		{"workspace":"demo","name":"clean","enabled":true,"team":"alpha",
+		"evaluation":{"at":"2026-12-04T12:00:00Z","decision":"hold: below"}}]`)
+	out := captureStdout(t, func() {
+		if err := printFailovers(data); err != nil {
+			t.Fatal(err)
+		}
+	})
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[1], "hold: below (2 lines owed)") {
+		t.Errorf("want the first row to give its owed lines:\n%s", out)
+	}
+	if len(lines) == 3 && strings.Contains(lines[2], "owed") {
+		t.Errorf("a policy that owes nothing says it does: %s", lines[2])
+	}
+}

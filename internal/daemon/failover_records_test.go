@@ -208,3 +208,91 @@ func TestFailoverANewReasonUnderTheSameDecisionIsRecorded(t *testing.T) {
 		t.Errorf("recorded decisions = %q, want %q", got, want)
 	}
 }
+
+// Each log waits only behind its own lines.
+func TestFailoverAHealthyLogIsNotHeldByAFailingOne(t *testing.T) {
+	dir := t.TempDir()
+	d := evalDaemon(t, nil, dir)
+	foPolicy(t, d, nil)
+	// A directory where the decision log belongs fails its writes only.
+	blocker := filepath.Join(dir, "demo", "alpha-off-ultra", "decisions.jsonl")
+	if err := os.MkdirAll(blocker, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	over(t, d, foT0)
+	if n := len(foRecords(t, dir, "proposals.jsonl")); n != 1 {
+		t.Errorf("proposal lines while decisions cannot be written = %d, want 1", n)
+	}
+	if err := os.Rename(blocker, blocker+".aside"); err != nil {
+		t.Fatal(err)
+	}
+	over(t, d, foT0.Add(time.Minute))
+	if d, p := len(foRecords(t, dir, "decisions.jsonl")), len(foRecords(t, dir, "proposals.jsonl")); d != 1 || p != 1 {
+		t.Errorf("decision and proposal lines after the block = %d and %d, want 1 and 1", d, p)
+	}
+}
+
+// get failovers is told how many lines a policy still owes its logs.
+func TestFailoverOwedLinesShowInTheViewUntilWritten(t *testing.T) {
+	dir := t.TempDir()
+	d := evalDaemon(t, nil, dir)
+	foPolicy(t, d, nil)
+	blocker := filepath.Join(dir, "demo", "alpha-off-ultra")
+	if err := os.MkdirAll(filepath.Dir(blocker), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	view := func() string {
+		b, err := json.Marshal(d.failoverViews())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	over(t, d, foT0)
+	if v := view(); !strings.Contains(v, `"owed_lines":2`) {
+		t.Errorf("view while nothing can be written = %s, want owed_lines 2", v)
+	}
+	if err := os.Rename(blocker, blocker+".aside"); err != nil {
+		t.Fatal(err)
+	}
+	over(t, d, foT0.Add(time.Minute))
+	if v := view(); strings.Contains(v, "owed_lines") {
+		t.Errorf("view after the lines are written = %s, want no owed_lines", v)
+	}
+}
+
+// describe gives the last changes: an hourly repeat pushes none of them out,
+// live or read back, and the hour still counts from the last line of the file.
+func TestDescribeFailoverKeepsChangesThroughHourlyRepeats(t *testing.T) {
+	dir := t.TempDir()
+	d := evalDaemon(t, nil, dir)
+	foPolicy(t, d, nil)
+	below(t, d, foT0)
+	const step = time.Hour + time.Minute
+	for i := range 26 {
+		over(t, d, foT0.Add(time.Minute+time.Duration(i)*step))
+	}
+	last := foT0.Add(time.Minute + 25*step)
+	restarted := evalDaemon(t, d.store, dir)
+	for name, daemon := range map[string]*Daemon{"live": d, "restarted": restarted} {
+		got, err := daemon.describeFailover(foKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var changes []string
+		for _, r := range got.Recent {
+			changes = append(changes, r.Decision)
+		}
+		if want := []string{"hold: below", "propose: failover"}; !slices.Equal(changes, want) {
+			t.Errorf("%s: recent decisions = %q, want %q", name, changes, want)
+		}
+	}
+	lines := len(foLines(t, dir, "decisions.jsonl"))
+	over(t, restarted, last.Add(time.Minute))
+	if n := len(foLines(t, dir, "decisions.jsonl")); n != lines {
+		t.Errorf("decision lines a minute after the last one = %d, want %d", n, lines)
+	}
+}
