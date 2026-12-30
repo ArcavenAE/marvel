@@ -66,9 +66,15 @@ func TestFailoverALineThatCannotBeWrittenIsWrittenLaterInOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	below(t, d, foT0.Add(2*time.Minute))
+	// Once more: a line that was owed is written once.
+	below(t, d, foT0.Add(3*time.Minute))
 
-	if got, want := foDecisions(t, dir), "propose: failover|hold: below"; got != want {
-		t.Errorf("recorded decisions = %q, want %q", got, want)
+	var decisions []string
+	for _, r := range foRecords(t, dir, "decisions.jsonl") {
+		decisions = append(decisions, r.Decision+"@"+r.At.Sub(foT0).String())
+	}
+	if want := []string{"propose: failover@0s", "hold: below@1m0s"}; !slices.Equal(decisions, want) {
+		t.Errorf("recorded decisions = %q, want %q", decisions, want)
 	}
 	var got []string
 	for _, r := range foRecords(t, dir, "proposals.jsonl") {
@@ -141,6 +147,24 @@ func TestFailoverAnUnchangedDecisionIsWrittenAgainAfterAnHour(t *testing.T) {
 	for _, after := range []time.Duration{0, time.Hour, time.Hour + time.Minute, time.Hour + 2*time.Minute} {
 		below(t, d, foT0.Add(after))
 	}
+	var got []string
+	for _, r := range foRecords(t, dir, "decisions.jsonl") {
+		got = append(got, r.At.Sub(foT0).String())
+	}
+	if want := []string{"0s", "1h1m0s"}; !slices.Equal(got, want) {
+		t.Errorf("decision lines at %q, want %q", got, want)
+	}
+}
+
+// The hour is counted from the last line in the log, across a restart too.
+func TestFailoverAnUnchangedDecisionIsWrittenAgainAfterARestart(t *testing.T) {
+	dir := t.TempDir()
+	first := evalDaemon(t, nil, dir)
+	foPolicy(t, first, nil)
+	below(t, first, foT0)
+
+	second := evalDaemon(t, first.store, dir)
+	below(t, second, foT0.Add(time.Hour+time.Minute))
 	var got []string
 	for _, r := range foRecords(t, dir, "decisions.jsonl") {
 		got = append(got, r.At.Sub(foT0).String())
