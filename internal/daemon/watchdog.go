@@ -367,7 +367,7 @@ func (w *watchdog) visit(now time.Time, s api.Session) {
 	case res.State == panestate.StateLoggedOut, res.State == panestate.StateParked:
 		w.set(now, s, res, adapter.Name(), version, width)
 		if w.answer != nil {
-			w.answer.Parked(s, raw, res)
+			w.answer.Parked(s, raw, res, nil)
 		}
 	default:
 		w.clearEvent(s, "the block no longer fully matches")

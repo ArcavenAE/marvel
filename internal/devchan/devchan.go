@@ -47,6 +47,11 @@ type Deps struct {
 	Sleep func(time.Duration)
 }
 
+// Look reads the pane afresh and classifies it, for the same harness version as
+// the verdict the answer was handed. It errors when the screen cannot be read or
+// the version is no longer that one.
+type Look func() (screen string, res panestate.Result, err error)
+
 // Answerer answers the prompt once per seat per appearance. A seat is its key
 // together with its creation time and pane, so a seat deleted and recreated under
 // the same key is a new seat and is answered on its own.
@@ -72,7 +77,7 @@ func New(d Deps) *Answerer {
 // Parked is called when the watchdog reads a seat as parked, with the captured
 // screen and the verdict. It does nothing for any verdict but a parked
 // PatternID, and it acts once per appearance of the prompt.
-func (a *Answerer) Parked(sess api.Session, screen string, res panestate.Result) {
+func (a *Answerer) Parked(sess api.Session, screen string, res panestate.Result, _ Look) {
 	if res.State != panestate.StateParked || res.PatternID != PatternID {
 		return
 	}
