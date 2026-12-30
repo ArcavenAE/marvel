@@ -55,6 +55,28 @@ func repaintPane(t *testing.T, command string) (*Driver, string) {
 	return d, pane
 }
 
+// waitForForeground waits until the pane's foreground program is want. NewPane
+// runs its command through the login shell, so the program is not there yet
+// just because the pane is: typed input is echoed before anything has read it.
+func waitForForeground(t *testing.T, d *Driver, pane, want string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		out, err := d.cmd("display-message", "-p", "-t", pane, "#{pane_tty}").CombinedOutput()
+		if err != nil {
+			t.Fatalf("pane tty: %s: %v", out, err)
+		}
+		got := foregroundCommand(strings.TrimSpace(string(out)))
+		if got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pane foreground never became %q; last %q", want, got)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
 // Repaint reaches a program that only redraws on a resize signal, with no input
 // sent, and reports who the foreground program is.
 func TestRepaintSignalsAProgramThatRedrawsOnWinch(t *testing.T) {
@@ -98,6 +120,7 @@ func TestRepaintReachesAProgramUnderAWrapper(t *testing.T) {
 // caller does not mistake that for a harness repaint.
 func TestRepaintOfAShellIsHarmlessAndNamesTheShell(t *testing.T) {
 	d, pane := repaintPane(t, "sh")
+	waitForForeground(t, d, pane, "sh")
 	if err := d.SendKeys(pane, "echo shell-alive-1", true, true); err != nil {
 		t.Fatal(err)
 	}
