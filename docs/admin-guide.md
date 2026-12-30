@@ -571,6 +571,9 @@ clusters:
     team_file_unknown_keys: refuse   # report is the default
 ```
 
+Whatever the setting, `marvel work` refuses a TOML file whose team or role
+entry has two `name` keys, and a file whose unknown keys it cannot read.
+
 ### The environment of a seat (`seat_env`)
 
 A seat's pane starts with the environment of the daemon's tmux server, which is
