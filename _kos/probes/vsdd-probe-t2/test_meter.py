@@ -309,6 +309,40 @@ class CostCommand(unittest.TestCase):
         self.refused("otel_bad_tokens", otel_extra=[{"event": "api_request", "query_source": "agent",
                                                     "model": "claude-sonnet-5-5", "input_tokens": "5"}])
 
+    def test_two_copies_of_a_message_with_different_models_are_refused(self):
+        for first, second in (("claude-opus-5-5", "claude-sonnet-5-5"), ("claude-opus-5-5", "<synthetic>"),
+                              ("<synthetic>", "claude-opus-5-5")):
+            with self.subTest(first=first, second=second):
+                self.refused("conflicting_duplicates", record("m_two", zero_usage(), first),
+                             record("m_two", zero_usage(), second))
+
+    def test_a_token_count_that_is_not_finite_is_refused_by_name(self):
+        for bad in (float("nan"), float("inf"), float("-inf")):
+            for name, rec in (
+                    ("priced", record("m_fin", zero_usage(input_tokens=bad), "claude-opus-5-5")),
+                    ("split", record("m_fin", zero_usage(cache_creation={"ephemeral_1h_input_tokens": bad}),
+                                     "claude-opus-5-5")),
+                    ("synthetic", record("m_fin", zero_usage(input_tokens=bad))),
+                    ("synthetic, nested", record("m_fin", zero_usage(server_tool_use={"web_search_requests": bad})))):
+                with self.subTest(bad=bad, record=name):
+                    self.refused("transcript_bad_usage", rec)
+
+    def test_an_otel_token_count_that_is_not_finite_is_refused_by_name(self):
+        for bad in (float("nan"), float("inf")):
+            with self.subTest(bad=bad):
+                self.refused("otel_bad_tokens", otel_extra=[{"event": "api_request", "query_source": "agent",
+                                                            "model": "claude-sonnet-5-5", "input_tokens": bad}])
+
+
+class WriteSplit(unittest.TestCase):
+    def test_a_one_hour_count_above_the_total_keeps_the_split_as_recorded(self):
+        for total, five, hour in ((0, 0, 740), (10, 10, 740), (100, 0, 159)):
+            with self.subTest(total=total, five=five, hour=hour):
+                tokens, unsplit = ledger.tokens_of({"cache_creation_input_tokens": total, "cache_creation": {
+                    "ephemeral_5m_input_tokens": five, "ephemeral_1h_input_tokens": hour}})
+                self.assertEqual((tokens["write_5m"], tokens["write_1h"], unsplit), (five, hour, False))
+                self.assertGreaterEqual(min(tokens.values()), 0)
+
 
 class MeterCli(unittest.TestCase):
     def test_the_fixture_has_an_unmeasured_supervisor_so_cost_refuses_it(self):
