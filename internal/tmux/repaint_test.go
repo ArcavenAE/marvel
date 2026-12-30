@@ -20,7 +20,12 @@ while :; do sleep 0.1; done
 
 func waitFor(t *testing.T, d *Driver, pane, want string) string {
 	t.Helper()
-	deadline := time.Now().Add(4 * time.Second)
+	return waitForWithin(t, d, pane, want, 4*time.Second)
+}
+
+func waitForWithin(t *testing.T, d *Driver, pane, want string, limit time.Duration) string {
+	t.Helper()
+	deadline := time.Now().Add(limit)
 	for {
 		got, err := d.CapturePane(pane)
 		if err != nil {
@@ -55,25 +60,34 @@ func repaintPane(t *testing.T, command string) (*Driver, string) {
 	return d, pane
 }
 
-// waitForForeground waits until the pane's foreground program is want. NewPane
-// runs its command through the login shell, so the program is not there yet
-// just because the pane is: typed input is echoed before anything has read it.
-func waitForForeground(t *testing.T, d *Driver, pane, want string) {
+// shellUp is printed by shellCommand's shell once it is running. Nothing has
+// been typed by then, so the terminal cannot echo it into the pane first.
+const shellUp = "shell-up"
+
+// shellCommand runs before, then says shellUp and becomes an interactive sh.
+func shellCommand(before string) string {
+	return "sh -c '" + before + "echo " + shellUp + "; exec sh'"
+}
+
+// waitForShell waits until the shell of shellCommand is running. The name of
+// the foreground program cannot tell it: NewPane runs the command through the
+// login shell, which may itself be named sh.
+func waitForShell(t *testing.T, d *Driver, pane string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		out, err := d.cmd("display-message", "-p", "-t", pane, "#{pane_tty}").CombinedOutput()
-		if err != nil {
-			t.Fatalf("pane tty: %s: %v", out, err)
-		}
-		got := foregroundCommand(strings.TrimSpace(string(out)))
-		if got == want {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("pane foreground never became %q; last %q", want, got)
-		}
-		time.Sleep(50 * time.Millisecond)
+	waitForWithin(t, d, pane, shellUp, 10*time.Second)
+}
+
+// A program named sh that has not yet become the shell does not satisfy the
+// wait, as a login shell named sh would not.
+func TestShellWaitIsNotSatisfiedByALauncherNamedSh(t *testing.T) {
+	d, pane := repaintPane(t, shellCommand("sleep 1; "))
+	waitForShell(t, d, pane)
+	got, err := d.CapturePane(pane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, shellUp) {
+		t.Errorf("the wait returned before the shell was running; pane:\n%s", got)
 	}
 }
 
@@ -119,8 +133,8 @@ func TestRepaintReachesAProgramUnderAWrapper(t *testing.T) {
 // goes to the shell, which survives it; the result names the shell so the
 // caller does not mistake that for a harness repaint.
 func TestRepaintOfAShellIsHarmlessAndNamesTheShell(t *testing.T) {
-	d, pane := repaintPane(t, "sh")
-	waitForForeground(t, d, pane, "sh")
+	d, pane := repaintPane(t, shellCommand(""))
+	waitForShell(t, d, pane)
 	if err := d.SendKeys(pane, "echo shell-alive-1", true, true); err != nil {
 		t.Fatal(err)
 	}
