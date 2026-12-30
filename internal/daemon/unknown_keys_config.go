@@ -31,5 +31,8 @@ func unknownKeyNotes(m *api.Manifest) []string {
 	for _, k := range m.RemovedKeys() {
 		out = append(out, "stored key replaced by this file: "+k)
 	}
+	for _, r := range m.KeptRoles() {
+		out = append(out, "held role kept as stored, this file's settings for it were not applied: "+r)
+	}
 	return out
 }

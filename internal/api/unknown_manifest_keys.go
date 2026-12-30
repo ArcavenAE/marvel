@@ -41,6 +41,7 @@ func (m *Manifest) keepHolds(team *Team, live, applied []Role) []Role {
 			// it, and the hold with it, so the stored role stays whole.
 			if !keepsKeys(out[i], old.UnknownKeys) {
 				out[i] = old
+				m.kept = append(m.kept, team.Key()+"/"+old.Name)
 			}
 			continue
 		}
