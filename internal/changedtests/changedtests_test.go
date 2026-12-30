@@ -85,7 +85,7 @@ func TestSelectReportsAFileThatDoesNotParse(t *testing.T) {
 func TestPlanGroupsByPackageAndDropsUnchanged(t *testing.T) {
 	added := []byte("package p\nimport \"testing\"\nfunc TestB(t *testing.T) {}\n")
 	other := []byte("package p\nimport \"testing\"\nfunc TestA(t *testing.T) {}\n")
-	got, err := Plan([]File{
+	got, _, err := Plan([]File{
 		{Path: "internal/x/b_test.go", Head: added},
 		{Path: "internal/x/a_test.go", Head: other},
 		{Path: "internal/y/same_test.go", Base: added, Head: added},
@@ -102,8 +102,34 @@ func TestPlanGroupsByPackageAndDropsUnchanged(t *testing.T) {
 
 func TestRunArgsRepeatOnlyTheNamedTestsUnderRace(t *testing.T) {
 	got := Run{Dir: "internal/x", Tests: []string{"TestA", "TestB"}}.Args()
-	want := []string{"test", "-race", "-count=20", "-run", "^(TestA|TestB)$", "./internal/x"}
+	want := []string{"test", "-race", "-count=20", "-timeout=20m", "-run", "^(TestA|TestB)$", "./internal/x"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("go arguments: got %q, want %q", got, want)
+	}
+}
+
+// A darwin-only TestX must not select the unchanged linux TestX of the same
+// name, and a test the linux job cannot build is listed as skipped.
+func TestPlanLeavesOutFilesLinuxDoesNotBuild(t *testing.T) {
+	test := []byte("package p\nimport \"testing\"\nfunc TestX(t *testing.T) {}\n")
+	tagged := append([]byte("//go:build darwin\n\n"), test...)
+	runs, skipped, err := Plan([]File{
+		{Path: "internal/x/a_darwin_test.go", Head: test},
+		{Path: "internal/x/b_test.go", Head: tagged},
+		{Path: "internal/x/c_linux_test.go", Base: test, Head: test},
+	})
+	if err != nil {
+		t.Fatalf("Plan: %v", err)
+	}
+	if len(runs) != 0 {
+		t.Errorf("runs: got %+v, want none", runs)
+	}
+	want := []Skip{
+		{Path: "internal/x/a_darwin_test.go", Test: "TestX", Reason: notBuilt},
+		{Path: "internal/x/b_test.go", Test: "TestX", Reason: notBuilt},
+		{Path: "internal/x/c_linux_test.go", Reason: unchanged},
+	}
+	if !reflect.DeepEqual(skipped, want) {
+		t.Errorf("skipped: got %+v, want %+v", skipped, want)
 	}
 }

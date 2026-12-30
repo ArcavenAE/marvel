@@ -35,7 +35,7 @@ func run(base string) error {
 	if err != nil {
 		return err
 	}
-	runs, err := changedtests.Plan(files)
+	runs, _, err := changedtests.Plan(files)
 	if err != nil {
 		return err
 	}

@@ -28,6 +28,14 @@ type File struct {
 	Base, Head []byte
 }
 
+// Skip is a changed test file, or one of its tests, that is not repeated.
+type Skip struct{ Path, Test, Reason string }
+
+const (
+	notBuilt  = "not built on linux/amd64"
+	unchanged = "no new or edited Test function"
+)
+
 // Run is one go test invocation: a package directory and its selected tests.
 type Run struct {
 	Dir   string
@@ -116,7 +124,7 @@ func words(src []byte) string {
 }
 
 // Plan groups the selected tests of every file by package directory.
-func Plan(files []File) ([]Run, error) {
+func Plan(files []File) ([]Run, []Skip, error) {
 	byDir := map[string][]string{}
 	for _, f := range files {
 		if f.Head == nil {
@@ -124,7 +132,7 @@ func Plan(files []File) ([]Run, error) {
 		}
 		names, err := Select(f.Base, f.Head)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", f.Path, err)
+			return nil, nil, fmt.Errorf("%s: %w", f.Path, err)
 		}
 		if len(names) > 0 {
 			dir := path.Dir(f.Path)
@@ -137,7 +145,7 @@ func Plan(files []File) ([]Run, error) {
 		slices.Sort(names)
 		runs = append(runs, Run{Dir: dir, Tests: slices.Compact(names)})
 	}
-	return runs, nil
+	return runs, nil, nil
 }
 
 // Args are the go command's arguments for the run.
