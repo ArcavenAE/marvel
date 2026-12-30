@@ -3,6 +3,21 @@
 // selection is by the text of each Test function.
 package changedtests
 
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/scanner"
+	"go/token"
+	"maps"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
 // Count is how many times CI repeats a selected test.
 const Count = 20
 
@@ -21,10 +36,114 @@ type Run struct {
 
 // Select returns the names of the tests in head that base lacks or words
 // differently. Comment and layout edits do not count.
-func Select(base, head []byte) ([]string, error) { return nil, nil }
+func Select(base, head []byte) ([]string, error) {
+	after, err := tests(head)
+	if err != nil {
+		return nil, err
+	}
+	before := map[string]string{}
+	if base != nil {
+		if before, err = tests(base); err != nil {
+			return nil, err
+		}
+	}
+	var names []string
+	for name, text := range after {
+		if before[name] != text {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names, nil
+}
+
+// tests maps each Test function in src to its tokens, comments and layout
+// left out, so only a change in what it says makes two of them differ.
+func tests(src []byte) (map[string]string, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "", src, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || !isTest(fn) {
+			continue
+		}
+		out[fn.Name.Name] = words(src[fset.Position(fn.Pos()).Offset:fset.Position(fn.End()).Offset])
+	}
+	return out, nil
+}
+
+// isTest reports whether go test would run fn as a test.
+func isTest(fn *ast.FuncDecl) bool {
+	rest, ok := strings.CutPrefix(fn.Name.Name, "Test")
+	if !ok || fn.Recv != nil || len(fn.Type.Params.List) != 1 {
+		return false
+	}
+	if r, _ := utf8.DecodeRuneInString(rest); unicode.IsLower(r) {
+		return false
+	}
+	star, ok := fn.Type.Params.List[0].Type.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := star.X.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "T"
+}
+
+// words joins the Go tokens of src. Semicolons are dropped because the scanner
+// inserts them according to line breaks, which are layout.
+func words(src []byte) string {
+	fset := token.NewFileSet()
+	var sc scanner.Scanner
+	sc.Init(fset.AddFile("", fset.Base(), len(src)), src, nil, 0)
+	var b strings.Builder
+	for {
+		_, tok, lit := sc.Scan()
+		switch {
+		case tok == token.EOF:
+			return b.String()
+		case tok == token.SEMICOLON:
+			continue
+		case lit == "":
+			lit = tok.String()
+		}
+		b.WriteString(lit)
+		b.WriteByte(0)
+	}
+}
 
 // Plan groups the selected tests of every file by package directory.
-func Plan(files []File) ([]Run, error) { return nil, nil }
+func Plan(files []File) ([]Run, error) {
+	byDir := map[string][]string{}
+	for _, f := range files {
+		if f.Head == nil {
+			continue
+		}
+		names, err := Select(f.Base, f.Head)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", f.Path, err)
+		}
+		if len(names) > 0 {
+			dir := path.Dir(f.Path)
+			byDir[dir] = append(byDir[dir], names...)
+		}
+	}
+	var runs []Run
+	for _, dir := range slices.Sorted(maps.Keys(byDir)) {
+		names := byDir[dir]
+		slices.Sort(names)
+		runs = append(runs, Run{Dir: dir, Tests: slices.Compact(names)})
+	}
+	return runs, nil
+}
 
 // Args are the go command's arguments for the run.
-func (r Run) Args() []string { return nil }
+func (r Run) Args() []string {
+	return []string{
+		"test", "-race", "-count=" + strconv.Itoa(Count),
+		"-run", "^(" + strings.Join(r.Tests, "|") + ")$", "./" + r.Dir,
+	}
+}
