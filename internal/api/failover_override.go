@@ -202,12 +202,48 @@ func (s *Store) failoverStateLocked(p Failover) FailoverState {
 	return st
 }
 
+// FailoverRecord is one line of a policy's decision log or proposal log
+// (design section 4.1). Event is set on a proposal log line only: entered or
+// left.
+type FailoverRecord struct {
+	At       time.Time `json:"at"`
+	Event    string    `json:"event,omitempty"`
+	Decision string    `json:"decision"`
+	Detail   string    `json:"detail,omitempty"`
+	Mode     string    `json:"mode,omitempty"`
+	On       string    `json:"on,omitempty"`
+	From     string    `json:"from,omitempty"`
+	To       string    `json:"to,omitempty"`
+	Percent  *float64  `json:"percent,omitempty"`
+	ReadAt   time.Time `json:"read_at,omitzero"`
+	ResetsAt time.Time `json:"resets_at,omitzero"`
+}
+
 // FailoverView is a stored policy as get failovers shows it: the policy, the
 // hold on it, and the holds on the accounts it lists.
 type FailoverView struct {
 	Failover
 	Hold         *FailoverHold  `json:"hold,omitempty"`
 	HeldAccounts []FailoverHold `json:"held_accounts,omitempty"`
+	// Evaluation is what the daemon's last evaluation of the policy said,
+	// absent before the first one and for a disabled policy.
+	Evaluation *FailoverEvaluation `json:"evaluation,omitempty"`
+}
+
+// FailoverEvaluation is one evaluation of a policy: the decision, the reading
+// it used and the account the scope runs on. ProposedSince is set while the
+// decision is a proposal.
+type FailoverEvaluation struct {
+	At            time.Time `json:"at"`
+	Decision      string    `json:"decision"`
+	Detail        string    `json:"detail,omitempty"`
+	On            string    `json:"on,omitempty"`
+	From          string    `json:"from,omitempty"`
+	To            string    `json:"to,omitempty"`
+	Percent       *float64  `json:"percent,omitempty"`
+	ReadAt        time.Time `json:"read_at,omitzero"`
+	ResetsAt      time.Time `json:"resets_at,omitzero"`
+	ProposedSince time.Time `json:"proposed_since,omitzero"`
 }
 
 // ListFailoverViews returns a view per stored policy, sorted by key. A view

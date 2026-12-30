@@ -308,6 +308,9 @@ type Daemon struct {
 	// accountWarn reports an account window reaching the cluster's warning
 	// level, once per window (marvel#1340).
 	accountWarn *accountWarner
+	// failoverEval evaluates the failover policies and records the decisions
+	// (aae-orc-s4gir). It moves nothing.
+	failoverEval *failoverEvaluator
 	// accountEvents emits the account window events (aae-orc-pugqi).
 	accountEvents     *accountEvents
 	accountEventsMu   sync.Mutex
