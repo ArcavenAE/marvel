@@ -25,7 +25,7 @@
 
 ## 0.1 Operator rulings
 
-The operator ruled on 2026-10-15, and on R3, the probe host, on 2026-10-16. R3 holds only if three checks on the host pass. No step on either track spends on models until those three checks are recorded as passed, with the date of each, in the `probe host` row of `vsdd-probe-protocol.md`, section 2. M3 is track M's first model spend, and B2 is track B's. The checks need no model request: the signing check is one signed commit made unattended on the host, and S15 repeats it from a branch seat during M3. The step-0 smoke run of 2026-11-20 does not stand in for the checks.
+The operator ruled on 2026-10-15, and on R3, the probe host, on 2026-10-16. R3 holds only if three checks on the host pass. No step on either track spends on models until those three checks are recorded as passed, with the date of each, in the `probe host` row of `vsdd-probe-protocol.md`, section 2. M3 is track M's first model spend, and B2 is track B's. The checks need no model request: the signing check is one signed commit made unattended on the host, and S15 repeats it during M3, from a branch seat started by the probe's own daemon. The step-0 smoke run of 2026-11-20 does not stand in for the checks.
 
 | ruling | ruled | gates |
 |---|---|---|
@@ -221,7 +221,7 @@ Unit tests (shell, with a fake `marvel` on PATH):
 | S12 | the answer file: a headless run reaches one approval step | it applies the file's answer for that step name |
 | S13 | result-line coverage | subagent tokens appear in the headless result line; if not, the s11 cross-check is main-thread only |
 | S14 | sharing control, run before any other smoke check that makes model requests: after 65 idle minutes on the account, two branch seats with one trivial prompt, the second launched within 60 seconds of the first's first response | the first's first-request read is recorded in the protocol file as the cold reference (s6 gap row), the second's as the sharing ceiling |
-| S15 | signing: a branch seat makes one signed commit unattended in a scratch repository | the commit verifies (`git log --show-signature -1`). If signing needs a touch or fails, the probe stops; signing is never turned off |
+| S15 | signing: a branch seat, started by the probe's own daemon, makes one signed commit unattended in a scratch repository. A commit signed from any other seat on the host does not meet this check | the commit verifies (`git log --show-signature -1`). If signing needs a touch or fails, the probe stops; signing is never turned off |
 
 **5.3 Records per run:**
 - the pack and patch sha256;
@@ -421,20 +421,25 @@ The record comes from transcripts, cross-checked against the headless result lin
 
 **marvel's `max_tokens` is a runaway guard, not the meter.** It sums prompt and output tokens without price weights (`internal/daemon/admission.go:36-39`), and `max_cost_usd` is not implemented (`internal/api/budget.go:68-70`).
 
-**Price table, frozen before the pilot,** from platform.claude.com/docs/en/about-claude/pricing, read 2026-10-14. Per million tokens:
+**Price table, frozen before the pilot,** from platform.claude.com/docs/en/about-claude/pricing, read 2026-10-14 and again on 2026-12-30. Per million tokens:
 
 | model | input | 5m write | 1h write | read | output |
 |---|---|---|---|---|---|
 | Opus 5.5 | $4 | $5 | $8 | $0.20 | $20 |
 | Sonnet 5.5 | $2 | $2.50 | $4 | $0.10 | $10 |
+| Opus 5.6 | $4 | $5 | $8 | $0.20 | $20 |
+| Sonnet 5.6 | $2 | $2.50 | $4 | $0.10 | $10 |
+| Sonnet 5 (the auto mode classifier) | $2 | $2.50 | $4 | $0.20 | $10 |
+
+The probe runs on the 5.6 models (re-pinned 2026-12-30). Their listed prices equal the 5.5 prices in every class, so the budget and ceiling below stand. The Sonnet 5 row is not in `prices.json` yet: `meter.py` matches models by prefix, so a `claude-sonnet-5` entry would also price any later Sonnet 5.x. Until the match is exact, the meter refuses a run that has classifier requests. Both arms run in `auto`, so any run can have them. The exact match is therefore needed before any run that has to be priced, the smoke run included.
 
 The smoke run reads which full model ids the factory's `sonnet` and `opus` aliases resolve to.
 
 **Quota.** The weekly percent is read from an idle interactive seat on the same account, before and after each run, through marvel's account-window reading of the statusline (`cmd/marvel/accountlimits.go`); a stale reading is marked stale. It is attributed only when no other session used the account during the run.
 
-**Budget (inferred; the pilot replaces it).** About 385M read, 14.6M 5-minute write and 1M output tokens per full run gives $85 (all Sonnet 5.5) to $170 (all Opus 5.5). The seed lowers series runs, which start at Phase 3.
+**Budget (inferred; the pilot replaces it).** About 385M read, 14.6M 5-minute write and 1M output tokens per full run gives $85 (all Sonnet 5.6) to $170 (all Opus 5.6). The seed lowers series runs, which start at Phase 3.
 
-**Ceiling, approved by R1:** 3 pilot and 14 series runs, plus the seed, fidelity, reference and drill runs, about 21 full-run equivalents; 3 spares for voided blocks and seed revisions; and the defaults block's 2 runs at the 1-hour write rate. That is about 26 full-run equivalents: $2,254 (all Sonnet 5.5) to $4,508 (all Opus 5.5), from 24 runs at $85 and $170 plus the defaults block's 2 runs at $107 and $214, an upper bound since series runs start at Phase 3. Each voided block or seed revision draws on the spares, and the pilot card reports the spares left.
+**Ceiling, approved by R1:** 3 pilot and 14 series runs, plus the seed, fidelity, reference and drill runs, about 21 full-run equivalents; 3 spares for voided blocks and seed revisions; and the defaults block's 2 runs at the 1-hour write rate. That is about 26 full-run equivalents: $2,254 (all Sonnet 5.6) to $4,508 (all Opus 5.6), from 24 runs at $85 and $170 plus the defaults block's 2 runs at $107 and $214, an upper bound since series runs start at Phase 3. Each voided block or seed revision draws on the spares, and the pilot card reports the spares left.
 
 Before the pilot, the pilot ceiling is the smoke runs, arm B's live tests and entry drill, the seed and 3 runs, priced at the all-Opus figure ($680 for the seed and 3 runs), and re-priced once the smoke, live-test and drill counts are in the protocol file. The ceiling is re-stated before the first block from the pilot's median for arm A and the fidelity run for arm B, with cache deaths per run (s10, output 5) shown for each. Reaching it pauses the series for an operator card (s8.5).
 
