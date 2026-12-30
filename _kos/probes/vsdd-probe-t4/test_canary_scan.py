@@ -406,7 +406,40 @@ class GitRoot(unittest.TestCase):
             self.git(d, repo, "replace", blob, clean)
             self.assert_scanned(repo)
 
+    def grafted_repo(self, d, *init):
+        """A token held only by a parent commit, which a grafts file then drops."""
+        repo = os.path.join(d, "repo")
+        os.makedirs(repo)
+        self.git(d, repo, "init", "-q", *init)
+        blob = self.git(d, repo, "hash-object", "-w", "--stdin", stdin=("note " + TOKEN + "\n").encode())
+        tree = self.git(d, repo, "mktree", stdin=("100644 blob %s\tnote\n" % blob).encode())
+        old = self.git(d, repo, "commit-tree", tree, "-m", "old")
+        empty = self.git(d, repo, "mktree", stdin=b"")
+        tip = self.git(d, repo, "commit-tree", empty, "-p", old, "-m", "tip")
+        self.git(d, repo, "update-ref", "refs/heads/main", tip)
+        info = os.path.join(repo, "info" if "--bare" in init else os.path.join(".git", "info"))
+        os.makedirs(info, exist_ok=True)
+        with open(os.path.join(info, "grafts"), "w", encoding="ascii") as f:
+            f.write(tip + "\n")  # a graft line naming no parents
+        return repo
+
+    def test_a_grafts_file_does_not_hide_history(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_scanned(self.grafted_repo(d))
+
+    def test_a_grafts_file_does_not_hide_history_in_a_bare_repository(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_scanned(self.grafted_repo(d, "--bare"))
+
     # Guards: these hold before and after the change.
+    def test_guard_a_ref_whose_object_is_gone_is_not_read_as_clean(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = self.repo_with_token(d)
+            with open(os.path.join(repo, ".git", "refs", "factory-artifacts", "gone"), "w", encoding="ascii") as f:
+                f.write("1" * 40 + "\n")
+            rc, rep = self.scan(repo)
+            self.assertEqual((rc, rep["roots"][0]["unreadable"]), (3, [repo]))
+
     def test_guard_a_commit_only_in_a_linked_worktree_is_found_from_the_main_repository(self):
         # what makes refusing linked worktrees safe: their detached HEADs are read from the main one
         with tempfile.TemporaryDirectory() as d:
