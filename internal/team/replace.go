@@ -112,7 +112,9 @@ func replacementsOfRole(t *api.Team, role string) []api.Replacement {
 // entries in one role are two slots.
 func collapseReplacements(t *api.Team, role string, rows []api.Session) ([]api.Session, int) {
 	entries := replacementsOfRole(t, role)
-	if len(entries) == 0 {
+	// A prune that was asked for takes a held role's pair too, or it could
+	// never finish.
+	if len(entries) == 0 || (t.Pruning != nil && heldForKeys(roleOf(t, role))) {
 		return rows, 0
 	}
 	paired := make(map[string]bool, 2*len(entries))
@@ -411,18 +413,14 @@ func (c *Controller) advanceReplacements(t *api.Team) {
 }
 
 func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Replacement) {
-	// A held role's pair is dropped and neither seat ended: a standing entry
-	// would refuse the whole team's scales and shifts and shield both seats
-	// from a prune.
+	// A held role's pair stands still, neither seat ended, until the hold
+	// ends. Its record goes only once both seats are gone.
 	if heldForKeys(role) {
-		if err := c.store.UpdateTeam(t.Key(), func(live *api.Team) error {
-			delete(live.Replacements, e.Predecessor)
-			return nil
-		}); err != nil {
-			log.Printf("replace: %s: drop the entry of held role %s: %v", t.Key(), role.Name, err)
-			return
+		_, perr := c.store.GetSession(e.Predecessor)
+		_, serr := c.store.GetSession(e.Successor)
+		if perr != nil && serr != nil {
+			c.clearReplacement(t, e)
 		}
-		delete(t.Replacements, e.Predecessor)
 		return
 	}
 	now := c.nowUTC()
@@ -617,7 +615,14 @@ func ReplacementRefusal(t *api.Team) (string, bool) {
 	parts := make([]string, 0, len(t.Replacements))
 	for _, k := range slices.Sorted(maps.Keys(t.Replacements)) {
 		r := t.Replacements[k]
+		// A held role's record waits with its hold and blocks no one else.
+		if heldForKeys(roleOf(t, r.Role)) {
+			continue
+		}
 		parts = append(parts, fmt.Sprintf("%s by %s since %s", r.Predecessor, r.Successor, r.StartedAt.Format(time.RFC3339)))
+	}
+	if len(parts) == 0 {
+		return "", false
 	}
 	return "replacement standing: " + strings.Join(parts, "; "), true
 }

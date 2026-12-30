@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"reflect"
 	"slices"
@@ -167,15 +168,16 @@ func elements(v any) []any {
 
 func nameOf(v any) string {
 	obj, _ := v.(map[string]any)
-	// The decoder matches a key in any case, so this does too.
-	if s, ok := obj["name"].(string); ok {
-		return s
-	}
-	for k, v := range obj {
-		if strings.EqualFold(k, "name") {
-			s, _ := v.(string)
-			return s
+	// The decoder matches a key in any case and takes a bare number as a
+	// name, so this does both.
+	v, ok := obj["name"]
+	for k := range obj {
+		if !ok && strings.EqualFold(k, "name") {
+			v, ok = obj[k], true
 		}
 	}
-	return ""
+	if v == nil {
+		return ""
+	}
+	return fmt.Sprint(v)
 }
