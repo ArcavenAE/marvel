@@ -413,6 +413,7 @@ func unmarshalManifestYAML(data []byte) (*Manifest, error) {
 	if err := yaml.Unmarshal(data, &m); err != nil {
 		return nil, fmt.Errorf("parse yaml manifest: %w", err)
 	}
+	var err error
 	var probe replicasProbe
 	if err := yaml.Unmarshal(data, &probe); err == nil {
 		probe.mark(&m)
@@ -422,8 +423,11 @@ func unmarshalManifestYAML(data []byte) (*Manifest, error) {
 		shiftProbe.mark(&m)
 	}
 	var doc map[string]any
-	if err := yaml.Unmarshal(data, &doc); err == nil {
-		m.unknown = unknownManifestKeys(doc, "yaml")
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("parse yaml manifest: read its unknown keys: %w", err)
+	}
+	if m.unknown, err = unknownManifestKeys(doc, "yaml", m.Teams); err != nil {
+		return nil, fmt.Errorf("parse yaml manifest: %w", err)
 	}
 	return &m, nil
 }
@@ -453,8 +457,11 @@ func unmarshalManifestTOML(data []byte) (*Manifest, error) {
 		shiftProbe.mark(&m)
 	}
 	var doc map[string]any
-	if err := toml.Unmarshal(data, &doc); err == nil {
-		m.unknown = unknownManifestKeys(doc, "toml")
+	if err := toml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("parse toml manifest: read its unknown keys: %w", err)
+	}
+	if m.unknown, err = unknownManifestKeys(doc, "toml", m.Teams); err != nil {
+		return nil, fmt.Errorf("parse toml manifest: %w", err)
 	}
 	return &m, nil
 }

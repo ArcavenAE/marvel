@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -60,32 +61,61 @@ func keepsKeys(r Role, keys []string) bool {
 		return false
 	}
 	var back Role
-	return json.Unmarshal(b, &back) == nil && slices.Equal(back.UnknownKeys, keys)
+	return json.Unmarshal(b, &back) == nil && slices.Equal(slices.Sorted(slices.Values(back.UnknownKeys)), slices.Sorted(slices.Values(keys)))
 }
 
 // unknownManifestKeys walks the team tables of a manifest decoded without a
-// schema. tag is the format's struct tag, "toml" or "yaml".
-func unknownManifestKeys(doc map[string]any, tag string) []string {
+// schema. tag is the format's struct tag, "toml" or "yaml". Entries are named
+// from the typed decode of the same file, by position.
+func unknownManifestKeys(doc map[string]any, tag string, teams []ManifestTeam) ([]string, error) {
 	key := "team"
 	if tag == "yaml" {
 		key = "teams"
 	}
 	w := manifestWalk{tag: tag}
-	for k, teams := range doc {
+	for k, v := range doc {
 		if !w.same(key, k) {
 			continue
 		}
-		for _, team := range elements(teams) {
-			w.walk(team, reflect.TypeFor[ManifestTeam](), nameOf(team), "")
+		for i, team := range entries(v) {
+			var typed ManifestTeam
+			if i < len(teams) {
+				typed = teams[i]
+			}
+			w.oneName(team)
+			w.roles = typed.Roles
+			w.walk(team, reflect.TypeFor[ManifestTeam](), typed.Name, "")
 		}
 	}
 	slices.Sort(w.out)
-	return w.out
+	return w.out, w.err
+}
+
+// entries returns the list entries the typed decode keeps: it skips a null one.
+func entries(v any) []any {
+	return slices.DeleteFunc(elements(v), func(e any) bool { return e == nil })
+}
+
+// oneName refuses an entry with two name keys, which the decoder would read as
+// either one.
+func (w *manifestWalk) oneName(v any) {
+	obj, _ := v.(map[string]any)
+	n := 0
+	for k := range obj {
+		if w.same("name", k) {
+			n++
+		}
+	}
+	if n > 1 {
+		w.err = errors.New("a team or role entry has more than one name key")
+	}
 }
 
 type manifestWalk struct {
-	tag string
-	out []string
+	tag   string
+	out   []string
+	roles []ManifestRole // the typed roles of the team being walked
+	err   error
 }
 
 // same matches a key as the format's decoder does: toml without regard to
@@ -125,6 +155,17 @@ func (w *manifestWalk) walk(v any, t reflect.Type, where, path string) {
 	switch t.Kind() {
 	case reflect.Struct, reflect.Map:
 		obj, ok := v.(map[string]any)
+		// yaml.v3 decodes a mapping with a key that is not text into this.
+		if other, mixed := v.(map[any]any); mixed {
+			obj, ok = map[string]any{}, true
+			for k, e := range other {
+				if _, text := k.(string); text || t.Kind() == reflect.Map {
+					obj[fmt.Sprint(k)] = e
+				} else {
+					w.out = append(w.out, where+": "+path+fmt.Sprint(k))
+				}
+			}
+		}
 		if !ok {
 			return
 		}
@@ -138,8 +179,13 @@ func (w *manifestWalk) walk(v any, t reflect.Type, where, path string) {
 			case !known:
 				w.out = append(w.out, where+": "+path+k)
 			case ft == reflect.TypeFor[[]ManifestRole]():
-				for _, role := range elements(obj[k]) {
-					w.walk(role, ft.Elem(), where+"/"+nameOf(role), "")
+				for i, role := range entries(obj[k]) {
+					var name string
+					if i < len(w.roles) {
+						name = w.roles[i].Name
+					}
+					w.oneName(role)
+					w.walk(role, ft.Elem(), where+"/"+name, "")
 				}
 			default:
 				w.walk(obj[k], ft, where, path+k+".")
@@ -164,20 +210,4 @@ func elements(v any) []any {
 		out[i] = rv.Index(i).Interface()
 	}
 	return out
-}
-
-func nameOf(v any) string {
-	obj, _ := v.(map[string]any)
-	// The decoder matches a key in any case and takes a bare number as a
-	// name, so this does both.
-	v, ok := obj["name"]
-	for k := range obj {
-		if !ok && strings.EqualFold(k, "name") {
-			v, ok = obj[k], true
-		}
-	}
-	if v == nil {
-		return ""
-	}
-	return fmt.Sprint(v)
 }
