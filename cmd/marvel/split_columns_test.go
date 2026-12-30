@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/config"
 )
 
 // The I-450 account split (docs/design/get-sessions-output.md section 4.1 and
@@ -416,5 +417,64 @@ func TestFiveHourColumnsByNameStillPrintAndShowDashes(t *testing.T) {
 	}
 	if got := cellsOf(t, "5h", splitSession("s"))["s"]; !slices.Equal(got, []string{"44%"}) {
 		t.Errorf("a row with a five-hour window = %v, want 44%%", got)
+	}
+}
+
+// firstRow is the cells of the first data row of a printed table, by header.
+func firstRow(t *testing.T, out string) map[string]string {
+	t.Helper()
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(lines) < 2 {
+		t.Fatalf("no table:\n%s", out)
+	}
+	cells := splitColumns(lines[1])
+	row := map[string]string{}
+	for i, h := range splitColumns(lines[0]) {
+		if i < len(cells) {
+			row[h] = cells[i]
+		}
+	}
+	return row
+}
+
+// A read of one cluster names it in CLUSTER when the cluster rung chose the
+// address. A socket names no cluster, and KEY does not change.
+func TestColumnsClusterNamesASingleCluster(t *testing.T) {
+	socket, _ := hostReplySocket(t, "get", []api.Session{splitSession("agent-0")}, "")
+	clusterConfig(t, config.Cluster{Name: "alpha", Socket: socket})
+	args := []string{"get", "sessions", "--columns", "cluster,key,name"}
+
+	code, out, errOut := runFanGet(t, append(args, "--cluster", "alpha")...)
+	if code != 0 {
+		t.Fatalf("exit %d, want 0; stderr %q", code, errOut)
+	}
+	if row := firstRow(t, out); row["CLUSTER"] != "alpha" || row["KEY"] != "-" {
+		t.Errorf("CLUSTER = %q and KEY = %q, want alpha and -:\n%s", row["CLUSTER"], row["KEY"], out)
+	}
+
+	clusterName = ""
+	t.Setenv(config.SocketEnv, socket)
+	code, out, errOut = runFanGet(t, args...)
+	if code != 0 {
+		t.Fatalf("exit %d with %s set; stderr %q", code, config.SocketEnv, errOut)
+	}
+	if got := firstRow(t, out)["CLUSTER"]; got != "-" {
+		t.Errorf("CLUSTER = %q with %s set, want -:\n%s", got, config.SocketEnv, out)
+	}
+}
+
+// hostname is asked for by name: it is in neither the default table nor wide.
+func TestHostnameColumnIsOptIn(t *testing.T) {
+	c, ok := lookupSessionColumn("hostname")
+	if !ok || c.header != "HOSTNAME" {
+		t.Fatalf("hostname column = %q, registered %v; want HOSTNAME", c.header, ok)
+	}
+	for label, cols := range map[string][]sessionColumn{
+		"default": defaultSessionColumns(),
+		"wide":    columnsOrFatal(t, "wide", nil),
+	} {
+		if slices.Contains(headersOf(cols), "HOSTNAME") {
+			t.Errorf("the %s set holds HOSTNAME", label)
+		}
 	}
 }
