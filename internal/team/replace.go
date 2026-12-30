@@ -411,8 +411,18 @@ func (c *Controller) advanceReplacements(t *api.Team) {
 }
 
 func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Replacement) {
-	// A held role's pair stays as it is until the hold ends.
+	// A held role's pair is dropped and neither seat ended: a standing entry
+	// would refuse the whole team's scales and shifts and shield both seats
+	// from a prune.
 	if heldForKeys(role) {
+		if err := c.store.UpdateTeam(t.Key(), func(live *api.Team) error {
+			delete(live.Replacements, e.Predecessor)
+			return nil
+		}); err != nil {
+			log.Printf("replace: %s: drop the entry of held role %s: %v", t.Key(), role.Name, err)
+			return
+		}
+		delete(t.Replacements, e.Predecessor)
 		return
 	}
 	now := c.nowUTC()

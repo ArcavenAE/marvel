@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"maps"
 	"reflect"
 	"slices"
@@ -32,6 +33,11 @@ func (m *Manifest) keepHolds(team *Team, live, applied []Role) []Role {
 		prefix := team.Name + "/" + old.Name + ": "
 		if i >= 0 && slices.ContainsFunc(m.unknown, func(k string) bool { return strings.HasPrefix(k, prefix) }) {
 			out[i].extra, out[i].UnknownKeys, out[i].Held = old.extra, old.UnknownKeys, old.Held
+			// An entry that leaves out a block holding a kept key would lose
+			// it, and the hold with it, so the stored role stays whole.
+			if !keepsKeys(out[i], old.UnknownKeys) {
+				out[i] = old
+			}
 			continue
 		}
 		for _, k := range old.UnknownKeys {
@@ -39,6 +45,16 @@ func (m *Manifest) keepHolds(team *Team, live, applied []Role) []Role {
 		}
 	}
 	return out
+}
+
+// keepsKeys says whether r still names every one of keys after a reload.
+func keepsKeys(r Role, keys []string) bool {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return false
+	}
+	var back Role
+	return json.Unmarshal(b, &back) == nil && slices.Equal(back.UnknownKeys, keys)
 }
 
 // unknownManifestKeys walks the team tables of a manifest decoded without a
@@ -146,6 +162,15 @@ func elements(v any) []any {
 
 func nameOf(v any) string {
 	obj, _ := v.(map[string]any)
-	s, _ := obj["name"].(string)
-	return s
+	// The decoder matches a key in any case, so this does too.
+	if s, ok := obj["name"].(string); ok {
+		return s
+	}
+	for k, v := range obj {
+		if strings.EqualFold(k, "name") {
+			s, _ := v.(string)
+			return s
+		}
+	}
+	return ""
 }
