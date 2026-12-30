@@ -76,6 +76,11 @@ func (f *listFixture) wantSeats(seats []api.Session) {
 			f.t.Errorf("seat %s is gone (%v), %s", s.Key(), err, kept)
 		}
 	}
+	// Nor does the held role gain one.
+	ws := strings.TrimSuffix(f.teamKey, "/squad")
+	if got := f.store.ListSessionsByTeam(ws, "squad"); len(got) != len(seats) {
+		f.t.Errorf("sessions = %d, want the %d seeded and no new one", len(got), len(seats))
+	}
 	// An excess seat leaves by a retirement, which ends it later.
 	if r := f.held().Retiring; len(r) != 0 {
 		f.t.Errorf("retiring = %v, %s", r, kept)
@@ -175,6 +180,7 @@ func TestTheScheduleClockReplacesNoRunOfAHeldRole(t *testing.T) {
 		f.clock.Advance(18*time.Hour + 18*time.Minute)
 		step()
 		if held {
+			f.ticks(1)
 			f.wantSeats([]api.Session{run})
 		} else if _, err := f.store.GetSession(run.Key()); err == nil {
 			t.Fatal("control: an unheld role's run was not replaced, so this test proves nothing")
@@ -220,5 +226,43 @@ func TestAHeldRoleIsReportedOnce(t *testing.T) {
 	}
 	if got := f.count(events.KindRoleHeld); got != 1 {
 		t.Errorf("%s events = %d over 3 ticks, want 1", events.KindRoleHeld, got)
+	}
+}
+
+// A retirement asked for before the hold, and a scheduled run's own deadline,
+// go on.
+func TestAHeldRoleStillEndsWhatWasAlreadyAskedFor(t *testing.T) {
+	f, seats := heldFixture(t, "held-retire", maxAgeRole(""), 1)
+	f.update(func(tm *api.Team) {
+		tm.Retiring = map[string]api.RetireRequest{seats[0].Key(): {Session: seats[0].Key(), Role: testShiftRole, RequestedAt: f.clock.Now()}}
+	})
+	for i := 0; i < 3; i++ {
+		f.clock.Advance(api.DefaultShiftHandoffWindow)
+		tm := f.held()
+		f.ctrl.mu.Lock()
+		f.ctrl.advanceRetirements(&tm, f.clock.Now())
+		f.ctrl.mu.Unlock()
+		f.ctrl.handoffProbes.wait()
+	}
+	if _, err := f.store.GetSession(seats[0].Key()); err == nil {
+		t.Error("the retiring seat is still there, want the pending retirement to finish")
+	}
+
+	role := scheduledRole(1)
+	d, _ := heldFixture(t, "held-deadline", role, 0)
+	d.update(func(tm *api.Team) { tm.Roles[0].Held, tm.Roles[0].UnknownKeys = "", nil })
+	run := api.Session{
+		Name: "squad-refresh-g1-0", Workspace: "held-deadline", Team: "squad", Role: role.Name,
+		Generation: 1, State: api.SessionRunning, CreatedAt: d.clock.Now(), Firing: "f1",
+	}
+	seedSession(t, d.store, run)
+	d.update(func(tm *api.Team) { tm.Roles[0].Held, tm.Roles[0].UnknownKeys = "unknown key", []string{"Library"} })
+	d.clock.Advance(2 * role.Schedule.ActiveDeadline)
+	tm := d.held()
+	d.ctrl.mu.Lock()
+	d.ctrl.killPastDeadline(&tm, &tm.Roles[0], d.clock.Now())
+	d.ctrl.mu.Unlock()
+	if got, err := d.store.GetSession(run.Key()); err == nil && got.State.CountsAsAlive() {
+		t.Error("the run is past its deadline and still alive, want it ended")
 	}
 }
