@@ -22,7 +22,7 @@ func TestJobsListTheToolsTheyInstall(t *testing.T) {
 	// The guards on the Linux and macOS jobs refuse a job-level env, so the
 	// list is set on the step that runs the tests.
 	want := map[string]struct{ step, tools string }{
-		"quality-gate":      {"Run tests with race detector", "nats-server"},
+		"quality-gate":      {"Run tests with race detector", "nats-server,sideshow"},
 		"restructure-macos": {"Run the restructure packages' tests with the race detector", "nats-server,tmux"},
 	}
 	for job, w := range want {
