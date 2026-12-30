@@ -433,7 +433,7 @@ The record comes from transcripts, cross-checked against the headless result lin
 
 The probe runs on the 5.6 models (re-pinned 2026-12-30). Their listed prices equal the 5.5 prices in every class, so the budget and ceiling below stand. `prices.json` holds the Sonnet 5 row, and `meter.py` matches a model id only as the listed id, or that id plus a `-YYYYMMDD` date, so the row prices no later Sonnet 5.x.
 
-**Two conditions on `meter.py` before any spend.** It prices `claude-sonnet-5` by exact id, which it does since marvel#1890. And it does not refuse a run over a zero-token `<synthetic>` record, which Claude Code writes when a request fails. It still refuses such a run, so that fix comes first, in its own PR. A `<synthetic>` record that holds tokens is still refused.
+**Two conditions on `meter.py` before any spend.** It prices `claude-sonnet-5` by exact id, which it does since marvel#1890. And it does not refuse a run over a zero-token `<synthetic>` record, which Claude Code writes when a request fails. That fix is marvel#1892, which must be merged before any spend. A `<synthetic>` record that holds tokens is still refused.
 
 The smoke run reads which full model ids the factory's `sonnet` and `opus` aliases resolve to.
 
