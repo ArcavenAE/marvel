@@ -67,5 +67,12 @@
       "section": "section",
       "reason": "reason"
     }
-  ]
+  ],
+  "seat_count": 7,
+  "seat_rss_bytes": 7,
+  "identity": {
+    "boot_id_hash": "boot_id_hash",
+    "pid": 7,
+    "started_at": "2026-01-02T03:04:05Z"
+  }
 }

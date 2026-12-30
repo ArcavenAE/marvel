@@ -126,7 +126,7 @@ Existing keys stay as they are. Each snapshot in `vitals` gains the two optional
  "seats": {"complete": false}}
 ```
 
-`same_daemon` and `maybe_same_daemon` list sets of clusters. Here `a` and `b` may be one daemon, so `seats` has no figures. With nothing in doubt it reads `{"count": 5, "rss_bytes": 21474836480, "complete": true}`. `complete` is false when the text says `at least` or `unknown`.
+`same_daemon` and `maybe_same_daemon` list sets of clusters. Here `a` and `b` may be one daemon, so `seats` has no figures. With nothing in doubt it reads `{"count": 5, "rss_bytes": 21474836480, "complete": true}`. `complete` is false when the text says `at least` or `unknown`. A missing `count` is what separates `unknown` from `at least`, since `complete` is false for both.
 
 Membership shows the grouping, so no reader needs the id.
 

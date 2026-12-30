@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"os"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/config"
@@ -44,6 +45,7 @@ func (d *Daemon) loadHostVitals(socketPath string) {
 	}
 	d.vitals = hostvitals.New(on, hostvitals.Read, d.events)
 	d.readTable = procstat.ReadTable
+	d.hostBootID() // read once at start; a failed read is tried again on request
 	d.readMarker = procargs.ReadMarker
 	d.wireOrphanSources()
 	d.wireOrphanExclude(exclude)
@@ -171,5 +173,31 @@ func (d *Daemon) handleHostVitals() daemonrpc.Response {
 		now := time.Now().UTC()
 		snap.Thresholds = append(snap.Thresholds, loginVitalsRow(d.logins.result(now), now))
 	}
-	return respond(snap)
+	return respond(HostVitalsReply{Snapshot: snap, Identity: d.hostIdentity()})
+}
+
+// HostVitalsReply is the result of host.vitals: the snapshot's fields, and the
+// identity a client groups clusters by.
+type HostVitalsReply struct {
+	hostvitals.Snapshot
+	Identity *daemonrpc.HostIdentity `json:"identity,omitempty"`
+}
+
+// hostBootID is the hashed boot id, read until one read succeeds.
+func (d *Daemon) hostBootID() string {
+	d.bootMu.Lock()
+	defer d.bootMu.Unlock()
+	if d.bootID == "" && d.readBootID != nil {
+		d.bootID = d.readBootID()
+	}
+	return d.bootID
+}
+
+// hostIdentity is nil when there is no boot id to send.
+func (d *Daemon) hostIdentity() *daemonrpc.HostIdentity {
+	id := d.hostBootID()
+	if id == "" {
+		return nil
+	}
+	return &daemonrpc.HostIdentity{BootIDHash: id, PID: os.Getpid(), StartedAt: d.startedAt}
 }

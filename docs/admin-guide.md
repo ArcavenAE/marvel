@@ -1619,6 +1619,12 @@ In `get sessions`, the `hostname` column shows the same name on each row, and
 cluster too, except through `--socket` or `MARVEL_SOCKET`, which name none.
 Both are opt-in: name them in `--columns` or `display.session_columns`.
 
+`get vitals` across clusters groups the ones whose daemons run on one computer,
+told by a hash of the boot id that is never printed. It prints the computer's
+figures once, from the newest sample, keeps process rows, top processes and
+orphans per cluster, and adds up seat memory. The sum reads `at least` when a
+cluster sent no figure, and `unknown` when two entries may be one daemon.
+
 A process of the user's own that started under a seat and lost its parent shows
 up as an orphan, since marvel cannot tell a wanted app from a leftover. To keep
 such a process out of the list, name its bundle or executable path in the cluster

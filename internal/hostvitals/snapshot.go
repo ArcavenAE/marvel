@@ -37,6 +37,11 @@ type Snapshot struct {
 	Top        []Proc      `json:"top_processes,omitempty"`
 	Orphans    []Orphan    `json:"orphans,omitempty"`
 	Gaps       []Gap       `json:"gaps,omitempty"`
+	// SeatCount and SeatRSSBytes are the figures behind the seat memory line.
+	// They are set only when the process table was read, so zero seats and no
+	// figure stay different.
+	SeatCount    *int    `json:"seat_count,omitempty"`
+	SeatRSSBytes *uint64 `json:"seat_rss_bytes,omitempty"`
 }
 
 // Snapshot returns the sampler's state. It does not read the host. A sampler
@@ -66,6 +71,9 @@ func (s *Sampler) Snapshot() Snapshot {
 	snap.Sampled = true
 	snap.At = &at
 	snap.Reading = r
+	if procsOK {
+		snap.SeatCount, snap.SeatRSSBytes = &seats, &seatRSS
+	}
 	snap.Thresholds = []Threshold{
 		swapThresholdIns(r, delta), pressureThreshold(r), seatMemoryThreshold(procsOK, seats, seatRSS, r.MemTotal), diskThreshold(disk),
 		fseventsdThreshold(procsOK, fsev, fseen), processThreshold(procsOK, top), orphanThreshold(procsOK, orphans), orphanMemoryThreshold(procsOK, orphans),

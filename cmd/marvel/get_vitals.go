@@ -85,12 +85,12 @@ func printVitals(w io.Writer, host string, snap hostvitals.Snapshot, now time.Ti
 		}
 	}
 	if len(snap.Top) > 0 {
-		if err := printTop(w, snap.Top); err != nil {
+		if err := printTop(w, "top processes by RSS:", snap.Top, "-"); err != nil {
 			return err
 		}
 	}
 	if len(snap.Orphans) > 0 {
-		if err := printOrphans(w, snap.Orphans); err != nil {
+		if err := printOrphans(w, "orphans:", snap.Orphans); err != nil {
 			return err
 		}
 	}
@@ -103,13 +103,18 @@ func printVitals(w io.Writer, host string, snap hostvitals.Snapshot, now time.Ti
 }
 
 // printTop writes the top processes by RSS: pid, parent, RSS, elapsed time, CPU
-// time and command name. The name is the command name only.
-func printTop(w io.Writer, top []hostvitals.Proc) error {
-	if _, err := fmt.Fprintf(w, "top processes by RSS:\n  %-8s %-8s %-10s %-10s %-8s %-18s %s\n", "PID", "PPID", "RSS", "ELAPSED", "CPU", "NAME", "SEAT"); err != nil {
+// time and command name. The name is the command name only. unmatched is the
+// SEAT cell of a row this daemon gave no seat.
+func printTop(w io.Writer, title string, top []hostvitals.Proc, unmatched string) error {
+	if _, err := fmt.Fprintf(w, "%s\n  %-8s %-8s %-10s %-10s %-8s %-18s %s\n", title, "PID", "PPID", "RSS", "ELAPSED", "CPU", "NAME", "SEAT"); err != nil {
 		return err
 	}
 	for _, p := range top {
-		if _, err := fmt.Fprintf(w, "  %-8d %-8d %-10s %-10s %-8s %-18s %s\n", p.PID, p.PPID, rssText(p.RSSBytes), spanText(p.ElapsedSeconds), cpuText(p.CPUSeconds), p.Name, dash(p.Seat)); err != nil {
+		seat := p.Seat
+		if seat == "" {
+			seat = unmatched
+		}
+		if _, err := fmt.Fprintf(w, "  %-8d %-8d %-10s %-10s %-8s %-18s %s\n", p.PID, p.PPID, rssText(p.RSSBytes), spanText(p.ElapsedSeconds), cpuText(p.CPUSeconds), p.Name, seat); err != nil {
 			return err
 		}
 	}
@@ -162,8 +167,8 @@ func cpuText(sec float64) string {
 // and its share of a core over the last 30 minutes (a dash until it has been
 // watched that long). An unattributed orphan gets a second line with its
 // arguments, working directory and age.
-func printOrphans(w io.Writer, orphans []hostvitals.Orphan) error {
-	if _, err := fmt.Fprintf(w, "orphans:\n  %-8s %-18s %-12s %-32s %-21s %-21s %-10s %-12s %-7s %s\n", "PID", "NAME", "REASON", "SESSION", "MARKED", "STARTED", "RSS", "CPU SINCE", "SHARE", "PARENTS"); err != nil {
+func printOrphans(w io.Writer, title string, orphans []hostvitals.Orphan) error {
+	if _, err := fmt.Fprintf(w, "%s\n  %-8s %-18s %-12s %-32s %-21s %-21s %-10s %-12s %-7s %s\n", title, "PID", "NAME", "REASON", "SESSION", "MARKED", "STARTED", "RSS", "CPU SINCE", "SHARE", "PARENTS"); err != nil {
 		return err
 	}
 	for _, o := range orphans {

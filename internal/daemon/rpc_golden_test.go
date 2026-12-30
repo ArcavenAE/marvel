@@ -15,7 +15,6 @@ import (
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/bus"
 	"github.com/arcavenae/marvel/internal/daemonrpc"
-	"github.com/arcavenae/marvel/internal/hostvitals"
 	"github.com/arcavenae/marvel/internal/session"
 	"github.com/arcavenae/marvel/internal/suspend"
 )
@@ -106,7 +105,7 @@ var rpcGoldens = map[string]func() any{
 	"suspend.status.result":      func() any { return &suspend.Status{} },
 	"bus.status.result":          func() any { return &bus.Status{} },
 	"daemon.status.result":       func() any { return &DaemonStatus{} },
-	"host.vitals.result":         func() any { return &hostvitals.Snapshot{} },
+	"host.vitals.result":         func() any { return &HostVitalsReply{} },
 	"get.result":                 func() any { return &[]api.Session{} },
 }
 

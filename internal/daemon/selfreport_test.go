@@ -203,6 +203,9 @@ func TestNewReadsTheHostName(t *testing.T) {
 	if d.readHostName == nil {
 		t.Error("New built a daemon with no host name reader")
 	}
+	if d.readBootID == nil {
+		t.Error("New built a daemon with no boot id reader")
+	}
 }
 
 // host.vitals carries the identity the client groups by: the hashed boot id
