@@ -192,6 +192,21 @@ class NullModel(unittest.TestCase):
         self.assertEqual(p.returncode, 4, p.stderr)
         self.assertIn("refused: otel_bad_model:", p.stderr)
 
+    def test_a_transcript_record_with_a_null_model_is_refused_by_name(self):
+        with tempfile.TemporaryDirectory() as d:
+            run = os.path.join(d, "run")
+            shutil.copytree(RUN, run)
+            record = {"type": "assistant", "isSidechain": False, "sessionId": "orch", "version": "2.1.283",
+                      "timestamp": "2026-10-15T10:00:05.000Z",
+                      "message": {"id": "m_null", "model": None, "role": "assistant", "content": [],
+                                  "usage": {"input_tokens": 1, "output_tokens": 1}}}
+            with open(os.path.join(run, "orch.jsonl"), "a", encoding="utf-8") as f:
+                f.write("\n" + json.dumps(record) + "\n")
+            p = subprocess.run([sys.executable, "-I", "-B", os.path.join(HERE, "meter.py"), "cost", run,
+                                "--otel", OTEL], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 4, p.stderr)
+        self.assertIn("refused: transcript_bad_model:", p.stderr)
+
 
 class MeterCli(unittest.TestCase):
     def test_the_fixture_has_an_unmeasured_supervisor_so_cost_refuses_it(self):

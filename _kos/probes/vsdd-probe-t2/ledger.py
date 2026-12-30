@@ -22,6 +22,10 @@ TTL_5M, TTL_1H = 300, 3600
 ONE_HOUR_SHARE_LIMIT = 0.001  # the pin in brief section 6: under 0.1%
 
 
+class BadModel(ValueError):
+    """A record whose model is not a string: nothing can price it."""
+
+
 def zero():
     return {c: 0 for c in CLASSES}
 
@@ -91,6 +95,8 @@ def load_transcript(sp, seen, stats):
             msg = r.get("message")
             if r.get("type") != "assistant" or not isinstance(msg, dict) or not msg.get("id") or "usage" not in msg:
                 continue
+            if not isinstance(msg.get("model", ""), str):
+                raise BadModel("%s: record %s has a model that is not a string" % (os.path.basename(sp.path), msg["id"]))
             tok, unsplit = tokens_of(msg["usage"])
             mid = msg["id"]
             if mid in seen:

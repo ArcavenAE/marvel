@@ -37,11 +37,17 @@ comparison). The causes:
 | `seat_no_requests` | a measured seat has no requests |
 | `bad_lines` | any transcript line was not JSON (any at all, so a cut file never prices) |
 | `bad_otel` | an OTEL line was not JSON |
+| `otel_bad_model` | an OTEL event's model is not a string |
+| `transcript_bad_model` | a transcript record's model is not a string |
 | `no_otel_events` | the OTEL file has no `api_request` event |
 | `unpriced_model` | a transcript or OTEL model has no price in `prices.json` |
 | `undeclared_otel_source` | an OTEL source is in neither `source_map` group nor `otel_only` |
 | `reconcile_failed` | transcript and OTEL totals differ by more than `--pct` (default 1) in any class, or both sides are empty |
 | `unreadable_input` | a named file is missing or `run.json` is not JSON |
+
+A failed request leaves a transcript record with the model `<synthetic>` and
+zero usage. Those are left out of the price check and counted in
+`cost.synthetic_left_out`; one that holds any token is `unpriced_model`.
 
 A misnamed main-thread source lands under `undeclared_otel_source` and
 `reconcile_failed`, not in the total. `cost` also prints what it assumed:

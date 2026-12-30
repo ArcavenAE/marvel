@@ -30,6 +30,7 @@ import ledger  # noqa: E402
 CLASSES = ledger.CLASSES
 MILLION = D(1000000)
 OTEL_CLASSES = ("input", "creation", "read", "output")
+FAILED_MODEL = "<synthetic>"  # what Claude Code writes on the record of a failed request
 REFUSED = 4
 DATE_SUFFIX = re.compile(r"-[0-9]{8}")
 
@@ -71,6 +72,8 @@ def cost_models(models, table):
     """models: {raw model id: {"tokens":..}} -> ({priced name or raw id: row}, unpriced raw ids)"""
     out, unpriced = {}, []
     for model, info in models.items():
+        if model == FAILED_MODEL and not any(info["tokens"].values()):
+            continue
         key = price_key(model, table)
         if key is None:
             unpriced.append(model)
@@ -103,7 +106,9 @@ def cost_run(led, table):
     for name, info in led["by_seat"].items():
         if info["status"] == "unmeasured":
             by_seat[name] = {"usd": None, "status": "unmeasured"}
-    return {"by_model": by_model, "unpriced_models": unpriced,
+    failed = led["by_model"].get(FAILED_MODEL)
+    left_out = failed["requests"] if failed and not any(failed["tokens"].values()) else 0
+    return {"by_model": by_model, "unpriced_models": unpriced, "synthetic_left_out": left_out,
             "transcript_usd": sum((r["usd"] for r in by_model.values() if r["usd"] is not None), D(0)),
             "by_seat": by_seat, "by_role": fold(led.get("by_role_model", {}), table),
             "unmeasured_seats": list(led["unmeasured_seats"])}
@@ -121,6 +126,9 @@ def read_otel(path):
             except ValueError:
                 raise InputError("bad_otel", "%s line %d is not JSON" % (os.path.basename(path), n))
             if e.get("event") == "api_request":
+                if not isinstance(e.get("model", ""), str):
+                    raise InputError("otel_bad_model", "%s line %d has a model that is not a string"
+                                     % (os.path.basename(path), n))
                 events.append(e)
     return events
 
@@ -265,6 +273,9 @@ def main(argv):
         events = read_otel(a.otel)
     except InputError as e:
         print("refused: %s: %s" % (e.cause, e.detail), file=sys.stderr)
+        return REFUSED
+    except ledger.BadModel as e:
+        print("refused: transcript_bad_model: %s" % e, file=sys.stderr)
         return REFUSED
     except (OSError, ValueError) as e:
         print("refused: unreadable_input: %s" % e, file=sys.stderr)
