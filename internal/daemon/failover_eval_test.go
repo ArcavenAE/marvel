@@ -335,3 +335,79 @@ func TestDescribeFailoverGivesTheLastTwentyDecisions(t *testing.T) {
 		}
 	}
 }
+
+// foState is everything a move would change, as one string: the overrides, the
+// holds, the accounts, the policies, the teams and the sessions.
+func foState(t *testing.T, d *Daemon) string {
+	t.Helper()
+	b, err := json.Marshal([]any{
+		d.store.ListFailoverOverrides(), d.store.ListFailoverHolds(), d.store.ListAccounts(),
+		d.store.ListFailovers(), d.store.ListTeams(), d.store.ListSessions(),
+		d.store.AccountEnvForSeat("demo", "alpha", "worker"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func foTeam(t *testing.T, d *Daemon) {
+	t.Helper()
+	if err := d.store.CreateWorkspace(&api.Workspace{Name: "demo"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.store.CreateTeam(&api.Team{Name: "alpha", Workspace: "demo", Generation: 3, Roles: []api.Role{{Name: "worker", Replicas: 1}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.store.CreateSession(&api.Session{Name: "alpha-worker-g3-0", Workspace: "demo", Team: "alpha", Role: "worker", Generation: 3, State: api.SessionRunning}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A proposal in either direction leaves the store as it was: no shift, no
+// restart, no override written, rewritten or cleared.
+func TestFailoverProposalChangesNoState(t *testing.T) {
+	for _, mode := range []string{api.FailoverModeDryRun, api.FailoverModeEnabled} {
+		for _, c := range []struct {
+			name, on, want string
+			kind           events.Kind
+		}{
+			{"failover", "", "propose: failover", events.KindFailoverProposed},
+			{"failback", "ultra-b", "propose: failback", events.KindFailbackProposed},
+		} {
+			t.Run(mode+"/"+c.name, func(t *testing.T) {
+				d := evalDaemon(t, nil, t.TempDir())
+				foPolicy(t, d, func(p *api.Failover) { p.Mode = mode })
+				foTeam(t, d)
+				if c.on != "" {
+					if err := d.store.PutFailoverOverride(&api.FailoverOverride{
+						Workspace: "demo", Policy: "alpha-off-ultra", Team: "alpha",
+						From: "ultra-a", To: c.on, ResetAt: foT0.Add(-time.Hour), SetAt: foT0.Add(-24 * time.Hour),
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before := foState(t, d)
+				for i := range 3 {
+					at := foT0.Add(time.Duration(i) * time.Minute)
+					if c.on == "" {
+						over(t, d, at)
+						continue
+					}
+					foRead(t, d, "ultra-a", 5, at)
+					foRead(t, d, "ultra-b", 20, at)
+					d.evaluateFailovers(at)
+				}
+				if v := foView(t, d); v.Decision != c.want {
+					t.Errorf("decision = %q, want %q", v.Decision, c.want)
+				}
+				if n := len(failoverEvents(d, c.kind)); n != 1 {
+					t.Errorf("%s events = %d, want 1", c.kind, n)
+				}
+				if after := foState(t, d); after != before {
+					t.Errorf("the store changed:\nbefore %s\nafter  %s", before, after)
+				}
+			})
+		}
+	}
+}
