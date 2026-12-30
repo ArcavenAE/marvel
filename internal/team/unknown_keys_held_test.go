@@ -137,14 +137,19 @@ func TestAHeldRoleKeepsItsExcessSeats(t *testing.T) {
 
 func TestAStandingReplacementOfAHeldRoleDoesNotMove(t *testing.T) {
 	f, seats := heldFixture(t, "held-pair", maxAgeRole(""), 2)
-	f.ctrl.mu.Lock()
-	tm := f.held()
-	f.ctrl.advanceReplacement(&tm, &tm.Roles[0], api.Replacement{
+	pair := api.Replacement{
 		Predecessor: seats[0].Key(), Successor: seats[1].Key(), Role: testShiftRole,
 		Cause: api.ShiftTriggerMaxAge, StartedAt: f.clock.Now().Add(-24 * time.Hour),
-	})
+	}
+	f.update(func(tm *api.Team) { tm.Replacements = map[string]api.Replacement{pair.Predecessor: pair} })
+	f.ctrl.mu.Lock()
+	tm := f.held()
+	f.ctrl.advanceReplacement(&tm, &tm.Roles[0], pair)
 	f.ctrl.mu.Unlock()
 	f.wantSeats(seats)
+	if _, ok := f.held().Replacements[pair.Predecessor]; !ok {
+		t.Error("the replacement entry is gone, want it kept while the role is held")
+	}
 }
 
 func TestTheScheduleClockReplacesNoRunOfAHeldRole(t *testing.T) {
@@ -217,6 +222,9 @@ func TestAManualShiftOfAHeldRoleAsksForNoHandoff(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Library") || len(f.notices) != 0 {
 		t.Errorf("shift = %v, notices = %v, want a refusal naming Library and no ask", err, f.notices)
 	}
+	if got := f.held().Shift.Phase; got != api.ShiftNone {
+		t.Errorf("shift phase = %q, want none", got)
+	}
 }
 
 func TestAHeldRoleIsReportedOnce(t *testing.T) {
@@ -229,9 +237,10 @@ func TestAHeldRoleIsReportedOnce(t *testing.T) {
 	}
 }
 
-// A retirement asked for before the hold, and a scheduled run's own deadline,
-// go on.
-func TestAHeldRoleStillEndsWhatWasAlreadyAskedFor(t *testing.T) {
+// The guard tests pass without the product change and must stay green: what
+// was already asked for still happens to a held role.
+
+func TestGuardAHeldRoleFinishesAPendingRetirement(t *testing.T) {
 	f, seats := heldFixture(t, "held-retire", maxAgeRole(""), 1)
 	f.update(func(tm *api.Team) {
 		tm.Retiring = map[string]api.RetireRequest{seats[0].Key(): {Session: seats[0].Key(), Role: testShiftRole, RequestedAt: f.clock.Now()}}
@@ -247,7 +256,9 @@ func TestAHeldRoleStillEndsWhatWasAlreadyAskedFor(t *testing.T) {
 	if _, err := f.store.GetSession(seats[0].Key()); err == nil {
 		t.Error("the retiring seat is still there, want the pending retirement to finish")
 	}
+}
 
+func TestGuardAHeldScheduledRunEndsAtItsDeadline(t *testing.T) {
 	role := scheduledRole(1)
 	d, _ := heldFixture(t, "held-deadline", role, 0)
 	d.update(func(tm *api.Team) { tm.Roles[0].Held, tm.Roles[0].UnknownKeys = "", nil })
@@ -264,5 +275,22 @@ func TestAHeldRoleStillEndsWhatWasAlreadyAskedFor(t *testing.T) {
 	d.ctrl.mu.Unlock()
 	if got, err := d.store.GetSession(run.Key()); err == nil && got.State.CountsAsAlive() {
 		t.Error("the run is past its deadline and still alive, want it ended")
+	}
+}
+
+func TestGuardAStoredPruneStillEndsTheSeatsOfAHeldRole(t *testing.T) {
+	f, seats := heldFixture(t, "held-prune", maxAgeRole(""), 1)
+	f.update(func(tm *api.Team) { tm.Pruning = &api.TeamPruning{Source: "test", At: listEpoch} })
+	for i := 0; i < 3; i++ {
+		f.clock.Advance(api.DefaultShiftHandoffWindow)
+		tm := f.held()
+		f.ctrl.mu.Lock()
+		f.ctrl.reconcileRole(&tm, &tm.Roles[0])
+		f.ctrl.advanceRetirements(&tm, f.clock.Now())
+		f.ctrl.mu.Unlock()
+		f.ctrl.handoffProbes.wait()
+	}
+	if _, err := f.store.GetSession(seats[0].Key()); err == nil {
+		t.Error("the seat is still there, want the prune to end it")
 	}
 }
