@@ -431,6 +431,50 @@ class GitRoot(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assert_scanned(self.grafted_repo(d, "--bare"))
 
+    def with_linked_worktree(self, d, *init):
+        """A repository with no token in it, and a linked worktree."""
+        repo = os.path.join(d, "repo")
+        os.makedirs(repo)
+        self.git(d, repo, "init", "-q", *init)
+        empty = self.git(d, repo, "mktree", stdin=b"")
+        commit = self.git(d, repo, "commit-tree", empty, "-m", "fixture")
+        self.git(d, repo, "update-ref", "refs/heads/main", commit)
+        linked = os.path.join(d, "linked")
+        self.git(d, repo, "worktree", "add", "-q", "--detach", linked, commit)
+        return repo, linked
+
+    def test_a_ref_that_belongs_to_a_linked_worktree_is_read(self):
+        for name in ("refs/bisect/x", "refs/worktree/x", "refs/rewritten/x"):
+            for init in ((), ("--bare",)):
+                with self.subTest(name=name, init=init), tempfile.TemporaryDirectory() as d:
+                    repo, linked = self.with_linked_worktree(d, *init)
+                    blob = self.git(d, linked, "hash-object", "-w", "--stdin",
+                                    stdin=("note " + TOKEN + "\n").encode())
+                    self.git(d, linked, "update-ref", name, blob)
+                    self.assert_scanned(repo)
+
+    def test_a_broken_ref_of_a_linked_worktree_is_not_read_as_clean(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo, linked = self.with_linked_worktree(d)
+            own = self.git(d, linked, "rev-parse", "--absolute-git-dir")
+            os.makedirs(os.path.join(own, "refs", "worktree"), exist_ok=True)
+            with open(os.path.join(own, "refs", "worktree", "gone"), "w", encoding="ascii") as f:
+                f.write("1" * 40 + "\n")
+            rc, rep = self.scan(repo)
+            self.assertEqual((rc, rep["roots"][0]["unreadable"]), (3, [repo]))
+
+    def test_git_is_told_not_to_skip_broken_refs_or_trust_the_commit_graph(self):
+        # neither can be forced from outside the scanner, so this reads the calls it makes
+        with tempfile.TemporaryDirectory() as d:
+            repo, _ = self.with_linked_worktree(d)
+            with mock.patch.object(canary_scan.subprocess, "run", wraps=subprocess.run) as run:
+                canary_scan.scan_git(repo, {h(TOKEN)})
+            walks = [c for c in run.call_args_list if "rev-list" in c.args[0]]
+            self.assertTrue(walks, "no rev-list call was seen")
+            for call in walks:
+                self.assertIn("core.commitGraph=false", call.args[0])
+                self.assertEqual(call.kwargs["env"].get("GIT_REF_PARANOIA"), "1")
+
     # Guards: these hold before and after the change.
     def test_guard_a_ref_whose_object_is_gone_is_not_read_as_clean(self):
         with tempfile.TemporaryDirectory() as d:
@@ -452,6 +496,12 @@ class GitRoot(unittest.TestCase):
             self.git(d, repo, "worktree", "add", "-q", "--detach", os.path.join(d, "linked"), commit)
             self.assertEqual(self.git(d, repo, "for-each-ref"), "", "no ref may hold the commit")
             self.assert_scanned(repo)
+
+    def test_guard_a_clean_repository_with_a_linked_worktree_exits_0(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo, _ = self.with_linked_worktree(d)
+            rc, rep = self.scan(repo)
+            self.assertEqual((rc, rep.get("hit_count"), rep.get("unreadable_count")), (0, 0, 0))
 
     def test_guard_a_folder_inside_the_git_folder_is_refused(self):
         with tempfile.TemporaryDirectory() as d:
