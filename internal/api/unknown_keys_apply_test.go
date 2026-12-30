@@ -145,4 +145,7 @@ func TestAKeptKeyUnderAnOmittedBlockSurvivesAReload(t *testing.T) {
 	if !slices.Equal(back.UnknownKeys, []string{"Shift.Newthing"}) {
 		t.Errorf("unknown keys after a reload = %v, want [Shift.Newthing] and the hold kept", back.UnknownKeys)
 	}
+	if back.Held == "" {
+		t.Error("held is empty after a reload, want the hold kept")
+	}
 }

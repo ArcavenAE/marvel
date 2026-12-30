@@ -353,13 +353,27 @@ func TestAHealthyRoleStillShiftsBesideAHeldPair(t *testing.T) {
 
 func TestAWakeDoesNotWaitOnAHeldRole(t *testing.T) {
 	f, _ := heldFixture(t, "held-wake", maxAgeRole(""), 0)
+	other := maxAgeRole("")
+	other.Name = "healthy"
 	f.update(func(tm *api.Team) {
+		tm.Roles = append(tm.Roles, other)
 		tm.Hibernate = &api.HibernateMark{State: api.HibernateWaking, Since: listEpoch, Mode: api.HibernateModeHandoff}
 	})
-	tm := f.held()
-	f.ctrl.mu.Lock()
-	f.ctrl.advanceWake(&tm)
-	f.ctrl.mu.Unlock()
+	advance := func() {
+		tm := f.held()
+		f.ctrl.mu.Lock()
+		defer f.ctrl.mu.Unlock()
+		f.ctrl.advanceWake(&tm)
+	}
+	advance()
+	if f.held().Hibernate == nil {
+		t.Fatal("the wake finished with a healthy role not up, want it still waking")
+	}
+	seedSession(t, f.store, api.Session{
+		Name: "squad-healthy-g1-0", Workspace: "held-wake", Team: "squad", Role: "healthy",
+		Generation: 1, State: api.SessionRunning, CreatedAt: f.clock.Now(),
+	})
+	advance()
 	if m := f.held().Hibernate; m != nil {
 		t.Errorf("hibernate mark = %+v, want the wake finished", m)
 		return
