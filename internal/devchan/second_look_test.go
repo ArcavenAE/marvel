@@ -27,12 +27,18 @@ func TestAScreenThatChangedBeforeTheKeyGetsNoKey(t *testing.T) {
 	gone := "> claude is working\n"
 	low := good
 	low.Confidence = panestate.ConfLow
+	another := good
+	another.PatternID = "another-prompt"
+	notParked := good
+	notParked.State = panestate.StateLoggedOut
 	for name, again := range map[string]Look{
 		"the prompt is gone":          looks(gone, parkedAt(t, gone), nil),
 		"the channel changed":         looks(other, parkedAt(t, other), nil),
 		"the cursor moved":            looks(moved, good, nil),
 		"the match is not a full one": looks(raw, low, nil),
 		"the screen cannot be read":   looks("", panestate.Result{}, errors.New("no pane")),
+		"another prompt matches":      looks(raw, another, nil),
+		"the seat is not parked":      looks(raw, notParked, nil),
 		"there is no second look":     nil,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -44,6 +50,9 @@ func TestAScreenThatChangedBeforeTheKeyGetsNoKey(t *testing.T) {
 			evs := r.kinds(events.KindSessionHarnessState)
 			if len(evs) != 1 || evs[0].Severity != events.SeverityWarning || !strings.Contains(evs[0].Message, "second look") {
 				t.Fatalf("events = %+v, want one warning that names the second look", evs)
+			}
+			if name == "the screen cannot be read" && !strings.Contains(evs[0].Message, "no pane") {
+				t.Errorf("warning = %q, want it to say why", evs[0].Message)
 			}
 		})
 	}
