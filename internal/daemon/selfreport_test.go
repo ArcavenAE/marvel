@@ -190,3 +190,16 @@ func TestResponseOmitsHostWhenTheReadFails(t *testing.T) {
 		t.Errorf("error = %v after a failed read, want none", got)
 	}
 }
+
+// The other two tests inject the reader, so this one holds that a daemon built
+// for use has one.
+func TestNewReadsTheHostName(t *testing.T) {
+	skipIfNoTmux(t)
+	d, err := New()
+	if err != nil {
+		t.Fatalf("new daemon: %v", err)
+	}
+	if d.readHostName == nil {
+		t.Error("New built a daemon with no host name reader")
+	}
+}

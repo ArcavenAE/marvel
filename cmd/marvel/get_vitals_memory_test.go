@@ -22,7 +22,7 @@ func TestPrintVitalsShowsSeatAndOrphanRSS(t *testing.T) {
 		}},
 	}
 	var out bytes.Buffer
-	if err := printVitals(&out, snap, at.Add(time.Minute)); err != nil {
+	if err := printVitals(&out, "", snap, at.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	text := out.String()
@@ -46,7 +46,7 @@ func TestPrintVitalsShowsOrphanStartAndParents(t *testing.T) {
 		}},
 	}
 	var out bytes.Buffer
-	if err := printVitals(&out, snap, at.Add(time.Minute)); err != nil {
+	if err := printVitals(&out, "", snap, at.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	text := out.String()

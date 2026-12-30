@@ -27,6 +27,9 @@ type headerInfo struct {
 	// Status is nil when the daemon could not answer, with StatusErr saying why.
 	Status    *daemon.DaemonStatus
 	StatusErr string
+	// Host is the computer the daemon said it runs on, empty when it sent no
+	// name. It is never filled from this client or from the address dialled.
+	Host string
 }
 
 // stdoutIsTTY is a variable so a test can stand in for a terminal.
@@ -84,6 +87,10 @@ func collectHeader() headerInfo {
 	// Not send(): its daemon-home warning would print here and again on the
 	// listing's own request, and the listing's is the one that stays.
 	resp, err := daemonrpc.SendRequestWith(addr, daemonrpc.Request{Method: "daemon.status"}, opts)
+	// A refusal is stamped too, so the name is kept whatever the reply says.
+	if resp != nil {
+		h.Host = resp.DaemonHost
+	}
 	switch {
 	case err != nil:
 		h.StatusErr = err.Error()
@@ -105,6 +112,11 @@ func collectHeader() headerInfo {
 func renderHeader(h headerInfo, now time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "cluster  %s (rung: %s, %s)\n", clusterNames(h), orDash(string(h.Rung)), orDash(h.Address))
+	host := "not reported"
+	if h.Host != "" {
+		host = drawn(h.Host)
+	}
+	fmt.Fprintf(&b, "host     %s\n", host)
 	if h.Status == nil {
 		fmt.Fprintf(&b, "daemon   no status (%s)\n", orDash(h.StatusErr))
 	} else {

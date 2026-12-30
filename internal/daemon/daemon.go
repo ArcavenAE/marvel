@@ -628,6 +628,7 @@ func NewWithOptions(opts Options) (*Daemon, error) {
 
 	d := &Daemon{
 		build:         opts.Build,
+		readHostName:  os.Hostname,
 		cpWiring:      opts.CP,
 		startedAt:     time.Now().UTC(),
 		store:         store,
@@ -1442,6 +1443,13 @@ func reportInvalidReplicas(store *api.Store, sink events.Emitter) {
 func (d *Daemon) stamp(resp daemonrpc.Response) daemonrpc.Response {
 	resp.DaemonHome = d.home
 	resp.DaemonBuild = d.buildStamp
+	// Read live: a daemon outlives a rename. A Daemon built without New has
+	// no reader and sends no name, as does a failed read.
+	if d.readHostName != nil {
+		if name, err := d.readHostName(); err == nil {
+			resp.DaemonHost = daemonrpc.ShortHost(name)
+		}
+	}
 	resp.Starting = d.adoptingSince.Load() != 0
 	return resp
 }

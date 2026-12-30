@@ -1608,6 +1608,12 @@ under marvel's home and the teams' work directories, the top processes by RSS
 with the seat each belongs to, and the orphans with their memory, start time and
 parent chain. Nothing gates or acts on these figures.
 
+The daemon names the computer it runs on: the short host name, read on each
+reply. `get vitals` puts it in its heading, the `get sessions` header has a
+`host` line, and `describe daemon` and `get vitals -o json` have a `hostname`
+key. When no name arrives, as from an older daemon, the text says
+`not reported` and the key is left out. Two computers can share a short name.
+
 A process of the user's own that started under a seat and lost its parent shows
 up as an orphan, since marvel cannot tell a wanted app from a leftover. To keep
 such a process out of the list, name its bundle or executable path in the cluster

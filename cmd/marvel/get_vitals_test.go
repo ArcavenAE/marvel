@@ -425,6 +425,8 @@ func TestGetVitalsNamesTheHost(t *testing.T) {
 		{"sampled, no name", "", "", sampledSnapshot(), "host vitals (host not reported), sampled 2026-11-20T21:55:00Z"},
 		{"off", "box-one", "", off, "host vitals on box-one is off"},
 		{"no sample yet", "box-one", "", hostvitals.Snapshot{Enabled: true}, "host vitals on box-one is on and has taken no sample yet"},
+		{"off, no name", "", "", off, "host vitals (host not reported) is off"},
+		{"no sample yet, no name", "", "", hostvitals.Snapshot{Enabled: true}, "host vitals (host not reported) is on and has taken no sample yet"},
 		{"json", "box-one", "json", sampledSnapshot(), `"hostname": "box-one"`},
 		{"json, off", "box-one", "json", off, `"hostname": "box-one"`},
 	} {
