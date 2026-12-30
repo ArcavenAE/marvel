@@ -1294,7 +1294,7 @@ to judge a week of dry run.
 Readings come from the seats running on an account. An account no seat runs on
 has none, so it shows `no-reading` or `stale` and is never proposed as a metered
 target. Declare a login that sends no usable reading (an Enterprise login today)
-as `metered = true`, the default, so no move onto it is proposed.
+with `metered` left true, the default, so no move onto it is proposed.
 
 ## Connecting to remote daemons
 
