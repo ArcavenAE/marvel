@@ -108,7 +108,7 @@ Every axis is also reported per phase and per wave width. The cost sensitivities
 - **8.3:** the two runs of a block run back to back with section 6's gap. Each block needs quota headroom for two runs and falls inside one weekly quota window. Block order: AB, BA, AB, BA, AB, BA, AB.
 - **8.4:** the unit of analysis is the run.
 - **8.5:** intent-to-treat, with the fidelity, blind, drift and budget stops and the ceiling, as the brief states them.
-- **8.6:** wall clock runs from the first send to verified completion of the final state commit.
+- **8.6:** wall clock runs from the first send to verified completion of the final state commit. For a run that never reaches verified completion, limit stops included, it ends at the run's last model request (ruled 2026-12-30).
 
 **Quota on the Enterprise login (the operator's Enterprise-account ruling of 2026-11-20; replaces s8.3's headroom and window lines, and s11's quota line):**
 
@@ -199,7 +199,7 @@ A run that goes on past a gate is not this outcome. Its record says what the age
 - **Its block stands.** The run is not repeated, the block is not void, and no spare is drawn.
 - **A stop at the Phase 3 preflight has zero accepted stories.** No story has been delivered, and the seed snapshot fails every scenario (brief s9.1).
 - **A stop at the Phase 4 gate is scored on its merged stories (ruled 2026-12-30).** The scoring seat runs the acceptance suite against the last commit on the run's `develop` branch, and each merged story whose scenarios all pass is accepted. This is an exception to scoring only after verified completion (section 4). The brief counts a limit stop the same way, at its cost and its accepted stories (s8.3).
-- **Each result is shown with and without the stopped runs.** The main analysis includes them. The sensitivity leaves out the whole block of any stopped run, since the analysis is by pair, and says how many blocks remain.
+- **Each result is shown with and without the stopped runs.** The main analysis includes them. The sensitivity leaves out the whole block of any stopped run, since the analysis is by pair. Each result states how many pairs remain.
 - **Model-gate stops and MCP stops per arm** are reported secondaries, beside limit stops, by gate and with no verdict.
 - **In the pilot,** a stop with zero accepted stories follows the brief's existing rule: the blind stop does not fire, the pilot card names the run, and the operator decides (brief s8.5).
 
@@ -208,7 +208,7 @@ A run that goes on past a gate is not this outcome. Its record says what the age
 - The smoke result goes to director before any pilot spend, and the pilot also needs the operator's word on its cost.
 - If the smoke run stops over MCP servers, alone or with a model family, the no-servers setting goes back to director before the pilot.
 
-**A run that waits for a person. PROPOSED, NOT YET RULED.** Nobody answers it. When no session of the run has made a model request or had a tool call running for 30 minutes, and no usage-limit or rate-limit retry is under way, the probe operator ends the run: it stops every live session of the run's team and confirms each one is terminal. The run is then classed by what it was waiting on: a model-gate stop or an MCP stop if it meets the tests above, otherwise an ordinary stall. Its record says the probe operator ended it, because marvel may then show it as crashed. Either way it counts at its full cost and is not retried.
+**A run that waits for a person (ruled 2026-12-30).** Nobody answers it. When no session of the run has made a model request or had a tool call running for 30 minutes, and no usage-limit or rate-limit retry is under way, the probe operator, a builder seat on the probe host, ends the run: it stops every live session of the run's team and confirms each one is terminal. The 30 minutes is a guess: nothing in the brief sets it. The run is then classed by what it was waiting on: a model-gate stop or an MCP stop if it meets the tests above, otherwise an ordinary stall. Its record says the probe operator ended it, because marvel may then show it as crashed. Either way it counts at its full cost and is not retried, and its clock stops at its last model request (section 6, 8.6).
 
 **Branch seats do not run the preflight.** In arm B it belongs to the orchestrator seat. A branch seat is told to run only `per-story-delivery.md` step 2, items a to g, for its own stories (brief s3). The preflight is not among them: it comes earlier, as step P3-01 of `greenfield-sequence.md`. Phase 4 also runs in the orchestrator seat. Nothing technical prevents a branch seat from starting a preflight, so the step trace is checked for one, and any found is a fidelity record.
 
