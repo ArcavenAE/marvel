@@ -305,3 +305,32 @@ func TestDescribeDaemonRefusesAStatusItCannotDecode(t *testing.T) {
 		t.Errorf("printed %q before failing, want nothing", out.String())
 	}
 }
+
+// hostname is the client's copy of the envelope's name, and is left out when
+// the daemon sent none.
+func TestDescribeDaemonCarriesHostname(t *testing.T) {
+	for _, host := range []string{"box-one", ""} {
+		resolveFixture(t, false)
+		socket, _ := hostReplySocket(t, "daemon.status", cannedStatus(), host)
+		t.Setenv(config.SocketEnv, socket)
+
+		var out bytes.Buffer
+		if err := describeDaemon(&out); err != nil {
+			t.Fatalf("describeDaemon: %v", err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+			t.Fatalf("decode %q: %v", out.String(), err)
+		}
+		name, ok := got["hostname"]
+		if host == "" {
+			if ok {
+				t.Errorf("hostname = %v with no name sent, want no key", name)
+			}
+			continue
+		}
+		if name != host {
+			t.Errorf("hostname = %v, want %q", name, host)
+		}
+	}
+}

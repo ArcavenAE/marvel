@@ -168,6 +168,10 @@ type Daemon struct {
 	// readMarker reads a process's marvel marker for the orphan vital.
 	readMarker func(pid int) (procargs.Marker, error)
 
+	// readHostName reads the computer's name for the reply envelope. It is a
+	// field so a test does not depend on the machine it runs on.
+	readHostName func() (string, error)
+
 	// composerClient reports whether a workspace is a client one, whose
 	// panes the COMPOSER column never reads, or an error when its manifest
 	// cannot be read. New sets the workspace scope; nil captures nothing.

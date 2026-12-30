@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"testing"
 
@@ -138,4 +139,54 @@ func TestEnvelopeWireCompatibility(t *testing.T) {
 			t.Errorf("daemon_home: want empty, got %q", resp.DaemonHome)
 		}
 	})
+}
+
+// serveRaw runs one request through d's write path and decodes the reply as
+// bare JSON, so a test can tell an absent key from an empty one.
+func serveRaw(t *testing.T, d *Daemon, request string) map[string]any {
+	t.Helper()
+	rwc := newPipeRWC(request)
+	d.handleRWC(rwc)
+	var reply map[string]any
+	if err := json.Unmarshal(rwc.out.Bytes(), &reply); err != nil {
+		t.Fatalf("decode response %q: %v", rwc.out.String(), err)
+	}
+	return reply
+}
+
+// The name is read on each reply, so a renamed computer is not reported under
+// its old name, and it is cut short before it leaves the daemon.
+func TestResponseCarriesLiveDaemonHost(t *testing.T) {
+	t.Parallel()
+	names := []string{"One.example", "two"}
+	d := &Daemon{home: "/h"}
+	d.readHostName = func() (string, error) {
+		name := names[0]
+		names = names[1:]
+		return name, nil
+	}
+	for _, want := range []string{"one", "two"} {
+		reply := serveRaw(t, d, `{"method":"version"}`)
+		if got := reply["daemon_host"]; got != want {
+			t.Errorf("daemon_host = %v, want %q", got, want)
+		}
+	}
+}
+
+// A failed read sends no name and does not fail the request.
+func TestResponseOmitsHostWhenTheReadFails(t *testing.T) {
+	t.Parallel()
+	d := &Daemon{home: "/h"}
+	d.readHostName = func() (string, error) { return "box-one", nil }
+	if got := serveRaw(t, d, `{"method":"version"}`)["daemon_host"]; got != "box-one" {
+		t.Fatalf("control: daemon_host = %v, want %q", got, "box-one")
+	}
+	d.readHostName = func() (string, error) { return "stale", errors.New("no name") }
+	reply := serveRaw(t, d, `{"method":"version"}`)
+	if got, ok := reply["daemon_host"]; ok {
+		t.Errorf("daemon_host = %v after a failed read, want no key", got)
+	}
+	if got, ok := reply["error"]; ok {
+		t.Errorf("error = %v after a failed read, want none", got)
+	}
 }

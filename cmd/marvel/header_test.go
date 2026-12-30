@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -402,5 +403,69 @@ func TestTheHeaderPrintsTheWatcherMode(t *testing.T) {
 	}
 	if got := renderHeader(info(daemon.DaemonStatus{Cluster: "alpha"}), headerNow); strings.Contains(got, "watcher") {
 		t.Errorf("a daemon that reports no mode printed a watcher line:\n%s", got)
+	}
+}
+
+// hostReplySocket answers method with result and, when host is not empty, the
+// envelope's daemon_host key, written as bare JSON. Any other method is refused
+// the same way. It records the methods it was sent.
+func hostReplySocket(t *testing.T, method string, result any, host string) (socket string, methods func() []string) {
+	t.Helper()
+	socket = filepath.Join(shorttmp.Dir(t), "s.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	var (
+		mu  sync.Mutex
+		got []string
+	)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			var req daemonrpc.Request
+			if err := json.NewDecoder(c).Decode(&req); err == nil {
+				mu.Lock()
+				got = append(got, req.Method)
+				mu.Unlock()
+				reply := map[string]any{"error": "unexpected method " + req.Method}
+				if req.Method == method {
+					reply = map[string]any{"result": result}
+				}
+				if host != "" {
+					reply["daemon_host"] = host
+				}
+				_ = json.NewEncoder(c).Encode(reply)
+			}
+			_ = c.Close()
+		}
+	}()
+	return socket, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), got...)
+	}
+}
+
+// The header names the computer the answering daemon runs on, filtered like
+// any other daemon text, and says so when no name came.
+func TestTheHeaderPrintsTheHost(t *testing.T) {
+	for _, tt := range []struct{ name, host, want string }{
+		{"reported", "box-one", "host     box-one\n"},
+		{"control bytes", "box\x1b[2J", "host     " + drawn("box\x1b[2J") + "\n"},
+		{"absent", "", "host     not reported\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			resolveFixture(t, false)
+			socket, _ := hostReplySocket(t, "daemon.status", daemon.DaemonStatus{Cluster: "alpha"}, tt.host)
+			t.Setenv(config.SocketEnv, socket)
+			if got := renderHeader(collectHeader(), time.Now()); !strings.Contains(got, tt.want) {
+				t.Errorf("header lacks %q:\n%q", tt.want, got)
+			}
+		})
 	}
 }
