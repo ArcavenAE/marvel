@@ -112,7 +112,9 @@ func replacementsOfRole(t *api.Team, role string) []api.Replacement {
 // entries in one role are two slots.
 func collapseReplacements(t *api.Team, role string, rows []api.Session) ([]api.Session, int) {
 	entries := replacementsOfRole(t, role)
-	if len(entries) == 0 {
+	// A prune that was asked for takes a held role's pair too, or it could
+	// never finish.
+	if len(entries) == 0 || (t.Pruning != nil && heldForKeys(roleOf(t, role))) {
 		return rows, 0
 	}
 	paired := make(map[string]bool, 2*len(entries))
@@ -135,6 +137,8 @@ func collapseReplacements(t *api.Team, role string, rows []api.Session) ([]api.S
 // replacement with none. Caller holds c.mu.
 func (c *Controller) startReplacement(t *api.Team, role *api.Role, pred api.Session, cause, reason string, req *api.ShiftRequest) error {
 	switch {
+	case len(role.UnknownKeys) > 0:
+		return fmt.Errorf("team %s: role %s is held for keys this release does not know (%s); it starts no replacement", t.Key(), role.Name, strings.Join(role.UnknownKeys, ", "))
 	case t.Shift.Phase != api.ShiftNone:
 		return fmt.Errorf("team %s: shift already in progress (phase: %s)", t.Key(), t.Shift.Phase)
 	case t.Pruning != nil:
@@ -275,6 +279,9 @@ func (c *Controller) ReplaceSession(teamKey, sessionKey string, opts ShiftOpts) 
 	if role == nil {
 		return fmt.Errorf("team %s: role %s of session %s is not declared", teamKey, sess.Role, sessionKey)
 	}
+	if len(role.UnknownKeys) > 0 {
+		return fmt.Errorf("team %s: role %s is held for keys this release does not know (%s); its sessions are not replaced", teamKey, role.Name, strings.Join(role.UnknownKeys, ", "))
+	}
 	if e, ok := replacementOf(&t, sessionKey); ok {
 		return fmt.Errorf("team %s: session %s is already in the replacement of %s by %s", teamKey, sessionKey, e.Predecessor, e.Successor)
 	}
@@ -406,6 +413,16 @@ func (c *Controller) advanceReplacements(t *api.Team) {
 }
 
 func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Replacement) {
+	// A held role's pair stands still, neither seat ended, until the hold
+	// ends. Its record goes only once both seats are gone.
+	if heldForKeys(role) {
+		_, perr := c.store.GetSession(e.Predecessor)
+		_, serr := c.store.GetSession(e.Successor)
+		if perr != nil && serr != nil {
+			c.clearReplacement(t, e)
+		}
+		return
+	}
 	now := c.nowUTC()
 	pred, perr := c.store.GetSession(e.Predecessor)
 	succ, serr := c.store.GetSession(e.Successor)
@@ -598,7 +615,14 @@ func ReplacementRefusal(t *api.Team) (string, bool) {
 	parts := make([]string, 0, len(t.Replacements))
 	for _, k := range slices.Sorted(maps.Keys(t.Replacements)) {
 		r := t.Replacements[k]
+		// A held role's record waits with its hold and blocks no one else.
+		if heldForKeys(roleOf(t, r.Role)) {
+			continue
+		}
 		parts = append(parts, fmt.Sprintf("%s by %s since %s", r.Predecessor, r.Successor, r.StartedAt.Format(time.RFC3339)))
+	}
+	if len(parts) == 0 {
+		return "", false
 	}
 	return "replacement standing: " + strings.Join(parts, "; "), true
 }

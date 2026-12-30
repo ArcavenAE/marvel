@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"log"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -52,13 +53,11 @@ func TestHomeProvenanceRoleWins(t *testing.T) {
 
 func TestHomeProvenanceFromTmuxRecordsPath(t *testing.T) {
 	h := &homeReads{value: tmuxHome, state: tmux.BearerPresent}
-	var logged bytes.Buffer
-	log.SetOutput(&logged)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	logged := captureLog(t)
 	sess := sessionFor("worker", "claude")
 	homeSourceManager(t, h).planLaunch(sess)
 	wantHome(t, sess, api.HomeFromTmux, tmuxHome)
-	if bytes.Contains(logged.Bytes(), []byte(tmuxHome)) {
+	if strings.Contains(logged.String(), tmuxHome) {
 		t.Error("the home path reached the log")
 	}
 }

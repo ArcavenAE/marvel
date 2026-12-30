@@ -667,3 +667,27 @@ func TestWindowResetPassedNowResolutionAndZeroReadTime(t *testing.T) {
 		t.Error("zero reading time: want true")
 	}
 }
+
+// `hold: no-target` says why each later account was refused, with no figure in
+// it: a line is written when the text changes.
+func TestEvaluatorNoTargetSaysWhyEachTargetWasRefused(t *testing.T) {
+	t.Parallel()
+	far := evalNow.Add(3 * 24 * time.Hour)
+	accounts := evalAccounts()
+	for _, name := range []string{"b-held", "b-none", "b-old", "b-full", "b-fault"} {
+		accounts[name] = Account{Name: name, Harness: "claude", Env: map[string]string{"CLAUDE_CONFIG_DIR": "/logins/" + name}, Metered: true}
+	}
+	p := evalPolicy()
+	p.Accounts = []string{"ultra-a", "b-held", "b-none", "b-old", "b-full", "b-fault"}
+	r := NewAccountReadings()
+	put(t, r, accounts["ultra-a"], "seven_day", 95, far, time.Minute)
+	put(t, r, accounts["b-old"], "seven_day", 10, far, 20*time.Minute)
+	put(t, r, accounts["b-full"], "seven_day", 85, far, time.Minute)
+	st := FailoverState{HeldAccounts: map[string]bool{"b-held": true}, TargetFault: map[string]bool{"b-fault": true}}
+
+	got := EvaluateFailover(p, accounts, r, st, evalNow)
+	want := "b-held: held; b-none: no reading; b-old: stale; b-full: too full; b-fault: last move faulted"
+	if got.String() != "hold: no-target" || got.Detail != want {
+		t.Errorf("decision = %q detail %q, want hold: no-target with %q", got.String(), got.Detail, want)
+	}
+}

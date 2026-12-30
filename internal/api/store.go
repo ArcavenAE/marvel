@@ -438,6 +438,14 @@ func (s *Store) CreateSession(sess *Session) error {
 	if _, ok := s.sessions[sess.Key()]; ok {
 		return fmt.Errorf("session %s: %w", sess.Key(), ErrAlreadyExists)
 	}
+	// Every start creates a row, so this is the one gate no start path skips.
+	if t, ok := s.teams[sess.Workspace+"/"+sess.Team]; ok {
+		for _, r := range t.Roles {
+			if r.Name == sess.Role && len(r.UnknownKeys) > 0 {
+				return fmt.Errorf("session %s: role %s of %s is held: %s", sess.Key(), r.Name, t.Key(), r.Held)
+			}
+		}
+	}
 	c := cloneSession(sess)
 	if err := s.persistPut(bucketSessions, c.Key(), c); err != nil {
 		return err

@@ -1,9 +1,7 @@
 package session
 
 import (
-	"bytes"
 	"encoding/json"
-	"log"
 	"os"
 	"os/exec"
 	"strings"
@@ -80,9 +78,7 @@ func TestSpawnRecordsAmbientBearerNotValues(t *testing.T) {
 	clearBearers(t)
 	tmuxEnv(t, "ANTHROPIC_API_KEY", bearerSentinel)
 	tmuxEnv(t, "CLAUDE_CODE_OAUTH_TOKEN", bearerSentinel)
-	var logged bytes.Buffer
-	log.SetOutput(&logged)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	logged := captureLog(t)
 
 	sess, _, store := spawnForBearer(t, "test-bearer-record", nil, nil)
 	live, err := store.GetSession(sess.Key())

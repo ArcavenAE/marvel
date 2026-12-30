@@ -1,8 +1,6 @@
 package session
 
 import (
-	"bytes"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -100,9 +98,7 @@ func TestHarnessHomeBaseRefusesASquattedDir(t *testing.T) {
 // TestCheckHomeSocketReportsAnOverlongPath: a home whose socket would not fit
 // is reported by key and length; one that fits says nothing.
 func TestCheckHomeSocketReportsAnOverlongPath(t *testing.T) {
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf := captureLog(t)
 
 	checkHomeSocket("ws/short", "/tmp/h", testCodexControlSocket)
 	if buf.Len() != 0 {

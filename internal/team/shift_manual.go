@@ -2,6 +2,7 @@ package team
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -42,7 +43,10 @@ func (c *Controller) InitiateShiftOpts(teamKey, role string, opts ShiftOpts) err
 	}
 	// initiateShiftLocked owns the refusals for a shift in progress, a pruning
 	// team and an unknown role, so the paths below leave them to it.
-	if t.Shift.Phase != api.ShiftNone || t.Pruning != nil {
+	held := slices.ContainsFunc(t.Roles, func(r api.Role) bool {
+		return (role == "" || r.Name == role) && heldForKeys(&r)
+	})
+	if held || t.Shift.Phase != api.ShiftNone || t.Pruning != nil {
 		return c.initiateShiftLocked(teamKey, role)
 	}
 

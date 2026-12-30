@@ -1,8 +1,6 @@
 package session
 
 import (
-	"bytes"
-	"log"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,16 +64,6 @@ func TestTheSweepLeavesEveryUnrecordedFileWhenOneAliveSeatAmongSeveralHasNoRecor
 			t.Errorf("the file %s was removed while one alive seat has no recorded token path", f)
 		}
 	}
-}
-
-// captureLog sends the standard logger to a buffer until the test ends.
-func captureLog(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var buf bytes.Buffer
-	prev := log.Writer()
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(prev) })
-	return &buf
 }
 
 // A live seat marked legacy-path, with no recorded TokenPath (its file is the
