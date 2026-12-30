@@ -162,14 +162,14 @@ The toggle was answered as not reliable for cache isolation and as changing what
 
 ## 6a. A run that stops at the pack's model-family rule
 
-rc.25's workflow asks for three model families (Claude, GPT-5.4 and Gemini) at two gates that every pilot and series run reaches. Both say `fail_action: block`. The probe leaves them as shipped, in both arms, and its host offers only Claude models. No program in the pack was found that enforces either gate, so a run stops there or goes on according to how its agent reads the text.
+rc.25's workflow asks for three model families (Claude, GPT-5.4 and Gemini) at two gates on the path of every pilot and series run. Both say `fail_action: block`. The probe leaves them as shipped, in both arms, and pins only Claude models (section 2). No program in the pack was found that enforces either gate, so a run stops there or goes on according to how its agent reads the text.
 
 **The rule (ruled 2026-12-30):** a run that stops at one of these gates is its own outcome, a model-gate stop. It is reported per arm and is not retried.
 
 | gate | where in `workflows/greenfield.lobster` | what it asks |
 |---|---|---|
-| Phase 3 preflight | `dx-engineer-preflight` and its gate, lines 568-600 | all three families reachable |
-| Phase 4 | `phase-4-gate`, lines 1034-1048 | the holdout evaluator ran on a different family |
+| Phase 3 preflight | `dx-engineer-preflight` and its gate, lines 568-597 | all three families reachable |
+| Phase 4 | `phase-4-gate`, lines 1034-1047 | the holdout evaluator ran on a different family |
 
 **How to recognize it.** marvel's session state does not show it: a headless session that ends its turn exits 0 and is stored `succeeded`. Read the step trace and the orchestrator's transcript. A run is a model-gate stop when all three hold:
 
