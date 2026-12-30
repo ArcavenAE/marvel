@@ -45,8 +45,31 @@ func summaryLegend(c sessionColumn) string {
 // sessions table follows as its own block. It is empty when no cluster gave
 // rows.
 func fanOutSummary(records []clusterRecord, rows []api.Session, shown []sessionColumn, now time.Time, width int, startedFolded map[string]bool) string {
-	groups := fanGroups(records, rows, startedFolded, nil)
-	if len(groups) == 0 {
+	return fanSummary(records, rows, shown, now, width, startedFolded, summaryOpts{})
+}
+
+// summaryOpts is what the watch frame adds to the one-shot summary (marvel
+// I-936). The zero value is the one-shot read.
+type summaryOpts struct {
+	// watch draws the frame's form: no legend for what each column counts, since
+	// the frame is redrawn every few seconds and the one-shot read says it once,
+	// and the notes even when no cluster gave rows.
+	watch bool
+	// held maps a cluster that holds rows from an earlier read to the time of
+	// that read. Its row stays, and a note says the row is old.
+	held map[string]time.Time
+	// waiting names clusters that have not answered yet. They have not failed.
+	waiting map[string]bool
+	// asOf is when each cluster with current rows was read, for a frame whose
+	// clusters were read at different times. A frame whose clusters agree says
+	// the time once, on its first line, and leaves this nil.
+	asOf map[string]time.Time
+}
+
+// fanSummary is fanOutSummary with the watch frame's additions.
+func fanSummary(records []clusterRecord, rows []api.Session, shown []sessionColumn, now time.Time, width int, startedFolded map[string]bool, o summaryOpts) string {
+	groups := fanGroups(records, rows, startedFolded, o.held)
+	if len(groups) == 0 && !o.watch {
 		return ""
 	}
 	var cols []sessionColumn
@@ -103,19 +126,23 @@ func fanOutSummary(records []clusterRecord, rows []api.Session, shown []sessionC
 	for _, c := range cols {
 		head = append(head, c.header)
 	}
-	row("CLUSTER", head)
-	for _, l := range lines {
-		fields := []string{fmt.Sprint(len(l.rows))}
-		for _, cell := range l.cells {
-			fields = append(fields, cell.text)
+	if len(groups) > 0 {
+		row("CLUSTER", head)
+		for _, l := range lines {
+			fields := []string{fmt.Sprint(len(l.rows))}
+			for _, cell := range l.cells {
+				fields = append(fields, cell.text)
+			}
+			row(l.label, fields)
 		}
-		row(l.label, fields)
+		b.WriteString("\n")
 	}
-	b.WriteString("\n")
 
 	var notes []string
-	for _, c := range cols {
-		notes = append(notes, c.header+": "+summaryLegend(c))
+	if !o.watch {
+		for _, c := range cols {
+			notes = append(notes, c.header+": "+summaryLegend(c))
+		}
 	}
 	// A + after a token total is a lower bound.
 	for j, c := range cols {
@@ -146,6 +173,33 @@ func fanOutSummary(records []clusterRecord, rows []api.Session, shown []sessionC
 			notes = append(notes, fmt.Sprintf("%s is the same daemon as %s; its sessions count on the %s row.", joinWords(g.members), g.rec.Cluster, g.rec.Cluster))
 		}
 	}
+	// A cluster that holds rows from an earlier read keeps its row, and the row
+	// is said to be old, with why the cluster is not answering when it is known.
+	for _, g := range groups {
+		if at, ok := o.held[g.rec.Cluster]; ok {
+			why := ""
+			if g.rec.Outcome != outcomeAnswered && g.rec.Outcome != outcomeStarting && g.rec.Outcome != "" {
+				why = " (" + strings.ReplaceAll(string(g.rec.Outcome), "_", " ")
+				if g.rec.Cause != "" {
+					why += ": " + drawn(g.rec.Cause)
+				}
+				why += ")"
+			}
+			notes = append(notes, fmt.Sprintf("%s is not answering%s; its row is from %s.", g.rec.Cluster, why, at.Format("15:04:05")))
+		}
+	}
+	// Clusters read at different times each say when.
+	if len(o.asOf) > 0 {
+		var when []string
+		for _, g := range groups {
+			if at, ok := o.asOf[g.rec.Cluster]; ok {
+				when = append(when, g.rec.Cluster+" "+at.Format("15:04:05"))
+			}
+		}
+		if len(when) > 0 {
+			notes = append(notes, "Data as of: "+strings.Join(when, ", ")+".")
+		}
+	}
 	var starting []string
 	for _, g := range groups {
 		if g.starting {
@@ -153,7 +207,11 @@ func fanOutSummary(records []clusterRecord, rows []api.Session, shown []sessionC
 		}
 	}
 	if len(starting) > 0 {
-		notes = append(notes, fmt.Sprintf("%s was still starting, so its figures may be low.", joinWords(starting)))
+		if len(starting) == 1 {
+			notes = append(notes, fmt.Sprintf("%s was still starting, so its figures may be low.", starting[0]))
+		} else {
+			notes = append(notes, fmt.Sprintf("%s were still starting, so their figures may be low.", joinWords(starting)))
+		}
 	}
 	// A cluster with no row still has to be named: a reader who sees two rows
 	// and a TOTAL would otherwise take the total for the whole fleet.
@@ -166,10 +224,23 @@ func fanOutSummary(records []clusterRecord, rows []api.Session, shown []sessionC
 		case outcomeAnswered, outcomeStarting, outcomeSameDaemon:
 			continue
 		}
-		if counted[r.Cluster] {
+		if counted[r.Cluster] || o.waiting[r.Cluster] {
 			continue
 		}
 		notes = append(notes, fmt.Sprintf("%s did not answer (%s), so it has no row and its sessions are not in TOTAL.", r.Cluster, strings.ReplaceAll(string(r.Outcome), "_", " ")))
+	}
+	var waiting []string
+	for _, r := range records {
+		if o.waiting[r.Cluster] {
+			waiting = append(waiting, r.Cluster)
+		}
+	}
+	switch len(waiting) {
+	case 0:
+	case 1:
+		notes = append(notes, waiting[0]+" is waiting for its first answer.")
+	default:
+		notes = append(notes, joinWords(waiting)+" are waiting for their first answer.")
 	}
 	for _, n := range notes {
 		b.WriteString(wrapNote(n, width))

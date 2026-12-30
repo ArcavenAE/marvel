@@ -55,8 +55,8 @@ func TestAcctSetExpandsToSplitColumns(t *testing.T) {
 	if got := headersOf(columnsOrFatal(t, "", []string{"acct"})); !slices.Equal(got, wantAcct) {
 		t.Errorf("a saved display.session_columns of acct = %v, want %v, so a saved preference keeps working", got, wantAcct)
 	}
-	if got := headersOf(columnsOrFatal(t, "service", nil)); !slices.Equal(got, []string{"RUNTIME", "BACKEND", "CRED", "HOME", "LOGIN"}) {
-		t.Errorf("--columns service = %v, want RUNTIME BACKEND CRED HOME LOGIN", got)
+	if got := headersOf(columnsOrFatal(t, "service", nil)); !slices.Equal(got, []string{"RUNTIME", "BACKEND", "CRED", "AUTHHOME", "LOGIN"}) {
+		t.Errorf("--columns service = %v, want RUNTIME BACKEND CRED AUTHHOME LOGIN", got)
 	}
 	got := headersOf(columnsOrFatal(t, "name,acct,age", nil))
 	want := []string{"AGENT NAME", "ACCOUNT", "7D%", "7D-RESET", "READ", "AGE"}
@@ -68,7 +68,7 @@ func TestAcctSetExpandsToSplitColumns(t *testing.T) {
 func TestSplitColumnsRegistrySnapshot(t *testing.T) {
 	want := map[string]string{
 		"account": "ACCOUNT", "5h": "5H%", "7d": "7D%", "5h-reset": "5H-RESET", "7d-reset": "7D-RESET",
-		"read": "READ", "backend": "BACKEND", "cred": "CRED", "home": "HOME", "login": "LOGIN",
+		"read": "READ", "backend": "BACKEND", "cred": "CRED", "authhome": "AUTHHOME", "login": "LOGIN",
 		"cluster": "CLUSTER", "key": "KEY",
 	}
 	for name, header := range want {

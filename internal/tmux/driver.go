@@ -10,7 +10,7 @@ import (
 	"math"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +20,8 @@ import (
 	"unsafe"
 
 	"github.com/arcavenae/marvel/internal/paths"
+	"github.com/arcavenae/marvel/internal/procargs"
+	"github.com/arcavenae/marvel/internal/proctable"
 	"github.com/arcavenae/marvel/internal/seatenv"
 	"github.com/arcavenae/marvel/internal/timing"
 )
@@ -58,6 +60,10 @@ type Driver struct {
 
 	// execTimeout bounds each tmux invocation; zero means DefaultExecTimeout.
 	execTimeout time.Duration
+
+	// earlyExitWindow is how long an interactive pane keeps its status after
+	// spawn; zero means DefaultEarlyExitWindow. Tests shorten it.
+	earlyExitWindow time.Duration
 	// pathPrepend and seatPrefix are the cluster's seat_env (SetSeatEnv). Zero
 	// values leave a pane as it always was.
 	pathPrepend []string
@@ -470,6 +476,15 @@ func (d *Driver) sessionExistsUntil(name string, until time.Time) (bool, error) 
 	return false, fmt.Errorf("has-session %s: %s: %w", name, strings.TrimSpace(text), err)
 }
 
+// SessionAttached reports whether a tmux client is attached to the session.
+func (d *Driver) SessionAttached(name string) (bool, error) {
+	out, err := d.cmd("list-clients", "-t", sessionTarget(name), "-F", "#{client_name}").CombinedOutput()
+	if err != nil {
+		return false, fmt.Errorf("list-clients %s: %s: %w", name, strings.TrimSpace(string(out)), err)
+	}
+	return strings.TrimSpace(string(out)) != "", nil
+}
+
 // ListSessions returns the names of every tmux session on the server.
 // If no tmux server is running, returns an empty slice and no error —
 // that's the same "no sessions" condition as a freshly started daemon.
@@ -622,6 +637,12 @@ func (d *Driver) NewPane(session, command, title string, envs map[string]string,
 	return d.NewPaneAt(session, command, title, "", envs, keepOnExit)
 }
 
+// DefaultEarlyExitWindow is how long an interactive window keeps a dead pane
+// after spawn. A seat that dies inside it leaves its exit status and last
+// output for the reap pass to record; one that dies later closes with its
+// window, as interactive windows always did.
+const DefaultEarlyExitWindow = 30 * time.Second
+
 // secretValueKeys are the environment names whose value is a secret. Their
 // *_FILE companions carry only a path and are allowed.
 var secretValueKeys = []string{seatenv.HeartbeatTokenEnv, "DIRECTOR_NATS_PASS"}
@@ -681,9 +702,19 @@ func (d *Driver) NewPaneAt(session, command, title, dir string, envs map[string]
 
 	if !keepOnExit {
 		// Interactive contract: the window closes when the command exits
-		// (no orphaned dead panes). Headless windows keep the global
-		// default so their exit status survives for ReapDead.
-		_ = d.cmd("set-option", "-t", paneID, "remain-on-exit", "off").Run()
+		// (no orphaned dead panes), once the seat has run past the early-exit
+		// window. Inside it the window keeps the global default, so a seat
+		// that dies at once leaves its exit status and last output for
+		// ReapDead to record (aae-orc-2t0sg, I-1074). Headless windows keep
+		// the global default throughout so their exit status survives.
+		//
+		// The switch runs inside the tmux server, as a delayed run-shell job,
+		// not as a timer in this process. It then belongs to the server that
+		// owns the pane: a server that ends takes the job with it, so a later
+		// server on the same socket, whose panes are numbered from %0 again,
+		// is never reached by it. A daemon that restarts inside the window
+		// does not lose it either; the job fires on time without the daemon.
+		_ = d.cmd("run-shell", "-b", d.earlyExitSwitchScript(paneID)).Run()
 	}
 
 	// Mark the pane as marvel's. Every destructive path checks this, so a
@@ -693,6 +724,45 @@ func (d *Driver) NewPaneAt(session, command, title, dir string, envs map[string]
 	_ = d.cmd("set-option", "-p", "-t", paneID, PaneMarker, paneMarkerValue).Run()
 
 	return paneID, nil
+}
+
+// earlyExitSwitchScript is the shell command a delayed run-shell job runs to
+// turn remain-on-exit off for one pane once the early-exit window has passed.
+// tmux hands a job the TMUX variable of its own server, so the inner calls need
+// no socket name. Output and the exit status are dropped: a pane that has
+// already closed makes set-option fail, which is the expected end of a seat
+// that outlived the window, and a failing job would otherwise print its status
+// into a pane.
+//
+// tmux expands formats in a run-shell command before the shell sees it: #{pid}
+// is the pid of the server that queued the job, and ##{pid} reaches the shell
+// as the text #{pid}, which display-message then expands in whichever server
+// answers. The two agree only when the server is still the one that queued the
+// job. A server that ended without cleaning up (kill -9, a crash) leaves the job
+// running, and the socket path it holds is then answered by the next server,
+// whose pane with the same id the job would otherwise switch. Every # in the
+// binary path or the pane id is doubled so it survives the expansion.
+func (d *Driver) earlyExitSwitchScript(paneID string) string {
+	bin, pane := formatLiteral(shellWord(d.binary)), formatLiteral(shellWord(paneID))
+	return fmt.Sprintf("sleep %.3f; [ \"$(%s display-message -p '##{pid}')\" = '#{pid}' ] && %s set-option -t %s remain-on-exit off >/dev/null 2>&1; true",
+		d.earlyWindow().Seconds(), bin, bin, pane)
+}
+
+// formatLiteral doubles every # so tmux's format expansion leaves the text as it
+// is.
+func formatLiteral(s string) string { return strings.ReplaceAll(s, "#", "##") }
+
+// shellWord single-quotes one argument of a shell command line.
+func shellWord(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// earlyWindow is the early-exit window in force.
+func (d *Driver) earlyWindow() time.Duration {
+	if d.earlyExitWindow > 0 {
+		return d.earlyExitWindow
+	}
+	return DefaultEarlyExitWindow
 }
 
 // HasPane checks if a tmux pane still exists.
@@ -1028,6 +1098,19 @@ func (d *Driver) CapturePaneJoined(paneID string) (string, error) {
 	return string(out), nil
 }
 
+// CapturePaneRangeJoined is CapturePaneRange with wrapped lines joined
+// (capture-pane -J), for a reader that scrubs or matches a line as a whole: a
+// value the terminal wrapped at the pane's edge is one line, not several.
+func (d *Driver) CapturePaneRangeJoined(paneID string, start, end int) (string, error) {
+	out, err := d.cmd("capture-pane", "-t", paneID, "-p", "-J",
+		"-S", fmt.Sprintf("%d", start),
+		"-E", fmt.Sprintf("%d", end)).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("capture-pane %s [%d:%d]: %s: %w", paneID, start, end, strings.TrimSpace(string(out)), err)
+	}
+	return string(out), nil
+}
+
 // CapturePaneEscapes is CapturePane with the terminal's escape sequences kept
 // (capture-pane -e), for a reader that tells text apart by its attributes.
 func (d *Driver) CapturePaneEscapes(paneID string) (string, error) {
@@ -1222,29 +1305,36 @@ func nudgeWinsize(path string, hold time.Duration, revalidate, between func() er
 
 // foregroundCommand names the program in a tty's foreground process group, for
 // display only: it never decides what is signalled, because nothing is. It reads
-// the terminal's process table with ps (tcgetpgrp would need the tty to be this
-// process's controlling terminal) and takes the group leader, or failing that
-// any member, of the foreground group. Best effort; empty when unknown.
+// the kernel's process table (no ps, which a sandbox can refuse) and picks the
+// terminal's foreground group by foregroundOf. Best effort; empty when unknown.
 func foregroundCommand(path string) string {
-	out, err := exec.Command("ps", "-t", strings.TrimPrefix(path, "/dev/"), "-o", "pid=,pgid=,tpgid=,comm=").Output()
+	tty, err := proctable.TTYOf(path)
+	if err != nil || tty == 0 {
+		return ""
+	}
+	procs, err := proctable.List()
 	if err != nil {
 		return ""
 	}
-	member := ""
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 4 || f[1] != f[2] || f[2] == "0" || f[2] == "-1" {
+	if runtime.GOOS == "darwin" {
+		nameByArgv0(procs, tty)
+	}
+	return foregroundOf(procs, tty)
+}
+
+// nameByArgv0 renames the processes of one terminal by the program name they
+// were started with, as ps printed it. On darwin the kernel's own name is the
+// file that was run (bash for a /bin/sh that is bash), where ps showed argv[0]
+// (sh). A process whose arguments cannot be read keeps the kernel's name.
+func nameByArgv0(procs []proctable.Proc, tty uint64) {
+	for i := range procs {
+		if procs[i].Tty != tty {
 			continue
 		}
-		name := strings.TrimPrefix(filepath.Base(strings.Join(f[3:], " ")), "-")
-		if f[0] == f[2] {
-			return name
-		}
-		if member == "" {
-			member = name
+		if args, err := procargs.Read(procs[i].Pid); err == nil && len(args) > 0 {
+			procs[i].Comm = args[0]
 		}
 	}
-	return member
 }
 
 // CapturePaneRange captures pane content with explicit start and end line

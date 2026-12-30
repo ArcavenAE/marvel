@@ -33,6 +33,8 @@ type Sample struct {
 
 	Layout     rtevents.Layout
 	Cumulation Cumulation
+	// Level is the context level the harness records itself, else 0.
+	Level int
 
 	In              int
 	Out             int
@@ -82,11 +84,13 @@ func (s Sample) CacheRead() int {
 
 // Fresh is the part of this sample's prompt that is neither a cache read nor a
 // cache write. Under an additive layout that is In as reported; under a
-// subsumptive one (codex) In counts the cached input, so it is In less
-// CacheRead, which is never above In, so Fresh is never negative.
+// subsumptive one In counts both, so it is In less CacheRead and less the
+// cache write (freehand reports one, codex none). Each is taken only up to what
+// is left of In, so Fresh is never negative.
 func (s Sample) Fresh() int {
 	if s.Layout == rtevents.LayoutSubsumptive {
-		return s.In - s.CacheRead()
+		rest := s.In - s.CacheRead()
+		return rest - min(s.CacheCreationIn, rest)
 	}
 	return s.In
 }
@@ -157,6 +161,7 @@ func sampleFromEvent(c Coords, ev rtevents.Event, prof profile, primaryRaw strin
 		base.TotalExcludesCache = r.TotalExcludesCache
 		base.CostUSD = r.Cost
 		base.DeclaredLimit = r.ContextWindow
+		base.Level = r.Level
 		base.Subagent = r.Subagent()
 		return base, true
 
@@ -203,6 +208,7 @@ func (s Sample) Malformed() string {
 	}{
 		{"input", s.In},
 		{"output", s.Out},
+		{"level", s.Level},
 		{"cache read", s.CacheReadIn},
 		{"cache creation", s.CacheCreationIn},
 		{"reasoning", s.ReasoningOut},

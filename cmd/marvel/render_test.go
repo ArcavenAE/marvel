@@ -315,7 +315,7 @@ func TestRenderBudgetTable(t *testing.T) {
 			Workspace: "fanout", Team: "crew", Dimension: api.DimMaxTokens,
 			Limit: 2000000, Observed: 412118, Headroom: 1587882,
 			State: admission.RowOK, Window: time.Now().UTC().Add(-14 * time.Minute),
-			Note: "partial: some sessions unobserved, so this is a floor",
+			Note: "partial: some sessions unobserved or behind, so this is a floor",
 		},
 		{
 			Workspace: "fanout", Team: "crew", Dimension: api.DimMaxSessions,
@@ -470,8 +470,8 @@ func TestRenderBudgetTableAccountRows(t *testing.T) {
 	if !strings.Contains(fresh, "87%") {
 		t.Errorf("fresh row does not show the percentage: %q", fresh)
 	}
-	if !strings.Contains(fresh, "2d1h") {
-		t.Errorf("fresh row does not show the time to reset: %q", fresh)
+	if !strings.Contains(fresh, resets.UTC().Format(time.RFC3339)) {
+		t.Errorf("fresh row does not show the absolute reset time: %q", fresh)
 	}
 	if !strings.Contains(fresh, "seven_day") {
 		t.Errorf("fresh row does not name its window: %q", fresh)

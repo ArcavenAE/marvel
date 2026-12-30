@@ -66,7 +66,7 @@ func TestARemovedSessionTakesBothSecretFilesWithIt(t *testing.T) {
 		t.Errorf("password file %s is not under the token directory %s", passPath, filepath.Dir(tokenPath))
 	}
 
-	mgr.removeTokenFile(sess.Key())
+	mgr.removeTokenFile(*sess)
 
 	for _, p := range []string{tokenPath, passPath} {
 		if _, err := os.Stat(p); !os.IsNotExist(err) {

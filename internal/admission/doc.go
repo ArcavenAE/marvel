@@ -42,9 +42,11 @@
 // carries the cumulative clause; repair does not.
 //
 // R3. Partiality can only understate, so refusal on a partial total is
-// sound. Every source of partiality contributes zero: an unobserved
-// session, a nil Reader, a pane adopted from a prior daemon. The measured
-// total is therefore a floor, and spent >= limit implies true >= limit.
+// sound. No source of partiality contributes more than was spent: an
+// unobserved session, a nil Reader and a pane adopted from a prior daemon
+// contribute zero, and a session whose count fell behind its run contributes
+// too little. The measured total is therefore a floor, and spent >= limit
+// implies true >= limit.
 // Admission on a partial total is the ambiguous direction, which is where
 // marvel speaks (Indeterminate plus an event, resolved by
 // api.Budget.OnUnmeasured).
@@ -104,5 +106,5 @@
 // like a five-line addition. It is not: a vital sign becomes a gate only
 // through a ratified written decision, and structural validity is the only
 // thing that may gate without one. The behavior trigger for that moment is
-// aae-orc's .claude/rules/diagnostic-not-gate.md.
+// the rule that a diagnostic is not a gate.
 package admission

@@ -41,6 +41,12 @@ type Reloader interface {
 	Reload() error
 }
 
+// readingReloader is a Reloader that also says whether the broker's answer to
+// the reload was read.
+type readingReloader interface {
+	ReloadRead() (read bool, err error)
+}
+
 // Manager keeps a managed broker's rendered configuration current with the
 // applied teams. Team passwords are minted here, held in memory for
 // injection into session environments (aae-orc-1qyo3), and written only to
@@ -359,6 +365,16 @@ func (m *Manager) TeamPassword(team string) (string, bool) {
 	return pw, ok
 }
 
+// PasswordFor returns the password minted for the named broker user, if it has
+// been rendered. A seat that launched as one user is restored with that user's
+// password, whichever user Credential would name now.
+func (m *Manager) PasswordFor(user string) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	pw, ok := m.passwords[user]
+	return pw, ok
+}
+
 // Regenerate renders both files and, when anything changed, asks the broker to
 // reload. It is the path for a change a running broker can pick up on SIGHUP:
 // applied teams, and the leaf connect/disconnect toggle, whose seed already
@@ -367,19 +383,31 @@ func (m *Manager) TeamPassword(team string) (string, bool) {
 // team's password is dropped and its user disappears from the file, which is
 // revocation.
 func (m *Manager) Regenerate() (bool, error) {
-	changed, err := m.Render()
+	changed, _, err := m.regenerate()
+	return changed, err
+}
+
+// regenerate is Regenerate, also reporting whether a reload was asked for and
+// the broker's answer to it was read.
+func (m *Manager) regenerate() (changed, read bool, err error) {
+	changed, err = m.Render()
 	if err != nil {
-		return changed, err
+		return changed, false, err
 	}
 	if changed && m.Reloader != nil {
-		if err := m.Reloader.Reload(); err != nil {
-			return changed, fmt.Errorf("reload broker after rewrite: %w", err)
+		if r, ok := m.Reloader.(readingReloader); ok {
+			read, err = r.ReloadRead()
+		} else {
+			err = m.Reloader.Reload()
+		}
+		if err != nil {
+			return changed, false, fmt.Errorf("reload broker after rewrite: %w", err)
 		}
 	}
 	if m.Reloader != nil {
 		m.confirmAsync()
 	}
-	return changed, nil
+	return changed, read, nil
 }
 
 // omitServerName reports whether the conf leaves server_name out: when a broker
@@ -418,6 +446,7 @@ func (m *Manager) Render() (bool, error) {
 		MaxFileStore: m.bus.MaxFileStore, MaxMemoryStore: m.bus.MaxMemoryStore,
 		HubURL:       m.bus.HubURL,
 		HubURLs:      m.bus.HubURLs,
+		LeafClass:    m.bus.LeafClass,
 		HubCAFile:    m.bus.HubCAFile,
 		LeafSeed:     m.hasLeafSeed != nil && m.hasLeafSeed(),
 		LeafAttached: m.leafAttached.Load(),
@@ -631,12 +660,20 @@ func (m *Manager) LeafAttached() bool { return m.leafAttached.Load() }
 // moves: the seed stays enrolled, so a disconnect keeps the enrollment and a
 // later connect needs no re-enrollment (aae-orc-ct0l4).
 func (m *Manager) SetLeafAttached(attached bool) (bool, error) {
+	changed, _, err := m.SetLeafAttachedRead(attached)
+	return changed, err
+}
+
+// SetLeafAttachedRead is SetLeafAttached, also reporting whether the broker's
+// answer to the reload was read. With no answer read the decision is still
+// persisted and there is no error.
+func (m *Manager) SetLeafAttachedRead(attached bool) (changed, read bool, err error) {
 	prev := m.leafAttached.Load()
 	if prev == attached {
-		return false, nil
+		return false, false, nil
 	}
 	m.leafAttached.Store(attached)
-	changed, err := m.Regenerate()
+	changed, read, err = m.regenerate()
 	if err != nil {
 		// The broker did not accept the change. Undo the in-memory decision and
 		// re-render the previous conf so state, disk, and the broker are
@@ -644,16 +681,16 @@ func (m *Manager) SetLeafAttached(attached bool) (bool, error) {
 		// prev==attached guard turning it into a silent no-op (codex review P1-3).
 		m.leafAttached.Store(prev)
 		if _, rerr := m.Regenerate(); rerr != nil {
-			return changed, errors.Join(err, fmt.Errorf("roll back leaf state to %v: %w", prev, rerr))
+			return changed, read, errors.Join(err, fmt.Errorf("roll back leaf state to %v: %w", prev, rerr))
 		}
-		return changed, err
+		return changed, read, err
 	}
 	// Persist only after the broker accepted the change, so a restart never
 	// recovers a decision the broker never applied.
 	if werr := m.writeLeafState(attached); werr != nil {
-		return changed, fmt.Errorf("leaf %v applied but not persisted: %w", attached, werr)
+		return changed, read, fmt.Errorf("leaf %v applied but not persisted: %w", attached, werr)
 	}
-	return changed, nil
+	return changed, read, nil
 }
 
 // writeLeafState persists the connect/disconnect decision atomically, 0644

@@ -113,6 +113,9 @@ type RunParams struct {
 type ShiftParams struct {
 	TeamKey string `json:"team_key"`
 	Role    string `json:"role,omitempty"`
+	// Session replaces this one seat, leaving its siblings running
+	// (docs/design/per-seat-replace.md D10). It excludes Role.
+	Session string `json:"session,omitempty"`
 	// NoHandoff shifts without asking the seat for the handoff its role
 	// declares (marvel#1447).
 	NoHandoff bool `json:"no_handoff,omitempty"`
@@ -318,4 +321,13 @@ type ResumeResult struct {
 	Resumed      bool  `json:"resumed"`
 	Gone         []int `json:"gone,omitempty"`
 	StillStopped []int `json:"still_stopped,omitempty"`
+}
+
+// FailoverParams is the failover hold, release and clear request. Policy is
+// "workspace/name". Account names an account instead of a policy, for hold and
+// release. By is who set it, shown in get failovers.
+type FailoverParams struct {
+	Policy  string `json:"policy,omitempty"`
+	Account string `json:"account,omitempty"`
+	By      string `json:"by,omitempty"`
 }

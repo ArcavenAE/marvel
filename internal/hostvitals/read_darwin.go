@@ -14,6 +14,7 @@ import (
 func Read() Reading {
 	r := readWith(unix.SysctlRaw, unix.SysctlUint32)
 	readExtras(&r, unix.SysctlRaw)
+	readLoad(&r, unix.SysctlRaw)
 	return r
 }
 
@@ -72,4 +73,31 @@ func parseSwapUsage(b []byte) (used, total uint64, ok bool) {
 		return 0, 0, false
 	}
 	return used, total, true
+}
+
+// parseLoadavgStruct reads the loadavg struct that vm.loadavg returns: three
+// native-endian uint32 fixed-point averages, padding to 8 bytes, then the
+// scale (fscale) as an int64. A short buffer or a scale of zero is no reading.
+func parseLoadavgStruct(b []byte) (l1, l5, l15 float64, ok bool) {
+	if len(b) < 24 {
+		return 0, 0, 0, false
+	}
+	scale := int64(binary.NativeEndian.Uint64(b[16:24]))
+	if scale <= 0 {
+		return 0, 0, 0, false
+	}
+	f := float64(scale)
+	return float64(binary.NativeEndian.Uint32(b[0:4])) / f,
+		float64(binary.NativeEndian.Uint32(b[4:8])) / f,
+		float64(binary.NativeEndian.Uint32(b[8:12])) / f, true
+}
+
+// readLoad adds the load averages from vm.loadavg. It never sets the CPU
+// counters: macOS has no sysctl for them, and the build carries no cgo or mach
+// binding to read host_statistics, so host CPU is a gap on darwin (director
+// ruling on I-876, option b).
+func readLoad(r *Reading, raw func(string, ...int) ([]byte, error)) {
+	if b, err := raw("vm.loadavg"); err == nil {
+		r.Load1, r.Load5, r.Load15, r.LoadOK = parseLoadavgStruct(b)
+	}
 }

@@ -33,6 +33,9 @@ type Window struct {
 	UsedPercent float64
 	// ResetsAt is zero when the record gave none.
 	ResetsAt time.Time
+	// Minutes is window_minutes as the record declared it, zero when it
+	// declared none.
+	Minutes int
 }
 
 // RateLimits is one observation of the account's windows and when codex wrote
@@ -146,7 +149,7 @@ func rateLimitsFromLine(line []byte) (RateLimits, bool) {
 		if w == nil || w.UsedPercent == nil {
 			continue
 		}
-		win := Window{Name: windowName(slot, w.WindowMinutes), UsedPercent: *w.UsedPercent}
+		win := Window{Name: windowName(slot, w.WindowMinutes), UsedPercent: *w.UsedPercent, Minutes: w.WindowMinutes}
 		if w.ResetsAt != nil {
 			win.ResetsAt = time.Unix(int64(*w.ResetsAt), 0).UTC()
 		}

@@ -165,6 +165,31 @@ func sbplNames(code, param string) bool {
 	return regexp.MustCompile(`\(\s*param\s+"` + regexp.QuoteMeta(param) + `"\s*\)`).MatchString(code)
 }
 
+// sbplAllowStartRE finds the start of an allow and captures its operations,
+// which come before the first filter.
+var sbplAllowStartRE = regexp.MustCompile(`\(\s*allow\s+([^()"]*)`)
+
+// sbplExecAllows reports whether an allow of running a program names the
+// parameter. Naming it in a deny, in a read rule or inside a string literal
+// does not let the program run. Forms are found in the text with its literals
+// blanked, so an allow written inside a string is not an allow.
+func sbplExecAllows(text []byte, param string) bool {
+	code, shape := sbplCode(text), sbplCodeBlanked(text)
+	for _, loc := range sbplAllowStartRE.FindAllStringSubmatchIndex(shape, -1) {
+		ops := strings.Fields(shape[loc[2]:loc[3]])
+		if !slices.ContainsFunc(ops, func(op string) bool {
+			return op == "process-exec" || op == "process-exec*" || op == "process*"
+		}) {
+			continue
+		}
+		end := loc[0] + len(sbplFormAt(shape, loc[0]))
+		if sbplNames(code[loc[0]:end], param) {
+			return true
+		}
+	}
+	return false
+}
+
 var sbplDenyPortRE = regexp.MustCompile(`\(\s*deny\s+network(?:-outbound|\*)\s*\(\s*remote\s+ip\s+"localhost:(\d+)"\s*\)\s*\)`)
 
 // sbplDeniedPorts returns the localhost ports the profile's code denies for
@@ -401,14 +426,37 @@ func (m *Manager) resolveSandbox(sess *api.Session) (*sandboxLaunch, *sandboxFai
 		return fail(RefusalSandboxHarness, "the marvel binary cannot be resolved")
 	}
 	launch := &sandboxLaunch{profile: profile, harnessBin: harness, marvelBin: marvelBin}
+	director := m.gooseDirectorCommand(sess)
+	if director != "" && !sbplExecAllows(profileText, sandboxShimParam) {
+		return fail(RefusalSandboxHarness, "it has no allow of process-exec that names %[1]s in the form marvel reads, so the program in runtime.goose.director_command could not run and the seat would be off the bus. Add the line (allow process-exec (literal (param \"%[1]s\"))), with the operation straight after allow and the parameter written in the rule", sandboxShimParam)
+	}
 	if sbplNames(sbplCode(profileText), sandboxShimParam) {
-		shim, err := m.resolveBinary(sandboxShimCommand)
+		word := shimWord(director)
+		shim, err := m.resolveBinary(word)
 		if err != nil {
-			return fail(RefusalSandboxHarness, "its profile names %s and %s cannot be resolved: %v", sandboxShimParam, sandboxShimCommand, err)
+			return fail(RefusalSandboxHarness, "its profile names %s and %s cannot be resolved: %v", sandboxShimParam, word, err)
 		}
 		launch.shimBin = shim
 	}
 	return launch, nil
+}
+
+// gooseDirectorCommand is the role's runtime.goose.director_command when the
+// seat runs goose, and empty otherwise.
+func (m *Manager) gooseDirectorCommand(sess *api.Session) string {
+	if sess.Runtime.Goose == nil || m.adapters.Resolve(sess.Runtime.Name).Name() != "goose" {
+		return ""
+	}
+	return sess.Runtime.Goose.DirectorCommand
+}
+
+// shimWord is what the DIRECTOR_MCP_BIN parameter is filled from: a goose
+// seat's own director command, else director-mcp on PATH.
+func shimWord(director string) string {
+	if director != "" {
+		return director
+	}
+	return sandboxShimCommand
 }
 
 // resolveBinary turns a command word into the absolute, symlink-free path of an
@@ -554,7 +602,11 @@ func (m *Manager) wrapInSandbox(sess *api.Session, plan *launchPlan) *sandboxFai
 	if issue := shapeIssue(plan.command, true); issue != "" {
 		return f(RefusalSandboxShape, "its launch command holds %s, so the profile cannot be put in front of one simple command", issue)
 	}
-	home, work := sess.HarnessHome, sess.WorkDir
+	realHome, err := m.realHome()
+	if err != nil || !filepath.IsAbs(realHome) {
+		return f(RefusalSandboxHarness, "the home of the user marvel runs as is not known")
+	}
+	home, work := sandboxSessionDir(sess, realHome), sess.WorkDir
 	if !filepath.IsAbs(home) || !filepath.IsAbs(work) {
 		return f(RefusalSandboxHarness, "the seat's harness home or directory is not an absolute path, and the profile's write rule cannot be stated for it")
 	}
@@ -562,10 +614,6 @@ func (m *Manager) wrapInSandbox(sess *api.Session, plan *launchPlan) *sandboxFai
 		if within(sb.copyPath, tree) {
 			return f(RefusalSandboxProfile, "marvel's own profile directory sits inside a tree the seat may write (%s)", tree)
 		}
-	}
-	realHome, err := m.realHome()
-	if err != nil || !filepath.IsAbs(realHome) {
-		return f(RefusalSandboxHarness, "the home of the user marvel runs as is not known")
 	}
 	params := map[string]string{
 		"SESSION_DIR": home,
@@ -578,9 +626,13 @@ func (m *Manager) wrapInSandbox(sess *api.Session, plan *launchPlan) *sandboxFai
 		shim := sb.launch.shimBin
 		if shim == "" {
 			var err error
-			if shim, err = m.resolveBinary(sandboxShimCommand); err != nil {
-				return f(RefusalSandboxHarness, "its profile names %s and %s cannot be resolved: %v", sandboxShimParam, sandboxShimCommand, err)
+			word := shimWord(m.gooseDirectorCommand(sess))
+			if shim, err = m.resolveBinary(word); err != nil {
+				return f(RefusalSandboxHarness, "its profile names %s and %s cannot be resolved: %v", sandboxShimParam, word, err)
 			}
+		}
+		if sess.HarnessHome == "" {
+			return f(RefusalSandboxHarness, "its profile names %s and the seat has no private harness home to keep the shim's state in", sandboxShimParam)
 		}
 		params[sandboxShimParam] = shim
 		state := filepath.Join(home, sandboxStateDir)
@@ -632,6 +684,34 @@ func (m *Manager) wrapInSandbox(sess *api.Session, plan *launchPlan) *sandboxFai
 	return nil
 }
 
+// sandboxSessionDir is the directory the profile's SESSION_DIR names: the seat's
+// private harness home when marvel made one (codex, goose and opencode), and
+// otherwise the config directory claude keeps its state in. A claude seat has
+// no private home; that directory is CLAUDE_CONFIG_DIR when the role sets it,
+// and ~/.claude of the user marvel runs as when it does not. Stating the write
+// rule for it, and not refusing the launch for want of a home, is what lets a
+// claude seat run under a role profile. A non-absolute result is left as it is,
+// so wrapInSandbox still refuses it.
+//
+// The directory is not everything claude writes. With CLAUDE_CONFIG_DIR unset,
+// claude also keeps ~/.claude.json in the home directory, outside SESSION_DIR,
+// and this rule does not cover it; a profile that must let the seat write that
+// file grants it itself, through the REALHOME parameter every launch carries.
+// A limit: CLAUDE_CONFIG_DIR is read from the role's Runtime.Env only, so a
+// value a launch wrapper sets for itself is not seen.
+func sandboxSessionDir(sess *api.Session, realHome string) string {
+	if sess.HarnessHome != "" {
+		return sess.HarnessHome
+	}
+	if sess.Runtime.Name != "claude" {
+		return ""
+	}
+	if dir := sess.Runtime.Env["CLAUDE_CONFIG_DIR"]; dir != "" {
+		return filepath.Clean(dir)
+	}
+	return filepath.Join(realHome, ".claude")
+}
+
 // loopbackPort returns the port of a NATS URL that names this host by a loopback
 // address, and an error for anything else, so the profile never opens a port on
 // another machine.
@@ -667,7 +747,7 @@ func (m *Manager) busPassFile(path string) (string, error) {
 		return "", errors.New("is not set")
 	case !filepath.IsAbs(path) || filepath.Clean(path) != path:
 		return "", errors.New("is not an absolute, clean path")
-	case m.TokenDir == "":
+	case m.secretsDir() == "":
 		return "", errors.New("has no token directory to be inside")
 	}
 	info, err := os.Lstat(path)
@@ -678,7 +758,7 @@ func (m *Manager) busPassFile(path string) (string, error) {
 	if err != nil {
 		return "", errors.New("does not resolve")
 	}
-	tokens, err := filepath.EvalSymlinks(m.TokenDir)
+	tokens, err := filepath.EvalSymlinks(m.secretsDir())
 	if err != nil || !within(real, tokens) {
 		return "", errors.New("is not inside the token directory")
 	}

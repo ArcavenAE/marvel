@@ -1,0 +1,33 @@
+# work
+$ marvel work examples/e2.toml
+workspace/away ready
+
+# sessions, team up
+$ marvel get sessions
+WORKSPACE  TEAM  ROLE    GEN  AGENT NAME        STATE    HEALTH   CTX%  ACTIVE%  LAST-ACTIVE  AGE  LLM
+away       crew  scribe  1    crew-scribe-g1-0  running  alive    -     -        -            9s   -
+away       crew  worker  1    crew-worker-g1-0  running  healthy  9%    -        0s*          10s  -
+away       crew  worker  1    crew-worker-g1-1  running  healthy  9%    -        0s*          9s   -
+
+# kill a worker
+$ marvel kill away/crew-worker-g1-0
+session/away/crew-worker-g1-0 killed
+
+# sessions, worker replaced
+$ marvel get sessions
+WORKSPACE  TEAM  ROLE    GEN  AGENT NAME        STATE    HEALTH   CTX%  ACTIVE%  LAST-ACTIVE  AGE  LLM
+away       crew  scribe  1    crew-scribe-g1-0  running  alive    -     -        -            20s  -
+away       crew  worker  1    crew-worker-g1-1  running  healthy  20%   -        0s*          20s  -
+away       crew  worker  1    crew-worker-g1-2  running  healthy  9%    -        0s*          9s   -
+
+# read the scribe
+$ marvel capture away/crew-scribe-g1-0
+
+# type into the scribe
+$ marvel inject away/crew-scribe-g1-0 'back from lunch' --key Enter
+injected 15 bytes and Enter into away/crew-scribe-g1-0
+
+# read the scribe again
+$ marvel capture away/crew-scribe-g1-0
+back from lunch
+back from lunch

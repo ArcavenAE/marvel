@@ -23,6 +23,7 @@ Agent orchestration control plane
 * [marvel capture](marvel_capture.md)	 - Capture a session's pane content
 * [marvel config](marvel_config.md)	 - Manage marvel cluster configuration
 * [marvel converge](marvel_converge.md)	 - Release a team (or all teams) from the start-line hold and converge to desired
+* [marvel cp](marvel_cp.md)	 - Copy one file to or from a daemon's cp jail
 * [marvel credential](marvel_credential.md)	 - Manage bus credentials the daemon holds (transient, never persisted)
 * [marvel daemon](marvel_daemon.md)	 - Start the marvel daemon
 * [marvel delete](marvel_delete.md)	 - Delete a resource
@@ -31,7 +32,8 @@ Agent orchestration control plane
 * [marvel events](marvel_events.md)	 - List recent session/team state-transition events
 * [marvel example](marvel_example.md)	 - Print a manifest the binary carries
 * [marvel exposure](marvel_exposure.md)	 - Record, end or void the functions a slot has read (the clean-room exposure gate)
-* [marvel get](marvel_get.md)	 - List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, account-readings, account-logins, vitals)
+* [marvel failover](marvel_failover.md)	 - Hold or release an account failover policy or account, or clear its override
+* [marvel get](marvel_get.md)	 - List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, schedules, failovers, account-readings, account-logins, vitals, register)
 * [marvel handoff](marvel_handoff.md)	 - Hand a seat's work to its successor through the daemon
 * [marvel hibernate](marvel_hibernate.md)	 - Sign off the named teams, end every seat, and hold the teams until a wake
 * [marvel inject](marvel_inject.md)	 - Send keystrokes to a session's pane (executive privilege)

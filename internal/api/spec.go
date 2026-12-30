@@ -39,5 +39,6 @@ func RuntimeDrift(session, role Runtime) []string {
 	add(session.AccountLabel != role.AccountLabel, "account_label")
 	add(session.PromptArtifactSha256 != role.PromptArtifactSha256, "prompt_artifact_sha256")
 	add(!session.Goose.equal(role.Goose), "goose")
+	add(!session.Freehand.equal(role.Freehand), "freehand")
 	return out
 }

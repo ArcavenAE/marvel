@@ -32,6 +32,8 @@ var pinnedRoleEnvProbe = []struct {
 	{"OPENAI_API_KEY", true, "it carries a literal credential"},
 	{"SOME_VENDOR_AUTH_TOKEN", true, "it carries a literal credential"},
 	{"X_BEARER_TOKEN_Y", true, "it carries a literal credential"},
+	{"CODEX_ACCESS_TOKEN", true, "it carries a literal credential"},
+	{"CODEX_HOME", false, ""},
 	{"MARVEL_BACKEND_API_KEY_HELPER", false, ""},
 	{"DIRECTOR_NATS_URL", false, ""},
 	{"EDITOR", false, ""},

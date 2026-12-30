@@ -32,7 +32,7 @@ func TestAStaleHandoffDoesNotShiftASeatUnderContextPressure(t *testing.T) {
 	plantStaleHandoff(t, dir, s.Name)
 
 	got := f.evaluate() // asks
-	if req, ok := got.ShiftRequests[testShiftRole]; !ok || req.Cause != api.ShiftTriggerContextPressure {
+	if req, ok := soleRequestOK(got); !ok || req.Cause != api.ShiftTriggerContextPressure {
 		t.Fatalf("ShiftRequests = %+v, want a context-pressure request", got.ShiftRequests)
 	}
 	for range 3 {
@@ -67,7 +67,7 @@ func TestAStaleHandoffEscalatesAtTheWindowUnderContextPressure(t *testing.T) {
 	if got.Shift.Phase != api.ShiftNone {
 		t.Fatalf("phase = %q, want none", got.Shift.Phase)
 	}
-	if !got.ShiftRequests[testShiftRole].Escalated {
+	if !soleRequest(got).Escalated {
 		t.Fatal("the request should be escalated once the window passed with only a stale handoff")
 	}
 	evs := f.ring.Snapshot(events.Filter{Kind: events.KindShiftHandoffMissing}, 0)
@@ -100,7 +100,7 @@ func TestAHandoffWrittenAfterTheRequestStillShiftsUnderContextPressure(t *testin
 	f.evaluate()
 	f.ctrl.handoffProbes.wait()
 	f.clock.Advance(time.Minute)
-	if got := f.evaluate(); got.Shift.Phase != api.ShiftLaunching {
-		t.Fatalf("phase = %q, want launching once the handoff is rewritten after the request", got.Shift.Phase)
+	if got := f.evaluate(); len(got.Replacements) != 1 {
+		t.Fatalf("replacements = %+v, want one once the handoff is rewritten after the request", got.Replacements)
 	}
 }

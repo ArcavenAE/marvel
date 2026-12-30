@@ -1191,3 +1191,24 @@ func TestAdoptKeepsAccountLabel(t *testing.T) {
 		t.Errorf("label after adoption = %q, want ultra", live.Runtime.AccountLabel)
 	}
 }
+
+// The ad-hoc path carries the start the reconciler asked for, and a run env
+// that names its own still wins (MS1, aae-orc-x2qbc).
+func TestDirectCommandCarriesDirectorStartOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
+
+	sess := &api.Session{Name: "squad-worker-g1-0", Role: "worker"}
+	if _, env := (&Manager{}).directCommand(sess); env[api.DirectorStartEnv] != "" {
+		t.Errorf("a seat marvel said nothing about has %s=%q, want it absent", api.DirectorStartEnv, env[api.DirectorStartEnv])
+	}
+
+	sess.DirectorStart = api.DirectorStartHead
+	if _, env := (&Manager{}).directCommand(sess); env[api.DirectorStartEnv] != "head" {
+		t.Errorf("%s = %q, want head", api.DirectorStartEnv, env[api.DirectorStartEnv])
+	}
+
+	sess.Runtime.Env = map[string]string{api.DirectorStartEnv: "all"}
+	if _, env := (&Manager{}).directCommand(sess); env[api.DirectorStartEnv] != "all" {
+		t.Errorf("%s = %q, want the run env's own value to win", api.DirectorStartEnv, env[api.DirectorStartEnv])
+	}
+}

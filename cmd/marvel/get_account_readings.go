@@ -73,8 +73,12 @@ func printAccountReadings(w io.Writer, samples []api.AccountSample) error {
 		if !s.ResetsAt.IsZero() {
 			resets = s.ResetsAt.UTC().Format(time.RFC3339)
 		}
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%.1f\t%s\t%s\t%s\n",
-			s.Account, s.Window, s.UsedPercent, resets, s.At.UTC().Format(time.RFC3339), dashIfEmpty(s.Session))
+		used := "-"
+		if s.UsedPercent != nil {
+			used = fmt.Sprintf("%.1f", *s.UsedPercent)
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n",
+			s.Account, s.Window, used, resets, s.At.UTC().Format(time.RFC3339), dashIfEmpty(s.Session))
 	}
 	return tw.Flush()
 }

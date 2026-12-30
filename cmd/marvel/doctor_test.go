@@ -818,3 +818,106 @@ func TestDoctorWarnsOfASeatStartedWithoutTheTCCDeny(t *testing.T) {
 		t.Errorf("a seat with the deny is named in the warning: %q", l)
 	}
 }
+
+// marvel replaces a codex role's own CODEX_HOME with the seat's private home
+// (marvel#1754), and nothing said so. doctor warns, from the named manifest and
+// from the live seats, naming the role or the seat and never the path. Each path
+// here holds that name, so a check on the name alone cannot pass by printing it.
+func TestDoctorWarnsRoleCodexHomeOverwritten(t *testing.T) {
+	stubOnPath(t, "codex", "claude")
+	manifest := func(env string) *api.Manifest {
+		m, err := api.ParseManifestBytes([]byte(`
+[workspace]
+name = "w"
+
+[[team]]
+name = "squad"
+
+  [[team.role]]
+  name = "worker"
+  replicas = 1
+    [team.role.runtime]
+    command = "codex"
+    [team.role.runtime.env]
+    ` + env + ` = "/h/worker-alt"
+
+  [[team.role]]
+  name = "reviewer"
+  replicas = 1
+    [team.role.runtime]
+    command = "codex"
+
+  [[team.role]]
+  name = "author"
+  replicas = 1
+    [team.role.runtime]
+    command = "claude"
+    [team.role.runtime.env]
+    ` + env + ` = "/h/author-alt"
+`))
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		return m
+	}
+	seat := func(name, adapter, home string, env map[string]string) api.Session {
+		return api.Session{Name: name, Pane: "idle", HarnessHome: home, Runtime: api.Runtime{Name: adapter, Env: env}}
+	}
+	codexHome := func(name string) map[string]string { return map[string]string{"CODEX_HOME": "/h/" + name} }
+	linesOf := func(out string) []string {
+		var lines []string
+		for _, l := range strings.Split(out, "\n") {
+			if strings.Contains(l, "codex-home") {
+				lines = append(lines, l)
+			}
+		}
+		return lines
+	}
+	onlyWarn := func(t *testing.T, out, path string, names ...string) {
+		t.Helper()
+		lines := linesOf(out)
+		if len(lines) != 1 || !strings.HasPrefix(lines[0], "WARN") {
+			t.Fatalf("codex-home lines = %q, want one WARN\n%s", lines, out)
+		}
+		for _, n := range names {
+			if !strings.Contains(lines[0], n) {
+				t.Errorf("line %q does not name %q", lines[0], n)
+			}
+		}
+		if strings.Contains(out, path) {
+			t.Errorf("the output holds the path %q:\n%s", path, out)
+		}
+	}
+
+	t.Run("manifest", func(t *testing.T) {
+		in := fakeHost(t)
+		in.Manifest = manifest("UNRELATED")
+		out, baseline := doctorRun(in)
+		if lines := linesOf(out); len(lines) != 0 {
+			t.Errorf("no role sets CODEX_HOME: %q", lines)
+		}
+		in.Manifest = manifest("CODEX_HOME")
+		out, failed := doctorRun(in)
+		if failed != baseline {
+			t.Errorf("failed = %d, want %d: the warning is not a failure", failed, baseline)
+		}
+		onlyWarn(t, out, "/h/worker-alt", "squad", "worker")
+	})
+
+	t.Run("seats", func(t *testing.T) {
+		in := fakeHost(t)
+		in.Sessions = func() ([]api.Session, error) {
+			return []api.Session{
+				seat("worker-g1-0", "codex", "/m/homes/a", codexHome("worker-g1-0")),
+				seat("reviewer-g1-0", "codex", "/m/homes/b", nil),
+				seat("author-g1-0", "claude", "/m/homes/c", codexHome("author-g1-0")),
+				seat("planner-g1-0", "codex", "", codexHome("planner-g1-0")),
+			}, nil
+		}
+		out, failed := doctorRun(in)
+		if failed != 0 {
+			t.Errorf("failed = %d, want 0\n%s", failed, out)
+		}
+		onlyWarn(t, out, "/h/worker-g1-0", "worker-g1-0")
+	})
+}

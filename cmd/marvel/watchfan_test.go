@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -264,7 +265,7 @@ func TestStaleReplyDiscardedPerCluster(t *testing.T) {
 	if !strings.Contains(f, "a-new") || !strings.Contains(f, "b-one") {
 		t.Errorf("a's fetch 2 or b's rows are missing:\n%s", f)
 	}
-	if !strings.Contains(f, "cluster b: answered: 1 sessions, as of 12:00:01") {
+	if !strings.Contains(f, "b 12:00:01") {
 		t.Errorf("b's as-of moved with a's:\n%s", f)
 	}
 }
@@ -280,7 +281,7 @@ func TestOneSlowClusterDoesNotBlankWatch(t *testing.T) {
 	if strings.Contains(f, "waiting for the first answer from the daemon") {
 		t.Errorf("the whole frame waits for a:\n%s", f)
 	}
-	if !strings.Contains(f, "cluster a: waiting for the first answer") {
+	if !strings.Contains(f, "a is waiting for its first answer.") {
 		t.Errorf("a's own wait is not named:\n%s", f)
 	}
 }
@@ -299,8 +300,7 @@ func TestEachClusterAgesOnItsOwnAsOf(t *testing.T) {
 	r.frame("b's rows", contains("b-one"))
 	f := r.redraw()
 	for _, want := range []string{
-		"cluster a: answered: 1 sessions, as of 12:00:01",
-		"cluster b: answered: 1 sessions, as of 12:00:09",
+		"Data as of: a 12:00:01, b 12:00:09.",
 	} {
 		if !strings.Contains(f, want) {
 			t.Errorf("missing %q:\n%s", want, f)
@@ -325,8 +325,8 @@ func TestEachClusterAgesOnItsOwnAsOf(t *testing.T) {
 	})
 	f = r.redraw()
 	for _, want := range []string{
-		"cluster a: not answering, data as of 12:00:01",
-		"cluster b: answered: 1 sessions, as of 12:00:11",
+		"a is not answering; its row is from 12:00:01.",
+		"Data as of: b 12:00:11.",
 	} {
 		if !strings.Contains(f, want) {
 			t.Errorf("missing %q:\n%s", want, f)
@@ -405,10 +405,10 @@ func TestStampReadSharesTheFetchBudget(t *testing.T) {
 	for {
 		select {
 		case last = <-frames:
-			if strings.Contains(last, "cluster a: no_answer_in_time") {
+			if strings.Contains(last, "a is not answering") || strings.Contains(last, "a did not answer") {
 				t.Fatalf("a read that answered within the timer was reported silent:\n%s", last)
 			}
-			if strings.Contains(last, "cluster a: answered") {
+			if regexp.MustCompile(`(?m)^a +[0-9]`).MatchString(last) {
 				return
 			}
 		case <-deadline:

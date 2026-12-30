@@ -59,6 +59,12 @@ type Manifest struct {
 	Teams     []ManifestTeam     `toml:"team"      yaml:"teams"`
 	Endpoints []ManifestEndpoint `toml:"endpoint"   yaml:"endpoints"`
 	Policies  []ManifestPolicy   `toml:"policy"     yaml:"policies"`
+	// Accounts names the logins the cluster knows about (I-690 AL4, design
+	// docs/design/account-failover-policy.md section 2).
+	Accounts []ManifestAccount `toml:"account" yaml:"accounts"`
+	// Failovers says when a team moves between accounts (I-1076 FO3). Parsed,
+	// validated and stored; nothing acts on it yet.
+	Failovers []ManifestFailover `toml:"failover" yaml:"failovers"`
 }
 
 // ManifestPolicy is a policy section of a manifest — a named Claude Code
@@ -100,6 +106,9 @@ type ManifestTeam struct {
 	// own. Relative values resolve against workspace.root only.
 	WorkDir string          `toml:"workdir,omitempty" yaml:"workdir,omitempty"`
 	Budget  *ManifestBudget `toml:"budget,omitempty" yaml:"budget,omitempty"`
+	// ResumeOnBoot is the team's resume-on-boot setting, the default for its
+	// roles (docs/design/resume-on-boot.md section 2.5). Nil means unset.
+	ResumeOnBoot *bool `toml:"resume_on_boot,omitempty" yaml:"resume_on_boot,omitempty"`
 	// AccountLabel is the login label every role of the team runs on unless
 	// the role declares its own. See api.Runtime.AccountLabel.
 	AccountLabel string         `toml:"account_label,omitempty" yaml:"account_label,omitempty"`
@@ -148,6 +157,9 @@ type ManifestRole struct {
 	// loads, from user, project and local. Omitted, every source loads, as
 	// before this key existed.
 	SettingsSources []string `toml:"settings_sources,omitempty" yaml:"settings_sources,omitempty"`
+	// ResumeOnBoot is the role's own resume-on-boot setting, which overrides its
+	// team's. Nil means unset.
+	ResumeOnBoot *bool `toml:"resume_on_boot,omitempty" yaml:"resume_on_boot,omitempty"`
 	// Writes names the functions the role writes. A role that names one is not
 	// started while its slot has an exposure record for it (marvel#945).
 	Writes []string `toml:"writes,omitempty" yaml:"writes,omitempty"`
@@ -310,6 +322,9 @@ type ManifestRuntime struct {
 	// Goose is the runtime.goose table for a role on the goose adapter. See
 	// api.GooseRuntime.
 	Goose *GooseRuntime `toml:"goose,omitempty" yaml:"goose,omitempty"`
+	// Freehand is the runtime.freehand table for a role on the freehand
+	// adapter. See api.FreehandRuntime.
+	Freehand *FreehandRuntime `toml:"freehand,omitempty" yaml:"freehand,omitempty"`
 }
 
 // ManifestEndpoint is an endpoint section of a manifest.
@@ -417,6 +432,9 @@ func unmarshalManifestTOML(data []byte) (*Manifest, error) {
 		if len(k) > 4 && k[0] == "team" && k[1] == "role" && k[2] == "runtime" && k[3] == "goose" {
 			return nil, fmt.Errorf("parse toml manifest: %w", unknownGooseKeyError(k[4]))
 		}
+		if len(k) > 4 && k[0] == "team" && k[1] == "role" && k[2] == "runtime" && k[3] == "freehand" {
+			return nil, fmt.Errorf("parse toml manifest: %w", unknownFreehandKeyError(k[4]))
+		}
 	}
 	var probe replicasProbe
 	if err := toml.Unmarshal(data, &probe); err == nil {
@@ -486,6 +504,12 @@ func validateManifest(m *Manifest) (*Manifest, error) {
 			return nil, fmt.Errorf("parse manifest: %w", err)
 		}
 	}
+	if err := validateAccounts(m.Accounts); err != nil {
+		return nil, err
+	}
+	if err := validateFailovers(m); err != nil {
+		return nil, err
+	}
 	teamNames := make(map[string]bool, len(m.Teams))
 	for i, t := range m.Teams {
 		if t.Name == "" {
@@ -527,6 +551,19 @@ func validateManifest(m *Manifest) (*Manifest, error) {
 			if r.Runtime.Image == "" && r.Runtime.Command == "" {
 				return nil, fmt.Errorf("parse manifest: team[%d].role[%d].runtime needs image or command", i, j)
 			}
+			// A literal secret in codex args would be stored and logged on every
+			// spawn, so it is refused before anything is stored.
+			if err := CodexSecretArgRefusal(Runtime{Name: r.Runtime.AdapterName(), Command: r.Runtime.Command, Args: r.Runtime.Args}); err != nil {
+				return nil, fmt.Errorf("parse manifest: team %s role %s: %w", t.Name, r.Name, err)
+			}
+			if err := EnvNameRefusal(r.Runtime.Env); err != nil {
+				return nil, fmt.Errorf("parse manifest: team %s role %s: %w", t.Name, r.Name, err)
+			}
+			// A literal credential in env would be stored with the team, so it
+			// is refused before anything is stored.
+			if err := BearerEnvRefusal(r.Runtime.Env); err != nil {
+				return nil, fmt.Errorf("parse manifest: team %s role %s: %w", t.Name, r.Name, err)
+			}
 			// A negative window would silently produce a negative
 			// denominator and a nonsense percentage; 0 means unset.
 			if r.Runtime.ContextWindow < 0 {
@@ -545,6 +582,12 @@ func validateManifest(m *Manifest) (*Manifest, error) {
 			}
 			if err := r.Runtime.Goose.Validate(); err != nil {
 				return nil, fmt.Errorf("parse manifest: team[%d].role[%d].%w", i, j, err)
+			}
+			if err := r.Runtime.Freehand.Validate(); err != nil {
+				return nil, fmt.Errorf("parse manifest: team[%d].role[%d].%w", i, j, err)
+			}
+			if r.Runtime.Freehand != nil && r.Runtime.AdapterName() != "freehand" {
+				return nil, fmt.Errorf("parse manifest: team[%d].role[%d].runtime.freehand is read only by the freehand adapter: set image = \"freehand\" or remove the table", i, j)
 			}
 			if err := r.Runtime.validateGooseHeadlessPrompt(); err != nil {
 				return nil, fmt.Errorf("parse manifest: team[%d].role[%d].%w", i, j, err)
@@ -753,7 +796,7 @@ func (m *Manifest) ValidateBudgets(canStream StreamCapableRole) error {
 			}
 		}
 		if !reporter {
-			mute = append(mute, fmt.Sprintf("  team[%d=%s]: budget.max_tokens is declared but no role runs a stream-capable harness in headless mode, so no role can report token usage; marvel would never enforce this ceiling", ti, t.Name))
+			mute = append(mute, fmt.Sprintf("  team[%d=%s]: budget.max_tokens is declared but no role runs a metered harness in headless mode, so no role can report token usage; marvel would never enforce this ceiling", ti, t.Name))
 		}
 	}
 	if len(mute) > 0 {
@@ -871,24 +914,88 @@ func (m *Manifest) FirstPromptAdvisories() []string {
 	return out
 }
 
-// MaxAgeAdvisories lists the interactive single-replica roles that declare no
-// max-age shift trigger, so a seat of the role has no age bound
+// MaxAgeAdvisories lists the interactive roles that declare no max-age shift
+// trigger, so a seat of the role has no age bound
 // (docs/design/host-health-guard.md section 4.4 item 1). It is advisory and
 // never a refusal: a role with no shift policy has always been valid. A role
-// with more than one replica is left out because max-age is refused on it
-// until marvel#452 lands, and so is a parked role and a headless one.
+// with several replicas is listed like any other, since a max-age marker
+// replaces only the seat it asked (marvel#452); a parked role and a headless
+// one are left out.
 func (m *Manifest) MaxAgeAdvisories() []string {
 	var out []string
 	for _, t := range m.Teams {
 		for _, r := range t.Roles {
-			if r.Runtime.Mode != RuntimeModeInteractive || r.Replicas != 1 || r.Shift.declaresMaxAge() {
+			if r.Runtime.Mode != RuntimeModeInteractive || r.Replicas < 1 || r.Shift.declaresMaxAge() {
 				continue
 			}
-			out = append(out, fmt.Sprintf("team %s role %s: interactive single-replica role declares no max-age shift trigger, so a seat of it runs until something else ends it; advisory only (marvel#452 covers roles with more than one replica)",
+			out = append(out, fmt.Sprintf("team %s role %s: interactive role declares no max-age shift trigger, so a seat of it runs until something else ends it; advisory only",
 				t.Name, r.Name))
 		}
 	}
 	return out
+}
+
+// MaxAgeBacklogAdvisories warns, for each interactive role that declares a
+// max-age trigger, how many of its seats are already past the age, because the
+// first ticks after the apply ask each of them for a handoff (Desk mldvam-2,
+// marvel#452). seatAges returns the ages of the running seats of one role; the
+// manifest does not know them. It is a warning and never a refusal: the asks
+// go out one per tick and each seat is replaced on its own marker, one
+// max-age replacement at a time.
+func (m *Manifest) MaxAgeBacklogAdvisories(seatAges func(team, role string) []time.Duration) []string {
+	var out []string
+	for _, t := range m.Teams {
+		for _, r := range t.Roles {
+			bound, ok := r.Shift.maxAgeBound()
+			if !ok || r.Runtime.Mode != RuntimeModeInteractive {
+				continue
+			}
+			past := 0
+			for _, age := range seatAges(t.Name, r.Name) {
+				if age >= bound {
+					past++
+				}
+			}
+			if past == 0 {
+				continue
+			}
+			noun := "seats are"
+			if past == 1 {
+				noun = "seat is"
+			}
+			out = append(out, fmt.Sprintf("team %s role %s: %d %s already past the %s max-age, so the first ticks after this apply ask each for a handoff, one ask per tick, and replace it on its marker, one max-age replacement at a time; advisory only",
+				t.Name, r.Name, past, noun, bound))
+		}
+	}
+	return out
+}
+
+// maxAgeBound is the smallest max-age the shift block declares, in the single
+// form or in the list form. A value that does not parse is skipped: parse
+// refuses it before any caller sees the manifest.
+func (s *ManifestShift) maxAgeBound() (time.Duration, bool) {
+	if s == nil {
+		return 0, false
+	}
+	var best time.Duration
+	found := false
+	consider := func(on, v string) {
+		if on != ShiftTriggerMaxAge {
+			return
+		}
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			return
+		}
+		if !found || d < best {
+			best, found = d, true
+		}
+	}
+	consider(s.On, s.MaxAge)
+	for _, c := range s.Any {
+		consider(c.On, c.MaxAge)
+	}
+	return best, found
 }
 
 // declaresMaxAge reports whether the shift block names a max-age trigger, in
@@ -1138,6 +1245,23 @@ func (m *Manifest) Apply(store *Store) error {
 // sweep under one lock hold, after the team loop succeeds.
 func (m *Manifest) ApplyFrom(store *Store, source string) error {
 	now := time.Now().UTC()
+	// A policy whose scope meets another of the same manifest is refused at
+	// parse, in validateFailovers. A policy that another manifest source
+	// declares or holds the scope of is refused here, before anything is
+	// written. A stored policy this source omits is disabled in the same
+	// critical section and holds no scope. There is no delete path yet.
+	failovers, err := m.resolveFailovers()
+	if err != nil {
+		return err
+	}
+	for i := range failovers {
+		failovers[i].Source = source
+	}
+	// The check and the writes are one critical section of the store, so a
+	// refused apply writes nothing and two sources cannot both pass the check.
+	if err := store.ApplyFailovers(m.Workspace.Name, source, failovers, now); err != nil {
+		return err
+	}
 	named := map[string]bool{}
 
 	ws := &Workspace{Name: m.Workspace.Name, Root: m.Workspace.Root, Placement: Placement(m.Workspace.Placement), Scope: m.Workspace.Scope, CreatedAt: now}
@@ -1203,6 +1327,21 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 		}
 	}
 
+	// Declared accounts are cluster-wide: a name replaces the stored one, and an
+	// account the manifest omits stays stored (there is no delete path yet).
+	for _, ma := range m.Accounts {
+		if err := store.PutAccount(&Account{
+			Name:      ma.Name,
+			Harness:   ma.Harness,
+			Env:       ma.Env,
+			Metered:   ma.MeteredOrDefault(),
+			Windows:   slices.Clone(ma.Windows),
+			CreatedAt: now,
+		}); err != nil {
+			return fmt.Errorf("apply account %s: %w", ma.Name, err)
+		}
+	}
+
 	for _, mt := range m.Teams {
 		var roles []Role
 		for _, mr := range mt.Roles {
@@ -1222,6 +1361,7 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 				Backend:              mr.Runtime.Backend,
 				AccountLabel:         cmp.Or(mr.Runtime.AccountLabel, mt.AccountLabel),
 				Goose:                mr.Runtime.Goose.clone(),
+				Freehand:             mr.Runtime.Freehand.clone(),
 			}
 			rt.Name = mr.Runtime.AdapterName()
 			role := Role{
@@ -1246,6 +1386,7 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 				Task:                 mr.Task,
 				SettingsSources:      mr.SettingsSources,
 				Writes:               normalizeWrites(mr.Writes),
+				ResumeOnBoot:         cloneBoolPtr(mr.ResumeOnBoot),
 			}
 			if mr.RestartPolicy != "" {
 				role.RestartPolicy = RestartPolicy(mr.RestartPolicy)
@@ -1310,14 +1451,15 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 
 		budget := mt.Budget.Budget()
 		team := &Team{
-			Name:       mt.Name,
-			Workspace:  m.Workspace.Name,
-			Roles:      roles,
-			Budget:     budget,
-			WorkDir:    teamAnchor(m.Workspace.Root, mt.WorkDir),
-			Generation: 1,
-			Claims:     claim(nil, source, now),
-			CreatedAt:  now,
+			Name:         mt.Name,
+			Workspace:    m.Workspace.Name,
+			Roles:        roles,
+			Budget:       budget,
+			ResumeOnBoot: cloneBoolPtr(mt.ResumeOnBoot),
+			WorkDir:      teamAnchor(m.Workspace.Root, mt.WorkDir),
+			Generation:   1,
+			Claims:       claim(nil, source, now),
+			CreatedAt:    now,
 		}
 		named[team.Key()] = true
 		// Update roles if team already exists; route through the store
@@ -1329,6 +1471,7 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 			if err := store.UpdateTeam(team.Key(), func(live *Team) error {
 				live.Roles = roles
 				live.Budget = budget
+				live.ResumeOnBoot = cloneBoolPtr(mt.ResumeOnBoot)
 				live.Claims = claim(live.Claims, source, now)
 				// A team the file names again stops pruning, in the same hold
 				// that claims it (docs/design/work-prune.md section 5).
@@ -1517,4 +1660,14 @@ func validSha256Hex(s string) bool {
 		}
 	}
 	return true
+}
+
+// cloneBoolPtr copies an optional setting, so a stored team and the manifest it
+// came from never share the pointer.
+func cloneBoolPtr(b *bool) *bool {
+	if b == nil {
+		return nil
+	}
+	v := *b
+	return &v
 }

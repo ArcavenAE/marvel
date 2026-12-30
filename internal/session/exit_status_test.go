@@ -18,8 +18,8 @@ import (
 //   - headless, exit 0: Succeeded, exit status recorded, NOT reaped (no
 //     crash charge), dead pane reclaimed, session.succeeded emitted;
 //   - headless, exit 3: Crashed as before, exit status recorded, reaped;
-//   - interactive, exit 0: Crashed as before, window closed so nothing to
-//     record, reaped.
+//   - interactive, exit 0 inside the early-exit window: Crashed as before,
+//     but now with its exit status recorded (aae-orc-2t0sg), reaped.
 //
 // The completed run must then hold its replica slot, which is the
 // arithmetic planRole runs (CountReplicaSlots) and the reason the churn
@@ -60,11 +60,10 @@ func TestReapDeadMapsExitStatus(t *testing.T) {
 	}
 	done := create("done", api.RuntimeModeHeadless, "exit 0")
 	failed := create("failed", api.RuntimeModeHeadless, "exit 3")
-	// The interactive window is switched back to close-on-exit after
-	// new-window returns; a command that exits inside that gap persists
-	// dead with its status (consequence 4, benign direction) and would
-	// read "crashed (exit 0)". The sleep keeps this case on the
-	// window-closed path the assertion below is about.
+	// An interactive pane that exits inside the early-exit window keeps its
+	// status, so this one reads "crashed (exit 0)". The same pane ending after
+	// the window reads "window closed"; that case is
+	// TestInteractiveExitAfterTheEarlyWindowClosesAsToday.
 	gone := create("gone", api.RuntimeModeInteractive, "sleep 1; exit 0")
 
 	// Every pane has exited: the kept ones read dead, the closed one is
@@ -74,7 +73,7 @@ func TestReapDeadMapsExitStatus(t *testing.T) {
 		a, _ := driver.PaneStatus(done.PaneID)
 		b, _ := driver.PaneStatus(failed.PaneID)
 		c, _ := driver.PaneStatus(gone.PaneID)
-		if a.Dead && b.Dead && !c.Exists {
+		if a.Dead && b.Dead && (c.Dead || !c.Exists) {
 			break
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -125,8 +124,8 @@ func TestReapDeadMapsExitStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("interactive session must stay in the store as a crash marker: %v", err)
 	}
-	if got.State != api.SessionCrashed || got.ExitStatus != "" {
-		t.Fatalf("interactive exit = state %s exit %q, want crashed with no status (window closed)", got.State, got.ExitStatus)
+	if got.State != api.SessionCrashed || got.ExitStatus != "0" {
+		t.Fatalf("interactive early exit = state %s exit %q, want crashed with status 0 (inside the early-exit window)", got.State, got.ExitStatus)
 	}
 
 	succeeded := ring.Snapshot(events.Filter{Kind: events.KindSessionSucceeded}, 0)

@@ -115,7 +115,7 @@ content: |
   Origin bug: aae-orc-cxdf (kept open, blocked on rwiw: the hold default
   is what discharges its defect).
 
-  **FIRST EMPIRICAL TEST, 2026-08-25 (finding-030, orc #244 + #245, $0.06).**
+  **FIRST EMPIRICAL TEST, 2026-08-25 (finding-030, two pull requests outside this repository, $0.06).**
   This node opened "Speculative ... nothing here is tested." It is now
   tested on the forward path, and **the mechanism above is confirmed
   exactly as written, including its own narrowing.**

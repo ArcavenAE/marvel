@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -73,7 +73,7 @@ jobs:
         uses: step-security/golangci-lint-action@2697867e9c204558ca23d0decdd0039dc21f2b93 # v9.3.0
         with:
           # renovate: datasource=github-releases depName=golangci/golangci-lint
-          version: v2.15.0
+          version: v2.16.0
 
       - name: Print the tmux version
         # The runner image brings its own tmux and nothing else prints which.
@@ -155,7 +155,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
           allowed-endpoints: >
@@ -187,14 +187,16 @@ jobs:
     # tested on macOS as well as Linux, so a move that behaves differently on
     # darwin fails here instead of on an operator's machine (aae-orc-xe1pw).
     # internal/toolchain/restructure_macos_test.go keeps this list and the
-    # plan's packages in step. It also runs internal/childproof and
-    # internal/procstat, whose darwin readers have tests of their own that no
-    # other job builds; the job name stays so the check name does not change.
+    # plan's packages in step. It also runs internal/childproof,
+    # internal/procstat and internal/hostvitals, whose darwin readers have tests of their own that no
+    # other job builds, and internal/toolchain, whose tests run the workflow
+    # steps' shell under the bash on PATH, which is bash 3.2 here and a newer
+    # bash on the Linux job; the job name stays so the check name does not change.
     name: Restructure tests (macOS)
     runs-on: macos-latest
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
           allowed-endpoints: >
@@ -263,6 +265,8 @@ jobs:
             ./internal/tmux/tmuxtest/fake/... \
             ./internal/childproof/... \
             ./internal/procstat/... \
+            ./internal/hostvitals/... \
+            ./internal/toolchain/... \
             > "${RUNNER_TEMP}/restructure-tests.json"
           scripts/no-skips.sh "${RUNNER_TEMP}/restructure-tests.json" \
             github.com/arcavenae/marvel/internal/daemon \
@@ -277,7 +281,9 @@ jobs:
             github.com/arcavenae/marvel/internal/tmux/tmuxtest \
             github.com/arcavenae/marvel/internal/tmux/tmuxtest/fake \
             github.com/arcavenae/marvel/internal/childproof \
-            github.com/arcavenae/marvel/internal/procstat
+            github.com/arcavenae/marvel/internal/procstat \
+            github.com/arcavenae/marvel/internal/hostvitals \
+            github.com/arcavenae/marvel/internal/toolchain
 
   goreleaser-check:
     # The stable pipeline has never run, so its config is checked here on every
@@ -291,7 +297,7 @@ jobs:
       contents: read
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -305,15 +311,19 @@ jobs:
           go-version-file: 'go.mod'
           cache-dependency-path: go.sum
 
-      - name: Check the goreleaser config
-        # check exits 2 for a deprecated property (brews has no single-binary
-        # replacement, and archives.format predates this job), so it reports
-        # and does not gate. The snapshot and the formula listing below gate.
-        continue-on-error: true
+      - name: Install goreleaser
+        # The same pinned release the snapshot step below runs, installed and not run, so
+        # the check step can read its output.
         uses: step-security/goreleaser-action@e91207bb836a83eca7cb8b2e61024bcb6dc3c458 # v7.3.0
         with:
           version: v2.18.3
-          args: check
+          install-only: true
+
+      - name: Check the goreleaser config
+        # goreleaser check exits 2 for a deprecated property. The script fails the step on any
+        # deprecation that is not in scripts/goreleaser-deprecations.allow, so a new one fails here.
+        # brews is the one allowed entry, waiting on marvel#1786.
+        run: scripts/goreleaser-check.sh
 
       - name: Build a snapshot, publishing nothing
         uses: step-security/goreleaser-action@e91207bb836a83eca7cb8b2e61024bcb6dc3c458 # v7.3.0
@@ -351,7 +361,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -404,10 +414,13 @@ jobs:
     needs: build-binaries
     if: github.event_name == 'push' && vars.SIGNING_ENABLED == 'true'
     environment: release
+    # Four notarytool waits of at most 20m each (80m), plus 10m for setup,
+    # signing, stapling and uploads, which take under 3m when healthy.
+    timeout-minutes: 90
     runs-on: macos-latest
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
           allowed-endpoints: >
@@ -516,7 +529,7 @@ jobs:
               --apple-id "$APPLE_NOTARIZATION_APPLE_ID" \
               --password "$APPLE_NOTARIZATION_PASSWORD" \
               --team-id "$APPLE_NOTARIZATION_TEAM_ID" \
-              --wait
+              --wait --timeout 20m
             xcrun stapler staple "$artifact"
             echo "Notarized: $artifact"
           done
@@ -558,7 +571,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 
@@ -683,7 +696,7 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - name: Harden the runner (Audit all outbound calls)
-        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
         with:
           egress-policy: audit
 

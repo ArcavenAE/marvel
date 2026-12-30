@@ -44,7 +44,7 @@ func TestSeriesRecentFiltersAndOrders(t *testing.T) {
 		t.Fatalf("all readings = %d, want 6", len(got))
 	}
 	got := s.Recent("claude", at.Add(-time.Hour))
-	if len(got) != 2 || got[0].Window != "five_hour" || got[1].Window != "seven_day" || got[0].UsedPercent != 2 {
+	if len(got) != 2 || got[0].Window != "five_hour" || got[1].Window != "seven_day" || pctOf(got[0]) != 2 {
 		t.Fatalf("Recent(claude, since 1h) = %+v, want the two newest claude windows in window order", got)
 	}
 	if got := s.Recent("nosuch", time.Time{}); len(got) != 0 {

@@ -19,6 +19,7 @@ import (
 	"github.com/arcavenae/marvel/internal/config"
 	"github.com/arcavenae/marvel/internal/events"
 	"github.com/arcavenae/marvel/internal/requiretool"
+	"github.com/arcavenae/marvel/internal/testport"
 )
 
 func TestComputeBackoffMatchesRoleSchedule(t *testing.T) {
@@ -35,49 +36,39 @@ func TestComputeBackoffMatchesRoleSchedule(t *testing.T) {
 }
 
 // freePort asks the kernel for a free loopback port and releases it; the
-// broker binds it a moment later. Racy in theory, fine for a local test.
-//
-// The port is capped so the derived monitoring port (listen +
-// monitorPortOffset) still fits under 65535. macOS hands out ephemeral ports
-// sequentially from 49152, so a port in the top monitorPortOffset of the range
-// overflows the offset and fails the config renderer, flaking the pre-push
-// race suite by where the OS ephemeral counter happens to sit (finding-047).
+// broker binds it a moment later, so another process can still take it. A test
+// that needs more than one port takes them together with freePorts: two calls
+// here can return the same number.
 func freePort(t *testing.T) int {
 	t.Helper()
-	const maxBase = 65535 - monitorPortOffset // room for the +4000 monitoring offset
-	for i := 0; i < 8192; i++ {
-		l, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		port := l.Addr().(*net.TCPAddr).Port
-		_ = l.Close()
-		// The server binds its monitoring port too, and exits at once when
-		// that is taken; under a loaded run it can be any socket's ephemeral
-		// port (#962).
-		if port <= maxBase && portFree(port+monitorPortOffset) {
-			addr := "127.0.0.1:" + strconv.Itoa(port)
-			markStarted(addr)
-			// A broker started on this port has its monitor at the offset
-			// port, so the guard knows that address too (marvel#1007).
-			if mon, err := MonitorAddr(addr); err == nil {
-				markStarted(mon)
-			}
-			return port
-		}
-	}
-	t.Fatal("freePort: no loopback port at or below the monitoring-offset cap after 8192 tries")
-	return 0
+	return freePorts(t, 1)[0]
 }
 
-// portFree reports whether a loopback port can be bound right now.
-func portFree(port int) bool {
-	l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
+// freePorts returns n distinct free loopback ports.
+//
+// Each is capped so the derived monitoring port (listen + monitorPortOffset)
+// still fits under 65535. macOS hands out ephemeral ports sequentially from
+// 49152, so a port in the top monitorPortOffset of the range overflows the
+// offset and fails the config renderer, flaking the pre-push race suite by
+// where the OS ephemeral counter happens to sit (finding-047). The server binds
+// its monitoring port too, and exits at once when that is taken; under a loaded
+// run it can be any socket's ephemeral port (#962).
+func freePorts(t *testing.T, n int) []int {
+	t.Helper()
+	ports, err := testport.Take(testport.Loopback, n, monitorPortOffset)
 	if err != nil {
-		return false
+		t.Fatal(err)
 	}
-	_ = l.Close()
-	return true
+	for _, port := range ports {
+		addr := "127.0.0.1:" + strconv.Itoa(port)
+		markStarted(addr)
+		// A broker started on this port has its monitor at the offset port,
+		// so the guard knows that address too (marvel#1007).
+		if mon, err := MonitorAddr(addr); err == nil {
+			markStarted(mon)
+		}
+	}
+	return ports
 }
 
 func kindsOf(r *events.Ring) []events.Kind {

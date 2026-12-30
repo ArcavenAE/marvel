@@ -8,7 +8,11 @@ Check this host for what a first run needs, and say what is missing.
 
 doctor prints one line per check, and a fix line under each failure. A stage
 with nothing configured reads SKIP, not FAIL. Name a manifest to check its
-harness commands, their logins and the director shim.
+harness commands, their logins and the director shim, and to be warned of a codex
+role whose CODEX_HOME marvel replaces. With or without a manifest, doctor gives
+a codex-home warning for each live codex seat whose env sets CODEX_HOME and that
+was given a private home (it has a harness home), whenever it can read the
+seats.
 
 The install lines report what the role-library install and the director installs
 record as their version, and the last line the installed-copies job logged for
@@ -17,9 +21,14 @@ MARVEL_ROLE_LIBRARY_DIR, under the job name in MARVEL_ROLE_LIBRARY_JOB; with
 neither set the line reads "not configured". They compare nothing with a remote, never read as a failure, and read
 "not installed" or "unreadable" where a record is missing or cannot be read.
 
-doctor is read-only: it writes nothing and changes no setting. It never reads
-a credential file; a harness login is asked of the harness's own status
-command. It prints no command text and no env value from a manifest.
+doctor is read-only: it writes nothing itself and changes no setting. It never
+reads a credential file; a harness login is asked of the harness's own status
+command, which is that program and may write its own files. A login that reads
+PASS is one the harness reports as saved, not one checked with the vendor, so it
+may still be expired or revoked. Claude's status may also count a key set in
+doctor's own environment. opencode is not checked, since its status command
+writes to disk. An unknown login does not fail the command. It prints no command
+text and no env value from a manifest.
 
 The live seats are read only from a daemon on a local unix socket. For a remote
 cluster (an mrvl:// or ssh:// address) the seats read SKIP and nothing is

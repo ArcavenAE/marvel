@@ -33,6 +33,15 @@ type TimeoutError struct {
 func (e *TimeoutError) Error() string { return e.Err.Error() }
 func (e *TimeoutError) Unwrap() error { return e.Err }
 
+// SendError is a request whose write failed on an open connection. Part of it
+// may have arrived.
+type SendError struct {
+	Err error
+}
+
+func (e *SendError) Error() string { return e.Err.Error() }
+func (e *SendError) Unwrap() error { return e.Err }
+
 // BadReplyError is a daemon answer that could not be used: it did not parse.
 type BadReplyError struct {
 	Err error

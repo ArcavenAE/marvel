@@ -46,16 +46,15 @@ func resolveCodexTrust(start string, listed []string, home, wsRoot string) codex
 	return codexTrust{Reason: "not listed"}
 }
 
-// codexFolderTrust decides how a seat starting in start is seeded and, when the
-// workspace lists any trusted folder, records the outcome. With nothing listed
-// it is today's seed and records nothing.
+// codexFolderTrust decides how a seat starting in start is seeded and records
+// the outcome, a workspace that lists no trusted folder included.
 func codexFolderTrust(ctx *LaunchContext, start string) codexTrust {
 	listed := ctx.Workspace.TrustedFolders
-	if len(listed) == 0 {
-		return codexTrust{Reason: "no trusted folders listed"}
+	got := codexTrust{Reason: "no trusted folders listed"}
+	if len(listed) > 0 {
+		home, _ := os.UserHomeDir()
+		got = resolveCodexTrust(start, listed, home, ctx.Workspace.Root)
 	}
-	home, _ := os.UserHomeDir()
-	got := resolveCodexTrust(start, listed, home, ctx.Workspace.Root)
 	msg := fmt.Sprintf("codex seat %s seeded untrusted for %s: %s", ctx.Session.Key(), start, got.Reason)
 	if got.Root != "" {
 		msg = fmt.Sprintf("codex seat %s seeded trusted for %s", ctx.Session.Key(), got.Root)

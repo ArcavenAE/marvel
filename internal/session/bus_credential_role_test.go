@@ -113,6 +113,8 @@ func (admittedBus) URL() string { return "nats://127.0.0.1:4222" }
 
 func (admittedBus) Credential(team, _ string) (string, string, bool) { return team, "team-pw", true }
 
+func (admittedBus) PasswordFor(string) (string, bool) { return "team-pw", true }
+
 func (b admittedBus) GlobalRole(role api.Role) string {
 	return config.ResolvedGlobalRole(role, b.admitted)
 }

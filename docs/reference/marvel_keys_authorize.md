@@ -13,7 +13,7 @@ marvel keys authorize <public-key-file> [flags]
 ### Options
 
 ```
-      --scope string   authority for this key: admin (every method) or credential-push (push, list, delete credentials only) (default "admin")
+      --scope string   authority for this key: admin (every method), credential-push (push, list, delete credentials only) or file (file.put and file.get only) (default "admin")
 ```
 
 ### Options inherited from parent commands

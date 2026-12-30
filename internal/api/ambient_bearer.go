@@ -17,6 +17,9 @@ var AmbientBearerVars = []AmbientBearerVar{
 	{"ANTHROPIC_API_KEY", "api-key"},
 	{"ANTHROPIC_AUTH_TOKEN", "auth-token"},
 	{"CLAUDE_CODE_OAUTH_TOKEN", "oauth-token"},
+	// Not a bearer: a named Anthropic profile, which Claude Code ranks above
+	// the stored login. Last, so values already recorded stay valid.
+	{"ANTHROPIC_PROFILE", "profile"},
 }
 
 // Closed-set words of the AmbientBearer record besides the kinds.

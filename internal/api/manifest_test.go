@@ -967,7 +967,7 @@ func TestValidateBudgets(t *testing.T) {
 		{
 			name:      "a token ceiling with no headless role is refused",
 			team:      ManifestTeam{Name: "crew", Budget: &ManifestBudget{MaxTokens: 10}, Roles: []ManifestRole{role("crew", RuntimeModeInteractive)}},
-			wantErr:   "budget.max_tokens is declared but no role runs a stream-capable harness in headless mode",
+			wantErr:   "budget.max_tokens is declared but no role runs a metered harness in headless mode",
 			wantsTeam: true,
 		},
 		{
@@ -978,7 +978,7 @@ func TestValidateBudgets(t *testing.T) {
 			team: ManifestTeam{Name: "crew", Budget: &ManifestBudget{MaxTokens: 10}, Roles: []ManifestRole{
 				{Name: "crew", Replicas: 1, Runtime: ManifestRuntime{Image: "generic", Command: "sleep", Mode: RuntimeModeHeadless}},
 			}},
-			wantErr:   "no role runs a stream-capable harness in headless mode",
+			wantErr:   "no role runs a metered harness in headless mode",
 			wantsTeam: true,
 		},
 		{

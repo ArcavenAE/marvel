@@ -56,7 +56,8 @@ failovers:
   scope:
     team: alpha      # one team; roles: [supervisor, builder] narrows it
   accounts: [ultra-a, enterprise]   # ordered: primary first
-  action: relogin    # relogin | swap-team
+  action: swap-team  # swap-team (the default) | relogin
+  mirror: alpha-ent  # the second team; swap-team only
   trigger:
     window: seven_day
     at_or_above: 90
@@ -80,7 +81,7 @@ failovers:
 | `mode` | `dry-run`: evaluate and report what would happen, change nothing. `enabled`: act. A new policy should start in `dry-run`. |
 | `scope` | A team, optionally narrowed to roles. One team per policy, so two policies can never move the same role. Apply refuses a second policy whose scope overlaps. |
 | `accounts` (in the policy) | Ordered list, primary first. Failover goes to the next eligible account after the current one; failback goes to the primary. A pair is a list of two. |
-| `action` | How the move is made; section 3. |
+| `action` | How the move is made; section 3. Left out, it is `swap-team`, and the policy must then name `mirror`. |
 | `trigger` | Failover fires when a reading of the current account that is fresh by `fresh_within` shows `window` at or above `at_or_above` and its reset is more than `reset_more_than` away. |
 | `failback` | Section 6. |
 | `cooldown` | Minimum time between any two moves of this scope. |
@@ -131,19 +132,21 @@ Alerting only is `mode: dry-run`. A policy in this mode is evaluated as if enabl
 
 **How often.** One event when a decision enters `propose`, not one per evaluation. While the decision stays at `propose`, the event is sent again once per `cooldown` as a reminder. When it leaves `propose` without a move, marvel emits `failover.proposal-ended` with the new decision as its reason.
 
-**Acting on an alert.** A person who agrees with a proposal runs `marvel failover move <policy>` (or `marvel failover back <policy>` for failback). That carries out the proposed move once, through the same executor, checks and records as an enabled policy. It is refused unless the policy's current decision is that proposal, and refused while a hold is set. A move carried out this way is counted for the guidance on leaving `dry-run` (the "Why" section).
+**Acting on an alert.** A person who agrees with a proposal runs `marvel failover move <policy>` (or `marvel failover back <policy>` for failback). That carries out the proposed move once, through the same executor, checks and records as an enabled policy. It is refused unless the policy's current decision is that proposal, and refused while a hold is set. A move onto a codex account is refused until the probe in [codex-account-failover.md](codex-account-failover.md) passes. A move carried out this way is counted for the guidance on leaving `dry-run` (the "Why" section).
 
 **What marvel never does on its own under alerting only** (a person's `marvel failover move` or `back` is the one exception, and it acts once): no shift, scale, hibernate or wake; no account override; no change to any seat's env; no handoff asked of any seat; no manifest edit; no move record (only proposal log lines); and no proposal from a stale or missing reading of a metered account.
 
-## 3. Two ways to move: `relogin` and `swap-team`
+## 3. Two ways to move: `swap-team` and `relogin`
 
-**`relogin` (recommended).** The team stays the same team. marvel records an account override for the scope, then shifts each role with its handoff. The successor seat spawns with the next account's `env` over its own. Seat names keep their team and role; only the generation moves. Mail named for the seat still reaches it; the successor resumes from its predecessor as every shift does; posting identity comes from the role's launch, so it does not change.
+`swap-team` is the default (operator ruling fo1204-1, 2026-12-23). `relogin` is an action a policy names. A policy that leaves `action` out and names no `mirror` is refused at parse, and never falls back to `relogin`. A policy stored before this change keeps the action it was stored with until it is applied again; an apply of a manifest that left `action` out and names no `mirror` then fails until the manifest names one of the two.
 
-**`swap-team`.** Two teams, as the runbook runs them: the primary team is wound down and scaled to 0, a mirror team is scaled up. It is kept for a mirror that must differ in more than its login (another host, another runtime, another cast). The policy names the mirror: `action: swap-team` with `mirror: alpha-ent`, and per-account `env_on_move` overlays (section 7).
+**`relogin`.** The team stays the same team. marvel records an account override for the scope, then shifts each role with its handoff. The successor seat spawns with the next account's `env` over its own. Seat names keep their team and role; only the generation moves. Mail named for the seat still reaches it; the successor resumes from its predecessor as every shift does; posting identity comes from the role's launch, so it does not change.
 
-Why `relogin` is the default: the three problems the runbook needs extra work for come from there being two teams. Mail named for the ultra seat is dropped by the mirror unless a stand-in seat answers mail named for the seat it replaces; a returning seat replays mail the mirror already handled unless it starts at the stream head; and the mirror posts under another identity. In `relogin` there is one line of seats, so none of the three arises. It also needs no stand-by seats idling on the other account.
+**`swap-team` (the default).** Two teams, as the runbook runs them: the primary team is wound down and scaled to 0, a mirror team is scaled up. It also allows a mirror that differs in more than its login (another host, another runtime, another cast). The policy names the mirror: `action: swap-team` with `mirror: alpha-ent`, and per-account `env_on_move` overlays (section 7).
 
-What `relogin` does not remove: the config directory carries the harness's settings, plugins and MCP servers as well as the login. A role moved to another `CLAUDE_CONFIG_DIR` runs with that directory's settings. The same is true of a mirror team, so it is not a reason to prefer `swap-team`, but it is a check for the user: keep the two directories' settings aligned.
+What `swap-team` costs and `relogin` does not: the three problems the runbook needs extra work for come from there being two teams. Mail named for the ultra seat is dropped by the mirror unless a stand-in seat answers mail named for the seat it replaces; a returning seat replays mail the mirror already handled unless it starts at the stream head; and the mirror posts under another identity. In `relogin` there is one line of seats, so none of the three arises. It also needs no stand-by seats idling on the other account.
+
+What `relogin` does not remove: the config directory carries the harness's settings, plugins and MCP servers as well as the login. A role moved to another `CLAUDE_CONFIG_DIR` runs with that directory's settings. The same is true of a mirror team, so it is no reason to prefer either, but it is a check for the user: keep the two directories' settings aligned.
 
 ## 4. When a policy may act
 
@@ -151,15 +154,26 @@ The daemon evaluates every enabled policy on a timer (default each minute) and o
 
 | decision | when |
 |---|---|
-| `hold: no-reading` | The current account is metered and its reading is `none`. |
-| `hold: stale` | Its reading is `stale`, or older than `fresh_within`. Never act; the last number and age are shown. |
+| `hold: no-reading` | The current account is metered and its reading is `none`, or the reading has no window named by `window`, or that window carries no reset time. The status line says which of the last two it was. |
+| `hold: stale` | Its reading is `stale`, or older than `fresh_within`, or the window's reset has passed since the reading was taken (now is `resets_at` plus 1 s or later; the 1 s absorbs the jitter of `resets_at` across reads). Never act; the last number and age are shown. |
 | `hold: below` | Fresh, below `at_or_above`. |
 | `hold: near-reset` | Fresh, at or above the bar, reset within `reset_more_than`: ride it out. |
 | `hold: cooldown` | The last move was less than `cooldown` ago, or `max_moves_per_window` is used. |
-| `hold: no-target` | No later account is eligible: a metered target needs a fresh reading below `failback.below` (or below 80% when failback is not `below`); an unmetered target is eligible unless its last move ended in a fault. |
+| `hold: no-target` | No later account is eligible, or the target of a failback (the primary) is held. Eligible means a metered target needs a fresh reading below `failback.below` (or below 80% when failback is not `below`); an unmetered target is eligible unless its last move ended in a fault. |
+| `hold: failback-wait` | The scope is off its primary, and the failback is not due: `failback.mode` is `none`, or `when` is not met yet (`reset` not come, or the primary's fresh reading not below `below`, or no fresh reading of it). |
 | `hold: fault` | A fault state holds (below). |
 | `hold: busy` | A shift, a move or an apply is in progress in the scope. |
 | `propose: failover` / `propose: failback` | All checks pass. In `dry-run` this is the end: the event is emitted and nothing moves. In `enabled`, the move starts. |
+
+Rows are read in the order the table lists them, after a hold on the policy, except that a failback reads `hold: failback-wait` before the cooldown. The first row that holds is the decision. A fault or a move in progress with no reading of the current account therefore shows `hold: no-reading`: marvel reports no state on an account it has not read. A policy whose primary account is not metered has no reading to trigger on and shows `hold: no-reading`, with a status line that says the account is not metered.
+
+A scope on an account other than its primary reads a failback that is due before the failover rows of that account: with the scope on a middle account over the bar and the recorded reset past, the proposal is `propose: failback`, not a failover to the next account. A failback that is not due leaves the failover rows in force when the current account is metered and has a later account, and otherwise shows `hold: failback-wait`.
+
+A failback is judged by the same cooldown, fault, busy and held rows, in this order: a hold on the policy, whether the failback is due (`hold: failback-wait`), a hold on the primary account, the cooldown, a fault, then a move in progress. A failback is not a move away from the primary, so `max_moves_per_window` does not count against it; a second failover, from the account the first one moved to onward, is a move away from the primary and does.
+
+Readings chosen where section 2.1 can be read two ways: a hold on an account stops every move onto it, failback included, and shows as `hold: no-target`, the label an account hold has in the table, while `hold: held` is only for a hold on the policy. A reset that passed less than the 1 s jitter ago is not yet passed, so a reading whose reset passed half a second ago shows `hold: near-reset`, not `hold: stale`.
+
+Edges: a reading exactly at `at_or_above` acts; a reset exactly `reset_more_than` away is near; a reading exactly `fresh_within` old is fresh; a move exactly `cooldown` ago is outside the cooldown; a metered target exactly at its bar (80, or `failback.below`) is not below it.
 
 Fault states, checked before and after every move: both teams live (`swap-team`); neither live; a role in scope with a seat whose account does not match the override (`relogin`); a move left part done. A fault never resolves itself: it is shown, an event is emitted, and the policy holds until `marvel failover clear <policy>` after a person has looked.
 
@@ -273,7 +287,7 @@ FO1 and FO3 have no edges between them and can be built side by side.
 
 ## 11. Rulings needed
 
-1. **`relogin` as the default action, `swap-team` kept for mirrors that differ in more than the login.** Recommended: yes, for the reasons in section 3. Valid until 2026-12-02; the arcaven architect re-checks it then, or when FO6 lands, whichever comes first.
+1. **The default action.** Ruled: `swap-team` (operator, fo1204-1, 2026-12-23), over the earlier recommendation of `relogin`.
 2. **Where a policy that marvel enables sits next to the runbook's "only director moves a team".** Recommended: for a scope under an `enabled` policy, marvel's move replaces runbook steps 1 to 9 and director is told by the events; elsewhere the runbook stands. Same expiry.
 3. **Whether an Enterprise account is ever metered.** Recommended: model it as `metered: false` until a reading source exists. Not measured: whether Enterprise has a limit that applies (the study, section 9).
 

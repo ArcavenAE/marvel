@@ -49,6 +49,10 @@ type DaemonStatus struct {
 	// remote one included, cannot compute it. Absent when the daemon has no
 	// driver, and from a daemon older than this field.
 	TmuxSocket string `json:"tmux_socket,omitempty"`
+	// Watcher is the watcher's mode, off or report (docs/design/
+	// watcher-mail-age-first-slice.md, 2.3). Absent from a daemon older than
+	// this field.
+	Watcher string `json:"watcher,omitempty"`
 	// Bus is the same value bus.status returns, absent when the cluster has
 	// no bus.
 	Bus *bus.Status `json:"bus,omitempty"`
@@ -59,6 +63,23 @@ type DaemonStatus struct {
 	// plus the missed-tick counter (I-451). Absent from a daemon older than this
 	// field.
 	Timings *timing.Report `json:"timings,omitempty"`
+	// Refusals counts the seats now refused for presenting no token, by cause
+	// (token-file-missing, token-dir-missing, token-file-replaced): a gauge,
+	// which falls when a seat's next beat is accepted. A token-file-present
+	// refusal is not in it, because it leaves the seat's record alone (the
+	// sender is most often an orphan beside a live seat). The gauge counts
+	// every seat that counts as alive, pending and crashloop-backoff included,
+	// while the HEALTH suffix and the REFUSED line of the sessions view count
+	// running seats only. RefusalsTotal counts the refusals themselves by
+	// cause since this daemon started, throttled notices included, and is the
+	// only place a token-file-present refusal is counted besides the orphan
+	// sighting. Both are diagnostic only.
+	Refusals      map[string]int `json:"refusals,omitempty"`
+	RefusalsTotal map[string]int `json:"refusals_total,omitempty"`
+	// SecretRepairs counts the secret files this daemon has restored since it
+	// started, by the cause that needed the repair (missing, hash-changed,
+	// fingerprint-changed).
+	SecretRepairs map[string]int `json:"secret_repairs,omitempty"`
 }
 
 // classifyBind maps a bound address to its reach.
@@ -122,12 +143,18 @@ func (d *Daemon) handleDaemonStatus() daemonrpc.Response {
 		}
 	}
 	st.TmuxSocket = d.driver.Socket()
+	st.Watcher = d.watchMode
 	if d.timing != nil {
 		rep := d.timing.Report()
 		st.Timings = &rep
 	}
 	if b, ok := d.busStatus(); ok {
 		st.Bus = &b
+	}
+	st.Refusals = d.refusedSeatsByCause()
+	st.RefusalsTotal = d.refusalTotalsSnapshot()
+	if d.sessMgr != nil {
+		st.SecretRepairs = d.sessMgr.SecretRepairTotals()
 	}
 	if ns := d.adoptingSince.Load(); ns != 0 {
 		since := time.Unix(0, ns).UTC()

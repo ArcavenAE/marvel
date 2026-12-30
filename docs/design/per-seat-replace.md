@@ -4,6 +4,9 @@
   reviewed and its rulings are made. Tracks marvel#452. Run as 3ptdd (a
   three-round party, then the standard lifecycle); the party record is in
   section 9.
+- **Built:** tickets 1 to 4 have merged. Ticket 5 (D11), the lift of the apply
+  and scale refusal of max-age on a role with several replicas, lands with
+  marvel#452, so max-age works on any replica count.
 - **Amended 2026-10-04 on the operator's rulings** (section 7). Ruling 1
   was reversed from its default: context pressure never replaces a seat
   without an observed handoff. D7, D8, D9, section 4, the tests for ticket 4
@@ -94,9 +97,11 @@ unpaired seat, and F8 deletes the oldest.
 
 While an entry stands, `planRole` collapses the predecessor and its
 successor into one replica slot before `actual` is computed, and neither
-row is a delete candidate. The pair still counts as one slot when the
-successor row is absent, so plain reconcile never spawns for it. The
-collapse is per entry: two entries in one role are two slots.
+row is a delete candidate, and a scale-down does not take the pair's slot
+from another row: it sheds at most as many rows as the unpaired rows hold
+slots. The pair still counts as one slot when the successor row is absent,
+so plain reconcile never spawns for it. The collapse is per entry: two
+entries in one role are two slots.
 
 D3 and D5 are one invariant: a standing entry means the role's row count is
 not its replica count. Every path that counts or deletes a role's seats
@@ -109,7 +114,9 @@ not its replica count. Every path that counts or deletes a role's seats
   `seat-gone`. The predecessor is not recreated.
 - **Successor gone before ready:** the replacement tick recreates it with
   `Predecessor` set, under the same deadline (D6). Plain reconcile does not
-  spawn for it.
+  spawn for it. While a hibernate mark blocks the role, the tick starts
+  nothing and the entry stands; a wake lets the successor start, unless the
+  deadline cleared the entry first.
 
 ### D5. Mutual exclusion
 

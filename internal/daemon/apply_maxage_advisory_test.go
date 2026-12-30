@@ -9,7 +9,7 @@ import (
 )
 
 // docs/design/host-health-guard.md section 4.4 item 1: apply logs the max-age
-// advisory for an interactive single-replica role with no max-age trigger, and
+// advisory for an interactive role with no max-age trigger, and
 // the apply itself still succeeds.
 func TestApplyLogsTheMaxAgeAdvisory(t *testing.T) {
 	_, sock, teardown := startTestDaemon(t, "test-maxage-advisory")
@@ -46,7 +46,7 @@ name = "crew"
 		t.Fatalf("unmarshal logs: %v", err)
 	}
 	for _, line := range result.Lines {
-		if strings.Contains(line, "apply: team crew role sup: interactive single-replica role declares no max-age shift trigger") {
+		if strings.Contains(line, "apply: team crew role sup: interactive role declares no max-age shift trigger") {
 			return
 		}
 	}

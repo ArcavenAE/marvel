@@ -45,6 +45,22 @@ what its most durable artifact is, not by its name:
 (The Perplexity and Atmos Pro classes are as the operator's relay states
 them, not checked against either vendor here; the probe brief checks them.)
 
+**Correction, 2026-12-23.** The rule above, its table, shape 1 and the first
+tension are stricter than SOUL section 3 and ADR-009 as they now stand:
+
+- Since 2026-10-19, marvel core may hold third-party bearer material in memory
+  while running. At rest, it, or the key that decrypts it, lives only in an
+  operator-owned store marvel cannot write.
+- Shape 1 (Front) says that fetching a static key at call time is custody, and
+  that a marvel-run front for one would need its own ruling. Holding the key in
+  memory for the call is allowed.
+- The first tension says that ADR-009 forbids holding a refresh token. marvel
+  core may hold one in memory while running; it never rests in marvel core.
+- Brokering, permitted since 2026-09-04, is as shape 1 has it: a vault mints a
+  short-lived scoped credential and marvel core hands that on, not the
+  long-lived one.
+- The rule binds marvel core only, not a vault marvel runs.
+
 ## What marvel already does that points the way
 
 - It writes one MCP server entry into a codex seat's home, carrying only how

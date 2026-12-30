@@ -1,10 +1,10 @@
 ## marvel get
 
-List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, account-readings, account-logins, vitals)
+List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, schedules, failovers, account-readings, account-logins, vitals, register)
 
 ### Synopsis
 
-List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, vitals).
+List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, schedules, failovers, account-readings, account-logins, vitals, register).
 
 get account-readings lists the stamped readings of each account window the daemon holds: the percent
 used, the reset time in UTC, when it was observed and the session that reported it. They are kept
@@ -47,7 +47,7 @@ the age of the reading. A - means no reading. Sessions on one account repeat the
 cells; nothing is summed or averaged across rows. On a cluster-set read the ACCOUNT
 key folds in the cluster, so its keys differ from a single-cluster read.
 
-SERVICE (opt-in, --columns service) is a set: RUNTIME, BACKEND, CRED, HOME and LOGIN,
+SERVICE (opt-in, --columns service) is a set: RUNTIME, BACKEND, CRED, AUTHHOME and LOGIN,
 which say in words which account a session spends against: harness, backend,
 credential source, the account home, then the login label the role or team declared
 with account_label. The backend is the one the environment resolved to, written
@@ -57,10 +57,34 @@ The label is declared, never checked against the login. Every one of these cells
 is diagnostic only: nothing gates or acts on it. They are the first columns cut on a narrow terminal when
 they came from rest. KEY and CLUSTER are columns too: on a cluster-set read KEY leads
 the table when no column list is given, and a list decides whether it prints.
+On a terminal the default table leaves out a column that is blank in every row; in -w a column
+the watch has shown stays shown while it runs. A column list is never thinned.
 For a session on the operator's own login the source reads ambient:api-key+oauth-token
 when those variable names were set in the tmux environment at spawn (names only, never
 values); plain ambient means none were seen or the session was spawned before it was
 recorded, and ambient:? means tmux could not say.
+Where a role or declared account names a login home, login-dir means the names
+were checked at spawn and none was seen, so the seat uses the declared home,
+ambient:<kind>!login-dir means one was seen that outranks it, and login-dir:?
+means marvel does not know.
+login-dir is a declaration: marvel does not open that directory, and marvel get
+does not ask the harness who is signed in. Claude Code's documentation
+(code.claude.com/docs/en/authentication, read 2026-12-17; not tested here) ranks
+these above the stored login: ANTHROPIC_AUTH_TOKEN, ANTHROPIC_API_KEY,
+CLAUDE_CODE_OAUTH_TOKEN, an apiKeyHelper setting, and a cloud provider selected with
+CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX or CLAUDE_CODE_USE_FOUNDRY. It says
+a settings file can set CLAUDE_CODE_OAUTH_TOKEN, and that a Claude apps gateway
+sign-in is used in place of all of them. This is marvel's reading, not on the cited
+page: marvel does not see what a settings file, a launch wrapper or a shell startup
+file sets. Console sign-ins made without an API key are stored outside the
+configuration directory, so two directories do not keep them apart.
+CRED reads ? for a codex seat on an ambient source, since marvel cannot tell how
+codex obtains its credential. AUTHHOME reads <name> (tmux) where a claude seat's
+role and account named no home and the tmux environment held CLAUDE_CONFIG_DIR at
+spawn. AUTHHOME reads ? where marvel cannot tell: tmux could not say, or the seat
+was spawned before the home was recorded and its role env names none.
+For a codex seat AUTHHOME is the home its auth.json is linked from (the daemon's
+CODEX_HOME or ~/.codex), not the seat's private home.
 Absence is not proof of no key. To list seats that inherited a key:
   marvel get sessions -o json | jq '.[] | select(.ambient_bearer // "" | test("^(api-key|auth-token|oauth-token)"))'
 
@@ -125,7 +149,9 @@ cluster that answered, a TOTAL row, and a note under it for each column, for a +
 bound, for a column that covers fewer sessions than its row, for a cluster that was
 still starting and for a cluster that shares a daemon with another. A cluster that
 answered gets no status line on stderr then; every other outcome keeps its line, and the
-lines follow the table. The single-cluster line and the watch frame are unchanged.
+lines follow the table. The watch across clusters draws the same table and TOTAL row
+without the per-column notes, and a note for each cluster that has not answered or holds
+an old read. The single-cluster line is unchanged.
 
 A trailing * on a LAST-ACTIVE or ACTIVE% value means a statusline or heartbeat reported
 it, which is weaker than token flow: * reported by statusline or heartbeat,
@@ -178,12 +204,12 @@ marvel get <resource-type> [flags]
 
 ```
       --account string            with get account-readings: keep the accounts whose key contains this text
-      --all-clusters              with get sessions or get vitals: read every cluster in the client config, in parallel, each under its own 10 s timer
-      --columns string            sessions columns, comma-separated and in order (overrides display.session_columns); names: workspace, team, role, generation, name, state, health, composer, pane, context, cpu, rss, desk, runtime, llm, workdir, tout, rate, last-active, last-turn, age, active, tin, cr, cw, prompt, hit, spec, account, 5h, 7d, 5h-reset, 7d-reset, read, backend, cred, home, login, cluster, key, cost, wide, acct, service, rest
+      --all-clusters              with get sessions, get teams, get workspaces, get schedules or get vitals: read every cluster in the client config, in parallel, each under its own 10 s timer
+      --columns string            sessions columns, comma-separated and in order (overrides display.session_columns); names: workspace, team, role, generation, name, state, health, composer, pane, context, cpu, rss, desk, runtime, llm, workdir, tout, rate, last-active, last-turn, age, active, tin, cr, cw, prompt, hit, spec, account, 5h, 7d, 5h-reset, 7d-reset, read, backend, cred, authhome, login, cluster, key, cost, wide, acct, service, rest
       --header                    print the daemon header above the sessions table even when stdout is not a terminal
       --load                      with get teams: one row per team with seats, mean ACTIVE% and limited seats
       --no-trunc                  print RUNTIME and WORKDIR in full instead of cutting them to fit
-  -o, --output string             print get team or get workspace as json or yaml (desired and observed sections), or get sessions as json or yaml (a list; with a cluster set, {clusters, sessions})
+  -o, --output string             print get team or get workspace as json or yaml (desired and observed sections), get budgets as a list of rows with resets_at and reading_age_seconds, or get sessions as json or yaml (a list; with a cluster set, {clusters, sessions})
       --since duration            with get account-readings: keep readings no older than this, as 1h or 90m, at least 1s (default: every reading held)
   -w, --watch seconds[=default]   watch sessions (optional: seconds, default 2)
 ```

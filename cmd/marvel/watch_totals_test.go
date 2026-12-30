@@ -272,6 +272,7 @@ func TestTotalsOptionSlots(t *testing.T) {
 // line follows what the table drew, and none the width dropped (design
 // section 2.1).
 func TestWatchTotalsCarryEveryDrawnColumnOnTheDefaultView(t *testing.T) {
+	keepBlankColumns(t)
 	for _, c := range []struct {
 		width int
 		drawn []string

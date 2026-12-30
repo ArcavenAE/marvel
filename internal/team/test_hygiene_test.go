@@ -1,8 +1,6 @@
 package team
 
 import (
-	"errors"
-	"fmt"
 	"runtime"
 	"strings"
 	"testing"
@@ -62,29 +60,5 @@ func TestMustRoleHealthFailsTheTestWhenNothingWasRecorded(t *testing.T) {
 	}
 	if !strings.Contains(rec.msg, "no health") {
 		t.Errorf("failure message %q does not say no health was recorded", rec.msg)
-	}
-}
-
-// psProblem says why tmux-backed tests cannot run, or "" when they can. The
-// tmux driver reads `ps` to tell an absent server from an unreachable one and
-// refuses to create a session when it cannot, so where ps is blocked (a
-// sandbox-exec profile does that) every tmux-backed test fails with a bare
-// has-session error. A skip that names ps is the better answer.
-func psProblem(probe func() error) string {
-	if err := probe(); err != nil {
-		return fmt.Sprintf("ps cannot run (%v): the tmux driver reads it to tell an absent server from an unreachable one, so tmux-backed tests cannot create a session here", err)
-	}
-	return ""
-}
-
-func TestPsProblemNamesTheMissingPs(t *testing.T) {
-	if got := psProblem(func() error { return nil }); got != "" {
-		t.Errorf("psProblem with a working ps = %q, want empty", got)
-	}
-	got := psProblem(func() error { return errors.New("operation not permitted") })
-	for _, want := range []string{"ps", "operation not permitted", "tmux"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("psProblem with a blocked ps = %q, want it to mention %q", got, want)
-		}
 	}
 }

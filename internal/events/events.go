@@ -61,13 +61,22 @@ const (
 	KindSessionInjectUnconfirmed Kind = "session.inject-unconfirmed"
 	KindSessionCreated           Kind = "session.created"
 	KindSessionDeleted           Kind = "session.deleted"
-	KindSessionCrashed           Kind = "session.crashed"
+	// KindSessionExpired is a finished row deleted by age, its role being out
+	// of service, or deleted because its removed role was declared again.
+	KindSessionExpired Kind = "session.expired"
+	KindSessionCrashed Kind = "session.crashed"
 	// KindSessionLimited and KindSessionUnlimited record the transitions of the
 	// restart-neutral "limited" condition: a session's account reached a rate
 	// limit, and it ended. Once per transition. Limited is a warning so the
 	// ring-to-NATS tap, which carries warning and above, reaches agent teams.
 	KindSessionLimited   Kind = "session.limited"
 	KindSessionUnlimited Kind = "session.unlimited"
+	// KindFilePut and KindFileGet record one marvel cp call, allowed or refused
+	// (docs/design/marvel-cp.md, U1). They carry the sha256 and length of the
+	// path and never the path, since events reach every watcher and can leave
+	// the host.
+	KindFilePut Kind = "file.put"
+	KindFileGet Kind = "file.get"
 	// KindLimitMenuResumedBeforeReset records that a seat the limit menu held
 	// left it before the reset time the menu named, so a resume that may have
 	// cost money or moved the seat to another account is visible. It changes
@@ -134,6 +143,13 @@ const (
 	// the cluster's warning level, once per window. It is a report and blocks
 	// nothing (diagnostic-not-gate).
 	KindAccountWindowNearLimit Kind = "account.window-near-limit"
+	// The account window events of the I-690 plan (AL3), one per crossing per
+	// window: approaching a threshold, full, reset (Reason is its source,
+	// reset-time or reading), and a reading older than six hours.
+	KindAccountWindowApproaching Kind = "account.window-approaching"
+	KindAccountWindowFull        Kind = "account.window-full"
+	KindAccountWindowReset       Kind = "account.window-reset"
+	KindAccountReadingStale      Kind = "account.reading-stale"
 	// KindViewUnavailable records a view that could not be built when its seat
 	// was spawned, so the seat started without MARVEL_VIEW_<NAME>. Once per
 	// change of cause.
@@ -143,9 +159,9 @@ const (
 	// yet. Once per change (marvel#609).
 	KindViewRetentionHeld Kind = "view.retention-held"
 	// KindCodexTrust records the folder trust a codex seat was seeded with, once
-	// per spawn, in a workspace that lists trusted_folders: outcome trusted or
-	// untrusted, and for untrusted the reason. Granting trust is what an
-	// operator audits (marvel#684).
+	// per spawn: outcome trusted or untrusted, and for untrusted the reason.
+	// Granting trust is what an operator audits (marvel#684), and an untrusted
+	// seed is why a seat stops at codex's folder prompt.
 	KindCodexTrust Kind = "codex.trust"
 	// KindWatchdogControl records one watchdog pattern's positive control at
 	// start: the pattern run against its own sample. Info on a pass, warning
@@ -174,13 +190,12 @@ const (
 	KindShiftCompleted    Kind = "team.shift-completed"
 	KindShiftTimedOut     Kind = "team.shift-timed-out"
 	// KindShiftAutoTriggered records that a role's automatic shift policy
-	// fired and marvel initiated a shift the operator did not request: a live
+	// fired and marvel acted on it, which the operator did not request: a live
 	// session crossed its context-pressure remainder, or a seat past its max
-	// age wrote the handoff it was asked for. It precedes the ordinary
-	// KindShiftStarted for the same shift, and its Message opens with
-	// cause=<trigger> and carries the deciding session, so the "why" of an
-	// unattended shift is legible without reconstructing it. See
-	// api.ShiftPolicy.
+	// age wrote the handoff it was asked for. It starts the replacement of that
+	// one seat; its Message opens with cause=<trigger> and carries the deciding
+	// session, so the "why" of an unattended replacement is legible without
+	// reconstructing it. See api.ShiftPolicy.
 	KindShiftAutoTriggered Kind = "team.shift-autotriggered"
 	// KindShiftHandoffRequested records that a seat was asked for a handoff
 	// (design D5 step 1), past its max age or near the end of its context
@@ -201,10 +216,20 @@ const (
 	// team's supervisor roles may spawn (section 6, step 1). Message carries
 	// the checks that were skipped, if any.
 	KindTeamWaking Kind = "team.waking"
+	// KindFailoverHeld and KindFailoverReleased record a person's hold or
+	// release of a failover policy or of an account as a failover target
+	// (docs/design/account-failover-policy.md section 2.1).
+	KindFailoverHeld     Kind = "failover.held"
+	KindFailoverReleased Kind = "failover.released"
 	// KindTeamWoken records that a woken team's last seat started and the
 	// hibernate mark cleared (section 6, step 4). Message names the seats
 	// started fresh, and the supervisors not up by their health timeout.
 	KindTeamWoken Kind = "team.woken"
+	// KindTeamResumedOnBoot records that daemon start set a cold team to
+	// converge because it was running before the host or the daemon went away
+	// (docs/design/resume-on-boot.md section 2.3). Message names the roles
+	// withheld, if any.
+	KindTeamResumedOnBoot Kind = "team.resumed-on-boot"
 	// KindShiftHandoffUndelivered records, once per transition from delivered
 	// to undelivered, that the escalation could not be published to the team's
 	// supervisor. Message carries the error (handoff-missing-delivery.md, H5).
@@ -214,6 +239,24 @@ const (
 	// the role's policy no longer declares the condition. Reason names which
 	// (docs/design/per-seat-replace.md D9).
 	KindShiftHoldReleased Kind = "team.shift-hold-released"
+	// KindShiftSeatDrained records that one seat's replacement finished: the
+	// successor was ready and the predecessor is gone, or the predecessor was
+	// gone first (Reason seat-gone). Session is the predecessor, Peer the
+	// successor, and Generation the predecessor's own (per-seat-replace.md D9).
+	KindShiftSeatDrained Kind = "team.shift-seat-drained"
+	// KindShiftReplaceAborted records that a replacement stood past the shift
+	// timeout: the successor was deleted, the predecessor kept and the entry
+	// cleared (per-seat-replace.md D6).
+	KindShiftReplaceAborted Kind = "team.shift-replace-aborted"
+	// KindShiftReplaceStuck records that a replacement whose successor is ready
+	// stood past the shift timeout with its predecessor still not deleted. It
+	// escalates to the team's supervisor and deletes nothing: the delete is
+	// retried each tick (per-seat-replace.md D2, D6).
+	KindShiftReplaceStuck Kind = "team.shift-replace-stuck"
+	// KindShiftReplaceSecondSlot records that a context-pressure replacement
+	// started beside another of the same role, the second slot of D7's cap of
+	// two.
+	KindShiftReplaceSecondSlot Kind = "team.shift-replace-second-slot"
 	// KindShiftRequestStuck records, once per request, that a max-age handoff
 	// request passed its max_defer with no escalation delivered to the team's
 	// supervisor, so the seat may never have been asked and nobody was told
@@ -287,11 +330,10 @@ const (
 	// session's projected file is left as it was, never replaced by an empty
 	// policy. Error severity; emitted once per change of failure.
 	KindPolicyProjectionFailed Kind = "policy.projection-failed"
-	// KindSessionHomeLinkFailed records a credential or state entry that marvel
-	// found under the operator's harness home but could not symlink into the
-	// seat's private home. The seat still starts, without that entry. One event
-	// per failed link per launch; the message names the entry and the error.
-	// Warning severity.
+	// KindSessionHomeLinkFailed records that marvel could not link a login entry
+	// into a seat's private home. The seat is held and tried again. Reported as
+	// a standing refusal, so at its low cadence and not once per try; the
+	// message names the entry and the error. Warning severity.
 	KindSessionHomeLinkFailed Kind = "session.home-link-failed"
 	// KindStoreRowSkipped records a stored workspace, team or endpoint row that
 	// daemon start left out because its name is outside the name class. One
@@ -407,6 +449,28 @@ const (
 	// severity: the exemption drains as those sessions end, and an
 	// accepted gap nobody can see is not an accepted gap.
 	KindHeartbeatUnbound Kind = "heartbeat.unbound"
+	// KindHeartbeatRefusalOnset records that a by-file seat's refusals began,
+	// with the cause the recorded path showed. KindHeartbeatRefusalClear
+	// records the first accepted beat after them. Neither is throttled: each is
+	// a transition, and the throttled heartbeat.refused notice is not.
+	KindHeartbeatRefusalOnset Kind = "heartbeat.refusal-onset"
+	KindHeartbeatRefusalClear Kind = "heartbeat.refusal-clear"
+	// KindSecretFileMissing is the onset of a secret file that needs repair,
+	// KindSecretFileRestored the restore of it, and KindSecretFileClear the
+	// point where the written hash and fingerprint are committed again. None
+	// carries a secret.
+	KindSecretFileMissing  Kind = "secret.file.missing"
+	KindSecretFileRestored Kind = "secret.file.restored"
+	KindSecretFileClear    Kind = "secret.file.clear"
+	// KindSecretFileSwept is one file the start-up sweep removed from the secrets
+	// directory: a pattern name no record names, or the recorded legacy file of a
+	// seat that has ended. It names the file, never its contents.
+	KindSecretFileSwept Kind = "secret.file.swept"
+	// KindBusRefusalReported is a refused-credential report from a seat's shim
+	// that marvel does not turn into a shift: a refusal that outlasted the shim's
+	// bound, or a second repair of the same role inside the episode hour. It names
+	// the cause code, never a credential (marvel#1730).
+	KindBusRefusalReported Kind = "bus.refusal-reported"
 	// KindReconcileLeft records that a daemon found marvel-* tmux state
 	// it does not own and left it running, which is the default posture
 	// ratified 2026-08-07.
@@ -417,6 +481,9 @@ const (
 	// is the event that keeps "leave it alone" from being as silent as
 	// the kill it replaced.
 	KindReconcileLeft Kind = "reconcile.left"
+	// KindSecretDirInTemp records at start that the secret-file directory
+	// override points under the temp directory, which the OS purges.
+	KindSecretDirInTemp Kind = "secrets.dir-in-temp"
 	// KindCredentialPut records that a bus credential was pushed to this
 	// daemon, and KindCredentialDeleted that one was removed. The Message
 	// carries the credential name and the caller key fingerprint; the value
@@ -479,10 +546,13 @@ const (
 	KindExposureVoided   Kind = "exposure.voided" // a record was voided over the local socket; the gate stops counting it
 	KindBusReloaded      Kind = "bus.reloaded"
 	// KindBusReloadRefused is a reload the broker declined (aae-orc-mqvn5).
-	KindBusReloadRefused  Kind = "bus.reload-refused"
-	KindBusLeafUp         Kind = "bus.leaf.up"
-	KindBusLeafDown       Kind = "bus.leaf.down"
-	KindBusLeafUnenrolled Kind = "bus.leaf.unenrolled"
+	KindBusReloadRefused Kind = "bus.reload-refused"
+	// KindBusReloadUnanswered is a reload signal whose answer was not read,
+	// so neither outcome is claimed.
+	KindBusReloadUnanswered Kind = "bus.reload-unanswered"
+	KindBusLeafUp           Kind = "bus.leaf.up"
+	KindBusLeafDown         Kind = "bus.leaf.down"
+	KindBusLeafUnenrolled   Kind = "bus.leaf.unenrolled"
 	// KindBusLeafDropped reports a hub leaf credential that did not survive a
 	// daemon change: the running broker was started with a leaf seed and this
 	// daemon's store holds none, or holds a different one. The link is gone or
@@ -558,9 +628,12 @@ var allKinds = []Kind{
 	KindSessionInjectUnconfirmed,
 	KindSessionCreated,
 	KindSessionDeleted,
+	KindSessionExpired,
 	KindSessionCrashed,
 	KindSessionLimited,
 	KindSessionUnlimited,
+	KindFilePut,
+	KindFileGet,
 	KindLimitMenuResumedBeforeReset,
 	KindLimitMenuResetUnknown,
 	KindLimitMenuUnsampled,
@@ -585,6 +658,10 @@ var allKinds = []Kind{
 	KindAccountLoginLapsed,
 	KindAccountLoginRenewed,
 	KindAccountWindowNearLimit,
+	KindAccountWindowApproaching,
+	KindAccountWindowFull,
+	KindAccountWindowReset,
+	KindAccountReadingStale,
 	KindViewUnavailable,
 	KindViewRetentionHeld,
 	KindCodexTrust,
@@ -603,9 +680,16 @@ var allKinds = []Kind{
 	KindShiftHandoffMissing,
 	KindTeamHibernated,
 	KindTeamWaking,
+	KindFailoverHeld,
+	KindFailoverReleased,
 	KindTeamWoken,
+	KindTeamResumedOnBoot,
 	KindShiftHandoffUndelivered,
 	KindShiftHoldReleased,
+	KindShiftSeatDrained,
+	KindShiftReplaceAborted,
+	KindShiftReplaceStuck,
+	KindShiftReplaceSecondSlot,
 	KindShiftRequestStuck,
 	KindHandoffPut,
 	KindHandoffPutRefused,
@@ -649,7 +733,15 @@ var allKinds = []Kind{
 	KindReconcileKilled,
 	KindHeartbeatRefused,
 	KindHeartbeatUnbound,
+	KindHeartbeatRefusalOnset,
+	KindHeartbeatRefusalClear,
+	KindSecretFileMissing,
+	KindSecretFileRestored,
+	KindSecretFileClear,
+	KindSecretFileSwept,
+	KindBusRefusalReported,
 	KindReconcileLeft,
+	KindSecretDirInTemp,
 	KindCredentialPut,
 	KindCredentialDeleted,
 	KindCredentialRevealed,
@@ -668,6 +760,7 @@ var allKinds = []Kind{
 	KindBusStoreLow,
 	KindBusReloaded,
 	KindBusReloadRefused,
+	KindBusReloadUnanswered,
 	KindBusLeafUp,
 	KindBusLeafDown,
 	KindBusLeafUnenrolled,
@@ -770,6 +863,10 @@ type Event struct {
 	// window-expired, seat-gone or policy-removed. Empty where the event has
 	// no reason word.
 	Reason string `json:"reason,omitempty"`
+	// Peer names the other seat of a replacement: the successor on the
+	// predecessor's events, the predecessor on the successor's own. Empty on an
+	// event with no peer.
+	Peer string `json:"peer,omitempty"`
 	// Since is when the state the event reports was entered (RFC3339, UTC),
 	// set on bus.leaf.up and bus.leaf.down (aae-orc-x2wz4).
 	Since string `json:"since,omitempty"`

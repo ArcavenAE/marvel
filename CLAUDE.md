@@ -208,10 +208,15 @@ Scope and limits:
   (`maxAutoShiftsPerTick`) so correlated pressure across roles does not burst
   the shared per-account rate limit at once (`aae-orc-hfc0`). Excess triggers
   wait for a later tick.
-- The shift itself is the existing rolling shift: it replaces sessions with
-  fresh ones. Context pressure still shifts without observing a handoff; the
-  seat is expected to write one at its own threshold. Example:
-  `examples/auto-shift.toml`.
+- An automatic trigger replaces the one seat that crossed, outside the team's
+  shift: a successor starts at the seat's own generation with `Predecessor` set,
+  and the seat is deleted once the successor is ready, so its siblings are never
+  drained (`docs/design/per-seat-replace.md`). One replacement stands per role,
+  two when the second is a context-pressure one. While one stands, `marvel shift`
+  and `marvel scale` are refused, and `describe team` lists it under
+  `StandingReplacements`. `marvel shift --role` still shifts the whole role.
+  Context pressure still shifts without observing a handoff; the seat is
+  expected to write one at its own threshold. Example: `examples/auto-shift.toml`.
 
 **Max age** (`{ on = "max-age", max_age = "8h" }`, floor 15m) is the backstop
 for a seat context pressure cannot meter or one wedged at a prompt. It never
@@ -227,8 +232,8 @@ stands, and after a daemon restart, because the event ring is in memory; each
 repeat reports what the handoff file holds now, including a marker written
 after the window, and never clears the escalation. Age runs from spawn: it survives a daemon restart and
 starts over on a health restart. A pending request persists with the team.
-It is one per role: while it is pending or escalated, max age asks no other
-replica of that role (context pressure still covers them all). The handoff
+Requests are per seat, keyed by session: a role may hold several, and a seat
+holding a request, or in a standing replacement, is never asked again. The handoff
 file itself must be a regular file, not a symlink, FIFO or directory (a
 symlinked parent directory is still followed), its path may not contain `..`,
 and a session name that is not one path element is refused. marvel reads the
@@ -241,6 +246,13 @@ way, and scaling it to 0 or 1 is allowed. Example: `examples/auto-shift-max-age.
 Every shift's successor starts with `MARVEL_PREDECESSOR` (the old seat's key)
 and, when its predecessor was asked for a handoff,
 `MARVEL_HANDOFF_REQUESTED_AT` (RFC 3339, UTC). A first spawn has neither.
+
+A spawn that names no predecessor (a seat new to its team, a replica added by a
+scale-up, a new role, a seat re-created after a delete) starts with
+`DIRECTOR_START=head`, so director begins its mail at the head. A shift, wake,
+crash repair and health restart name a predecessor and leave it unset, a
+scheduled run is not asked, and a `DIRECTOR_START` the role's env declares is
+never replaced. A team move is not built (aae-orc-z4jmd).
 
 ## Architecture
 
@@ -460,9 +472,9 @@ What exists today:
 The adopted shape (roadmap M2): an **external NATS bus, supervised by
 marvel as a declared workload**. Marvel stays thin and nats-server becomes
 a runtime dependency; embedded NATS was declined. Marvel owns the events,
-director owns the envelope. Ruling: orc `docs/roadmap.md` M2 and
-`docs/marvel-remap-2026-08.md` sections 2 and 4. Envelope draft v1: orc
-`docs/design/director-envelope-and-adapter-events.md`. Open question:
+director owns the envelope. Ruling: roadmap milestone M2 and sections 2 and 4
+of the 2026-08 remap record. Envelope draft v1 is kept with them, outside this
+repository. Open question:
 `_kos/nodes/frontier/question-agent-communication-broker.yaml`.
 
 The broker is declared in the client config as a cluster **Services**
@@ -535,7 +547,7 @@ What exists:
   populates. Its only importer is `cmd/simulator`. Treat it as a stub.
 
 There is no collector, no trace export, and no ingest path. The OTEL
-funnel is explicitly HELD (orc `docs/marvel-remap-2026-08.md` section 2).
+funnel is explicitly HELD (section 2 of the remap record, kept outside this repository).
 Design question:
 `_kos/nodes/frontier/question-marvel-otel-architecture.yaml`.
 
@@ -547,8 +559,7 @@ Marvel has no pack subsystem: no `marvel pack` command, no `internal/pack`,
 no Pack type. Prior prose here documented six commands that were never
 built.
 
-Pack management is phased across sideshow and marvel per orc
-`decisions/adr-008-pack-management-phased-sideshow-marvel.md` (accepted
+Pack management is phased across sideshow and marvel per ADR-008 (accepted
 2026-08-01, supersedes ADR-002). **Now:** sideshow installs packs; marvel
 consumes what is on the host filesystem as-is. **Next:** marvel manifests
 declare which packs a workspace needs, and marvel or a marvel agent
@@ -568,7 +579,7 @@ marvel get <sessions|teams|workspaces|endpoints|policies>   # list resources (-w
 marvel describe session <id>                         # detailed session info
 marvel delete <session|team|workspace> <name>        # delete a resource (endpoints and policies are not deletable)
 marvel scale <workspace/team> --role <r> --replicas N  # scale a role within a team
-marvel shift <workspace/team> [--role <r>] [--no-handoff]   # rolling shift (replace sessions with fresh ones); a role that declares a handoff is asked for it first
+marvel shift <workspace/team> [--role <r> | --session <key>] [--no-handoff]   # rolling shift (replace sessions with fresh ones); --session replaces that one seat and leaves its siblings running; a role that declares a handoff is asked for it first
 marvel run <command> [args...] --role <r>             # run a one-off agent session
 marvel kill <session-key>                            # kill a session
 marvel reap                                          # list marvel tmux state the daemon does not own
@@ -597,16 +608,18 @@ marvel upgrade                                        # self-upgrade
 
 - **Language:** Go. Entire codebase.
 - **Config format:** TOML or YAML for manifests. Go flags/env for runtime.
-- **Auth:** Delegates to the harness → Claude Code. **Custody boundary
-  (ADR-009):** marvel may hold an artifact it can itself revoke or re-mint
-  without a human at a third party's console; it must not hold an artifact
-  that is bearer authority at a third party. The test is audience, not
-  format — the per-session heartbeat token means nothing outside this daemon
-  (issuance, permitted); a backend OAuth refresh token is authority at the
-  vendor (custody, excluded). It applies to the most durable artifact held,
-  not the derived one. Brokering a vault-minted short-lived credential is
-  inside the line. This replaces the former "marvel never stores
-  credentials," which forbade issuance by accident.
+- **Auth:** Delegates to the harness → Claude Code. **Custody boundary,
+  quoted from SOUL.md §3 (ADR-009 states it in full):** "Marvel core must not
+  be the custodian or the vault of third-party bearer material. It may broker,
+  and it may manage, operate or proxy for a vault". "The rule binds marvel core
+  only; it does not bind a third-party app, another component, or a vault
+  marvel runs." "The test is **audience, not format**." "Marvel core may hold an
+  artifact it can itself revoke or re-mint without a human at a third party's
+  console". "Marvel core may hold third-party bearer material in memory while
+  running. At rest, it, or the key that decrypts it, lives only in an
+  operator-owned store marvel cannot write". "The test looks at the **most
+  durable** artifact held, not the derived one". "The long-lived grant that a
+  human authorized in a browser never rests in marvel core."
   Auth boundary: one user running their own agents under their own credentials
   (Max, API key, Bedrock, Vertex) is permitted. Orchestrating agents that route
   other people's consumer credentials is not — multi-user distribution requires
@@ -705,7 +718,7 @@ Before starting the next cycle, verify:
 - [ ] Bedrock/frontier/graveyard NODES updated if state changed —
       edit `_kos/nodes/{bedrock,frontier,graveyard}/*.yaml`, NOT charter
       prose. Charter is renderer output (per orc F22,
-      `brief-charter-as-projection-renderer.md`, `kos charter render`).
+      `kos charter render`).
       Subrepo extension tracked in aae-orc-gezz; until it ships, treat
       charter sections outside `<!-- backdrop -->` blocks as read-only
       and edit the underlying nodes.

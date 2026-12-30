@@ -125,7 +125,25 @@ type BusBeatRequest struct {
 	SessionKey   string `json:"session_key"`
 	SessionToken string `json:"session_token,omitempty"`
 	Source       string `json:"source,omitempty"`
+	// Refused and Cause mark the one final beat of a shim that is leaving on a
+	// refused credential (director#837). Cause is one of the two fixed codes
+	// below; anything else is refused and stored nowhere.
+	Refused bool   `json:"refused,omitempty"`
+	Cause   string `json:"cause,omitempty"`
 }
+
+// The two causes of a final beat. The probe's dial was accepted, so the
+// repaired credential would connect and marvel may shift the seat; or the
+// shim's 5 minute bound ended with the credential still refused, which marvel
+// only reports.
+const (
+	BusBeatCauseRepaired = "credential-repaired"
+	BusBeatCauseRefused  = "credential-refused"
+)
+
+// ErrBusBeatCause is the refusal of a final beat whose cause is not one of the
+// two codes.
+var ErrBusBeatCause = errors.New("bus beat cause is not a known code")
 
 // HeartbeatRequest is the heartbeat RPC's wire shape, shared by every
 // producer and by the daemon that consumes it. One type rather than a
@@ -196,7 +214,21 @@ type HeartbeatRequest struct {
 	// value outside HarnessVersionPattern is dropped by the store whoever sent
 	// it. It is seat-reported, so a reader treats it as a claim, not a probe.
 	HarnessVersion *string `json:"harness_version,omitempty"`
+	// ContextRefused says the producer doubts its context figure: the harness's
+	// percentage matched no window it could check. The tokens, window and the
+	// rest of the beat stand. ContextPercent is then the producer's own
+	// recompute, so a daemon older than this field never stores 0% for it.
+	ContextRefused bool `json:"context_refused,omitempty"`
+	// ContextWindowMatched names the window the harness's percentage agreed
+	// with, "" when nothing was checked.
+	ContextWindowMatched string `json:"context_window_matched,omitempty"`
 }
+
+// The windows a harness percentage can be checked against.
+const (
+	ContextWindowModel       = "model"
+	ContextWindowAutoCompact = "auto-compact"
+)
 
 // HarnessVersionPattern is the shape a forwarded harness version must have: a
 // bare x.y.z of ASCII digits. A pre-release suffix, a leading v, a missing

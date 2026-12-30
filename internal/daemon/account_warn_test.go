@@ -386,7 +386,7 @@ func TestAccountRowsNearLimitStateNeverFromOffStaleOrNone(t *testing.T) {
 		}
 	}
 	for _, r := range accountRowsAt(api.NewAccountReadings(), sessions, acctT0, 80) {
-		if r.State != "-" {
+		if r.State != "unknown" {
 			t.Errorf("no reading: STATE = %q, want -", r.State)
 		}
 	}

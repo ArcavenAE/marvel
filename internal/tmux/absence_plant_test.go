@@ -1,16 +1,18 @@
 package tmux
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/arcavenae/marvel/internal/proctable"
 )
 
 // plantServer starts a real tmux server on its own -L name under a scratch
@@ -67,7 +69,7 @@ func plantServer(t *testing.T) (d *Driver, pane, sock string, pid int) {
 // serversNamed counts tmux server processes carrying this driver's -L name.
 func serversNamed(t *testing.T, d *Driver) int {
 	t.Helper()
-	out, err := exec.Command("ps", "-axo", "pid,args").Output()
+	out, err := proctable.ArgsLines(context.Background(), func(comm string) bool { return strings.HasPrefix(comm, "tmux") })
 	if err != nil {
 		t.Fatal(err)
 	}

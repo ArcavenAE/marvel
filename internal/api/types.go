@@ -61,6 +61,15 @@ func (s SessionState) CountsAsAlive() bool {
 	return false
 }
 
+// Finished reports a state nothing restarts in place: the row is a record.
+func (s SessionState) Finished() bool {
+	switch s {
+	case SessionSucceeded, SessionFailed, SessionCrashed:
+		return true
+	}
+	return false
+}
+
 // HealthState represents the health of a session.
 type HealthState string
 
@@ -255,6 +264,9 @@ type Runtime struct {
 	// Goose is the runtime.goose table, read only by the goose adapter. Nil
 	// means the role declared none.
 	Goose *GooseRuntime `toml:"goose,omitempty"`
+	// Freehand is the runtime.freehand table, read only by the freehand
+	// adapter. Nil means the role declared none.
+	Freehand *FreehandRuntime `toml:"freehand,omitempty"`
 }
 
 // FirstRunAnswersOn reports whether marvel answers the first-run screens of a
@@ -336,6 +348,12 @@ type Session struct {
 	PaneID        string       `toml:"-"`
 	PID           int          `toml:"-"`
 	LastHeartbeat time.Time    `toml:"-"`
+	// EndedAt is when the controller first saw the row finished. Rows already
+	// finished at an upgrade take that first sight, not their real end.
+	EndedAt time.Time `json:"ended_at,omitzero" toml:"-"`
+	// RoleRemoved marks a finished row kept after its role left the manifest.
+	// If the role is declared again the row is deleted.
+	RoleRemoved bool `json:"role_removed,omitempty" toml:"-"`
 	// ClockTolerance is the round trip of the read that produced this row, the
 	// slack the client allows a daemon stamp past its own clock before the
 	// stamp reads as a future one. The client sets it per read and per cluster;
@@ -347,6 +365,15 @@ type Session struct {
 	// with CTX%, so a live statusline beat can keep a seat looking healthy with
 	// its bus dead (finding-166). Only a role on HealthCheckBus reads this one.
 	LastBusBeat time.Time `toml:"-"`
+	// BusRefusedAt and BusRefusedCause are the record of a final bus.beat marked
+	// refused: when it came and which of the two fixed causes it named. Zero and
+	// empty until one arrives, and cleared once the controller has acted on it.
+	// BusRefusedHeld says the controller held the record while a shift was
+	// pending or running on the seat's role, so a seat that is gone when the
+	// shift clears was replaced by it. Status, not spec (marvel#1730).
+	BusRefusedAt    time.Time `toml:"-"`
+	BusRefusedCause string    `toml:"-"`
+	BusRefusedHeld  bool      `toml:"-"`
 	// CostTotalUSD and APIDurationMS are the statusline feed's running totals
 	// for this session, and TotalsChangedAt is when either last moved. They sit
 	// outside SessionContext on purpose: that block is replaced whole by each
@@ -419,6 +446,15 @@ type Session struct {
 	// HandoffRequestedAt is when marvel asked the predecessor for a
 	// handoff, zero when it did not. Exported as MARVEL_HANDOFF_REQUESTED_AT.
 	HandoffRequestedAt time.Time `toml:"-"`
+	// DirectorStart is where marvel asks director to start this seat's mail,
+	// empty when marvel says nothing and director infers it from the lineage.
+	// The reconciler sets it to DirectorStartHead on a spawn that names no
+	// predecessor: a seat new to its team, a replica added by a scale-up, a
+	// new role, or a seat re-created after a delete. A shift, wake, crash repair
+	// and health restart name a predecessor, and a scheduled run is outside it.
+	// Exported as DIRECTOR_START (MS1, aae-orc-x2qbc). It matters only at
+	// launch, so it stays off the wire and out of the stored row.
+	DirectorStart string `json:"-" toml:"-"`
 	// ExitStatus is what tmux reported when the pane's process ended, as
 	// pane_dead_status formats it: a decimal exit code, or empty when the
 	// process died by signal or tmux lost the status (indistinguishable
@@ -546,9 +582,12 @@ type Session struct {
 	// bbolt through encoding/json, and ListSessions goes to every RPC
 	// client the same way, so a serialized plaintext token would be
 	// readable by exactly the sibling agents it is meant to separate. The
-	// plaintext therefore lives in this process's memory and in the
-	// spawned agent's environment, nowhere else. HeartbeatTokenHash is
-	// what persists.
+	// plaintext therefore never rests in anything the daemon can read back
+	// after a restart: not the store, the RPC or a log. It lives in this
+	// process's memory and in one delivery file per seat, mode 0600, which
+	// the daemon writes at the recorded TokenPath and never opens for
+	// reading (docs/design/secret-file-lifecycle.md section 2).
+	// HeartbeatTokenHash is what persists.
 	HeartbeatToken string `json:"-" toml:"-"`
 	// HeartbeatTokenHash is the SHA-256 of HeartbeatToken, hex-encoded.
 	// It persists and it travels on the wire, which is safe: a 256-bit
@@ -563,6 +602,59 @@ type Session struct {
 	// Empty means the record predates this field, which is the one case
 	// AuthenticateHeartbeat admits unbound. See its comment.
 	HeartbeatTokenHash string `toml:"-"`
+	// BusUser is the broker user the seat launched as: the team user, or the
+	// per-role user once the broker had accepted it. It is a name, never a
+	// secret. Restoring a missing bus password file looks the password up by
+	// this name, because the user Credential names now can differ from the one
+	// the seat logged in as. Empty means the record predates this field.
+	BusUser string `toml:"-"`
+	// TokenPath and PassPath are where this launch's token and bus password
+	// files were written: random 128-bit hex names under the secrets directory,
+	// chosen at Create and stored in the same write as the hash. They are
+	// names, never contents, so they persist and describe shows them. Empty
+	// means the record predates them.
+	TokenPath string `toml:"-"`
+	PassPath  string `toml:"-"`
+	// TokenFileHash and PassFileHash are the hash of what a launch wrote, and
+	// TokenFileStat and PassFileStat the lstat fingerprint taken after the
+	// rename. The daemon compares records against records and never opens a
+	// secret file. Hashes and fingerprints, never contents, so they persist and
+	// describe shows them. Empty or zero means the record predates them or the
+	// backfill has not reached it.
+	TokenFileHash string   `toml:"-"`
+	TokenFileStat FileStat `toml:"-"`
+	PassFileHash  string   `toml:"-"`
+	PassFileStat  FileStat `toml:"-"`
+	// RefusedSince, RefusedCause and RefusedCount record a by-file seat whose
+	// heartbeat or account.limits report was refused for presenting no token:
+	// when the refusals began, the cause lstat of the recorded path named, and
+	// how many refusals there have been, throttled notices included. All three
+	// clear together on the next accepted beat. A token-file-present refusal
+	// never sets them: it records the orphan sighting and the cumulative total
+	// only. Status only, never a secret.
+	RefusedSince time.Time `json:"refused_since,omitzero" toml:"-"`
+	RefusedCause string    `json:"refused_cause,omitempty" toml:"-"`
+	RefusedCount int       `json:"refused_count,omitempty" toml:"-"`
+	// SecretRepairs, SecretRepairLast and SecretRepairCause record the restores
+	// of this seat's token and password files: how many, when the last one
+	// was written and what it repaired. SecretRepairFailed is the class of a
+	// restore that could not be written, kept until a restore succeeds. Status
+	// only, never a secret.
+	SecretRepairs      int       `json:"secret_repairs,omitempty" toml:"-"`
+	SecretRepairLast   time.Time `json:"secret_repair_last,omitzero" toml:"-"`
+	SecretRepairCause  string    `json:"secret_repair_cause,omitempty" toml:"-"`
+	SecretRepairFailed string    `json:"secret_repair_failed,omitempty" toml:"-"`
+	// LegacyPath marks a seat cast before the recorded-path change: "legacy-path",
+	// "legacy-path-unknown" or "legacy-path-unconfirmed". Status only, never a secret.
+	LegacyPath string `json:"legacy_path,omitempty" toml:"-"`
+	// LegacyRestoredAt is when the daemon last restored a legacy-path seat's
+	// password file in place. It clears on the first admitted beat after it, or
+	// when LegacyPath becomes legacy-path-unconfirmed.
+	LegacyRestoredAt time.Time `json:"legacy_restored_at,omitzero" toml:"-"`
+	// LegacyConfirmedBy names the beat that confirmed a legacy-path seat's
+	// in-place password restore: "bus-beat" or "heartbeat". A reader must not take
+	// the weaker proof for the stronger one.
+	LegacyConfirmedBy string `json:"legacy_confirmed_by,omitempty" toml:"-"`
 	// BackendRedirection is the spawn-time verdict on whether this session
 	// reaches the model vendor's direct API or has been redirected off it
 	// (Bedrock, Vertex, a proxy — finding-016 axis 4). The window resolver
@@ -623,11 +715,18 @@ type Session struct {
 	// AmbientBearer records which bearer variable NAMES the tmux environment
 	// held when an ambient session was spawned: "" never checked, "none",
 	// "unknown" (tmux could not say), or kinds joined by "+" in the fixed order
-	// api-key, auth-token, oauth-token. Names only, never a value. It is written
-	// through SetAmbientBearer, which refuses anything outside that set. Absence
-	// is not proof of no key: a harness setting or a later environment change is
-	// outside what was read. Status, not spec; it takes no part in AccountKey.
-	AmbientBearer  string `toml:"-" json:"ambient_bearer,omitempty"`
+	// api-key, auth-token, oauth-token, profile. The last is ANTHROPIC_PROFILE,
+	// which names a profile and is not a bearer. Names only, never a value. It is
+	// written through SetAmbientBearer, which refuses anything outside that set.
+	// Absence is not proof of no key: a harness setting or a later environment
+	// change is outside what was read. Status, not spec; it takes no part in
+	// AccountKey.
+	AmbientBearer string `toml:"-" json:"ambient_bearer,omitempty"`
+	// HomeSource says where a claude seat's config home came from, and HomePath
+	// is that home. Both are empty for other runtimes. Written at spawn through
+	// SetHome. Neither is part of the account key.
+	HomeSource     HomeSource `toml:"-" json:"home_source,omitempty"`
+	HomePath       string     `toml:"-" json:"home_path,omitempty"`
 	SessionMetrics `toml:"-"`
 	SessionContext `toml:"-"`
 }
@@ -658,6 +757,14 @@ type SessionContext struct {
 	// ContextLimitSource already is for the denominator.
 	ContextSource  ContextSourceKind
 	ContextPercent float64
+	// ContextWindowMatched is which window the producer's percentage agreed
+	// with (HeartbeatRequest.ContextWindowMatched). ContextPercent is always
+	// against ContextLimit, whichever matched.
+	ContextWindowMatched string `json:",omitempty"`
+	// ContextInDoubt says the producer marked this reading refused
+	// (HeartbeatRequest.ContextRefused): the harness's percentage matched no
+	// window. The tokens are the measured ones. The next reading clears it.
+	ContextInDoubt bool `json:",omitempty"`
 	ContextTokens  int
 	ContextLimit   int
 	// ContextLimitSource names the rung of the resolution ladder that
@@ -838,6 +945,9 @@ type Role struct {
 	SettingsSources []string `toml:"settings_sources,omitempty"`
 	Name            string   `toml:"name"`
 	Replicas        int      `toml:"replicas"`
+	// ResumeOnBoot is this role's own resume-on-boot setting; nil reads its
+	// team's (docs/design/resume-on-boot.md section 2.5).
+	ResumeOnBoot *bool `toml:"resume_on_boot,omitempty"`
 	// Writes names the functions this role writes. A role that names one is not
 	// started while its slot carries an exposure record for it (marvel#945).
 	// Empty on every role that predates the key.
@@ -970,6 +1080,21 @@ const HandoffCauseHibernate = "hibernate"
 // HandoffCauseManual is the cause of a handoff request made by a manual shift
 // of a role that declares a handoff (marvel#1447).
 const HandoffCauseManual = "manual"
+
+// HandoffCauseBusRepaired is the cause of a handoff request made when a seat's
+// director shim left because its refused credential was repaired (marvel#1730).
+// Like manual it is implicit for every role: no role declares it.
+const HandoffCauseBusRepaired = "bus-credential-repaired"
+
+// BusRefusal is the episode record of a refused credential on one role: when
+// the episode began, which cause opened it and which seat showed it. It is kept
+// by team and role, so it outlives the shift that follows it, and it expires
+// after an hour. Status, not spec.
+type BusRefusal struct {
+	At      time.Time
+	Cause   string
+	Session string
+}
 
 // Defaults and floor for the max-age trigger (design D4, D5; ruling 3).
 const (
@@ -1119,6 +1244,10 @@ func (p *ShiftPolicy) HandoffRepeatGap(delivered int) time.Duration {
 const (
 	PredecessorEnv        = "MARVEL_PREDECESSOR"
 	HandoffRequestedAtEnv = "MARVEL_HANDOFF_REQUESTED_AT"
+	// DirectorStartEnv names the variable director reads to choose where a new
+	// durable starts, and DirectorStartHead is the one value marvel passes.
+	DirectorStartEnv  = "DIRECTOR_START"
+	DirectorStartHead = "head"
 	// HandoffPathEnv is the handoff file marvel watches for the seat's role,
 	// {session} filled in, set only when the role declares a handoff. A seat
 	// that writes on its own threshold, before any notice, finds the path here
@@ -1128,15 +1257,20 @@ const (
 
 // ShiftRequest is a pending handoff request on one role: marvel asked a seat
 // past its max age for a handoff and is waiting for the marker (design D5).
-// It is per role, not per seat: while one replica's request is pending or
-// escalated, max age asks no other replica of that role. Context pressure
-// still applies to all of them. Slice 1 accepts this; per-seat requests can
-// follow if a multi-replica role needs them.
+// It is per seat: Team.ShiftRequests is keyed by the session key, and a role
+// may hold several (docs/design/per-seat-replace.md D8).
 // Status, not spec. It persists with the team so a daemon restart inside the
 // window resumes it.
 type ShiftRequest struct {
 	// Session is the key of the session asked.
 	Session string
+	// Role is the session's role, kept so a request for a seat that is gone
+	// can still be released against its role.
+	Role string
+	// Replace marks a manual request made by `marvel shift --session`: its
+	// marker starts a per-seat replacement, where a manual request without it
+	// starts a role shift. Automatic causes always replace one seat.
+	Replace bool
 	// Cause names the condition that fired: ShiftTriggerMaxAge or
 	// ShiftTriggerContextPressure. Both are set from the condition in
 	// Controller.requestHandoff.
@@ -1186,6 +1320,27 @@ type ShiftRequest struct {
 	// EscalatedAt is when Escalated was set, zero until then. It is stored with
 	// the request, so it survives a restart.
 	EscalatedAt time.Time
+}
+
+// Replacement is one standing per-seat replacement: the seat being replaced,
+// the successor whose name was chosen before it was created, why, and when it
+// began. The entry is written before the successor exists and clears only when
+// the predecessor's row is gone (docs/design/per-seat-replace.md D2).
+type Replacement struct {
+	// Predecessor and Successor are session keys.
+	Predecessor string
+	Successor   string
+	// Cause is max-age, context-pressure or operator; Reason is marker or
+	// operator.
+	Cause  string
+	Reason string
+	// Role is the role both seats belong to.
+	Role      string
+	StartedAt time.Time
+	// HandoffRequestedAt is when the predecessor was asked for its handoff,
+	// zero when it was not asked. A recreated successor carries it, as the
+	// first one did (MARVEL_HANDOFF_REQUESTED_AT).
+	HandoffRequestedAt time.Time
 }
 
 // ViewNotice is the told-or-not state of one seat's view. A refresh that moves
@@ -1252,8 +1407,8 @@ type ShiftState struct {
 	// to bolt with the shift and resets to nil when the shift clears. See
 	// aae-orc-094e.
 	Drained map[string]int
-	// HandoffRequests carries, per role, the handoff request marvel made of
-	// the role's departing seat, so that seat's successor can be told when
+	// HandoffRequests carries, per session key, the handoff request marvel made
+	// of a departing seat, so that seat's successor can be told when
 	// (MARVEL_HANDOFF_REQUESTED_AT). Moved here from Team.ShiftRequests when
 	// the shift starts; clears with the shift.
 	HandoffRequests map[string]ShiftRequest
@@ -1275,12 +1430,22 @@ type Team struct {
 	// Budget is the team's declared resource ceiling. The zero value
 	// declares no gate, which is every manifest written before this field
 	// existed. See budget.go and aae-orc-qiay.
-	Budget     Budget     `toml:"budget,omitempty"`
-	Generation int64      `toml:"-"`
-	Shift      ShiftState `toml:"-"`
-	// ShiftRequests holds the pending handoff request per role name, if any.
+	Budget Budget `toml:"budget,omitempty"`
+	// ResumeOnBoot is the team's resume-on-boot setting, the default for its
+	// roles; nil reads the cluster's (docs/design/resume-on-boot.md section 2.5).
+	ResumeOnBoot *bool      `toml:"resume_on_boot,omitempty"`
+	Generation   int64      `toml:"-"`
+	Shift        ShiftState `toml:"-"`
+	// ShiftRequests holds the pending handoff requests, keyed by session key.
 	// Status, not spec, persisted like Shift. See ShiftRequest.
 	ShiftRequests map[string]ShiftRequest `toml:"-"`
+	// BusRefusals holds the open refused-credential episode per role name, if
+	// any (marvel#1730). Status, not spec, persisted like ShiftRequests.
+	BusRefusals map[string]BusRefusal `toml:"-"`
+	// Replacements holds the standing per-seat replacements, keyed by the
+	// predecessor's session key (docs/design/per-seat-replace.md D2). Status,
+	// not spec, persisted like ShiftRequests, so a restart resumes each one.
+	Replacements map[string]Replacement `toml:"-"`
 	// ViewNotices holds, per "<session key>/<view name>", the notice that the
 	// view moved: pending until delivered, then the delivery time and the start
 	// of the re-entry grace. Status, not spec, persisted like ShiftRequests
@@ -1301,6 +1466,18 @@ type Team struct {
 	// team written before the fields existed.
 	PostureSource PostureSource `toml:"-"`
 	PostureSetAt  time.Time     `toml:"-"`
+	// PriorPosture is the posture, source and time that the start-time
+	// derivation overwrote. It is kept across further cold starts and cleared by
+	// the next non-start writer (docs/design/resume-on-boot.md section 2.1,
+	// RB2). Status, not spec. Nil when nothing was overwritten.
+	PriorPosture *PriorPosture `toml:"-"`
+	// BootWithheld lists the roles a resume on boot left out: those whose
+	// effective resume_on_boot is off in a team that resumed. A listed role is
+	// withheld from cold spawn and from firing until the next operator posture
+	// write (apply, converge or wake) clears the list (docs/design/resume-on-boot.md
+	// section 2.5, RB9). Status, not spec.
+	// A hold does not clear it, because a hold starts nothing.
+	BootWithheld []string `toml:"-"`
 	// Claims records which manifest sources have applied this team. nil means
 	// the team predates claims, or was last applied by a client that sent no
 	// source: it is never pruned (docs/design/work-prune.md section 3.2).
@@ -1415,9 +1592,24 @@ const (
 	// PostureSourceStart: the start-time derivation from live panes.
 	PostureSourceStart PostureSource = "start"
 	// PostureSourceBoot: resume on boot. Declared by RB1; nothing writes it
-	// until the boot decision lands.
+	// until the boot decision lands. That writer (RB6) must clear
+	// Team.PriorPosture, because it is a non-start writer (docs/design/
+	// resume-on-boot.md section 2.1).
 	PostureSourceBoot PostureSource = "boot"
 )
+
+// PriorPosture records a posture that a start-time derivation overwrote
+// (RB2). A second start reads it, so a team that was running keeps that fact
+// after a first cold start has written hold.
+//
+// A team written before RB1 has no posture source, so the record it leaves
+// carries an empty Source. RB5 decides how to read that: a prior with an empty
+// source is not an operator record and does not match one by name.
+type PriorPosture struct {
+	Posture ConvergencePosture `json:"posture"`
+	Source  PostureSource      `json:"source"`
+	SetAt   time.Time          `json:"set_at"`
+}
 
 // DesiredReplicas is how many seats of role r the team wants: the declared
 // count, or 0 while the team is being pruned. Read desired through it, never
@@ -1673,4 +1865,32 @@ const (
 type SpendTail struct {
 	Offset int64  `json:"offset"`
 	Inode  uint64 `json:"inode"`
+}
+
+// RoleResumesOnBoot reports whether role r of this team resumes on boot, given
+// whether its cluster has the setting on (docs/design/resume-on-boot.md section
+// 2.5). A cluster set off is a hard lock. On a cluster that is on, the most
+// specific level wins: the role's own value, else the team's, else on.
+func (t *Team) RoleResumesOnBoot(r *Role, clusterOn bool) bool {
+	if !clusterOn {
+		return false
+	}
+	if r != nil && r.ResumeOnBoot != nil {
+		return *r.ResumeOnBoot
+	}
+	if t.ResumeOnBoot != nil {
+		return *t.ResumeOnBoot
+	}
+	return true
+}
+
+// ResumesOnBoot reports whether any role of the team resumes on boot. A team
+// whose roles are all off, or that has no roles, stays held.
+func (t *Team) ResumesOnBoot(clusterOn bool) bool {
+	for i := range t.Roles {
+		if t.RoleResumesOnBoot(&t.Roles[i], clusterOn) {
+			return true
+		}
+	}
+	return false
 }

@@ -76,8 +76,8 @@
 //
 // # Scope
 //
-// Headless only, for the stream path. All three stream-capable adapters
-// gate stream support on api.RuntimeModeHeadless, so an interactive
+// Headless only, for the stream path. Every stream-capable adapter
+// gates stream support on api.RuntimeModeHeadless, so an interactive
 // session produces no adapter events here. Its CTX% reaches the daemon by
 // heartbeat instead, which carries the level and the window
 // (internal/api/heartbeat.go). Two producers feed it: the statusline

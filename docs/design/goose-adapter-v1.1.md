@@ -305,3 +305,36 @@ There are no new tickets. v1's tickets change as follows:
 - **K:** takes the sandbox definition in section 6, decision 2, and adds the two `LaunchContext`
   fields it names (the resolved placement and the sandbox-exec profile path).
 - **H:** stands as written.
+
+## Addendum 2026-12-22: the director server on a goose seat
+
+`runtime.goose.director_command` is a fifth key of the goose table: the absolute path of the program that serves the director tools. marvel writes it to the seat's `config.yaml` as a stdio extension named `director`, so the tools are `director__<tool>`. The child inherits goose's environment, which carries the `DIRECTOR_*` and `NATS_URL` values marvel sets on every seat. Director chose this over a manifest-supplied `--with-extension` argument (I-1338).
+
+A headless run also passes `--no-profile --with-extension director:<path>`. At v1.57.0 two explicitly named extensions of one name stop the launch (`disambiguate_stdio_extension_names`), so the config entry and the flag must never both load. A headless director role with no `extensions` therefore has the director tools and no others.
+
+`tools_allow` must name the director tools a role uses under `approve` or `smart_approve`.
+
+Not yet measurable: that a real goose seat starts the extension and calls its tools. goose is installed on corporate, so it becomes measurable there.
+
+### A director_command that cannot run
+
+goose logs "Failed to start extension" to the seat's stderr file and runs on without it. So marvel refuses the launch with the exit-78 stub (`director-command`) when the path is not a regular file the daemon's user may execute. It is not checked in a container placement, where the path is the image's. The check does not prove the program connects.
+
+### What a sandbox profile must allow
+
+A headless goose seat needs a profile, and `examples/sandbox/goose-ollama.sb` does not admit the director. A profile for a seat with `director_command` must:
+
+- name the `DIRECTOR_MCP_BIN` parameter in a `process-exec` and a `file-read*` allow. marvel fills it from `director_command`, links resolved, and refuses the launch when no `process-exec` allow names it (a deny, a read rule or a string does not count). marvel reads one shape of rule: the operation straight after `allow` and the parameter written in the rule, as in `(allow process-exec (literal (param "DIRECTOR_MCP_BIN")))`. A modifier before the operation, or a name set with `define`, is refused although `sandbox-exec` accepts it. The check does not prove the program can run: a later deny with a filter that covers its path still stops it, as does a `require-not` inside the allow;
+- allow the bus: name `BUS_PORT`, allow outbound to that localhost port, and carry no deny of it (the example denies 4222);
+- name `BUS_PASS_FILE` and allow reading it, where the cluster's bus uses a password file.
+
+`opencode-local-bus.sb` shows those rules for another harness.
+
+Point `director_command` at the `director-mcp` binary where you can. `director-mcp-seat` is a bash script: a profile would also have to allow `/usr/bin/env`, the bash it finds, and reading and running the `director-mcp` the script execs, which sits under the real home and has no marvel parameter.
+
+A headless director role with no `extensions` runs with `--no-profile`, so it loses goose's default tools.
+
+### The check for the unmeasured row
+
+On corporate: start a goose seat with `director_command`, see it in `list_roster`, and see it receive a message with `wait_for_message`.
+

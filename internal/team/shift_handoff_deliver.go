@@ -70,25 +70,25 @@ type publishRecord struct {
 // what happened for the event. It never blocks longer than publishTimeout, never
 // types into a pane, and never falls back to anything but the bus.
 func (c *Controller) deliverHandoffMissing(t *api.Team, role *api.Role, sess api.Session, now time.Time) {
-	c.deliverMissingFor(t, role, sess, t.ShiftRequests[role.Name], now, func(req api.ShiftRequest) {
+	c.deliverMissingFor(t, role, sess, t.ShiftRequests[sess.Key()], now, func(req api.ShiftRequest) {
 		if err := c.store.UpdateTeam(t.Key(), func(live *api.Team) error {
 			if live.ShiftRequests != nil {
-				if cur, ok := live.ShiftRequests[role.Name]; ok && cur.Session == req.Session {
+				if cur, ok := live.ShiftRequests[sess.Key()]; ok {
 					cur.DeliveredCount, cur.LastDeliveredAt, cur.LastDeliveryQueued = req.DeliveredCount, req.LastDeliveredAt, req.LastDeliveryQueued
-					live.ShiftRequests[role.Name] = cur
+					live.ShiftRequests[sess.Key()] = cur
 				}
 			}
 			return nil
 		}); err != nil {
 			log.Printf("shift: %s role %s: record handoff-missing send: %v", t.Key(), role.Name, err)
 		}
-		t.ShiftRequests[role.Name] = req
+		t.ShiftRequests[sess.Key()] = req
 	})
 }
 
 // deliverMissingFor is deliverHandoffMissing for a request held anywhere: req
 // is the request, and record stores its updated delivery counts where it lives.
-// A shift's request lives on the team by role; a hibernate's lives on it by
+// A shift's request lives on the team by session; a hibernate's lives on it by
 // session, in its own map.
 func (c *Controller) deliverMissingFor(t *api.Team, role *api.Role, sess api.Session, req api.ShiftRequest, now time.Time, record func(api.ShiftRequest)) {
 	if c.publishRecords == nil {
@@ -220,11 +220,15 @@ func (c *Controller) publishedClause(sessKey string) string {
 
 // causeClause says, in the envelope's text, why the seat was asked.
 func causeClause(role *api.Role, req api.ShiftRequest) string {
-	if req.Cause == api.ShiftTriggerContextPressure {
+	switch req.Cause {
+	case api.ShiftTriggerContextPressure:
 		return "had a context nearly full"
-	}
-	if req.Cause == api.HandoffCauseHibernate {
+	case api.HandoffCauseHibernate:
 		return "was asked to write its handoff for a hibernate"
+	case api.HandoffCauseBusRepaired:
+		return "had its bus credential repaired"
+	case api.HandoffCauseManual:
+		return "was asked by an operator to write its handoff for a shift"
 	}
 	for _, cond := range role.Shift.Conditions() {
 		if cond.On == api.ShiftTriggerMaxAge {

@@ -52,6 +52,7 @@ func (s *Sampler) Snapshot() Snapshot {
 	procsOK, top, fsev, fseen := s.procsOK, append([]Proc(nil), s.top...), s.fseventsdRSS, s.fseventsdSeen
 	orphans := s.orphans
 	seats, seatRSS := s.seatCount, s.seatRSS
+	cpuPct, haveCPU := s.cpuPct, s.haveCPU
 	disk := append([]diskLine(nil), s.disk...)
 	var delta *uint64
 	if s.haveIns {
@@ -68,6 +69,7 @@ func (s *Sampler) Snapshot() Snapshot {
 	snap.Thresholds = []Threshold{
 		swapThresholdIns(r, delta), pressureThreshold(r), seatMemoryThreshold(procsOK, seats, seatRSS, r.MemTotal), diskThreshold(disk),
 		fseventsdThreshold(procsOK, fsev, fseen), processThreshold(procsOK, top), orphanThreshold(procsOK, orphans), orphanMemoryThreshold(procsOK, orphans),
+		loadThreshold(r), cpuThreshold(r, cpuPct, haveCPU),
 	}
 	if len(top) > 0 {
 		snap.Top = top
@@ -136,6 +138,34 @@ func levelName(l int) string {
 		return "critical"
 	}
 	return "unknown"
+}
+
+// loadThreshold reports the load averages. The design names no line for them,
+// so a figure shows with state none and never a made-up line.
+func loadThreshold(r Reading) Threshold {
+	t := Threshold{Name: "host load", Line: "no line", State: "none"}
+	if !r.LoadOK {
+		t.State, t.Detail = "gap", "the host gave no load average"
+		return t
+	}
+	t.Detail = fmt.Sprintf("%.2f %.2f %.2f (1, 5 and 15 minutes)", r.Load1, r.Load5, r.Load15)
+	return t
+}
+
+// cpuThreshold reports the share of host CPU time that was busy between the
+// last two samples. The first sample, and one after a counter went backwards,
+// has no figure to show yet. The design names no line for it.
+func cpuThreshold(r Reading, pct float64, have bool) Threshold {
+	t := Threshold{Name: "host CPU", Line: "no line", State: "none"}
+	switch {
+	case !r.CPUOK:
+		t.State, t.Detail = "gap", "the host gave no CPU counters"
+	case !have:
+		t.Detail = "first sample"
+	default:
+		t.Detail = fmt.Sprintf("%.0f%% busy since the last sample", pct)
+	}
+	return t
 }
 
 // gib formats bytes as GiB with one decimal.

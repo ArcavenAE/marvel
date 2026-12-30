@@ -39,9 +39,9 @@ func TestPutRefusesADirectoryReplacedByOneWithTheRecordedNumbers(t *testing.T) {
 	}
 	dev, ino := dirNumbers(t, f.dir)
 	if err := f.store.UpdateTeam(f.team, func(live *api.Team) error {
-		r := live.ShiftRequests[testShiftRole]
+		r := soleRequest(*live)
 		r.DirDev, r.DirIno = dev, ino
-		live.ShiftRequests[testShiftRole] = r
+		live.ShiftRequests[r.Session] = r
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -85,9 +85,9 @@ func TestPutFallsBackToTheRecordedNumbersWithNothingHeld(t *testing.T) {
 	g.ctrl.handoffDirs = handoffDirs{}
 	g.ctrl.mu.Unlock()
 	if err := g.store.UpdateTeam(g.team, func(live *api.Team) error {
-		r := live.ShiftRequests[testShiftRole]
+		r := soleRequest(*live)
 		r.DirIno++
-		live.ShiftRequests[testShiftRole] = r
+		live.ShiftRequests[r.Session] = r
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -117,7 +117,7 @@ func TestRequestHoldsOneDirectoryUntilItEnds(t *testing.T) {
 func (f *putFixture) heldFile() *os.File {
 	f.ctrl.mu.Lock()
 	defer f.ctrl.mu.Unlock()
-	return f.ctrl.handoffDirs.held[handoffDirKey{f.team, testShiftRole}].f
+	return f.ctrl.handoffDirs.held[handoffDirKey{f.team, f.sess.Key()}].f
 }
 
 func isClosed(f *os.File) bool {

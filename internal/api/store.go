@@ -41,6 +41,16 @@ type Store struct {
 	teams      map[string]*Team
 	endpoints  map[string]*Endpoint
 	policies   map[string]*Policy
+	accounts   map[string]*Account
+	failovers  map[string]*Failover
+	// failoverOverrides and failoverHolds are the account override records and
+	// the holds a person set (I-1104 FO5), kept across apply and restart.
+	failoverOverrides map[string]*FailoverOverride
+	failoverHolds     map[string]*FailoverHold
+	codexHomes        map[string]*CodexHome
+	// afterFailoverCheck is a test seam: called between the source check and the
+	// policy writes of an apply, so a test can show what stands between them.
+	afterFailoverCheck func()
 	// tasks indexes Session.Task by session key for TaskOf, which reads it
 	// without mu. Written under mu by CreateSession, rehydrate and DeleteSession.
 	tasks sync.Map
@@ -143,12 +153,18 @@ func (s *Store) SetContextLimitResolver(fn ContextLimitResolveFunc) {
 // NewStore creates an empty in-memory store.
 func NewStore() *Store {
 	return &Store{
-		workspaces:  make(map[string]*Workspace),
-		sessions:    make(map[string]*Session),
-		teams:       make(map[string]*Team),
-		endpoints:   make(map[string]*Endpoint),
-		policies:    make(map[string]*Policy),
-		credentials: make(map[string]*Credential),
+		workspaces: make(map[string]*Workspace),
+		sessions:   make(map[string]*Session),
+		teams:      make(map[string]*Team),
+		endpoints:  make(map[string]*Endpoint),
+		policies:   make(map[string]*Policy),
+		accounts:   make(map[string]*Account),
+		failovers:  make(map[string]*Failover),
+
+		failoverOverrides: make(map[string]*FailoverOverride),
+		failoverHolds:     make(map[string]*FailoverHold),
+		codexHomes:        make(map[string]*CodexHome),
+		credentials:       make(map[string]*Credential),
 
 		scheduleStatus: make(map[string]*ScheduleStatus),
 		cadenceStatus:  make(map[string]*CadenceStatus),
@@ -172,6 +188,7 @@ func cloneRuntime(r Runtime) Runtime {
 		out.Args = slices.Clone(r.Args)
 	}
 	out.Goose = r.Goose.clone()
+	out.Freehand = r.Freehand.clone()
 	return out
 }
 
@@ -239,6 +256,7 @@ func cloneTeam(t *Team) Team {
 			out.Roles[i] = cloneRole(r)
 		}
 	}
+	out.BootWithheld = slices.Clone(t.BootWithheld)
 	if len(t.Shift.Roles) > 0 {
 		out.Shift.Roles = slices.Clone(t.Shift.Roles)
 	}
@@ -250,6 +268,12 @@ func cloneTeam(t *Team) Team {
 	}
 	if len(t.ShiftRequests) > 0 {
 		out.ShiftRequests = maps.Clone(t.ShiftRequests)
+	}
+	if len(t.Replacements) > 0 {
+		out.Replacements = maps.Clone(t.Replacements)
+	}
+	if len(t.BusRefusals) > 0 {
+		out.BusRefusals = maps.Clone(t.BusRefusals)
 	}
 	if len(t.ViewNotices) > 0 {
 		out.ViewNotices = maps.Clone(t.ViewNotices)
@@ -972,6 +996,33 @@ func (s *Store) UpdateSessionHeartbeat(r HeartbeatRequest) (HeartbeatAuth, error
 	if err != nil {
 		return "", fmt.Errorf("session %s: %w", r.SessionKey, err)
 	}
+	// A beat with no tokens and 0 percent is no reading when the context is in
+	// doubt, on this beat or the last: it must not be stored as an empty
+	// context. Everything else the beat carries stands.
+	if r.ContextTokens == 0 && r.ContextPercent == 0 && (r.ContextRefused || sess.ContextInDoubt) {
+		// The mark goes on this feed's reading, or on none. One the usage
+		// accountant wrote is not the figure in doubt.
+		if sess.ContextSource != ContextSourceAccountant {
+			sess.ContextInDoubt = true
+		}
+		prevTotals := sess.TotalsChangedAt
+		sess.LastHeartbeat = time.Now().UTC()
+		recordTotals(sess, r, false)
+		recordHarnessVersion(sess, r)
+		// The totals and version are the seat's and follow the beat. The
+		// model belongs to the reading: one already held keeps the model its
+		// tokens were measured for.
+		if r.Model != "" && sess.ContextAt.IsZero() {
+			sess.ContextModel = r.Model
+		}
+		if sess.ReadingChangedAt.IsZero() || !sess.TotalsChangedAt.Equal(prevTotals) {
+			sess.ReadingChangedAt = sess.LastHeartbeat
+		}
+		if err := s.persistPut(bucketSessions, sess.Key(), sess); err != nil {
+			return "", err
+		}
+		return auth, nil
+	}
 	// A heartbeat is a COMPLETE reading of its own shape, not a partial
 	// update layered over whatever the accountant left behind. Writing
 	// only the percentage used to leave the accountant's ContextRequests
@@ -988,6 +1039,11 @@ func (s *Store) UpdateSessionHeartbeat(r HeartbeatRequest) (HeartbeatAuth, error
 		ContextSource:  ContextSourceHeartbeat,
 		ContextPercent: r.ContextPercent,
 		ContextModel:   sess.ContextModel,
+		ContextInDoubt: r.ContextRefused,
+	}
+	// Seat-reported, so only the two known names are kept.
+	if m := r.ContextWindowMatched; m == ContextWindowModel || m == ContextWindowAutoCompact {
+		reading.ContextWindowMatched = m
 	}
 	// The heartbeat used to produce a bare percentage and nothing else,
 	// and that shape WAS the discriminator telling the two CTX% producers
@@ -1116,7 +1172,19 @@ func (s *Store) UpdateSessionHeartbeat(r HeartbeatRequest) (HeartbeatAuth, error
 // reading, ContextAt or LastHeartbeat: those belong to the statusline feed,
 // and a bus beat that moved them would let one producer vouch for the other
 // (finding-166).
+//
+// A final beat marked refused (director#837) names one of two fixed causes. It
+// records BusRefusedAt and BusRefusedCause and does not stamp LastBusBeat, so a
+// leaving shim cannot vouch for the bus it just left. Any other cause, an empty
+// one on a refused beat, and any cause on a plain beat is refused with
+// ErrBusBeatCause before anything is stored, so server text or a credential
+// cannot ride in the field. BusRefusedAt is the arrival time on the store's
+// wall clock and only marks the record as unread; the controller reads every
+// time it acts on from its own clock.
 func (s *Store) UpdateSessionBusBeat(r BusBeatRequest) (HeartbeatAuth, error) {
+	if err := checkBusBeatCause(r); err != nil {
+		return "", err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ok := s.sessions[r.SessionKey]
@@ -1127,11 +1195,32 @@ func (s *Store) UpdateSessionBusBeat(r BusBeatRequest) (HeartbeatAuth, error) {
 	if err != nil {
 		return "", fmt.Errorf("session %s: %w", r.SessionKey, err)
 	}
-	sess.LastBusBeat = time.Now().UTC()
+	if r.Refused {
+		sess.BusRefusedAt = time.Now().UTC()
+		sess.BusRefusedCause = r.Cause
+		sess.BusRefusedHeld = false
+	} else {
+		sess.LastBusBeat = time.Now().UTC()
+	}
 	if err := s.persistPut(bucketSessions, sess.Key(), sess); err != nil {
 		return "", err
 	}
 	return auth, nil
+}
+
+// checkBusBeatCause enforces the closed set of causes on a bus beat.
+func checkBusBeatCause(r BusBeatRequest) error {
+	if !r.Refused {
+		if r.Cause != "" {
+			return ErrBusBeatCause
+		}
+		return nil
+	}
+	switch r.Cause {
+	case BusBeatCauseRepaired, BusBeatCauseRefused:
+		return nil
+	}
+	return ErrBusBeatCause
 }
 
 // recordTotals stores the statusline's running cost and API-time totals and

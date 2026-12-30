@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/arcavenae/marvel/internal/proctable"
 )
 
 // testServerRE matches the socket names the test binaries give their tmux
@@ -34,7 +36,7 @@ var testServerRE = regexp.MustCompile(`^marvel-test-[A-Za-z0-9_]+-([0-9]+)$`)
 // (sweepStaleSockets), which needs no process list, so it runs where ps cannot.
 func SweepDead() []string {
 	var swept []string
-	if out, err := exec.Command("ps", "-axo", "pid=,args=").Output(); err == nil {
+	if out, err := proctable.ArgsLines(context.Background(), func(comm string) bool { return strings.HasPrefix(comm, "tmux") }); err == nil {
 		swept = sweepNames(deadTestServerNames(string(out)))
 	}
 	return append(swept, sweepStaleSockets(tmuxTmpDir())...)

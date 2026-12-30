@@ -30,6 +30,8 @@ const (
 	MethodExposureAdd       = "exposure.add"
 	MethodExposureEnd       = "exposure.end"
 	MethodExposureVoid      = "exposure.void"
+	MethodFileGet           = "file.get"
+	MethodFilePut           = "file.put"
 	MethodGet               = "get"
 	MethodHandoffPut        = "handoff.put"
 	MethodHeartbeat         = "heartbeat"
@@ -52,5 +54,8 @@ const (
 	MethodSuspendStatus     = "suspend.status"
 	MethodTeamHibernate     = "team.hibernate"
 	MethodTeamWake          = "team.wake"
+	MethodFailoverHold      = "failover.hold"
+	MethodFailoverRelease   = "failover.release"
+	MethodFailoverClear     = "failover.clear"
 	MethodViewRefresh       = "view.refresh"
 )

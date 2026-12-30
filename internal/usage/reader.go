@@ -48,8 +48,11 @@ type Spend struct {
 	PromptTokens int
 	// FreshIn is the part of PromptTokens that is neither a cache read nor a
 	// cache write, summed per request: In under an additive layout, In less
-	// CacheReadIn under a subsumptive one (codex counts cached input inside
-	// input). FreshIn + CacheReadIn + CacheCreationIn = PromptTokens.
+	// the cache classes under a subsumptive one (codex and freehand count
+	// cached input inside input). FreshIn + CacheReadIn + CacheCreationIn =
+	// PromptTokens, with one exception: where freehand's session-end total
+	// corrects a reading that fell behind, that line has no cache split, so
+	// the three stay as last read and can sum to less than PromptTokens.
 	FreshIn int
 	CostUSD float64
 	// CostReported is false when the harness reports no cost at all
@@ -69,7 +72,8 @@ type TeamTotals struct {
 	Since         time.Time
 	// Partial is true when any contributing session was never observed
 	// (an interactive launch, a pane adopted from a prior daemon, an
-	// unknown harness). A consumer refusing work against a budget must be
+	// unknown harness), or its freehand totals stopped following the run or
+	// never got a result line. A consumer refusing work against a budget must be
 	// able to tell an incomplete total from a small one.
 	Partial bool
 }

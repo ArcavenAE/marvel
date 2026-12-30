@@ -1,9 +1,11 @@
 package runtime
 
 import (
+	"os"
 	"path/filepath"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"golang.org/x/sys/unix"
 )
 
 // The refusal reasons of a goose launch, seven in all: v1's five and v1.1's two
@@ -17,6 +19,7 @@ const (
 	gooseRefuseRoleEnvConflict      = "role-env-conflict"
 	gooseRefuseAutoWithDenyList     = "auto-with-deny-list"
 	gooseRefuseAutoUnsandboxed      = "auto-unsandboxed"
+	gooseRefuseDirectorCommand      = "director-command"
 )
 
 // gooseModeEnv is the variable goose reads its permission mode from. The adapter
@@ -69,5 +72,19 @@ func gooseRefusal(ctx *LaunchContext) string {
 	if headless && posture == api.GoosePostureAuto && ctx.Placement != api.PlacementContainer && ctx.SandboxProfile == "" {
 		return gooseRefuseAutoUnsandboxed
 	}
+	// goose logs an extension that fails to start and runs on, so a seat with a
+	// director that cannot run would look healthy and be off the bus. In a
+	// container the path is the image's, which the host cannot read.
+	if c := ctx.Session.Runtime.Goose.DirectorCommand; c != "" && ctx.Placement != api.PlacementContainer && !executableFile(c) {
+		return gooseRefuseDirectorCommand
+	}
 	return ""
+}
+
+// executableFile reports whether path names, through any links, a regular file
+// that the user marvel runs as may execute. access(2) answers for that user; an
+// execute bit alone may be someone else's.
+func executableFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 && unix.Access(path, unix.X_OK) == nil
 }

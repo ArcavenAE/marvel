@@ -8,6 +8,15 @@ import (
 	"github.com/arcavenae/marvel/internal/api"
 )
 
+// pctOf is a sample's percentage, 0 when it has none; the tests that use it
+// feed percent windows only.
+func pctOf(s api.AccountSample) float64 {
+	if s.UsedPercent == nil {
+		return 0
+	}
+	return *s.UsedPercent
+}
+
 func postReading(t *testing.T, d *Daemon, token, window string, pct float64, resets, observed time.Time) {
 	t.Helper()
 	resp := d.recordAccountLimits(api.AccountLimitsRequest{
@@ -60,7 +69,7 @@ func TestAccountLimitsKeepsStampedSeries(t *testing.T) {
 	key := api.AccountKeyOf(accountSession("seat", "claude")).String()
 	for i, s := range got {
 		wantAt := acctT0.Add(time.Duration(i) * 5 * time.Minute)
-		if !s.At.Equal(wantAt) || s.Account != key || s.Session != "ws/seat" || s.Cluster != "kinu" || s.UsedPercent != float64(10*(i+1)) {
+		if !s.At.Equal(wantAt) || s.Account != key || s.Session != "ws/seat" || s.Cluster != "kinu" || pctOf(s) != float64(10*(i+1)) {
 			t.Errorf("sample %d = %+v, want observed %s, account %q, seat ws/seat, cluster kinu, %d%%", i, s, wantAt, key, 10*(i+1))
 		}
 	}

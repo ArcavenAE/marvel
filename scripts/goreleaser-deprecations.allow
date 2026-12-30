@@ -1,0 +1,5 @@
+# Deprecated goreleaser properties that scripts/goreleaser-check.sh lets pass.
+# One property per line, as goreleaser prints it ("DEPRECATED:  <property>  should
+# not be used anymore"), matched whole: brews does not allow brews.folder. Each
+# line carries a trailing comment citing the issue that removes it, as marvel#<n>.
+brews # marvel#1786

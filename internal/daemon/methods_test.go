@@ -20,6 +20,7 @@ import (
 //	S answers while the daemon is adopting or held
 //	D is answered ErrReportDeferred while adopting
 //	P a credential-push key may call it
+//	K a file key may call it
 //	L only the local unix socket may call it
 //	F a fan-out across clusters may call it
 //	W streams many responses on one connection
@@ -52,7 +53,12 @@ var declaredSets = map[string]string{
 	daemonrpc.MethodSuspend:           "L",
 	daemonrpc.MethodTeamHibernate:     "L",
 	daemonrpc.MethodTeamWake:          "L",
+	daemonrpc.MethodFailoverHold:      "L",
+	daemonrpc.MethodFailoverRelease:   "L",
+	daemonrpc.MethodFailoverClear:     "L",
 	daemonrpc.MethodEventsWatch:       "W",
+	daemonrpc.MethodFilePut:           "K",
+	daemonrpc.MethodFileGet:           "K",
 }
 
 // Every method the table names appears in exactly the sets it declares, and in
@@ -71,6 +77,7 @@ func TestMethodTableSets(t *testing.T) {
 			{"S", startingMethods[name]},
 			{"D", reportDeferredMethods[name]},
 			{"P", credentialPushMethods[name]},
+			{"K", fileKeyMethods[name]},
 			{"L", localOnlyMethods[name]},
 			{"F", fan[name]},
 			{"W", spec.Streams},

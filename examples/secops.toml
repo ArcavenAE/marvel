@@ -1,0 +1,139 @@
+# Marvel example: a security operations cluster for the demo reels
+# (docs/design/secops-demo-reels.md). Six teams and eleven seats, each seat a
+# shell loop that prints what is typed into it. The handoffs between teams are
+# scripted by scripts/secops-reel.sh; marvel starts, watches, replaces and
+# records every seat. Needs marvel on PATH and SECOPS_DIR set to a scratch
+# directory; no model login.
+# Run:  SECOPS_DIR=$(mktemp -d) SECOPS_LOG=$SECOPS_DIR/handoff.log marvel work examples/secops.toml
+# Stop: marvel stop --teardown
+
+[workspace]
+name = "secops"
+
+[[team]]
+name = "monitoring"
+
+  [[team.role]]
+  name = "triager"
+  replicas = 1
+  restart_policy = "always"
+
+    [team.role.runtime]
+    image = "generic"
+    command = "../scripts/secops-seat.sh"
+    args = ["monitoring/triager"]
+
+  [[team.role]]
+  name = "tuner"
+  replicas = 1
+  restart_policy = "always"
+
+    [team.role.runtime]
+    image = "generic"
+    command = "../scripts/secops-seat.sh"
+    args = ["monitoring/tuner"]
+
+[[team]]
+name = "incident-response"
+
+  [[team.role]]
+  name = "commander"
+  replicas = 1
+  restart_policy = "always"
+
+    [team.role.runtime]
+    image = "generic"
+    command = "../scripts/secops-seat.sh"
+    args = ["incident-response/commander"]
+
+  [[team.role]]
+  name = "scribe"
+  replicas = 1
+  restart_policy = "always"
+
+    [team.role.runtime]
+    image = "generic"
+    command = "../scripts/secops-seat.sh"
+    args = ["incident-response/scribe"]
+
+[[team]]
+name = "vuln-management"
+
+  [[team.role]]
+  name = "analyst"
+  replicas = 1
+  restart_policy = "always"
+
+    [team.role.runtime]
+    image = "generic"
+    command = "../scripts/secops-seat.sh"
+    args = ["vuln-management/analyst"]
+
+  [[team.role]]
+  name = "clerk"
+  replicas = 1
+  restart_policy = "always"
+
+    [team.role.runtime]
+    image = "generic"
+    command = "../scripts/secops-seat.sh"
+    args = ["vuln-management/clerk"]
+
+[[team]]
+name = "security-engineering"
+
+  [[team.role]]
+  name = "fixer"
+  replicas = 1
+  restart_policy = "always"
+
+    [team.role.runtime]
+    image = "generic"
+    command = "../scripts/secops-seat.sh"
+    args = ["security-engineering/fixer"]
+
+  [[team.role]]
+  name = "reviewer"
+  replicas = 1
+  restart_policy = "always"
+
+    [team.role.runtime]
+    image = "generic"
+    command = "../scripts/secops-seat.sh"
+    args = ["security-engineering/reviewer"]
+
+[[team]]
+name = "threat-intel"
+
+  [[team.role]]
+  name = "analyst"
+  replicas = 1
+  restart_policy = "always"
+
+    [team.role.runtime]
+    image = "generic"
+    command = "../scripts/secops-seat.sh"
+    args = ["threat-intel/analyst"]
+
+[[team]]
+name = "detection-engineering"
+
+  [[team.role]]
+  name = "writer"
+  replicas = 1
+  restart_policy = "always"
+
+    [team.role.runtime]
+    image = "generic"
+    command = "../scripts/secops-seat.sh"
+    args = ["detection-engineering/writer"]
+
+  [[team.role]]
+  name = "tester"
+  replicas = 1
+  restart_policy = "always"
+
+    [team.role.runtime]
+    image = "generic"
+    command = "../scripts/secops-seat.sh"
+    args = ["detection-engineering/tester"]

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -29,9 +30,16 @@ type Controller struct {
 	// hibernateSaid is the Since of the hibernate mark team.hibernated was last
 	// emitted for, per team, so it is said once. In memory: a restart says it again.
 	hibernateSaid map[string]time.Time
-	store         *api.Store
-	sessMgr       *session.Manager
-	SocketPath    string
+	// aliveWritten is when noteAlive last wrote the alive stamp, under aliveMu.
+	// In memory: a restart starts it empty and writes on its first tick.
+	aliveMu      sync.Mutex
+	aliveWritten time.Time
+	store        *api.Store
+	sessMgr      *session.Manager
+	// seats overrides the session-manager calls a replacement makes; zero in
+	// production (replace.go).
+	seats      seatOps
+	SocketPath string
 	// Events receives structured state-transition events. Nil is safe.
 	Events events.Emitter
 	// Suspended reports whether the cluster is suspended. While it is true
@@ -67,6 +75,15 @@ type Controller struct {
 	// handoffProbes runs the max-age handoff marker reads (shift_handoff.go).
 	handoffProbes handoffProbes
 
+	// replaceStuck is what has been said about each stuck replacement, by
+	// predecessor key: whether the event was emitted, which recipients took the
+	// envelope or refused it, and its place in line. stuckDue is the pairs this
+	// pass queued to publish for, and stuckSeq hands out places in line
+	// (replace_stuck.go). In memory: a restart says it again. Guarded by mu.
+	replaceStuck map[string]*stuckNotice
+	stuckDue     []stuckDue
+	stuckSeq     uint64
+
 	// handoffDirs is the handoff directory held open for each pending request
 	// (handoff_dirs.go). Guarded by mu.
 	handoffDirs handoffDirs
@@ -94,6 +111,10 @@ type Controller struct {
 	// publishing each escalated session's request to the supervisor
 	// (shift_handoff_deliver.go). The count and time are durable on the request.
 	publishRecords map[string]*publishRecord
+	// busReports is what the controller keeps, in memory, about delivering each
+	// bus-credential report (bus_refusal.go), the way publishRecords does for
+	// handoff-missing: a report whose publish failed waits here for its retry.
+	busReports map[string]*busReport
 
 	// roleHealth tracks per-role crash-loop state: restart count and
 	// next-allowed-restart deadline. Keyed by workspace/team/role so
@@ -265,6 +286,32 @@ func NewController(store *api.Store, sessMgr *session.Manager) *Controller {
 		busHolds:       make(map[string]bool),
 		exposureHolds:  make(map[string]bool),
 	}
+}
+
+// aliveStampEvery is the least time between two writes of the daemon's alive
+// stamp. A tick inside it leaves the stamp alone, so the stamp costs one bolt
+// write a minute and not one per tick.
+const aliveStampEvery = time.Minute
+
+// noteAlive writes the daemon's alive stamp (docs/design/resume-on-boot.md,
+// RB3), at most once an aliveStampEvery. The throttle lives in memory and
+// starts empty, so the first tick after a restart overwrites whatever stamp the
+// last run left. A store with no bolt file has nothing to stamp and says
+// nothing; any other failure is logged and retried on the next tick.
+func (c *Controller) noteAlive() {
+	now := c.nowUTC()
+	c.aliveMu.Lock()
+	defer c.aliveMu.Unlock()
+	if !c.aliveWritten.IsZero() && now.Sub(c.aliveWritten) < aliveStampEvery {
+		return
+	}
+	if err := c.store.PersistAliveStamp(now); err != nil {
+		if !errors.Is(err, api.ErrBoltNotOpen) {
+			log.Printf("alive stamp: %v", err)
+		}
+		return
+	}
+	c.aliveWritten = now
 }
 
 func (c *Controller) nowUTC() time.Time {
@@ -575,6 +622,7 @@ func (c *Controller) ClearRoleHealthForRole(workspace, team, role string) bool {
 // ReconcileOnce runs one reconciliation pass for all teams.
 // Reaps dead sessions first so the reconciler sees accurate state.
 func (c *Controller) ReconcileOnce() {
+	c.noteAlive()
 	start := time.Now()
 	pruned := c.reconcileOnceLocked()
 	c.Timing.Record(timing.SiteReconcilePass, time.Since(start))
@@ -604,7 +652,7 @@ func (c *Controller) reconcileOnceLocked() []string {
 	//
 	// The charge is per role per tick, not per lost replica: see
 	// noteReapedCrash.
-	c.reapDeadLocked()
+	c.reapDeadLocked(nil)
 	c.evaluateHealth()
 	c.releaseHandoffDirsLocked()
 
@@ -613,12 +661,17 @@ func (c *Controller) reconcileOnceLocked() []string {
 	// session's file is written only on a change.
 	if c.sessMgr != nil {
 		c.sessMgr.ReprojectFileBacked()
+		// A seat's token and bus password files are written back when a
+		// sweep or a purge took them, so its next call is not refused.
+		c.sessMgr.BackfillSecretFiles()
+		c.sessMgr.RestoreSecretFiles()
 	}
 
 	// Reset the per-tick automatic-shift budget before the team loop so the
 	// fleet-wide cap (maxAutoShiftsPerTick) applies across every team this
 	// pass, not per team. See evaluateShiftTriggers.
 	c.autoShiftsThisTick = 0
+	c.stuckDue = nil
 
 	teams := c.store.ListTeams()
 	c.dropStaleRefusals(teams)
@@ -631,6 +684,8 @@ func (c *Controller) reconcileOnceLocked() []string {
 	for i := range teams {
 		c.reconcileTeam(&teams[i])
 	}
+	// After every team, so the pass's few attempts go to the longest waiting.
+	c.publishStuckNotices()
 	c.reconcileScheduleFreshness(teams)
 	return c.prunedThisTick
 }
@@ -673,9 +728,20 @@ const maxAutoShiftsPerTick = 1
 // prefix shared by ReconcileOnce and RefreshLiveness — factored out so the
 // daemon can establish a truthful live-session count at start without also
 // running a spawning reconcile. Caller holds c.mu.
-func (c *Controller) reapDeadLocked() {
+//
+// skip names the teams (by key) whose lost seats this call takes without
+// charging or freezing them: the teams the boot decision resumes, whose seats a
+// reboot took and did not crash (docs/design/resume-on-boot.md section 2.2).
+// The rows are still marked crashed and lose their pane, as for any lost seat.
+// It is an argument, never controller state, so only the one call that is
+// handed a set skips: ReconcileOnce passes nil, and a crash in a resumed team
+// from the first tick on is charged as ever.
+func (c *Controller) reapDeadLocked(skip map[string]bool) {
 	charged := make(map[string]*reapCharge)
 	for _, r := range c.sessMgr.ReapDead() {
+		if skip[r.Workspace+"/"+r.Team] {
+			continue
+		}
 		c.noteReapedCrash(r, charged)
 	}
 	c.emitReapAccounting(charged)
@@ -686,12 +752,14 @@ func (c *Controller) reapDeadLocked() {
 // desired state (no spawns). The daemon calls it at start after adoption and
 // before InitConvergencePosture: a team whose panes did not survive (a host
 // reboot leaves stale Running records with dead panes) must be counted as the
-// cold team it is, not read as alive and given the converge posture. Takes
+// cold team it is, not read as alive and given the converge posture. skip
+// names the teams the boot decision resumes, whose lost seats the reap takes
+// without a charge (see reapDeadLocked); nil charges every team. Takes
 // c.mu; must not be called by a caller already holding it.
-func (c *Controller) RefreshLiveness() {
+func (c *Controller) RefreshLiveness(skip map[string]bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.reapDeadLocked()
+	c.reapDeadLocked(skip)
 }
 
 // InitConvergencePosture sets each team's convergence posture from the ground
@@ -726,6 +794,13 @@ func (c *Controller) InitConvergencePosture() error {
 		key := t.Key()
 		now := c.nowUTC()
 		if err := c.store.UpdateTeam(key, func(live *api.Team) error {
+			// Keep what this derivation overwrites (RB2), unless the record
+			// already carries it from an earlier cold start: a start-written
+			// posture is not the operator's fact, so a second start must not
+			// replace the carried one with it.
+			if live.PriorPosture == nil || live.PostureSource != api.PostureSourceStart {
+				live.PriorPosture = &api.PriorPosture{Posture: live.Posture(), Source: live.PostureSource, SetAt: live.PostureSetAt}
+			}
 			live.ConvergencePosture = want
 			live.PostureSource = api.PostureSourceStart
 			live.PostureSetAt = now
@@ -778,6 +853,10 @@ func (c *Controller) SetConvergencePosture(teamKey string, posture api.Convergen
 		if err := c.store.UpdateTeam(key, func(live *api.Team) error {
 			live.ConvergencePosture = posture
 			live.PostureSource = api.PostureSourceOperator
+			live.PriorPosture = nil
+			if posture == api.PostureConverge {
+				live.BootWithheld = nil // a hold starts nothing, so it leaves the list
+			}
 			live.PostureSetAt = now
 			return nil
 		}); err != nil {
@@ -1011,6 +1090,7 @@ func (c *Controller) reconcileTeam(t *api.Team) {
 	// counted, scaled down, or deleted and survive restarts via bolt.
 	// See aae-orc-69i2.
 	c.reconcileOrphanedSessions(t)
+	c.expireFinishedRows(t)
 
 	// Drop a recorded admission condition this process never refused, before
 	// any role is reconciled. See reconcileAdmissionState.
@@ -1023,6 +1103,14 @@ func (c *Controller) reconcileTeam(t *api.Team) {
 	// by reconcileShift on the next tick, the same one-tick handoff the
 	// operator path takes (handleShift initiates, the next reconcile drives).
 	c.evaluateShiftTriggers(t)
+
+	// Read the refused-credential records the director shims left (marvel#1730).
+	c.evaluateBusRefusals(t)
+
+	// A standing per-seat replacement moves one step, beside everything else:
+	// it is never part of t.Shift, and no shift runs while one stands
+	// (docs/design/per-seat-replace.md D1, D5).
+	c.advanceReplacements(t)
 
 	// Tell each seat whose view moved, on the handoff timing, during a shift too.
 	c.deliverViewNotices(t)
@@ -1039,8 +1127,9 @@ func (c *Controller) reconcileTeam(t *api.Team) {
 	}
 }
 
-// reconcileOrphanedSessions deletes every session whose role is absent
-// from the team's current role set, drained one per orphaned role with an
+// reconcileOrphanedSessions deletes every unfinished session whose role is
+// absent from the team's current role set (a finished row is kept for
+// expireFinishedRows), drained one per orphaned role with an
 // operator-visible role.removed event (the per-session deletes also emit
 // the manager's own session.deleted events). Crash-loop health state for a
 // removed role is forgotten so a later re-add starts clean, mirroring the
@@ -1061,6 +1150,14 @@ func (c *Controller) reconcileOrphanedSessions(t *api.Team) {
 		// the operator, not to the manifest, so a role the manifest does not
 		// declare is no reason to drain it.
 		if sess.Generation == 0 || isRetiring(t, sess.Key()) {
+			continue
+		}
+		// A finished row stays as a record until it ages out. It is marked
+		// once, which is also what finishes the role on this pass.
+		if finishedRow(sess) {
+			if !sess.RoleRemoved && c.setRoleRemoved(sess.Key()) {
+				dropped[sess.Role] = true
+			}
 			continue
 		}
 		// The role's handoff declaration went with the apply, so its seat is
@@ -1095,7 +1192,7 @@ func (c *Controller) reconcileOrphanedSessions(t *api.Team) {
 // converge` flips the posture and lets the cold spawn proceed.
 func (c *Controller) reconcileRole(t *api.Team, role *api.Role) {
 	plan := c.planRole(t, role, t.Generation)
-	if plan.Action == RoleSpawn && c.postureWithholds(t) {
+	if plan.Action == RoleSpawn && c.roleWithheld(t, role.Name) {
 		return
 	}
 	c.applyRolePlan(t, role, plan)
@@ -1113,6 +1210,14 @@ func (c *Controller) postureWithholds(t *api.Team) bool {
 		return false
 	}
 	return api.CountAlive(c.store.ListSessionsByTeam(t.Workspace, t.Name)) == 0
+}
+
+// roleWithheld reports whether a role is kept from cold spawn, firing and slots
+// this tick: the team's posture withholds it (postureWithholds), or a resume on
+// boot left the role out and no operator posture write has cleared the list
+// (docs/design/resume-on-boot.md section 2.5, RB9). Caller holds c.mu.
+func (c *Controller) roleWithheld(t *api.Team, role string) bool {
+	return slices.Contains(t.BootWithheld, role) || c.postureWithholds(t)
 }
 
 // shiftRepairGeneration returns the generation a mid-shift repair of role
@@ -1290,11 +1395,14 @@ func (c *Controller) planRole(t *api.Team, role *api.Role, generation int64) Rol
 	// A retiring seat is not counted as actual, and is never chosen to shed
 	// twice (section 6.1).
 	current := withoutRetiring(t, c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role.Name))
+	// A standing replacement holds one slot for its predecessor and successor
+	// together, and neither row is a delete candidate (D3).
+	current, paired := collapseReplacements(t, role.Name, current)
 	desired := t.DesiredReplicas(role)
 	// Replica accounting, not process liveness: a completed headless run
 	// holds its slot (ADR-010). Every other CountAlive caller in the tree
 	// is asking the liveness question and must keep using CountAlive.
-	actual := api.CountReplicaSlots(current)
+	actual := api.CountReplicaSlots(current) + paired
 	var sched api.ScheduleStatus
 	if role.Schedule != nil {
 		// ADR-010 Amendment 1: for a scheduled role only sessions of the
@@ -1464,7 +1572,17 @@ func (c *Controller) planRole(t *api.Team, role *api.Role, generation int64) Rol
 		// arbitrary session: after a role shift that left two seats on a
 		// one-replica role, the new seat lost about half the time
 		// (ArcavenAE/marvel#348).
+		// A standing replacement's slot is in actual, but neither of its rows
+		// is a candidate. Shed no more than the slots the other rows hold, or
+		// the pair's slot is taken out of a row that holds none, such as a
+		// newer failed one (marvel#1853).
 		excess := actual - desired
+		if paired > 0 {
+			excess = min(excess, api.CountReplicaSlots(current))
+		}
+		if excess == 0 {
+			return plan
+		}
 		sortNewestFirst(current)
 		plan.Delete = make([]api.Session, 0, excess)
 		// Bounded by the list as well as the count: actual counts replica
@@ -1574,6 +1692,12 @@ func (c *Controller) applyRolePlan(t *api.Team, role *api.Role, plan RolePlan) {
 			}
 			if i < len(preds) {
 				sess.Predecessor = preds[i]
+			}
+			// A seat that names no predecessor has no mail it is owed, so
+			// director starts it at the head. A scheduled run is not asked:
+			// each firing is a run, not a seat joining its team (MS1).
+			if sess.Predecessor == "" && plan.Firing == "" {
+				sess.DirectorStart = api.DirectorStartHead
 			}
 			// A seat whose views are still building waits for a later tick: the
 			// build runs in the background, never under this lock.
@@ -2216,6 +2340,11 @@ func (c *Controller) initiateShiftLocked(teamKey, role string) error {
 	if t.Shift.Phase != api.ShiftNone {
 		return fmt.Errorf("team %s: shift already in progress (phase: %s)", teamKey, t.Shift.Phase)
 	}
+	// A shift drains every seat outside its generation, which names a standing
+	// replacement's pair (D5).
+	if why, ok := ReplacementRefusal(&t); ok {
+		return fmt.Errorf("team %s: %s; a shift starts when it is done", teamKey, why)
+	}
 	// A pruning team starts no shift, from marvel shift or a trigger, so no
 	// drain can bypass the prune (docs/design/work-prune.md section 5).
 	if t.Pruning != nil {
@@ -2284,16 +2413,16 @@ func (c *Controller) initiateShiftLocked(teamKey, role string) error {
 		// A pending handoff request moves into the shift, for any shift that
 		// covers its role (automatic or operator), so the successor of the
 		// seat that was asked can be told when (design D5 item 4).
-		for _, r := range roles {
-			req, ok := live.ShiftRequests[r]
-			if !ok {
+		for _, key := range slices.Sorted(maps.Keys(live.ShiftRequests)) {
+			req := live.ShiftRequests[key]
+			if !slices.Contains(roles, req.Role) {
 				continue
 			}
 			if live.Shift.HandoffRequests == nil {
 				live.Shift.HandoffRequests = make(map[string]api.ShiftRequest)
 			}
-			live.Shift.HandoffRequests[r] = req
-			delete(live.ShiftRequests, r)
+			live.Shift.HandoffRequests[key] = req
+			delete(live.ShiftRequests, key)
 			c.handoffProbes.forget(req.Session)
 			delete(c.missingEmitted, req.Session)
 			delete(c.stuckEmitted, req.Session)
@@ -2382,33 +2511,26 @@ roles:
 			continue
 		}
 		conds := role.Shift.Conditions()
-		req, pending := t.ShiftRequests[role.Name]
-		// A manual request names no condition: an operator asked, so the policy
-		// cannot have removed the cause, and it is advanced on a role that
-		// declares no automatic trigger at all (marvel#1447).
-		manual := pending && req.Cause == api.HandoffCauseManual
-		if pending && !manual && !hasCondition(conds, req.Cause) {
-			// The policy that asked no longer declares the cause.
-			c.dropShiftRequest(t, role.Name, holdReasonPolicyRemoved)
-			pending = false
-		}
-		if len(conds) == 0 && !manual {
-			continue
-		}
-		if pending {
-			if c.advanceShiftRequest(t, role, req, now) {
-				return
-			}
-			_, pending = t.ShiftRequests[role.Name]
-		}
-		for _, cond := range conds {
-			// A pending request holds the role's one slot (design D6): both
-			// causes ask the same seat for the same handoff and shift only on
-			// its marker, so a second request would only reset the window and
-			// clear an escalation that stays until the supervisor decides.
-			if pending {
+		// Each seat's request moves on by itself: a role may hold several
+		// (docs/design/per-seat-replace.md D8).
+		for _, key := range slices.Sorted(maps.Keys(t.ShiftRequests)) {
+			req, ok := t.ShiftRequests[key]
+			if !ok || req.Role != role.Name {
 				continue
 			}
+			// A request no condition asked for (askedWithoutCondition) is kept
+			// whatever the policy declares, and advanced on a role that declares
+			// no automatic trigger at all (marvel#1447).
+			if !askedWithoutCondition(req.Cause) && !hasCondition(conds, req.Cause) {
+				// The policy that asked no longer declares the cause.
+				c.dropShiftRequest(t, key, holdReasonPolicyRemoved)
+				continue
+			}
+			if c.advanceShiftRequest(t, role, req, now) {
+				return // a role shift started, and a team starts one at a time
+			}
+		}
+		for _, cond := range conds {
 			switch cond.On {
 			case api.ShiftTriggerContextPressure:
 				sessKey, tokens, limit, ok := c.firstSessionOverRemainder(t, role, cond.HeadroomTokens)
@@ -2422,11 +2544,17 @@ roles:
 				// Handoff-first (marvel#442, the operator's ruling of 2026-10-04):
 				// no handoff is worse than autocompaction, so pressure asks and
 				// never shifts by itself.
+				// Tokens are measured even when the harness's percentage is in
+				// doubt, so they arm the trigger, and the detail says so.
+				doubt := ""
+				if sess.ContextInDoubt {
+					doubt = " (context percentage in doubt)"
+				}
 				c.requestHandoff(t, role, cond, sess, handoffAsk{
 					notice: pressureNotice,
 					origin: NoticeContextPressure,
-					detail: fmt.Sprintf("session %s at %d/%d tokens, remainder %d <= headroom %d",
-						sessKey, tokens, limit, limit-tokens, cond.HeadroomTokens),
+					detail: fmt.Sprintf("session %s at %d/%d tokens, remainder %d <= headroom %d%s",
+						sessKey, tokens, limit, limit-tokens, cond.HeadroomTokens, doubt),
 				}, now)
 				continue roles
 			case api.ShiftTriggerMaxAge:
@@ -2444,6 +2572,21 @@ roles:
 			}
 		}
 	}
+}
+
+// askedWithoutCondition reports whether a handoff request's cause is one no
+// shift condition declares: an operator asked (manual), or a seat's refused bus
+// credential was repaired (docs/design/bus-credential-reports.md). A policy
+// cannot have removed such a cause.
+func askedWithoutCondition(cause string) bool {
+	return cause == api.HandoffCauseManual || cause == api.HandoffCauseBusRepaired
+}
+
+// shiftsRole reports whether a request's marker shifts the whole role rather
+// than replacing the one seat asked: a manual role shift, or a repaired bus
+// credential.
+func shiftsRole(req api.ShiftRequest) bool {
+	return !req.Replace && askedWithoutCondition(req.Cause)
 }
 
 func hasCondition(conds []api.ShiftCondition, on string) bool {
@@ -2491,7 +2634,8 @@ func (c *Controller) firstSessionOverRemainder(t *api.Team, role *api.Role, head
 	now := c.nowUTC()
 	for i := range live {
 		s := &live[i]
-		if s.ContextLimit <= 0 {
+		// A seat with a request or in a replacement is never selected again (D7).
+		if s.ContextLimit <= 0 || seatBusy(t, s.Key()) {
 			continue
 		}
 		// A reading older than the bound, or never stamped, is not the
@@ -2682,7 +2826,6 @@ func (c *Controller) shiftLaunch(t *api.Team, role *api.Role) {
 		predecessors := aliveSessions(sessionsOutsideGeneration(
 			c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role.Name), t.Generation))
 		sortNewestFirst(predecessors)
-		req := t.Shift.HandoffRequests[role.Name]
 		// Create remaining new-gen sessions. nextIndex counts all states,
 		// so a dead row keeps its index and the replacement gets a fresh,
 		// non-colliding one.
@@ -2700,7 +2843,7 @@ func (c *Controller) shiftLaunch(t *api.Team, role *api.Role) {
 			}
 			if i < len(predecessors) {
 				sess.Predecessor = predecessors[len(predecessors)-1-i].Key()
-				if req.Session == sess.Predecessor {
+				if req, ok := t.Shift.HandoffRequests[sess.Predecessor]; ok {
 					sess.HandoffRequestedAt = req.RequestedAt
 				}
 			}
@@ -2922,7 +3065,8 @@ func sortNewestFirst(sessions []api.Session) {
 	})
 }
 
-// nextIndex finds the next available index for a role's sessions within a generation.
+// nextIndex finds the next available index for a role's sessions within a
+// generation, skipping the names standing replacements have reserved.
 func (c *Controller) nextIndex(t *api.Team, role *api.Role, generation int64) int {
 	current := c.store.ListSessionsByTeamRoleGeneration(t.Workspace, t.Name, role.Name, generation)
 	prefix := fmt.Sprintf("%s-%s-g%d-", t.Name, role.Name, generation)
@@ -2933,6 +3077,16 @@ func (c *Controller) nextIndex(t *api.Team, role *api.Role, generation int64) in
 			if idx > max {
 				max = idx
 			}
+		}
+	}
+	// A standing replacement reserves its successor's name before the row
+	// exists, and holds it while a gate or a refused create keeps the row from
+	// being made. Counting rows alone would hand the name out again, to a second
+	// replacement or to the plain spawn (docs/design/per-seat-replace.md D2).
+	for _, e := range t.Replacements {
+		var idx int
+		if _, err := fmt.Sscanf(e.Successor, t.Workspace+"/"+prefix+"%d", &idx); err == nil && idx > max {
+			max = idx
 		}
 	}
 	return max + 1

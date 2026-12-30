@@ -248,6 +248,9 @@ type Config struct {
 	// Watchdog tunes the harness-state watchdog
 	// (docs/design/harness-state-watchdog-p1.md section 3).
 	Watchdog Watchdog `yaml:"watchdog,omitempty"`
+	// Watcher tunes the daemon's watcher (docs/design/
+	// watcher-mail-age-first-slice.md, 2.3).
+	Watcher Watcher `yaml:"watcher,omitempty"`
 	// Display holds client display preferences. Nothing here changes what
 	// a daemon does.
 	Display Display `yaml:"display,omitempty"`
@@ -291,6 +294,33 @@ func (c *Config) WatchdogWindow() (time.Duration, error) {
 	return d, nil
 }
 
+// The watcher's modes. The default is report.
+const (
+	WatcherModeOff    = "off"
+	WatcherModeReport = "report"
+)
+
+// Watcher is the daemon watcher's own settings.
+type Watcher struct {
+	// Mode is off or report. Empty means report, which makes one bounded
+	// local mail read per interactive seat every 60 seconds on a daemon with a
+	// managed bus.
+	Mode string `yaml:"mode,omitempty"`
+}
+
+// WatcherMode returns the configured mode: report when unset, and an error for
+// a word that is neither off nor report.
+func (c *Config) WatcherMode() (string, error) {
+	if c == nil || c.Watcher.Mode == "" {
+		return WatcherModeReport, nil
+	}
+	switch c.Watcher.Mode {
+	case WatcherModeOff, WatcherModeReport:
+		return c.Watcher.Mode, nil
+	}
+	return WatcherModeReport, fmt.Errorf("watcher.mode %q is not off or report", c.Watcher.Mode)
+}
+
 // Cluster defines how to connect to a marvel daemon.
 type Cluster struct {
 	Name     string `yaml:"name"`
@@ -315,6 +345,11 @@ type Cluster struct {
 	// ScheduleHistoryMax caps schedule.history on any role this cluster
 	// applies.
 	ScheduleHistoryMax int `yaml:"schedule_history_max,omitempty"`
+	// ResumeOnBoot and ResumeOnBootWithin are the cluster's resume-on-boot
+	// setting and its freshness window (docs/design/resume-on-boot.md section
+	// 2.5). Read them through ResumeOnBootEnabled and ResumeOnBootWindow.
+	ResumeOnBoot       *bool  `yaml:"resume_on_boot,omitempty"`
+	ResumeOnBootWithin string `yaml:"resume_on_boot_within,omitempty"`
 	// HostVitals turns on the host vitals sampler (docs/design/host-vitals.md):
 	// swap and memory pressure read once a minute and reported, nothing acted
 	// on. Unset is off.
@@ -689,6 +724,12 @@ type Bus struct {
 	Seat *Seat `yaml:"seat,omitempty"`
 	// Hub, when set, makes the broker a leaf of the global tier.
 	Hub *Hub `yaml:"hub,omitempty"`
+	// LeafClass is the class of this cluster's hub leaf. Empty is a plain
+	// leaf. LeafClassDirector marks the one cluster whose broker also
+	// carries the director seat, so the seat user gets the director's hub
+	// grants. Any other value is refused, and so is the class without a seat
+	// and a hub.
+	LeafClass string `yaml:"leaf_class,omitempty"`
 	// HubMonitor is the loopback address of a hub's monitor, read by this
 	// cluster when it shares the hub's host (aae-orc-stqn9). HubExpectedLeafs
 	// names the clusters it expects the hub to list.
@@ -699,6 +740,9 @@ type Bus struct {
 	// can declare a role global only if the operator's config names it here.
 	GlobalRoles []string `yaml:"global_roles,omitempty"`
 }
+
+// LeafClassDirector is the one known bus.leaf_class value.
+const LeafClassDirector = "leaf-director"
 
 // Seat names the workspace and team the director seat lives in, both
 // subject tokens (R-76). The team names the broker user's subtree, not a
@@ -956,6 +1000,12 @@ func ValidateBus(cluster string, b *Bus) error {
 			errs = append(errs, fmt.Errorf("%w: cluster %q: hub.ca_file %q must be an absolute path (or ~-relative); the broker resolves it, not the daemon", ErrInvalidBus, cluster, b.Hub.CAFile))
 		}
 	}
+	if b.LeafClass != "" && b.LeafClass != LeafClassDirector {
+		errs = append(errs, fmt.Errorf("%w: cluster %q: leaf_class %q is not a known class; write %s or leave it out", ErrInvalidBus, cluster, b.LeafClass, LeafClassDirector))
+	}
+	if b.LeafClass == LeafClassDirector && (b.Seat == nil || b.Hub == nil) {
+		errs = append(errs, fmt.Errorf("%w: cluster %q: leaf_class %s needs both seat and hub; without them it grants nothing", ErrInvalidBus, cluster, b.LeafClass))
+	}
 	if b.HubMonitor != "" {
 		if err := checkHubMonitor(b.HubMonitor); err != nil {
 			errs = append(errs, fmt.Errorf("%w: cluster %q: hub_monitor: %v", ErrInvalidBus, cluster, err))
@@ -1032,6 +1082,8 @@ type ResolvedBus struct {
 	// HubMonitor and HubExpectedLeafs are the Bus fields of the same names.
 	HubMonitor       string
 	HubExpectedLeafs []string
+	// LeafClass is the Bus field of the same name.
+	LeafClass string
 	// HubURLs is every hub address, in order; HubURL is its first entry.
 	HubURLs []string
 	// HubCAFile is ~-expanded, since the broker process reads it.
@@ -1057,6 +1109,7 @@ func (b *Bus) Resolve(stateDir string) ResolvedBus {
 		Mode: mode, Managed: mode == service.ModeManaged,
 		Listen: b.Listen, URL: b.URL, StoreDir: b.StoreDir, Seat: b.Seat,
 		GlobalRoles: b.GlobalRoles,
+		LeafClass:   b.LeafClass,
 	}
 	// Resolve does not validate: a value ValidateBus refuses resolves to no
 	// cap rather than to a guess.
@@ -1208,6 +1261,9 @@ func (c *Config) Validate() error {
 		}
 		if _, err := cl.SeatEnvSpec(); err != nil {
 			errs = append(errs, err)
+		}
+		if _, err := cl.ResumeOnBootWindow(); err != nil {
+			errs = append(errs, fmt.Errorf("cluster %q: %w", cl.Name, err))
 		}
 	}
 	return errors.Join(errs...)
@@ -1446,4 +1502,53 @@ func checkHubMonitor(addr string) error {
 		return nil
 	}
 	return fmt.Errorf("%q is not a loopback address; the monitor is read from the hub's own host", addr)
+}
+
+// DefaultResumeOnBootWindow is the freshness bound when a cluster sets none
+// (operator ruling 2026-11-23, docs/design/resume-on-boot.md section 5, S2).
+const DefaultResumeOnBootWindow = 7 * 24 * time.Hour
+
+// ResumeOnBootEnabled reports the cluster's resume-on-boot setting
+// (docs/design/resume-on-boot.md section 2.5): on unless the cluster sets it
+// off. A cluster set off is a hard lock that no team or role setting lifts.
+func (c *Cluster) ResumeOnBootEnabled() bool {
+	return c == nil || c.ResumeOnBoot == nil || *c.ResumeOnBoot
+}
+
+// ResumeOnBootWindow is the freshness bound for resume on boot: the cluster's
+// resume_on_boot_within, or 7 days when unset or blank. A value that is not a
+// positive duration is an error. It reads whole days ("3d") as well as the
+// units time.ParseDuration knows.
+func (c *Cluster) ResumeOnBootWindow() (time.Duration, error) {
+	if c == nil {
+		return DefaultResumeOnBootWindow, nil
+	}
+	raw := strings.TrimSpace(c.ResumeOnBootWithin)
+	if raw == "" {
+		return DefaultResumeOnBootWindow, nil
+	}
+	var d time.Duration
+	if days, ok := strings.CutSuffix(raw, "d"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil {
+			return 0, fmt.Errorf("resume_on_boot_within %q is not a positive duration", raw)
+		}
+		// A count outside 1 to this bound is no window. Past the bound, and
+		// below its negative, the 64-bit nanosecond total wraps, and a wrap can
+		// land on a positive value that reads as a valid window.
+		if n <= 0 || n > int(math.MaxInt64/int64(24*time.Hour)) {
+			return 0, fmt.Errorf("resume_on_boot_within %q is not a positive duration", raw)
+		}
+		d = time.Duration(n) * 24 * time.Hour
+	} else {
+		parsed, err := time.ParseDuration(raw)
+		if err != nil {
+			return 0, fmt.Errorf("resume_on_boot_within %q is not a positive duration", raw)
+		}
+		d = parsed
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("resume_on_boot_within %q is not a positive duration", raw)
+	}
+	return d, nil
 }

@@ -31,8 +31,9 @@ type Snapshot struct {
 	TokensObserved int
 	// TokensMetered is false when no Reader was available at all.
 	TokensMetered bool
-	// TokensPartial marks an incomplete total: some contributing session
-	// was never observed, so the figure is a floor.
+	// TokensPartial marks an incomplete total: some contributing session was
+	// never observed, or its count fell behind its run, so the figure is a
+	// floor.
 	TokensPartial bool
 	// TokensSeen is how many sessions (live plus ended) the meter knows
 	// about for this team. Zero with a zero Since means nothing has been
@@ -412,7 +413,7 @@ func tokenClause(limit int, s Snapshot) ClauseResult {
 	}
 	var notes []string
 	if s.TokensPartial {
-		notes = append(notes, "partial: some sessions unobserved, so this is a floor")
+		notes = append(notes, "partial: some sessions unobserved or behind, so this is a floor")
 	}
 	if s.TokensSuspect {
 		notes = append(notes, "suspect: the meter reported a cumulation violation, so this may be inflated")
@@ -459,8 +460,10 @@ type Row struct {
 	AccountWindow string     `json:"account_window,omitempty"`
 	Reading       string     `json:"reading,omitempty"`
 	ResetsAt      *time.Time `json:"resets_at,omitempty"`
-	// ReadingAgeSeconds is how old a stale reading is, on the daemon's clock.
-	// It is set only on a stale row, where Observed holds the last value.
+	// ReadingAgeSeconds is how old the reading is, on the daemon's clock, on a
+	// fresh or a stale row. It is omitted when 0, so a fresh reading of age 0 is
+	// told from a none row only by Reading. On a stale row Observed holds the
+	// last value.
 	ReadingAgeSeconds int64 `json:"reading_age_seconds,omitempty"`
 	// ObservedPercent is the used percentage as the daemon read it, for a fresh
 	// or stale row whose window reported one. Observed is that value rounded; this

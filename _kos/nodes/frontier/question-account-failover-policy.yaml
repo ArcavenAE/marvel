@@ -15,9 +15,10 @@ content: |
 
   The design is docs/design/account-failover-policy.md. In short: manifest
   sections `accounts` and `failovers`; a per-policy `dry-run` or `enabled`
-  mode; a default action `relogin` (same team, the next seat spawns on the
-  other login after a handoff shift) and a `swap-team` action for stand-by
-  mirrors; failback `auto`, `alert` or `none`; never act on a stale or
+  mode; a default action `swap-team` (a mirror team takes over; a policy
+  that names no mirror is refused at parse) and a `relogin` action a policy
+  names (same team, the next seat spawns on the other login after a handoff
+  shift); failback `auto`, `alert` or `none`; never act on a stale or
   missing reading of a metered account.
 
   OPEN, and what would close each:

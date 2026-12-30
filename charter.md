@@ -5,8 +5,8 @@
 > `elem-runtime-names-harness`, `elem-staged-activation-upgrades`,
 > `elem-handoff-schema-ownership`) plus the refreshed
 > `elem-runtime-adapter-framework` are authoritative; the rulings behind
-> them are recorded in orc `docs/marvel-remap-2026-08.md` and orc
-> `docs/roadmap.md`. Two sections below lag those nodes: **B1** still
+> them are recorded outside this repository, in the remap record and the
+> roadmap. Two sections below lag those nodes: **B1** still
 > presents the k8s mapping as the governing frame (the agentic resource
 > matrix is the frame; k8s is a mechanics footnote per the demotion record
 > in `elem-k8s-resource-model`), and **B8** still says three runtime
@@ -29,7 +29,7 @@ Last updated: 2026-04-13 (session-017: runtime adapters, mrvl://, release pipeli
 Resource types map k8s concepts to agent orchestration: Workspace (namespace),
 Session (pod), Runtime (container image), Team (deployment), Endpoint (service),
 Pack (configmap), Host (node). TOML manifests, reconciliation loop.
-Evidence: implemented and working in MVP. ADR: aae-orc decisions/adr-003.
+Evidence: implemented and working in MVP. See ADR-003.
 
 ### B2: tmux as Session Substrate
 Agents are processes in tmux panes. Start, stop, restart, health check, capture
@@ -45,7 +45,7 @@ Evidence: tested with both forestage and bare claude CLI.
 Resource types, tmux driver, session manager, team reconciler, daemon, CLI,
 simulator with context pressure monitoring and Lua supervisor scripting. Single-host,
 in-memory state.
-Evidence: marvel-mvp-probe (aae-orc sprint/rd/), 2 probe cycles complete.
+Evidence: marvel-mvp-probe (a sprint record outside this repository), 2 probe cycles complete.
 
 ### B5: Heterogeneous Team Model
 Teams contain multiple roles, each with its own runtime and replica count.

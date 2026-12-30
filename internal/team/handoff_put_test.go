@@ -97,7 +97,7 @@ func (f *putFixture) req() api.ShiftRequest {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return team.ShiftRequests[testShiftRole]
+	return soleRequest(team)
 }
 
 func (f *putFixture) count(kind events.Kind) int {
@@ -257,9 +257,9 @@ func TestPutHandoffRefusals(t *testing.T) {
 		}, ErrHandoffNotRequested},
 		{"an escalated request", func(f *putFixture) (string, string) {
 			if err := f.store.UpdateTeam(f.team, func(live *api.Team) error {
-				r := live.ShiftRequests[testShiftRole]
+				r := soleRequest(*live)
 				r.Escalated = true
-				live.ShiftRequests[testShiftRole] = r
+				live.ShiftRequests[r.Session] = r
 				return nil
 			}); err != nil {
 				f.t.Fatal(err)
@@ -286,9 +286,9 @@ func TestPutHandoffRefusals(t *testing.T) {
 		}, ErrHandoffNotRequested},
 		{"a request recorded with no directory identity", func(f *putFixture) (string, string) {
 			if err := f.store.UpdateTeam(f.team, func(live *api.Team) error {
-				r := live.ShiftRequests[testShiftRole]
+				r := soleRequest(*live)
 				r.DirDev, r.DirIno = 0, 0
-				live.ShiftRequests[testShiftRole] = r
+				live.ShiftRequests[r.Session] = r
 				return nil
 			}); err != nil {
 				f.t.Fatal(err)
@@ -477,7 +477,7 @@ func TestPutHandoffWritesWithoutHoldingTheControllerLock(t *testing.T) {
 func (f *putFixture) dropRequest() {
 	f.t.Helper()
 	if err := f.store.UpdateTeam(f.team, func(live *api.Team) error {
-		delete(live.ShiftRequests, testShiftRole)
+		delete(live.ShiftRequests, soleRequest(*live).Session)
 		return nil
 	}); err != nil {
 		f.t.Fatal(err)
@@ -495,9 +495,9 @@ func TestPutHandoffRemovesItsFileWhenTheRequestChangesDuringTheWrite(t *testing.
 		{"dropped", func(f *putFixture) { f.dropRequest() }, ErrHandoffNotRequested},
 		{"escalated", func(f *putFixture) {
 			if err := f.store.UpdateTeam(f.team, func(live *api.Team) error {
-				r := live.ShiftRequests[testShiftRole]
+				r := soleRequest(*live)
 				r.Escalated = true
-				live.ShiftRequests[testShiftRole] = r
+				live.ShiftRequests[r.Session] = r
 				return nil
 			}); err != nil {
 				f.t.Fatal(err)
@@ -505,9 +505,9 @@ func TestPutHandoffRemovesItsFileWhenTheRequestChangesDuringTheWrite(t *testing.
 		}, ErrHandoffNotRequested},
 		{"asked again at another time", func(f *putFixture) {
 			if err := f.store.UpdateTeam(f.team, func(live *api.Team) error {
-				r := live.ShiftRequests[testShiftRole]
+				r := soleRequest(*live)
 				r.RequestedAt = r.RequestedAt.Add(time.Minute)
-				live.ShiftRequests[testShiftRole] = r
+				live.ShiftRequests[r.Session] = r
 				return nil
 			}); err != nil {
 				f.t.Fatal(err)

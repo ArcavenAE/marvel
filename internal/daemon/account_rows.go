@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/admission"
@@ -31,6 +32,12 @@ var harnessRuntimes = map[string]bool{
 	"opencode":  false,
 }
 
+// Row states of an account window that a team row never carries.
+const (
+	rowStateUnknown     = "unknown"
+	rowStateResetPassed = "reset-passed"
+)
+
 const (
 	noteNoReading     = "no reading received for this account"
 	noteUnverifiedSrc = "no reading received; this harness is not known to report limits"
@@ -49,7 +56,18 @@ func accountRows(readings *api.AccountReadings, sessions []api.Session, now time
 // accountRowsAt is accountRows with the cluster's warning level: a fresh
 // window at or over it reads near-limit in STATE. Level 0 is off.
 func accountRowsAt(readings *api.AccountReadings, sessions []api.Session, now time.Time, warnLevel int) []admission.Row {
+	return accountRowsWith(readings, sessions, nil, now, warnLevel)
+}
+
+// accountRowsWith is accountRowsAt with the declared accounts (I-690 AL4). A
+// declared account is in the set of accounts whether or not a seat or a reading
+// is on it, so its row never vanishes with its last seat. Its key is the key a
+// seat on the same login has, so the two share one row, and a row with no
+// reading names the declared account in its note.
+func accountRowsWith(readings *api.AccountReadings, sessions []api.Session, declared []api.Account, now time.Time, warnLevel int) []admission.Row {
 	seen := map[api.AccountKey]bool{}
+	names := map[api.AccountKey][]string{}
+	schedules := map[api.AccountKey][]api.AccountSchedule{}
 	unverified := map[api.AccountKey]bool{}
 	var keys []api.AccountKey
 	add := func(k api.AccountKey) {
@@ -60,6 +78,16 @@ func accountRowsAt(readings *api.AccountReadings, sessions []api.Session, now ti
 	}
 	for _, k := range readings.Keys() {
 		add(k)
+	}
+	for _, a := range declared {
+		k := a.AccountKey()
+		add(k)
+		label := a.Name
+		if !a.Metered {
+			label += " (not metered)"
+		}
+		names[k] = append(names[k], label)
+		schedules[k] = append(schedules[k], a.Windows...)
 	}
 	for i := range sessions {
 		if _, harness := harnessRuntimes[sessions[i].Runtime.Name]; harness && sessions[i].State.CountsAsAlive() {
@@ -79,10 +107,22 @@ func accountRowsAt(readings *api.AccountReadings, sessions []api.Session, now ti
 			State: "-", Account: k.String(), Reading: string(state),
 		}
 		if state == api.ReadingNone {
+			base.State = rowStateUnknown
 			base.AccountWindow = "-"
 			base.Note = noteNoReading
 			if unverified[k] {
 				base.Note = noteUnverifiedSrc
+			}
+			if declared := names[k]; len(declared) > 0 {
+				sort.Strings(declared)
+				base.Note = "declared account " + strings.Join(declared, ", ") + ": " + base.Note
+			}
+			// A declared schedule gives each of its windows a row with the reset
+			// marvel computed and no figure: a window with no reader is unknown,
+			// never 0%.
+			if rows := scheduledRows(base, schedules[k], nil, now); len(rows) > 0 {
+				out = append(out, rows...)
+				continue
 			}
 			out = append(out, base)
 			continue
@@ -90,11 +130,19 @@ func accountRowsAt(readings *api.AccountReadings, sessions []api.Session, now ti
 		wins := append([]api.AccountWindow(nil), reading.Windows...)
 		sort.Slice(wins, func(i, j int) bool { return wins[i].Name < wins[j].Name })
 		for _, w := range wins {
+			if w.UsedPercent == nil {
+				// A window with no percentage (a dollar window) has no row here: a
+				// row would print it as 0%. It is read from the readings store.
+				continue
+			}
 			r := base
 			r.AccountWindow = w.Name
 			if !w.ResetsAt.IsZero() {
 				t := w.ResetsAt
 				r.ResetsAt = &t
+			} else if at, ok := scheduledResetOf(schedules[k], w.Name, now); ok {
+				// A reading with no reset of its own takes the declared schedule's.
+				r.ResetsAt = &at
 			}
 			if w.UsedPercent != nil {
 				// Observed is the rounded value for a client that reads only it;
@@ -107,14 +155,22 @@ func accountRowsAt(readings *api.AccountReadings, sessions []api.Session, now ti
 					// The last value and how old it is, on this clock; STATE says the
 					// reading is stale, whatever the value was.
 					r.State = string(api.ReadingStale)
-					r.ReadingAgeSeconds = int64(now.Sub(reading.At).Seconds())
 				case warnLevel > 0 && *w.UsedPercent >= float64(warnLevel):
 					r.State = accountWarnState
 				}
 			}
+			// How old the reading is, fresh or stale, on this clock.
+			r.ReadingAgeSeconds = int64(now.Sub(reading.At).Seconds())
+			// A reset time that has come is its own state. The percent stays as the
+			// last value before the reset and is never current, whatever its age.
+			if api.WindowResetPassed(w.ResetsAt, reading.At, now, 0) {
+				r.State = rowStateResetPassed
+			}
 			r.Note = fmt.Sprintf("reading from %s at %s", reading.Session, reading.At.UTC().Format(time.RFC3339))
 			out = append(out, r)
 		}
+		// A scheduled window the reading does not carry still has its row.
+		out = append(out, scheduledRows(base, schedules[k], reading.Windows, now)...)
 	}
 	return out
 }
@@ -131,6 +187,7 @@ func (d *Daemon) recordAccountLimits(req api.AccountLimitsRequest, now time.Time
 		d.noteRefusedAccountReport(req, err)
 		return daemonrpc.Response{Error: fmt.Sprintf("account.limits: %v", err)}
 	}
+	d.clearRefusal(sess.Key())
 	key := api.AccountKeyOf(sess)
 	var stored bool
 	if req.ObservedAt.IsZero() {
@@ -197,6 +254,9 @@ func (d *Daemon) noteRefusedAccountReport(req api.AccountLimitsRequest, err erro
 		cause, msg = "account-unbound", "account.limits refused: the session record carries no token, so the reading cannot be bound to it; restart it"
 	case errors.Is(err, api.ErrHeartbeatUnauthorized) && req.SessionToken == "":
 		cause, msg = "account-no-token", "account.limits refused: no token presented while the session carries one, so its producer is not sending MARVEL_HEARTBEAT_TOKEN"
+		if named, path := d.noteNoTokenRefusal(req.Session, time.Now()); named != "" {
+			cause, msg = named, msg+"; "+refusalDetail(named, path)
+		}
 	case errors.Is(err, api.ErrHeartbeatUnauthorized):
 		cause, msg = "account-stale-token", "account.limits refused: the token does not match the session named; see 'marvel orphans'"
 	default:
@@ -276,6 +336,48 @@ func (d *Daemon) accountReadingRows(account string, sinceSeconds int64, now time
 	out := d.accountSeries.Recent(account, from)
 	if out == nil {
 		out = []api.AccountSample{}
+	}
+	return out
+}
+
+// scheduledResetOf is the next reset of the declared window of that name.
+func scheduledResetOf(sched []api.AccountSchedule, name string, now time.Time) (time.Time, bool) {
+	for _, w := range sched {
+		if w.Name != name {
+			continue
+		}
+		if next, _, err := api.ScheduledReset(w.Duration, now); err == nil {
+			return next, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// scheduledRows builds the rows of declared windows that no reading carries:
+// reading none, state unknown, the computed reset, no figure.
+func scheduledRows(base admission.Row, sched []api.AccountSchedule, held []api.AccountWindow, now time.Time) []admission.Row {
+	var out []admission.Row
+	sorted := append([]api.AccountSchedule(nil), sched...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].Name < sorted[j].Name })
+	for _, w := range sorted {
+		carried := false
+		for _, h := range held {
+			carried = carried || h.Name == w.Name
+		}
+		next, ok := scheduledResetOf(sched, w.Name, now)
+		if carried || !ok {
+			continue
+		}
+		r := base
+		r.Reading, r.State, r.AccountWindow = string(api.ReadingNone), rowStateUnknown, w.Name
+		r.ResetsAt = &next
+		r.Note = base.Note
+		if r.Note == "" || r.Note == noteNoReading {
+			r.Note = "declared schedule " + w.Duration + "; no reading, so used is unknown"
+		} else {
+			r.Note += "; declared schedule " + w.Duration + ", used unknown"
+		}
+		out = append(out, r)
 	}
 	return out
 }

@@ -13,7 +13,7 @@ Client-side (on your machine, for connecting to a daemon):
   marvel keys doctor            # audit and fix ~/.marvel/ permissions
 
 Daemon-side (on the machine running marvel daemon):
-  marvel keys authorize <file>  # add a client's pubkey (--scope admin|credential-push)
+  marvel keys authorize <file>  # add a client's pubkey (--scope admin|credential-push|file)
   marvel keys authorized        # list authorized clients and their scope
   marvel keys revoke <fp>       # remove a client by fingerprint
   marvel keys host-fingerprint  # print this daemon's host key fingerprint

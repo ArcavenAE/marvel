@@ -34,7 +34,11 @@ func figureOf(windows []api.AccountWindow) string {
 		if w.UsedPercent != nil {
 			pct = *w.UsedPercent
 		}
-		fmt.Fprintf(&b, "%s|%v|%d;", w.Name, pct, w.ResetsAt.Unix())
+		used := -1.0
+		if w.Used != nil {
+			used = *w.Used
+		}
+		fmt.Fprintf(&b, "%s|%v|%v|%d;", w.Name, pct, used, w.ResetsAt.Unix())
 	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:])

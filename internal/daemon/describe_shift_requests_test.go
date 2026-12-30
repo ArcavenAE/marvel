@@ -26,8 +26,9 @@ func TestDescribeTeamShowsPendingShiftRequestAgeAndDelivery(t *testing.T) {
 	asked := time.Now().Add(-3 * time.Hour)
 	if err := d.store.UpdateTeam(teamKey, func(live *api.Team) error {
 		live.ShiftRequests = map[string]api.ShiftRequest{
-			"board-refresh": {
+			"reqdesc/timers-reqdesc-board-refresh-g1-0": {
 				Session:           "reqdesc/timers-reqdesc-board-refresh-g1-0",
+				Role:              "board-refresh",
 				Cause:             api.ShiftTriggerMaxAge,
 				RequestedAt:       asked,
 				Escalated:         true,
@@ -62,9 +63,9 @@ func TestDescribeTeamShowsPendingShiftRequestAgeAndDelivery(t *testing.T) {
 	// A delivered escalation shows its count and when it last went.
 	sent := asked.Add(time.Hour)
 	if err := d.store.UpdateTeam(teamKey, func(live *api.Team) error {
-		req := live.ShiftRequests["board-refresh"]
+		req := live.ShiftRequests["reqdesc/timers-reqdesc-board-refresh-g1-0"]
 		req.DeliveredCount, req.LastDeliveredAt = 2, sent
-		live.ShiftRequests["board-refresh"] = req
+		live.ShiftRequests["reqdesc/timers-reqdesc-board-refresh-g1-0"] = req
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -92,7 +93,7 @@ func TestDescribeTeamShowsWhenAShiftRequestEscalated(t *testing.T) {
 	seed := func(req api.ShiftRequest) map[string]any {
 		t.Helper()
 		if err := d.store.UpdateTeam(teamKey, func(live *api.Team) error {
-			live.ShiftRequests = map[string]api.ShiftRequest{"board-refresh": req}
+			live.ShiftRequests = map[string]api.ShiftRequest{req.Session: req}
 			return nil
 		}); err != nil {
 			t.Fatal(err)
@@ -105,7 +106,7 @@ func TestDescribeTeamShowsWhenAShiftRequestEscalated(t *testing.T) {
 		return r
 	}
 
-	base := api.ShiftRequest{Session: "reqesc/timers-reqesc-board-refresh-g1-0", Cause: api.ShiftTriggerMaxAge, RequestedAt: asked}
+	base := api.ShiftRequest{Session: "reqesc/timers-reqesc-board-refresh-g1-0", Role: "board-refresh", Cause: api.ShiftTriggerMaxAge, RequestedAt: asked}
 	if r := seed(base); r["escalated_at"] != nil {
 		t.Errorf("a request not yet escalated shows escalated_at = %v, want none", r["escalated_at"])
 	}

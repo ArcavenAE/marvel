@@ -64,6 +64,12 @@ that would decide it alone.
    access surface is the harness's OAuth store is one bug away from
    violating marvel's own advertised auth boundary. A capture-pane scrape
    physically cannot reach a credential; a database handle can.
+   (Correction, 2026-12-23: the SOUL §3 wording above is superseded. Under
+   SOUL §3 and ADR-009, marvel core may hold third-party bearer material in
+   memory while running; at rest, it, or the key that decrypts it, lives only
+   in an operator-owned store marvel cannot write. marvel core may also broker:
+   ask a vault to mint a short-lived scoped credential and hand that on. The
+   point about reading another tool's credential store is unchanged.)
 
 Consent failure is the user's decision to make. Schema failure is the
 vendor's. SOUL §1 says marvel owns the first and must not pretend to own

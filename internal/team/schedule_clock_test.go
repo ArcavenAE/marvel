@@ -299,11 +299,35 @@ func TestScheduleRecoveryRunsAtMostOnce(t *testing.T) {
 	})
 }
 
+// recoveryTickBudget is the wall-clock time the recovery tick of a week-old
+// minutely schedule may take. The walk it guards against costs about eight
+// seconds on an idle host and only more on a loaded one, so half of that still
+// fails it on any host, while a tick that took 1.58s in a loaded race run
+// passes.
+const recoveryTickBudget = 4 * time.Second
+
+// recoveryWithinBudget reports whether a measured recovery tick met the budget.
+func recoveryWithinBudget(took time.Duration) bool { return took <= recoveryTickBudget }
+
+// TestRecoveryTickBudgetLeavesRoomForASlowHost simulates a slow host with
+// durations instead of load: the tick measured 1.58s in a 423s race run of the
+// whole module (a pre-push hook), and that is a loaded host, not a regression.
+// The walk this test guards against costs about eight seconds on an idle host
+// and more on a loaded one, so it must still fail the budget.
+func TestRecoveryTickBudgetLeavesRoomForASlowHost(t *testing.T) {
+	if !recoveryWithinBudget(1580 * time.Millisecond) {
+		t.Errorf("a recovery tick of 1.58s on a loaded host fails the %v budget", recoveryTickBudget)
+	}
+	if recoveryWithinBudget(8 * time.Second) {
+		t.Errorf("a recovery tick of 8s, the cost of one NextFiring per missed minute, passes the %v budget", recoveryTickBudget)
+	}
+}
+
 // TestRecoveryOfAMinutelyScheduleIsQuick is review finding 1 on #650: the
 // recovery walk runs under the store lock, so it must not cost one
 // NextFiring per missed due time. A week down is 10,079 missed minutes,
-// about eight seconds of forward walking; the tick must take well under a
-// second and still report the exact count.
+// about eight seconds of forward walking; the tick must finish within
+// recoveryTickBudget, half of that, and still report the exact count.
 func TestRecoveryOfAMinutelyScheduleIsQuick(t *testing.T) {
 	start := time.Date(2026, 10, 1, 6, 0, 0, 0, time.UTC)
 	minutely := func(p *api.SchedulePolicy) { p.Cron = "* * * * *" }
@@ -312,8 +336,8 @@ func TestRecoveryOfAMinutelyScheduleIsQuick(t *testing.T) {
 	r.clock.Advance(7 * 24 * time.Hour)
 	began := time.Now()
 	r.ctrl.ReconcileOnce()
-	if took := time.Since(began); took > time.Second {
-		t.Fatalf("the recovery tick took %v, want well under a second", took)
+	if took := time.Since(began); !recoveryWithinBudget(took) {
+		t.Fatalf("the recovery tick took %v, want within %v", took, recoveryTickBudget)
 	}
 	evs := r.kind(events.KindScheduleFired)
 	if len(evs) != 1 || !strings.Contains(evs[0].Message, "missed 10079") {

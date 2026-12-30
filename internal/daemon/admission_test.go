@@ -33,6 +33,7 @@ func newHandlerDaemon(t *testing.T) *Daemon {
 
 func applyManifest(t *testing.T, d *Daemon, manifest string) daemonrpc.Response {
 	t.Helper()
+	requireSandboxExec(t)
 	params, err := json.Marshal(map[string]any{"manifest_data": []byte(manifest)})
 	if err != nil {
 		t.Fatalf("marshal apply params: %v", err)
@@ -273,7 +274,7 @@ teams:
           command: sleep
           args: ["300"]
 `,
-			wantErr:   "no role runs a stream-capable harness in headless mode",
+			wantErr:   "no role runs a metered harness in headless mode",
 			workspace: "mutebudget",
 		},
 		{
@@ -297,8 +298,30 @@ teams:
           mode: headless
           prompt: "review the diff"
 `,
-			wantErr:   "no role runs a stream-capable harness in headless mode",
+			wantErr:   "no role runs a metered harness in headless mode",
 			workspace: "mutegeneric",
+		},
+		{
+			// It streams, and nothing meters its tokens.
+			name: "a headless goose role is still a mute gate",
+			manifest: `
+workspace:
+  name: mutegoose
+teams:
+  - name: crew
+    budget:
+      max_tokens: 2000000
+    roles:
+      - name: crew
+        replicas: 1
+        runtime:
+          image: goose
+          command: sleep
+          mode: headless
+          prompt: "review the diff"
+`,
+			wantErr:   "no role runs a metered harness in headless mode",
+			workspace: "mutegoose",
 		},
 	}
 	for _, tt := range tests {
@@ -316,6 +339,34 @@ teams:
 				t.Errorf("a refused apply created workspace %q", tt.workspace)
 			}
 		})
+	}
+}
+
+// A headless freehand role was refused here as a mute gate. marvel now meters
+// its tokens from meta.json, so the same manifest is accepted on purpose.
+func TestHandleApplyAcceptsATokenCeilingForFreehand(t *testing.T) {
+	d := newHandlerDaemon(t)
+	resp := applyManifest(t, d, `
+workspace:
+  name: meteredfreehand
+teams:
+  - name: crew
+    budget:
+      max_tokens: 2000000
+    roles:
+      - name: crew
+        replicas: 1
+        runtime:
+          image: freehand
+          command: sleep
+          mode: headless
+          prompt: "review the diff"
+`)
+	if resp.Error != "" {
+		t.Fatalf("expected apply to be accepted, got %q", resp.Error)
+	}
+	if _, err := d.store.GetWorkspace("meteredfreehand"); err != nil {
+		t.Errorf("an accepted apply created no workspace: %v", err)
 	}
 }
 
@@ -530,5 +581,48 @@ func TestAdmissionSnapshotReportsUnobservedSessions(t *testing.T) {
 	// of them and the total is a floor rather than a small number.
 	if !snap.TokensPartial {
 		t.Error("three unobserved live sessions did not mark the total partial")
+	}
+}
+
+// TestHandleGetFailovers: a manifest's failover policy is stored by apply and
+// listed by get failovers, with its mode, in dry-run by default (I-1076 FO3).
+func TestHandleGetFailovers(t *testing.T) {
+	d := newHandlerDaemon(t)
+	manifest := `
+workspace:
+  name: fover
+accounts:
+- name: ultra-a
+  harness: claude
+- name: enterprise
+  harness: claude
+  metered: false
+teams:
+- name: alpha
+  roles:
+  - name: supervisor
+    replicas: 0
+    runtime:
+      image: claude
+      command: sleep
+failovers:
+- name: alpha-off-ultra
+  scope: {team: alpha}
+  accounts: [ultra-a, enterprise]
+  action: relogin
+`
+	if resp := applyManifest(t, d, manifest); resp.Error != "" {
+		t.Fatalf("apply: %s", resp.Error)
+	}
+	resp := d.handleGet(mustMarshal(t, daemonrpc.GetParams{ResourceType: "failovers"}))
+	if resp.Error != "" {
+		t.Fatalf("get failovers: %s", resp.Error)
+	}
+	var got []api.Failover
+	if err := json.Unmarshal(resp.Result, &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(got) != 1 || got[0].Name != "alpha-off-ultra" || got[0].Status() != "dry-run" {
+		t.Fatalf("failovers = %+v, want alpha-off-ultra in dry-run", got)
 	}
 }

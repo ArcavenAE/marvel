@@ -133,28 +133,50 @@ func TestAskBoundsAHungChildAndKillsItsGroup(t *testing.T) {
 	// The harness forks the keychain reader, so the stub forks a grandchild: a
 	// kill of the child alone leaves it running, only a kill of the group ends it.
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	prog := stub(t, `sleep 30 & echo $! > `+pidFile+`; wait`)
+	// The first sleep stands in for a loaded host, where the shell takes a
+	// while to start the grandchild.
+	prog := stub(t, `sleep 2.5; sleep 60 & echo $! > `+pidFile+`; wait`)
 	start := time.Now()
-	_, err := Ask(context.Background(), prog, "", 2*time.Second)
+	_, err := Ask(context.Background(), prog, "", 5*time.Second)
 	var re *ReadError
 	if !errors.As(err, &re) || re.Reason != ReasonTimedOut {
 		t.Fatalf("err = %v, want a ReadError with reason %q", err, ReasonTimedOut)
 	}
-	if d := time.Since(start); d > 5*time.Second {
+	// The ceiling and the pid-file poll together stay well under the 60s of the hung child, so a missed kill cannot pass by the child ending on its own.
+	if d := time.Since(start); d > 15*time.Second {
 		t.Errorf("returned after %v, want about the bound", d)
 	}
 	assertGone(t, pidFile)
 }
 
-// A grandchild that holds the stdout pipe open after the harness exits (the
-// harness forks the keychain reader) must not hang the wait.
+// The child answers, leaves a grandchild holding the pipe, and exits 0. Ask
+// returns the answer after waitDelay, not after the grandchild. waitDelay is
+// lengthened here so that the bound passes while the pipe is still held, which
+// is the case where an answered child must not read as timed out. The bound
+// leaves the stub time to answer on a loaded host (marvel#1765); a 500ms bound
+// did not.
+// It must not run in parallel with any test that calls Ask: it changes waitDelay.
 func TestAskDoesNotHangOnAGrandchildHoldingThePipe(t *testing.T) {
+	old := waitDelay
+	waitDelay = 5 * time.Second
+	t.Cleanup(func() { waitDelay = old })
+	const bound = 5 * time.Second
+
 	pidFile := filepath.Join(t.TempDir(), "gpid")
-	prog := stub(t, `echo '`+statusJSON(true, "2026-11-30T05:48:14Z")+`'; sleep 30 & echo $! > `+pidFile+`; exit 0`)
+	// The first sleep stands in for a loaded host, where the shell takes a
+	// while to answer.
+	prog := stub(t, `sleep 2.8; echo '`+statusJSON(true, "2026-11-30T05:48:14Z")+`'; sleep 60 & echo $! > `+pidFile+`; exit 0`)
 	start := time.Now()
-	rd, err := Ask(context.Background(), prog, "", 500*time.Millisecond)
-	if d := time.Since(start); d > 5*time.Second {
+	rd, err := Ask(context.Background(), prog, "", bound)
+	d := time.Since(start)
+	// The ceiling is there to catch a real hang (about 63s with no WaitDelay), so it
+	// stays well above the bound plus waitDelay, or a slow host trips it. It and
+	// the pid-file poll together stay under the grandchild's own 60s.
+	if d > 25*time.Second {
 		t.Fatalf("returned after %v, a grandchild held the pipe", d)
+	}
+	if d < bound {
+		t.Errorf("returned after %v, before the bound of %v: the pipe was not held past it", d, bound)
 	}
 	if err != nil || !rd.LoggedIn {
 		t.Errorf("reading %+v, err %v, want the complete answer the child printed", rd, err)
@@ -164,7 +186,7 @@ func TestAskDoesNotHangOnAGrandchildHoldingThePipe(t *testing.T) {
 
 func assertGone(t *testing.T, pidFile string) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		b, err := os.ReadFile(pidFile)
 		if err == nil {

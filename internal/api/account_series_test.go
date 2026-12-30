@@ -9,6 +9,15 @@ func pctWin(name string, pct float64, resets time.Time) AccountWindow {
 	return AccountWindow{Name: name, UsedPercent: &pct, ResetsAt: resets}
 }
 
+// pctOf is a sample's percentage, 0 when it has none; the tests that use it
+// feed percent windows only.
+func pctOf(s AccountSample) float64 {
+	if s.UsedPercent == nil {
+		return 0
+	}
+	return *s.UsedPercent
+}
+
 var seriesT0 = time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 
 func seriesKey() AccountKey { return AccountKey{Harness: "claude", Backend: BackendDefaultName} }
@@ -24,10 +33,10 @@ func TestSeriesKeepsEveryReadingStampedWithClusterAccountAndTime(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("five_hour samples = %d, want 2 (a series, not the latest only)", len(got))
 	}
-	if got[0].Cluster != "kinu" || got[0].Account != k.String() || got[0].Window != "five_hour" || !got[0].At.Equal(seriesT0) || got[0].UsedPercent != 10 {
+	if got[0].Cluster != "kinu" || got[0].Account != k.String() || got[0].Window != "five_hour" || !got[0].At.Equal(seriesT0) || pctOf(got[0]) != 10 {
 		t.Fatalf("first sample = %+v, want cluster kinu, account %q, five_hour, 10%% at t0", got[0], k.String())
 	}
-	if got[1].UsedPercent != 12 {
+	if pctOf(got[1]) != 12 {
 		t.Fatalf("second sample = %+v, want 12%%", got[1])
 	}
 	if n := len(s.Samples(k, "seven_day", time.Time{}, time.Time{})); n != 1 {
@@ -45,7 +54,7 @@ func TestSeriesDropsWindowsWithNoPercentAndKeepsOutOfOrderSorted(t *testing.T) {
 	s.Append(k, []AccountWindow{pctWin("five_hour", 20, time.Time{})}, "ws/a", seriesT0.Add(10*time.Minute))
 	s.Append(k, []AccountWindow{pctWin("five_hour", 15, time.Time{})}, "ws/a", seriesT0.Add(5*time.Minute))
 	got := s.Samples(k, "five_hour", time.Time{}, time.Time{})
-	if len(got) != 2 || got[0].UsedPercent != 15 || got[1].UsedPercent != 20 {
+	if len(got) != 2 || pctOf(got[0]) != 15 || pctOf(got[1]) != 20 {
 		t.Fatalf("samples = %+v, want 15 then 20 in time order", got)
 	}
 }
@@ -56,7 +65,7 @@ func TestSeriesDropsAReadingOlderThanRetention(t *testing.T) {
 	s.Append(k, []AccountWindow{pctWin("five_hour", 5, time.Time{})}, "ws/a", seriesT0)
 	s.Append(k, []AccountWindow{pctWin("five_hour", 6, time.Time{})}, "ws/a", seriesT0.Add(25*time.Hour))
 	got := s.Samples(k, "five_hour", time.Time{}, time.Time{})
-	if len(got) != 1 || got[0].UsedPercent != 6 {
+	if len(got) != 1 || pctOf(got[0]) != 6 {
 		t.Fatalf("samples = %+v, want only the reading inside the retention", got)
 	}
 }
@@ -91,7 +100,7 @@ func TestSamplesRangeIsInclusive(t *testing.T) {
 		s.Append(k, []AccountWindow{pctWin("five_hour", float64(i), time.Time{})}, "ws/a", seriesT0.Add(time.Duration(i)*10*time.Minute))
 	}
 	got := s.Samples(k, "five_hour", seriesT0.Add(10*time.Minute), seriesT0.Add(20*time.Minute))
-	if len(got) != 2 || got[0].UsedPercent != 1 || got[1].UsedPercent != 2 {
+	if len(got) != 2 || pctOf(got[0]) != 1 || pctOf(got[1]) != 2 {
 		t.Fatalf("samples = %+v, want the readings at +10m and +20m", got)
 	}
 }
@@ -227,5 +236,81 @@ func TestDeltaBetweenAStampedAndAnUnstampedResetIsUnknown(t *testing.T) {
 	d := s.Delta(k, "five_hour", seriesT0, seriesT0.Add(10*time.Minute))
 	if d.Delta != nil || !d.Rollover {
 		t.Fatalf("delta = %+v, want unknown", d)
+	}
+}
+
+// resets_at jitters by up to a second across reads of one window. A repeat of
+// the same figure with the reset one second off is still a repeat, and is not
+// kept inside the repeat gap; two seconds off is a different reset.
+func TestSeriesDoesNotKeepARepeatWhoseResetJitteredByASecond(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		jitter time.Duration
+		want   int
+	}{
+		{"a second later", time.Second, 1},
+		{"a second earlier", -time.Second, 1},
+		{"a second and a millisecond later", time.Second + time.Millisecond, 2},
+		{"two seconds later", 2 * time.Second, 2},
+	} {
+		s := NewAccountSeries("kinu", DefaultSeriesRetention)
+		k := seriesKey()
+		reset := seriesT0.Add(time.Hour)
+		s.Append(k, []AccountWindow{pctWin("five_hour", 30, reset)}, "ws/a", seriesT0)
+		s.Append(k, []AccountWindow{pctWin("five_hour", 30, reset.Add(c.jitter))}, "ws/a", seriesT0.Add(10*time.Second))
+		if n := len(s.Samples(k, "five_hour", time.Time{}, time.Time{})); n != c.want {
+			t.Errorf("%s: samples = %d, want %d", c.name, n, c.want)
+		}
+	}
+}
+
+// A reset one second off between two readings is the same window: the run
+// delta is the difference, not unknown. A reset two seconds off is a rollover.
+func TestDeltaTreatsAOneSecondResetJitterAsOneWindow(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		jitter   time.Duration
+		rollover bool
+	}{
+		{"a second later", time.Second, false},
+		{"a second earlier", -time.Second, false},
+		{"two seconds later", 2 * time.Second, true},
+	} {
+		s := NewAccountSeries("kinu", DefaultSeriesRetention)
+		k := seriesKey()
+		reset := seriesT0.Add(3 * time.Hour)
+		s.Append(k, []AccountWindow{pctWin("five_hour", 10, reset)}, "ws/a", seriesT0)
+		s.Append(k, []AccountWindow{pctWin("five_hour", 15, reset.Add(c.jitter))}, "ws/a", seriesT0.Add(20*time.Minute))
+		d := s.Delta(k, "five_hour", seriesT0, seriesT0.Add(20*time.Minute))
+		if d.Rollover != c.rollover {
+			t.Errorf("%s: Rollover = %v, want %v (note %q)", c.name, d.Rollover, c.rollover, d.Note)
+		}
+		if !c.rollover && (d.Delta == nil || *d.Delta != 5) {
+			t.Errorf("%s: Delta = %v, want 5", c.name, d.Delta)
+		}
+	}
+}
+
+// A window with no reset time at all, such as a monthly spend limit, read twice
+// is one window: two missing resets are the same reset, as they were under
+// Equal. Without it a repeat is kept and a run delta reads as a rollover.
+func TestSeriesTreatsTwoMissingResetsAsOneWindow(t *testing.T) {
+	k := seriesKey()
+	spent, limit := 16105.94, 35000.0
+	dollars := AccountWindow{Name: "monthly_spend", Used: &spent, Limit: &limit, Unit: "usd", Kind: KindFixed}
+
+	s := NewAccountSeries("kinu", DefaultSeriesRetention)
+	s.Append(k, []AccountWindow{dollars}, "ws/a", seriesT0)
+	s.Append(k, []AccountWindow{dollars}, "ws/a", seriesT0.Add(10*time.Second))
+	if n := len(s.Samples(k, "monthly_spend", time.Time{}, time.Time{})); n != 1 {
+		t.Errorf("a dollar window with no reset, read twice inside the repeat gap: samples = %d, want 1", n)
+	}
+
+	p := NewAccountSeries("kinu", DefaultSeriesRetention)
+	p.Append(k, []AccountWindow{pctWin("monthly_spend", 10, time.Time{})}, "ws/a", seriesT0)
+	p.Append(k, []AccountWindow{pctWin("monthly_spend", 15, time.Time{})}, "ws/a", seriesT0.Add(20*time.Minute))
+	d := p.Delta(k, "monthly_spend", seriesT0, seriesT0.Add(20*time.Minute))
+	if d.Rollover || d.Delta == nil || *d.Delta != 5 {
+		t.Errorf("a percent window with no reset: Delta = %v, Rollover = %v, want 5 and no rollover", d.Delta, d.Rollover)
 	}
 }

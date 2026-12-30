@@ -34,7 +34,8 @@ func startScratchBroker(t *testing.T, maxFileStore int) string {
 func startScratchBrokerMon(t *testing.T, maxFileStore int) (string, string) {
 	t.Helper()
 	ns := requiretool.Path(t, "nats-server")
-	port, mon := freePort(t), freePort(t)
+	ports := freePorts(t, 2)
+	port, mon := ports[0], ports[1]
 	dir := t.TempDir()
 	conf := filepath.Join(dir, "n.conf")
 	body := "listen: 127.0.0.1:" + strconv.Itoa(port) + "\nhttp: 127.0.0.1:" + strconv.Itoa(mon) + "\njetstream {\n  store_dir: \"" + filepath.Join(dir, "js") + "\"\n"

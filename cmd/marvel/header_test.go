@@ -389,3 +389,18 @@ func TestHeaderSocketSurvivesALongTMPDIR(t *testing.T) {
 		t.Errorf("socket path is %d bytes, over the %d-byte limit", len(sock), paths.MaxUnixSocketPath)
 	}
 }
+
+// The header prints the watcher's mode, report or off, on a line of its own
+// (docs/design/watcher-mail-age-first-slice.md, 2.3 and test 6). A daemon that
+// reports no mode prints no watcher line.
+func TestTheHeaderPrintsTheWatcherMode(t *testing.T) {
+	for _, mode := range []string{"report", "off"} {
+		got := renderHeader(info(daemon.DaemonStatus{Cluster: "alpha", Watcher: mode}), headerNow)
+		if !strings.Contains(got, "watcher  "+mode+"\n") {
+			t.Errorf("mode %s: the header has no watcher line:\n%s", mode, got)
+		}
+	}
+	if got := renderHeader(info(daemon.DaemonStatus{Cluster: "alpha"}), headerNow); strings.Contains(got, "watcher") {
+		t.Errorf("a daemon that reports no mode printed a watcher line:\n%s", got)
+	}
+}

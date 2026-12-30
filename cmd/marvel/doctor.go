@@ -66,6 +66,10 @@ type doctorInput struct {
 	// Installs names the installed-copies records doctor reads. The zero
 	// value reads nothing.
 	Installs installSource
+	// Keychain asks the daemon whether its own macOS session can reach the
+	// default keychain's settings. It returns an error when no daemon answers. Nil means no
+	// read.
+	Keychain func() (api.KeychainAccess, error)
 }
 
 const (
@@ -109,9 +113,11 @@ func runDoctor(w io.Writer, in doctorInput) int {
 	checkTmux(r, in)
 	checkRuntimes(r, in)
 	checkLogins(r, in)
+	checkKeychain(r, in)
 	checkSocket(r, in)
 	checkNats(r, in)
 	checkShim(r, in)
+	checkCodexHome(r, in)
 	checkKeys(r, in)
 	checkSeats(r, in)
 	checkInstalled(r, in)
@@ -153,6 +159,10 @@ func checkTmux(r *doctorReport, in doctorInput) {
 		return
 	}
 	out, err := in.Run("tmux", "-V")
+	if errors.Is(err, errDoctorTimeout) {
+		r.line(statFail, "tmux", "found, but `tmux -V` did not answer within "+doctorRunTimeout.String(), "run doctor again when the host is less busy")
+		return
+	}
 	if err != nil {
 		r.line(statFail, "tmux", "found, but `tmux -V` did not answer", "reinstall it: brew reinstall tmux")
 		return
@@ -234,13 +244,6 @@ func roleOnly(line string) string {
 	return "a role's program does not resolve"
 }
 
-// harnessStatusCommands maps a harness program to its own login status command.
-// doctor asks only that command and never reads a credential file. A harness
-// absent from the map has no status command doctor knows, and reads as skipped.
-var harnessStatusCommands = map[string][]string{
-	"claude": {"auth", "status"},
-}
-
 // harnessOf reads the program a role's command starts, past `env`, its flags and
 // leading NAME=value assignments, and returns its path as written and its base
 // name. It reports ok=false when no program can be read. It returns the path so
@@ -271,6 +274,38 @@ func harnessOf(command string) (path, base string, ok bool) {
 	return "", "", false
 }
 
+// checkKeychain reports whether the daemon's own macOS session can reach the
+// default keychain's settings (finding-041: a daemon parented under a detached
+// tmux server cannot reach the keychain, so its seats come up logged out while
+// their panes read running). The daemon runs the probe and answers two
+// booleans and an error class on failure; the line carries nothing read
+// from the keychain. A daemon that does not answer is a SKIP, not a failure.
+func checkKeychain(r *doctorReport, in doctorInput) {
+	if in.Keychain == nil {
+		return
+	}
+	got, err := in.Keychain()
+	switch {
+	case errors.Is(err, errRemoteNotDialed):
+		r.line(statSkip, "keychain", "remote cluster, not dialed", "")
+	case err != nil:
+		r.line(statSkip, "keychain", "no daemon answers, so its session was not asked", "")
+	case !got.Supported:
+		r.line(statSkip, "keychain", "not macOS, so there is no keychain to ask", "")
+	case got.Readable:
+		// Not a PASS: the probe reads the default keychain's settings, and no run
+		// in a session without keychain access has shown that it fails there.
+		r.line(statInfo, "keychain", "the default keychain's settings are reachable from the daemon's session; item access is not tested", "")
+	default:
+		why := got.Detail
+		if why == "" {
+			why = "no reason given"
+		}
+		r.line(statFail, "keychain", fmt.Sprintf("the daemon's session could not reach the default keychain's settings (%s), so a seat that needs the keychain may come up logged out", why),
+			"if the daemon was not started from a login terminal, stop it and start it again from one; see \"Starting the daemon on macOS\" in the admin guide")
+	}
+}
+
 func checkLogins(r *doctorReport, in doctorInput) {
 	if in.Manifest == nil {
 		r.line(statSkip, "login", "no manifest named; no harness to ask", "")
@@ -291,7 +326,7 @@ func checkLogins(r *doctorReport, in doctorInput) {
 	for _, t := range in.Manifest.Teams {
 		for _, role := range t.Roles {
 			path, base, ok := harnessOf(role.Runtime.Command)
-			args, known := harnessStatusCommands[base]
+			h, known := harnessLogins[base]
 			if !ok || !known {
 				other++
 				continue
@@ -300,6 +335,10 @@ func checkLogins(r *doctorReport, in doctorInput) {
 				continue
 			}
 			asked[path] = true
+			if h.notRun != "" {
+				r.line(statSkip, "login "+base, h.notRun, "")
+				continue
+			}
 			if base == "claude" && daemon != nil {
 				if !daemonShown {
 					daemonShown = true
@@ -307,21 +346,16 @@ func checkLogins(r *doctorReport, in doctorInput) {
 				}
 				continue
 			}
-			name := "login " + base
 			prog := path
 			if !filepath.IsAbs(path) {
 				found, err := in.LookPath(path)
 				if err != nil {
-					r.line(statSkip, name, "not found on PATH, so its login was not asked", "")
+					r.line(statSkip, "login "+base, loginNotFound, "")
 					continue
 				}
 				prog = found
 			}
-			if _, err := in.Run(prog, args...); err != nil {
-				r.line(statFail, name, "not logged in, or its status command failed", "log in with `"+base+" auth login`")
-				continue
-			}
-			r.line(statPass, name, "logged in", "")
+			askLogin(r, in, base, prog, h)
 		}
 	}
 	if other > 0 {
@@ -401,6 +435,10 @@ func checkNats(r *doctorReport, in doctorInput) {
 		return
 	}
 	out, err := in.Run("nats-server", "--version")
+	if errors.Is(err, errDoctorTimeout) {
+		r.line(statFail, "bus", "nats-server found, but `--version` did not answer within "+doctorRunTimeout.String(), "run doctor again when the host is less busy")
+		return
+	}
 	if err != nil {
 		r.line(statFail, "bus", "nats-server found, but `--version` did not answer", fix)
 		return
@@ -493,6 +531,29 @@ func checkShim(r *doctorReport, in doctorInput) {
 	r.line(statPass, "shim", "director-mcp found", "")
 }
 
+// codexHomeReplaced reports a codex runtime whose env sets CODEX_HOME. marvel
+// gives a codex seat a private home and puts it in that variable over the
+// role's value (marvel#1754). adapter is the exact name the registry resolves.
+func codexHomeReplaced(adapter string, env map[string]string) bool {
+	_, set := env["CODEX_HOME"]
+	return set && adapter == "codex"
+}
+
+// checkCodexHome warns for each such role in the named manifest; the live seats
+// are read in checkSeats. Neither prints the value.
+func checkCodexHome(r *doctorReport, in doctorInput) {
+	if in.Manifest == nil {
+		return
+	}
+	for _, t := range in.Manifest.Teams {
+		for _, role := range t.Roles {
+			if codexHomeReplaced(role.Runtime.AdapterName(), role.Runtime.Env) {
+				r.line(statWarn, "codex-home", fmt.Sprintf("team %s role %s sets CODEX_HOME, which marvel replaces with the seat's private home; the login comes from the daemon's CODEX_HOME or ~/.codex", t.Name, role.Name), "")
+			}
+		}
+	}
+}
+
 func checkKeys(r *doctorReport, in doctorInput) {
 	if _, err := os.Stat(in.Home.Home); err != nil {
 		r.line(statSkip, "keys", "no marvel home yet; nothing to audit", "")
@@ -542,6 +603,10 @@ func checkSeats(r *doctorReport, in doctorInput) {
 		if keys := api.EnvPlaceholderKeys(s.Runtime.Env); len(keys) > 0 {
 			r.line(statWarn, "env-placeholder", fmt.Sprintf("seat %s holds the redaction marker %s in env %s; it was applied from a tracked copy, so apply the manifest that holds the real values", s.Name, api.EnvPlaceholder, strings.Join(keys, ", ")), "")
 		}
+		// A harness home says the seat was given its private home.
+		if s.HarnessHome != "" && codexHomeReplaced(s.Runtime.Name, s.Runtime.Env) {
+			r.line(statWarn, "codex-home", fmt.Sprintf("seat %s was given its private home in place of the role's CODEX_HOME; it is signed in from the daemon's CODEX_HOME or ~/.codex", s.Name), "")
+		}
 		name := "seat " + s.Name
 		switch s.Pane {
 		case "prompt":
@@ -571,7 +636,11 @@ func doctorCmd() *cobra.Command {
 
 doctor prints one line per check, and a fix line under each failure. A stage
 with nothing configured reads SKIP, not FAIL. Name a manifest to check its
-harness commands, their logins and the director shim.
+harness commands, their logins and the director shim, and to be warned of a codex
+role whose CODEX_HOME marvel replaces. With or without a manifest, doctor gives
+a codex-home warning for each live codex seat whose env sets CODEX_HOME and that
+was given a private home (it has a harness home), whenever it can read the
+seats.
 
 The install lines report what the role-library install and the director installs
 record as their version, and the last line the installed-copies job logged for
@@ -580,9 +649,14 @@ MARVEL_ROLE_LIBRARY_DIR, under the job name in MARVEL_ROLE_LIBRARY_JOB; with
 neither set the line reads "not configured". They compare nothing with a remote, never read as a failure, and read
 "not installed" or "unreadable" where a record is missing or cannot be read.
 
-doctor is read-only: it writes nothing and changes no setting. It never reads
-a credential file; a harness login is asked of the harness's own status
-command. It prints no command text and no env value from a manifest.
+doctor is read-only: it writes nothing itself and changes no setting. It never
+reads a credential file; a harness login is asked of the harness's own status
+command, which is that program and may write its own files. A login that reads
+PASS is one the harness reports as saved, not one checked with the vendor, so it
+may still be expired or revoked. Claude's status may also count a key set in
+doctor's own environment. opencode is not checked, since its status command
+writes to disk. An unknown login does not fail the command. It prints no command
+text and no env value from a manifest.
 
 The live seats are read only from a daemon on a local unix socket. For a remote
 cluster (an mrvl:// or ssh:// address) the seats read SKIP and nothing is
@@ -635,12 +709,9 @@ func hostDoctorInput(args []string, remote bool) (doctorInput, error) {
 	}
 	in := doctorInput{
 		LookPath: exec.LookPath,
-		Run: func(name string, a ...string) (string, error) {
-			out, err := exec.Command(name, a...).CombinedOutput()
-			return string(out), err
-		},
-		Home:   layout,
-		Socket: layout.RuntimeSocket(),
+		Run:      runBounded,
+		Home:     layout,
+		Socket:   layout.RuntimeSocket(),
 	}
 	addr := ""
 	if a, _, derr := resolveDaemonAddr(); derr == nil && a != "" {
@@ -681,6 +752,27 @@ func hostDoctorInput(args []string, remote bool) (doctorInput, error) {
 			return nil, err
 		}
 		return out, nil
+	}
+	in.Keychain = func() (api.KeychainAccess, error) {
+		var got api.KeychainAccess
+		if isRemoteAddr(addr) && !remote {
+			return got, errRemoteNotDialed
+		}
+		if isRemoteAddr(addr) {
+			if _, err := os.Stat(layout.KnownHosts()); errors.Is(err, os.ErrNotExist) {
+				return got, errKnownHostsAbsent
+			}
+		}
+		params, _ := json.Marshal(daemonrpc.GetParams{ResourceType: "keychain-access"})
+		resp, err := sendTimed(daemonrpc.Request{Method: "get", Params: params})
+		if err != nil {
+			return got, err
+		}
+		if resp.Error != "" {
+			return got, fmt.Errorf("daemon refused the read")
+		}
+		err = json.Unmarshal(resp.Result, &got)
+		return got, err
 	}
 	in.Logins = func() (api.AccountLogins, error) {
 		var doc api.AccountLogins

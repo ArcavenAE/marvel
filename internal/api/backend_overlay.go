@@ -167,6 +167,9 @@ func BuildBackendOverlay(o BackendOverlay) (map[string]any, error) {
 	//     override the pins. Ignoring rather than refusing is deliberate: the
 	//     pins are the point, and a role that names its mode twice is
 	//     redundant rather than wrong.
+	if err := EnvNameRefusal(o.Extra); err != nil {
+		return nil, fmt.Errorf("build backend overlay: %w", err)
+	}
 	for k, v := range o.Extra {
 		if BackendBearerEnv(k) {
 			return nil, fmt.Errorf("build backend overlay: %s carries a literal credential; declare a helper pointer (awsCredentialExport or apiKeyHelper) instead", k)

@@ -75,10 +75,7 @@ type Recipe struct {
 	NonHolder *When
 }
 
-var (
-	plainNameRE   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	placeholderRE = regexp.MustCompile(`\{[^{}]*\}`)
-)
+var placeholderRE = regexp.MustCompile(`\{[^{}]*\}`)
 
 func recipeAllowed(p []string) bool {
 	switch p[0] {
@@ -325,7 +322,7 @@ func (d *recipeDecoder) params_(tree map[string]any, rec *Recipe) error {
 // DIRECTOR_GLOBAL_ROLE is refused; as an unset it is allowed.
 func (d *recipeDecoder) names(block, section string, keys []string, set bool) error {
 	for _, k := range keys {
-		if !plainNameRE.MatchString(k) {
+		if !api.IsEnvName(k) {
 			return d.lib("N21", d.ctx.Name, section, k)
 		}
 		if api.IsCredentialKey(k) {

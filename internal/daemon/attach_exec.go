@@ -56,10 +56,15 @@ func attachEnviron(term string) []string {
 			env = append(env, k+"="+v)
 		}
 	}
+	return append(env, "TERM="+attachTerm(term))
+}
+
+// attachTerm is the TERM the command runs with for a client that sent term.
+func attachTerm(term string) string {
 	if term == "" {
-		term = "xterm"
+		return "xterm"
 	}
-	return append(env, "TERM="+term)
+	return term
 }
 
 // attachRun is the state of one attach channel: its pty and its command.
@@ -134,9 +139,11 @@ func (s *SSHServer) startAttach(ch ssh.Channel, run *attachRun, socket, desk str
 	run.cmd = cmd
 
 	outDone := make(chan struct{})
+	refusal := &attachRefusal{out: ch}
+	term := attachTerm(run.term)
 	go func() {
 		defer close(outDone)
-		_, _ = io.Copy(ch, run.pty.Master)
+		_, _ = io.Copy(refusal, run.pty.Master)
 	}()
 	go func() {
 		_, _ = io.Copy(run.pty.Master, ch)
@@ -144,9 +151,13 @@ func (s *SSHServer) startAttach(ch ssh.Channel, run *attachRun, socket, desk str
 	}()
 	go func() {
 		defer close(waited)
-		_ = cmd.Wait()
+		err := cmd.Wait()
 		run.markReaped()
 		<-outDone
+		if err != nil {
+			// A closed channel refuses the write, which loses nothing.
+			_, _ = io.WriteString(ch, refusal.hint(term))
+		}
 		_ = ch.Close()
 	}()
 	return true

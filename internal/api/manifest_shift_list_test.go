@@ -373,7 +373,8 @@ func TestShiftRequestAndLineageSurviveBolt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if req := team.ShiftRequests["worker"]; req.Session != "ws/squad-worker-g1-0" || !req.RequestedAt.Equal(asked) || req.NoticeUndelivered != "refused: update menu" {
+	// Stored under the role name; the load moves it to the session key.
+	if req := team.ShiftRequests["ws/squad-worker-g1-0"]; req.Role != "worker" || !req.RequestedAt.Equal(asked) || req.NoticeUndelivered != "refused: update menu" {
 		t.Fatalf("ShiftRequests after rehydrate = %+v", team.ShiftRequests)
 	}
 	if got := team.Roles[0].Shift; got == nil || len(got.Any) != 1 || got.Any[0].MaxAge != 8*time.Hour || got.Handoff != policy.Handoff {
@@ -428,11 +429,10 @@ func TestCloneTeamCopiesShiftRequestsAndPolicy(t *testing.T) {
 	}
 }
 
-// A max-age request is keyed by role and asks one seat, but the shift it
-// starts drains every seat of the role, so on a role with several replicas it
-// would retire seats that were never asked for a handoff (marvel#452). Until
-// per-seat requests are designed, apply refuses it, as it does for headless.
-func TestMaxAgeRefusedOnAMultiReplicaRole(t *testing.T) {
+// A max-age request is keyed by session and replaces the one seat it asked
+// (docs/design/per-seat-replace.md), so a role with several replicas may declare
+// max-age (marvel#452). A headless role still may not.
+func TestMaxAgeAcceptedOnAMultiReplicaRole(t *testing.T) {
 	maxAgeTOML := "    on = \"max-age\"\n    max_age = \"8h\"\n"
 	maxAgeYAML := "          on: max-age\n          max_age: 8h\n"
 	pressureTOML := "    on = \"context-pressure\"\n    headroom_tokens = 5\n" + pairTOML
@@ -450,7 +450,7 @@ func TestMaxAgeRefusedOnAMultiReplicaRole(t *testing.T) {
 		yaml     string
 		want     string // empty means the manifest must be accepted
 	}{
-		{"max-age on three replicas is refused", 3, maxAgeTOML, maxAgeYAML, "replicas"},
+		{"max-age on three replicas is accepted", 3, maxAgeTOML, maxAgeYAML, ""},
 		{"max-age on one replica is accepted", 1, maxAgeTOML, maxAgeYAML, ""},
 		{"max-age on a parked role is accepted", 0, maxAgeTOML, maxAgeYAML, ""},
 		{"context-pressure on three replicas is accepted", 3, pressureTOML, pressureYAML, ""},

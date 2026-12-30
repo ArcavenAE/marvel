@@ -208,6 +208,27 @@ func requireOpenRefused(t *testing.T, err error, what string) {
 	}
 }
 
+// A file key reaches file.put and file.get only. Attach is a channel, not a
+// method, so the method table's test does not cover it.
+func TestAttachChannelRefusesAFileKey(t *testing.T) {
+	r := newAttachRig(t, ScopeFile, shellCommand("exit 0"))
+	_, _, err := openAttach(r.client, "23")
+	if err == nil {
+		t.Fatal("a file key opened an attach channel")
+	}
+	requireOpenRefused(t, err, "file key")
+	var oce *ssh.OpenChannelError
+	if errors.As(err, &oce) && oce.Reason != ssh.Prohibited {
+		t.Errorf("reason = %v, want Prohibited", oce.Reason)
+	}
+	if n := len(r.spawnedCommands()); n != 0 {
+		t.Errorf("spawned %d commands for a refused key, want 0", n)
+	}
+	if n := r.resolveCalls(); n != 0 {
+		t.Errorf("resolved %d desks for a refused key, want 0", n)
+	}
+}
+
 // A key whose scope is not admin never gets a terminal: the open is refused
 // as prohibited before anything is accepted or spawned.
 func TestAttachChannelRefusesAKeyThatIsNotAdmin(t *testing.T) {

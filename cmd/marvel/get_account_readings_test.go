@@ -65,7 +65,7 @@ func TestGetAccountReadingsSendsTheFiltersAndPrintsTheRows(t *testing.T) {
 	at := time.Date(2026, 11, 23, 4, 0, 0, 0, time.UTC)
 	sock, params := readingsFakeDaemon(t, []api.AccountSample{{
 		Cluster: "k", Account: "claude default - default-home", Window: "seven_day",
-		UsedPercent: 42.5, ResetsAt: at.Add(48 * time.Hour), At: at, Session: "ws/seat",
+		UsedPercent: samplePct(42.5), ResetsAt: at.Add(48 * time.Hour), At: at, Session: "ws/seat",
 	}})
 	code, out, errOut := runFanGet(t, "--socket", sock, "get", "account-readings", "--account", "claude", "--since", "1h")
 	if code != 0 {
@@ -85,7 +85,7 @@ func TestGetAccountReadingsSendsTheFiltersAndPrintsTheRows(t *testing.T) {
 // -o json prints the daemon's list as a document, and no readings is a line
 // saying so rather than an empty table.
 func TestGetAccountReadingsJSONAndEmpty(t *testing.T) {
-	sock, _ := readingsFakeDaemon(t, []api.AccountSample{{Account: "a", Window: "five_hour", UsedPercent: 1, At: time.Unix(0, 0).UTC()}})
+	sock, _ := readingsFakeDaemon(t, []api.AccountSample{{Account: "a", Window: "five_hour", UsedPercent: samplePct(1), At: time.Unix(0, 0).UTC()}})
 	code, out, errOut := runFanGet(t, "--socket", sock, "get", "account-readings", "-o", "json")
 	if code != 0 {
 		t.Fatalf("exit %d; stderr %q", code, errOut)
@@ -156,3 +156,5 @@ func TestGetAccountReadingsRefusesASinceUnderOneSecond(t *testing.T) {
 		t.Errorf("daemon was sent %+v, want one read with since_seconds 1", got)
 	}
 }
+
+func samplePct(v float64) *float64 { return &v }

@@ -24,7 +24,7 @@ name = "squad"
 
       [team.role.runtime.env]
       CLAUDE_CODE_USE_BEDROCK = "1"
-      ANTHROPIC_API_KEY = ""
+      CLAUDE_CODE_USE_VERTEX = ""
 `))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -44,10 +44,11 @@ name = "squad"
 	if got := rt.Env["CLAUDE_CODE_USE_BEDROCK"]; got != "1" {
 		t.Errorf("env[CLAUDE_CODE_USE_BEDROCK] = %q, want %q", got, "1")
 	}
-	// An empty value is meaningful (pin a competing key OFF), so it must
-	// survive parsing rather than being dropped.
-	if got, ok := rt.Env["ANTHROPIC_API_KEY"]; !ok || got != "" {
-		t.Errorf("env[ANTHROPIC_API_KEY] = %q (present=%v), want empty and present", got, ok)
+	// An empty value is meaningful (pin a competing setting OFF), so it must
+	// survive parsing rather than being dropped. A credential key is refused
+	// whatever its value, so the pin uses a selector.
+	if got, ok := rt.Env["CLAUDE_CODE_USE_VERTEX"]; !ok || got != "" {
+		t.Errorf("env[CLAUDE_CODE_USE_VERTEX] = %q (present=%v), want empty and present", got, ok)
 	}
 }
 

@@ -34,6 +34,7 @@ import (
 	"github.com/arcavenae/marvel/internal/hostvitals"
 	"github.com/arcavenae/marvel/internal/limitmenu"
 	"github.com/arcavenae/marvel/internal/logbuf"
+	"github.com/arcavenae/marvel/internal/mail"
 	"github.com/arcavenae/marvel/internal/panemenu"
 	"github.com/arcavenae/marvel/internal/paths"
 	"github.com/arcavenae/marvel/internal/pidfile"
@@ -48,6 +49,7 @@ import (
 	"github.com/arcavenae/marvel/internal/tmux"
 	"github.com/arcavenae/marvel/internal/usage"
 	"github.com/arcavenae/marvel/internal/view"
+	"github.com/arcavenae/marvel/internal/watcher"
 )
 
 const (
@@ -77,12 +79,17 @@ const DefaultLogBufferLines = 10000
 
 // Daemon is the marvel daemon.
 type Daemon struct {
+	keychainProbeState
 	// timing holds the timing histograms and the overrun throttle.
 	timing *timing.Registry
 	// adoptingSince is the unix-nano time the listener began serving ahead of
 	// start-time adoption, and zero once adoption has finished. While it is set,
 	// dispatchAs answers only the methods in startingAllows.
 	adoptingSince atomic.Int64
+
+	// bootCluster is the cluster entry for this daemon's socket, read at start
+	// for the resume-on-boot setting; nil reads as the defaults (on, 7 days).
+	bootCluster *config.Cluster
 
 	// exit replaces os.Exit after a stop request, for tests.
 	exit func(int)
@@ -100,6 +107,20 @@ type Daemon struct {
 	// registerDir is where the register's pull file is written each pass.
 	// Empty when the layout cannot be resolved, which turns the pass off.
 	registerDir string
+
+	// The watcher (docs/design/watcher-mail-age-first-slice.md). watch is nil
+	// while none runs; watchMode is the configured mode and watchCode the
+	// register code every mail cell reads while no watcher runs.
+	watch     *watcher.Watcher
+	watchMode string
+	watchCode string
+	// watcherReader, watcherNow and watcherInterval are seams a test sets;
+	// openJS dials the managed broker.
+	watcherReader   mail.MailReader
+	watchConn       *busMail
+	watcherNow      func() time.Time
+	watcherInterval time.Duration
+	openJS          func(ctx context.Context, url, user, password string) (bus.JetStream, func(), error)
 	// scheduleHistoryMax is the cluster's ceiling on a scheduled role's
 	// schedule.history; zero means the default.
 	scheduleHistoryMax int
@@ -114,6 +135,10 @@ type Daemon struct {
 	// seatStrip tracks the background strip of the tmux server environment, so a
 	// test can wait for it.
 	seatStrip sync.WaitGroup
+	// logger is where the seat env and seat secret code writes its log lines.
+	// Nil means the process-wide logger. A test sets its own, so a line written
+	// late by the strip goroutine cannot reach another test's log.
+	logger *log.Logger
 	// seatStripBound is how long a seat spawn waits for the strip; zero is the
 	// default in spawnGate.
 	seatStripBound time.Duration
@@ -121,7 +146,13 @@ type Daemon struct {
 	seatStripLate  bool
 	seatSecretVars map[string]string
 	teamCtrl       *team.Controller
-	driver         *tmux.Driver
+	// cp serves file.put and file.get (docs/design/marvel-cp.md). Start builds
+	// it from cpWiring; a daemon with none refuses both methods. Its audit file
+	// is not closed at shutdown, since a request handler can still be between a
+	// put's intent line and its outcome line.
+	cp       *cpService
+	cpWiring CPWiring
+	driver   *tmux.Driver
 
 	// vitals is the host vitals sampler. It is built off unless the cluster
 	// config turns it on, and metricsPass drives it every VitalsEvery passes.
@@ -255,6 +286,10 @@ type Daemon struct {
 	// swallowed when it next speaks.
 	hbAuthMu sync.Mutex
 	hbAuth   map[string]*heartbeatAuthNotice
+	// refusalMu guards refusalTotals, the count of no-token refusals by cause
+	// since this daemon started (refusal.go). Lazily made, so a zero Daemon works.
+	refusalMu     sync.Mutex
+	refusalTotals map[string]int
 
 	// orphans accumulates stale-token heartbeat refusals into queryable
 	// inventory: the positive, self-announcing orphan signal (aae-orc-m4of,
@@ -273,6 +308,10 @@ type Daemon struct {
 	// accountWarn reports an account window reaching the cluster's warning
 	// level, once per window (marvel#1340).
 	accountWarn *accountWarner
+	// accountEvents emits the account window events (aae-orc-pugqi).
+	accountEvents     *accountEvents
+	accountEventsMu   sync.Mutex
+	accountEventsLast time.Time
 	// logins is the login expiry service, nil until the daemon builds it
 	// (docs/design/native-checks.md section 2).
 	logins           *loginService
@@ -404,6 +443,8 @@ type Options struct {
 	// Build is the build this daemon reports over MethodVersion and in its
 	// startup log line. The CLI stamps it from its own -ldflags values.
 	Build Build
+	// CP wires file.put and file.get. The CLI sets it from the layout.
+	CP CPWiring
 }
 
 // New creates a new daemon with default options.
@@ -572,6 +613,7 @@ func NewWithOptions(opts Options) (*Daemon, error) {
 
 	d := &Daemon{
 		build:         opts.Build,
+		cpWiring:      opts.CP,
 		startedAt:     time.Now().UTC(),
 		store:         store,
 		sessMgr:       sessMgr,
@@ -731,13 +773,18 @@ func (d *Daemon) Start(socketPath string) (err error) {
 	// root: one that lost the lock above never reaches it. Readings that cannot
 	// be kept are not worth refusing to start over; the series still answers
 	// from memory.
+	eventsDir := ""
 	if d.accountSeriesDir != "" {
 		if err := d.accountSeries.Attach(d.accountSeriesDir, d.accountSeriesRetention, time.Now()); err != nil {
 			log.Printf("warning: account series not persisted: %v", err)
 		} else {
 			d.seedAccountReadings(time.Now().UTC())
+			eventsDir = d.accountSeriesDir
 		}
 	}
+	// The account window events remember what they said beside the series, so a
+	// restart does not say a crossing again.
+	d.accountEvents = newAccountEvents(d.events, eventsDir)
 
 	// Refuse to start if a pid file already points at a live process.
 	if d.pidFile != "" {
@@ -778,6 +825,9 @@ func (d *Daemon) Start(socketPath string) (err error) {
 			return err
 		}
 	}
+
+	// After the guards that stop a second daemon, and before any request.
+	d.attachCP()
 
 	// The bus comes up after the pidfile guard and before the reconcile
 	// loop: a daemon that lost the pidfile race must never reach another
@@ -862,9 +912,13 @@ func (d *Daemon) adoptAndRun(ctx context.Context, socketPath, network string) er
 	// ordinary `marvel daemon` destroy another daemon's entire running
 	// fleet. Reversed 2026-08-07 per docs/design/daemon-isolation.md
 	// decision 5: err on accumulation, not destruction.
+	d.sessMgr.CheckSecretDirs()
+	// The start-up sweep of the secrets directory, before any pane is adopted or
+	// spawned (I-872 S7).
+	d.sessMgr.SweepSecretFiles()
 	reconcile, what := d.sessMgr.AdoptOrLeave, "AdoptOrLeave"
 	if d.reclaim {
-		reconcile, what = d.sessMgr.AdoptOrKill, "AdoptOrKill"
+		reconcile, what = d.sessMgr.AdoptOrReclaim, "AdoptOrReclaim"
 	}
 	if _, _, err := reconcile(); err != nil {
 		log.Printf("%s on startup: %v", what, err)
@@ -877,8 +931,11 @@ func (d *Daemon) adoptAndRun(ctx context.Context, socketPath, network string) er
 	// panes converges (its fleet is running — maintain it), a team with none
 	// holds until `marvel converge`. This runs BEFORE the reconcile loop so a
 	// stale bolt can never cold-spawn a fleet on start. See aae-orc-cxdf/rwiw.
-	d.teamCtrl.RefreshLiveness()
-	if perr := d.teamCtrl.InitConvergencePosture(); perr != nil {
+	//
+	// StartCold decides which cold teams resume on boot from a snapshot taken
+	// before the reap, then reaps, holds and resumes in that order
+	// (docs/design/resume-on-boot.md section 2.2).
+	if perr := d.teamCtrl.StartCold(d.bootConfig()); perr != nil {
 		log.Printf("init convergence posture: %v", perr)
 	}
 	d.logConvergencePosture()
@@ -948,6 +1005,11 @@ func (d *Daemon) adoptAndRun(ctx context.Context, socketPath, network string) er
 		defer d.wg.Done()
 		d.RunBrokerRetry(ctx, ReconcileInterval)
 	}()
+
+	// The watcher reads each interactive seat's mail on its own tick, a sibling
+	// loop and never part of the reconcile pass (docs/design/
+	// watcher-mail-age-first-slice.md).
+	d.startWatcher(ctx)
 
 	// The register's pull file is rewritten on the reconcile tick, a sibling
 	// loop so a slow write cannot hold a reconcile pass up.
@@ -1171,6 +1233,11 @@ func (d *Daemon) shutdown(teardown bool) {
 	// Flush before releasing the file handle: on the detach path the
 	// records written here are exactly what the next start adopts from.
 	// Both calls are no-ops when persistence is disabled.
+	// The alive stamp goes in first, so the file a resume on boot reads says
+	// when this daemon last ran (RB3). Teardown and detach both write it.
+	if err := d.store.PersistAliveStamp(time.Now().UTC()); err != nil && !errors.Is(err, api.ErrBoltNotOpen) {
+		log.Printf("alive stamp: %v", err)
+	}
 	if err := d.store.Checkpoint(); err != nil {
 		log.Printf("checkpoint state: %v", err)
 	}
@@ -1244,8 +1311,9 @@ var signalPID = func(pid int) error {
 
 func (d *Daemon) handleConn(conn net.Conn) {
 	defer func() { _ = conn.Close() }()
-	// The local unix socket is the daemon owner, so it is admin.
-	d.handleRWCAs(conn, localCaller())
+	// The local unix socket is the daemon owner, so it is admin. The peer uid
+	// rides on the caller for the verbs that admit only the daemon's own user.
+	d.handleRWCAs(conn, localCallerFor(conn))
 }
 
 // handleRWC processes one request on rwc as the local admin caller. The SSH
@@ -1442,6 +1510,8 @@ const unknownMethodPrefix = "unknown method: "
 
 func (d *Daemon) dispatchUntimed(req daemonrpc.Request, c caller) daemonrpc.Response {
 	if resp, refused := d.scopeRefusal(req, c); refused {
+		// A key trying the file channel without the scope is in the record (U1).
+		d.auditCPEarly(req.Method, c, cpRefuseCheck("A4", "scope", "the key's scope may not call cp"))
 		return resp
 	}
 	if d.suspendHeld.Load() && !startingAllows(req) {
@@ -1663,7 +1733,7 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 	// capability predicate comes from the session manager's adapter
 	// registry: mode alone does not answer it, since a generic role can
 	// declare headless and still have no stream path.
-	if err := m.ValidateBudgets(d.sessMgr.CanStreamRole); err != nil {
+	if err := m.ValidateBudgets(d.sessMgr.CanMeterRole); err != nil {
 		return daemonrpc.Response{Error: err.Error()}
 	}
 
@@ -1734,6 +1804,17 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 	headroomAdvisories := m.ShiftHeadroomAdvisories()
 	firstPromptAdvisories := m.FirstPromptAdvisories()
 	maxAgeAdvisories := m.MaxAgeAdvisories()
+	// Read before the apply, from the seats that run now: the first ticks after
+	// it ask every seat already past the age (Desk mldvam-2, marvel#452).
+	backlogAdvisories := m.MaxAgeBacklogAdvisories(func(team, role string) []time.Duration {
+		var ages []time.Duration
+		for _, s := range d.store.ListSessionsByTeamRole(m.Workspace.Name, team, role) {
+			if s.State == api.SessionRunning {
+				ages = append(ages, s.AgeAt(now))
+			}
+		}
+		return ages
+	})
 	gooseAdvisories := m.GooseAdvisories()
 	openCodeAdvisories := m.OpenCodeAdvisories()
 
@@ -1760,6 +1841,9 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 		log.Printf("apply: %s", a)
 	}
 	for _, a := range maxAgeAdvisories {
+		log.Printf("apply: %s", a)
+	}
+	for _, a := range backlogAdvisories {
 		log.Printf("apply: %s", a)
 	}
 	for _, a := range gooseAdvisories {
@@ -1798,6 +1882,8 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 		if err := d.store.UpdateTeam(teamKey, func(live *api.Team) error {
 			live.ConvergencePosture = api.PostureConverge
 			live.PostureSource = api.PostureSourceOperator
+			live.PriorPosture = nil
+			live.BootWithheld = nil
 			live.PostureSetAt = time.Now().UTC()
 			return nil
 		}); err != nil {
@@ -1833,7 +1919,7 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 	out := map[string]any{
 		"status":     "applied",
 		"workspace":  m.Workspace.Name,
-		"advisories": append(append(workDirAdvisories, advisories...), scheduleAdvisories...),
+		"advisories": append(append(append(workDirAdvisories, advisories...), scheduleAdvisories...), backlogAdvisories...),
 		// Sessions of the applied teams still on an older runtime than their
 		// role's. Information, not a warning: under operator ruling D4 this
 		// is the normal state right after an apply.
@@ -1855,9 +1941,17 @@ func (d *Daemon) handleGet(params json.RawMessage) daemonrpc.Response {
 		return daemonrpc.Response{Error: fmt.Sprintf("bad params: %v", err)}
 	}
 
+	// One table says which kinds this RPC answers (aae-orc-f6y69). A name that
+	// is not in it, or whose kind another RPC reads, gets the unknown-kind
+	// error, which names every valid kind.
+	kind, ok := daemonrpc.FindGetKind(p.ResourceType)
+	if !ok || kind.Method != daemonrpc.MethodGet {
+		return daemonrpc.Response{Error: daemonrpc.UnknownGetKindError(p.ResourceType)}
+	}
+
 	var result any
-	switch p.ResourceType {
-	case "sessions", "session":
+	switch kind.Name {
+	case "sessions":
 		// Join the two truths marvel keeps about a role: live session rows
 		// plus synthetic rows for any declared role held down with no live
 		// session (crash-looping in its backoff window). Without the join a
@@ -1891,29 +1985,37 @@ func (d *Daemon) handleGet(params json.RawMessage) daemonrpc.Response {
 			d.stampPaneReads(live)
 		}
 		result = append(live, held...)
-	case "register", "registers":
+	case "register":
 		result = d.registerRows()
-	case "teams", "team":
+	case "teams":
 		result = d.store.ListTeams()
 	case "team-load":
 		// The rows the last evaluation tick computed; `get teams --load`.
 		result = d.teamCtrl.TeamLoad()
-	case "workspaces", "workspace":
+	case "workspaces":
 		result = d.store.ListWorkspaces()
-	case "endpoints", "endpoint":
+	case "endpoints":
 		result = d.store.ListEndpoints()
-	case "policies", "policy":
+	case "policies":
 		result = d.store.ListPolicies()
-	case "credentials", "credential":
+	case "credentials":
 		result = d.store.ListCredentials()
-	case "budgets", "budget":
+	case "budgets":
 		result = d.budgetRows()
+	case "failovers":
+		result = d.store.ListFailoverViews()
 	case "account-logins":
 		result = d.accountLogins(time.Now().UTC())
+	case "keychain-access":
+		result = d.keychainAccess()
 	case "account-readings":
 		result = d.accountReadingRows(p.Account, p.SinceSeconds, time.Now().UTC())
+	case "schedules":
+		result = d.scheduleRows(time.Now().UTC())
 	default:
-		return daemonrpc.Response{Error: fmt.Sprintf("unknown resource type: %s", p.ResourceType)}
+		// A kind in the table with no producer here: a table edit that forgot
+		// the daemon. TestHandleGetAnswersTableKinds catches it.
+		return daemonrpc.Response{Error: fmt.Sprintf("get %s: the daemon has no producer for this kind", kind.Name)}
 	}
 
 	return respond(result)
@@ -2058,6 +2160,12 @@ func (d *Daemon) handleScale(params json.RawMessage) daemonrpc.Response {
 	if t.Shift.Phase != "" {
 		return daemonrpc.Response{Error: fmt.Sprintf("team %s: shift in progress, cannot scale", p.TeamKey)}
 	}
+	// A standing per-seat replacement means the role's row count is not its
+	// replica count, so a scale would shed or spawn against the wrong number
+	// (docs/design/per-seat-replace.md D5).
+	if why, ok := team.ReplacementRefusal(&t); ok {
+		return daemonrpc.Response{Error: fmt.Sprintf("team %s: %s; cannot scale", p.TeamKey, why)}
+	}
 
 	if p.Role == "" {
 		var names []string
@@ -2074,25 +2182,14 @@ func (d *Daemon) handleScale(params json.RawMessage) daemonrpc.Response {
 	// instead of "role not found". The scan reads the snapshot GetTeam
 	// already returned.
 	old := -1
-	var maxAge bool
 	for _, r := range t.Roles {
 		if r.Name == p.Role {
 			old = r.Replicas
-			for _, c := range r.Shift.Conditions() {
-				maxAge = maxAge || c.On == api.ShiftTriggerMaxAge
-			}
 			break
 		}
 	}
 	if old < 0 {
 		return daemonrpc.Response{Error: fmt.Sprintf("role %s not found in team %s", p.Role, p.TeamKey)}
-	}
-
-	// Apply refuses max-age on a role with several replicas; scale is the
-	// second door to the same drain, so it refuses the same thing (marvel#452).
-	// Scaling to zero or one stays allowed.
-	if maxAge && p.Replicas > 1 {
-		return daemonrpc.Response{Error: api.MaxAgeReplicasError(fmt.Sprintf("team %s role %s shift", p.TeamKey, p.Role)).Error()}
 	}
 
 	// Structural validity first, before admission and before anything
@@ -2266,6 +2363,7 @@ func (d *Daemon) handleHeartbeat(params json.RawMessage) daemonrpc.Response {
 		d.emitHeartbeatAuth(events.KindHeartbeatUnbound, p.SessionKey,
 			"admitted unbound: session record carries no token, restart it to bind its heartbeat")
 	}
+	d.clearRefusal(p.SessionKey)
 
 	return respond(map[string]string{"status": "ok"})
 }
@@ -2289,6 +2387,7 @@ func (d *Daemon) handleBusBeat(params json.RawMessage) daemonrpc.Response {
 		d.emitHeartbeatAuth(events.KindHeartbeatUnbound, p.SessionKey,
 			"admitted unbound: session record carries no token, restart it to bind its heartbeat")
 	}
+	d.clearRefusal(p.SessionKey)
 	return respond(map[string]string{"status": "ok"})
 }
 
@@ -2308,6 +2407,13 @@ func (d *Daemon) noteHeartbeatRefusal(err error, sessionKey, sessionToken string
 	// daemon, which nothing reaps (aae-orc-k58k).
 	cause, msg := "no-token", "refused: this heartbeat presented no token while the session "+
 		"carries one, so its producer is not sending MARVEL_HEARTBEAT_TOKEN"
+	if sessionToken == "" {
+		// A seat that launched by file gets its cause named from the recorded
+		// path (S4). The notice stays throttled; the record counts every one.
+		if named, path := d.noteNoTokenRefusal(sessionKey, time.Now()); named != "" {
+			cause, msg = named, msg+"; "+refusalDetail(named, path)
+		}
+	}
 	if sessionToken != "" {
 		cause, msg = "stale-token", "refused: token does not match the session claimed; an "+
 			"orphaned agent from an earlier daemon is still heartbeating for this key. "+
@@ -2451,6 +2557,18 @@ func (d *Daemon) handleRun(params json.RawMessage) daemonrpc.Response {
 		return daemonrpc.Response{Error: werr.Error()}
 	}
 
+	// An ad-hoc run takes its args from the caller, so the manifest check never
+	// saw them. Refused before anything is stored.
+	if err := api.CodexSecretArgRefusal(api.Runtime{Name: p.RuntimeCommand, Command: p.RuntimeCommand, Args: p.RuntimeArgs}); err != nil {
+		return daemonrpc.Response{Error: "run refused: " + err.Error()}
+	}
+	if err := api.EnvNameRefusal(p.Env); err != nil {
+		return daemonrpc.Response{Error: "run refused: " + err.Error()}
+	}
+	if err := api.BearerEnvRefusal(p.Env); err != nil {
+		return daemonrpc.Response{Error: "run refused: " + err.Error()}
+	}
+
 	// Ensure workspace exists.
 	ws := &api.Workspace{Name: p.Workspace, CreatedAt: time.Now().UTC()}
 	_ = d.store.CreateWorkspace(ws)
@@ -2519,6 +2637,9 @@ func (d *Daemon) handleShift(params json.RawMessage) daemonrpc.Response {
 		return daemonrpc.Response{Error: fmt.Sprintf("bad params: %v", err)}
 	}
 
+	if p.Session != "" {
+		return d.handleReplaceSession(p)
+	}
 	if err := d.teamCtrl.InitiateShiftOpts(p.TeamKey, p.Role, team.ShiftOpts{NoHandoff: p.NoHandoff}); err != nil {
 		return daemonrpc.Response{Error: fmt.Sprintf("initiate shift: %v", err)}
 	}
@@ -2531,8 +2652,10 @@ func (d *Daemon) handleShift(params json.RawMessage) daemonrpc.Response {
 	status := "shift_initiated"
 	if p.Role != "" {
 		if t, err := d.store.GetTeam(p.TeamKey); err == nil && t.Shift.Phase == api.ShiftNone {
-			if req, ok := t.ShiftRequests[p.Role]; ok && req.Cause == api.HandoffCauseManual {
-				status = "handoff_requested"
+			for _, req := range t.ShiftRequests {
+				if req.Role == p.Role && req.Cause == api.HandoffCauseManual && !req.Replace {
+					status = "handoff_requested"
+				}
 			}
 		}
 	}
@@ -2540,6 +2663,26 @@ func (d *Daemon) handleShift(params json.RawMessage) daemonrpc.Response {
 		"status": status,
 		"team":   p.TeamKey,
 	})
+}
+
+// handleReplaceSession is `marvel shift --session`: it replaces one seat and
+// leaves its siblings running. A role that declares a handoff is asked for it
+// first, and the replacement follows on the marker.
+func (d *Daemon) handleReplaceSession(p daemonrpc.ShiftParams) daemonrpc.Response {
+	if p.Role != "" {
+		return daemonrpc.Response{Error: "--session and --role are exclusive: --role shifts the whole role, --session replaces one seat"}
+	}
+	if err := d.teamCtrl.ReplaceSession(p.TeamKey, p.Session, team.ShiftOpts{NoHandoff: p.NoHandoff}); err != nil {
+		return daemonrpc.Response{Error: fmt.Sprintf("replace session: %v", err)}
+	}
+	d.teamCtrl.ReconcileOnce()
+	status := "replacement_started"
+	if t, err := d.store.GetTeam(p.TeamKey); err == nil {
+		if _, ok := t.ShiftRequests[p.Session]; ok {
+			status = "handoff_requested"
+		}
+	}
+	return respond(map[string]string{"status": status, "team": p.TeamKey, "session": p.Session})
 }
 
 // handleResetHealth clears a single role's accumulated restart count and
@@ -3267,6 +3410,7 @@ func (d *Daemon) attachServices(socketPath string) error {
 	if cl == nil {
 		return nil
 	}
+	d.bootCluster = cl
 	// The first segment of every seat URI, set before any service is attached
 	// so a named cluster with no bus still names its seats.
 	d.sessMgr.SeatCluster = cl.Name
@@ -3614,7 +3758,7 @@ func (d *Daemon) setLeafAttached(attached bool, reason string) daemonrpc.Respons
 			"if the file declares one now, run `marvel daemon reexec` to re-read it, then push the leaf credential again with `marvel credential put bus/leaf --value-file <seed-file>` (a reexec drops it, marvel#339); " +
 			"run both with the same --cluster or --socket you used to reach this daemon, since a bare marvel may resolve to a different one"}
 	}
-	changed, err := d.bus.SetLeafAttached(attached)
+	changed, read, err := d.bus.SetLeafAttachedRead(attached)
 	if err != nil {
 		return daemonrpc.Response{Error: fmt.Sprintf("%s: %v", reason, err)}
 	}
@@ -3622,7 +3766,7 @@ func (d *Daemon) setLeafAttached(attached bool, reason string) daemonrpc.Respons
 	if attached {
 		verb = "connected"
 	}
-	if changed {
+	if changed && read {
 		msg := fmt.Sprintf("leaf %s from %s by config reload; local sessions kept", verb, d.bus.Bus().HubURL)
 		events.Emit(d.events, events.Event{Kind: events.KindBusReloaded, Severity: events.SeverityInfo, Message: msg})
 		log.Printf("%s: %s", events.KindBusReloaded, msg)
@@ -3894,4 +4038,16 @@ func bareDigitRefusal(driver *tmux.Driver, sess api.Session, reader composer.Rea
 		return ""
 	}
 	return "claude is not showing a composer the reader can place, so the capture cannot rule out a usage-limit menu, where a digit picks an option and option 3 spends money; nothing is typed (marvel#559). To send it anyway: --allow-bare-digit"
+}
+
+// bootConfig is the cluster's resume-on-boot setting and window for StartCold.
+// A window that does not parse cannot arrive here, since config validation
+// refuses it; the default stands if it somehow does.
+func (d *Daemon) bootConfig() team.BootConfig {
+	w, err := d.bootCluster.ResumeOnBootWindow()
+	if err != nil {
+		log.Printf("resume on boot: %v; using the default window", err)
+		w = config.DefaultResumeOnBootWindow
+	}
+	return team.BootConfig{ClusterOn: d.bootCluster.ResumeOnBootEnabled(), Window: w}
 }

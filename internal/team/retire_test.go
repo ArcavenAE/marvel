@@ -376,12 +376,12 @@ func TestRetireEndsTheSeatsShiftRequestAndTriggersSkipIt(t *testing.T) {
 	f.ctrl.mu.Lock()
 	f.ctrl.requestHandoff(&tm, &tm.Roles[0], cond, sess, handoffAsk{notice: handoffNotice, origin: NoticeMaxAge, detail: "test"}, f.clock.Now())
 	f.ctrl.mu.Unlock()
-	if _, ok := f.team().ShiftRequests[testShiftRole]; !ok {
+	if _, ok := soleRequestOK(f.team()); !ok {
 		t.Fatal("setup: no shift request")
 	}
 
 	f.retire(sess)
-	if _, ok := f.team().ShiftRequests[testShiftRole]; ok {
+	if _, ok := soleRequestOK(f.team()); ok {
 		t.Fatal("the seat's shift request outlived its retirement")
 	}
 	before := len(f.notices)

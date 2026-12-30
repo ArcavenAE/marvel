@@ -309,11 +309,12 @@ func TestBaseIsNeverMadeWithMkdirAll(t *testing.T) {
 // A leaf is made with one Mkdir at 0700 and then checked, never MkdirAll: a
 // symlinked leaf is not followed, and a leaf of the wrong mode or owner is not
 // adopted. An existing private leaf is reused, so a restart lands in the same
-// home.
+// home. These are the rules for a home named from the session key, which a
+// codex home is not (codex_home_login_test.go).
 func TestSpawnRefusesASymlinkedLeaf(t *testing.T) {
 	t.Parallel()
 	mgr, b := recheckManager(t)
-	sess := sessionFor("coder", "codex")
+	sess := sessionFor("coder", "goose")
 	target := t.TempDir()
 	if err := os.Chmod(target, 0o700); err != nil {
 		t.Fatal(err)
@@ -337,7 +338,7 @@ func TestSpawnRefusesASymlinkedLeaf(t *testing.T) {
 func TestSpawnRefusesALeafOfTheWrongMode(t *testing.T) {
 	t.Parallel()
 	mgr, b := recheckManager(t)
-	sess := sessionFor("coder", "codex")
+	sess := sessionFor("coder", "goose")
 	leaf := filepath.Join(b.durable, filepath.Base(mgr.harnessHomeFor(sess.Key())))
 	plant(t, leaf)
 	plan := mgr.planLaunch(sess)
@@ -352,7 +353,7 @@ func TestSpawnRefusesALeafOfTheWrongMode(t *testing.T) {
 func TestSpawnRefusesALeafAnotherUserOwns(t *testing.T) {
 	t.Parallel()
 	mgr, b := recheckManager(t)
-	sess := sessionFor("coder", "codex")
+	sess := sessionFor("coder", "goose")
 	leaf := filepath.Base(mgr.harnessHomeFor(sess.Key()))
 	mkPrivate(t, filepath.Join(b.durable, leaf))
 	mgr.ownerCheck = func(fi os.FileInfo) bool { return fi.Name() != leaf }

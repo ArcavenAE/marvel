@@ -108,7 +108,7 @@ running at once never clobber each other's config. Disk-verified through the
 actual wrappers on gpt-5.6-luna:
 
 - Retrospector shape (cwd = retro dir, `-s workspace-write`): wrote `RETRO.md`
-  to the retro dir, READ `<orchestrator>/charter.md` for context, and the repo
+  to the retro dir, READ the parent checkout's `charter.md` for context, and the repo
   write was REFUSED (`patch rejected: writing outside of the project`).
 - Reviewer shape (cwd = the repo, `-s read-only`): the repo write was REFUSED
   (`writing is blocked by read-only sandbox`).

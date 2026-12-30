@@ -88,8 +88,14 @@ func TestTimerBoundsSilentAgent(t *testing.T) {
 // TestAgentThatClosesFailsAtOnce is the control for the silent agent: an
 // agent that closes at once makes the call fail with an auth error, not a
 // timeout, so the block in the silent case is the agent's silence.
+//
+// The control asserts which error comes, not how fast, so its per-call timer is
+// longer than testTimer: at 300ms, a loaded runner under -race let the timer
+// fire during the handshake before the closed-socket error was read. The closed
+// agent still answers at once, so the longer timer costs no time, and it stays
+// under callWithin's bound, so a real hang still fails there.
 func TestAgentThatClosesFailsAtOnce(t *testing.T) {
-	rig, _, opts := agentRigOpts(t, testTimer)
+	rig, _, opts := agentRigOpts(t, 3*testTimer+testTimer/2)
 	sock := agentSocket(t, func(c net.Conn) { _ = c.Close() })
 	t.Setenv("SSH_AUTH_SOCK", sock)
 

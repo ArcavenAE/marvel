@@ -58,7 +58,7 @@ func TestAccountReadingsVerbListsAReadingTakenBeforeARestart(t *testing.T) {
 	if err := json.Unmarshal(resp.Result, &samples); err != nil {
 		t.Fatalf("decode account-readings: %v", err)
 	}
-	if len(samples) != 1 || samples[0].Account != key.String() || samples[0].Window != "five_hour" || samples[0].UsedPercent != 12 {
+	if len(samples) != 1 || samples[0].Account != key.String() || samples[0].Window != "five_hour" || pctOf(samples[0]) != 12 {
 		t.Fatalf("account-readings --since 1h30m = %+v, want the one five_hour reading at 12", samples)
 	}
 }

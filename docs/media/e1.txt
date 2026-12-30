@@ -1,0 +1,40 @@
+# get sessions
+$ marvel get sessions
+WORKSPACE  TEAM  ROLE        GEN  AGENT NAME            STATE    HEALTH   CTX%  ACTIVE%  LAST-ACTIVE  AGE  LLM
+demo       crew  supervisor  1    crew-supervisor-g1-0  running  healthy  6%    -        1s*          9s   -
+demo       crew  worker      1    crew-worker-g1-0      running  healthy  11%   -        0s*          10s  -
+demo       crew  worker      1    crew-worker-g1-1      running  healthy  9%    -        0s*          9s   -
+demo       crew  worker      1    crew-worker-g1-2      running  healthy  12%   -        0s*          9s   -
+
+# watch
+$ marvel get sessions -w
+marvel get sessions    14:31:55    (every 2s)
+sort: workspace, name asc    ?:help  q:quit
+
+cluster  local (rung: flag, <scratch-socket>)
+mrvl://  off
+bus      none
+* reported by statusline or heartbeat, not token flow
+totals   4 sessions   TOUT -   RATE -
+
+AGENT NAME            STATE    HEALTH   CTX%  LAST-ACTIVE  LLM  TOUT  RATE
+crew-supervisor-g1-0  running  healthy  8%    1s*          -    -     -
+crew-worker-g1-0      running  healthy  15%   0s*          -    -     -
+crew-worker-g1-1      running  healthy  12%   0s*          -    -     -
+crew-worker-g1-2      running  healthy  15%   0s*          -    -     -
+11 columns hidden at this width
+
+# run
+$ marvel run marvel-simulator
+session/default/run-1795897915856 created
+
+# attach
+$ marvel get sessions --columns name,desk
+AGENT NAME            DESK
+run-1795897915856     6
+crew-supervisor-g1-0  4
+crew-worker-g1-0      1
+crew-worker-g1-1      2
+crew-worker-g1-2      3
+$ marvel attach --print 6
+tmux -L marvel-8ddd04f0 attach -t %6

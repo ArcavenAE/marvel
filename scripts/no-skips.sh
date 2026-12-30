@@ -11,6 +11,14 @@
 # nats-server is installed, and the macOS job the restructure packages
 # (code-restructure-plan.md, PR M2-1; aae-orc-p0zkz, aae-orc-xe1pw).
 #
+# What it counts: skip events in go test -json, and failures and unfinished
+# packages. A test that returns early reads as passed here, since go test -json
+# carries no event for it. TestEarlyReturnLintGatedPackagesAreClean in
+# internal/toolchain covers one such idiom in the packages this script gates,
+# an if on runtime.GOOS, exec.LookPath, os.Getenv, testing.Short or os.Geteuid
+# that returns with no t.Skip, t.Error or t.Fatal. That is the early return it
+# sees; an early return behind any other condition still reads as passed.
+#
 #   scripts/no-skips.sh <go-test-json-file> <import-path>...
 #
 # Exit 0 when every test in each package ran and passed, 1 on a skip, a
@@ -51,7 +59,11 @@ fi
 mine='select((.Package // "") as $q | $q == $p or ($q | startswith($p + "/")))'
 rc=0
 # The most lines the gate prints of a hung package's output after its running-tests block (the goroutine dump).
-hang_cap=40
+# Go already prints every goroutine on a test timeout, and the first dump of a
+# hung restructure test (run 46244321459) was cut at 40 lines before it reached
+# the stack of the test that hung. A cap is kept only so a runaway dump cannot
+# fill the log.
+hang_cap=3000
 for pkg in "$@"; do
   bad=0
   skipped="$(jq -r --arg p "$pkg" --argjson allowed "$allowed" "$mine | select(.Action == \"skip\") | select(((.Package // \"\") + \" \" + (.Test // \"\")) as \$k | (\$allowed | index(\$k)) | not) | \"\(.Package) \(.Test // \"(no test files)\")\"" "$json")"

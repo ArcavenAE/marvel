@@ -46,7 +46,16 @@ type fakeCluster struct {
 	sock string
 	mu   sync.Mutex
 	got  []string
-	n    int
+	// asked is the params of each request, so a test can say which resource a
+	// fan-out read asked for.
+	asked []json.RawMessage
+	n     int
+}
+
+func (f *fakeCluster) params() []json.RawMessage {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]json.RawMessage(nil), f.asked...)
 }
 
 func (f *fakeCluster) methods() []string {
@@ -61,7 +70,7 @@ func (f *fakeCluster) conns() int {
 	return f.n
 }
 
-func startFake(t *testing.T, mode fakeMode, rows []api.Session) *fakeCluster {
+func startFake(t *testing.T, mode fakeMode, rows any) *fakeCluster {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "fo")
 	if err != nil {
@@ -92,6 +101,7 @@ func startFake(t *testing.T, mode fakeMode, rows []api.Session) *fakeCluster {
 				}
 				f.mu.Lock()
 				f.got = append(f.got, req.Method)
+				f.asked = append(f.asked, req.Params)
 				f.mu.Unlock()
 				data, _ := json.Marshal(rows)
 				var resp daemonrpc.Response
@@ -481,7 +491,7 @@ func TestClusterSetFlagRules(t *testing.T) {
 		args []string
 	}{
 		{"comma list on a write", []string{"scale", "w/t", "--role", "r", "--replicas", "1", "--cluster", "a,b"}},
-		{"comma list on another read", []string{"get", "teams", "--cluster", "a,b"}},
+		{"comma list on another read", []string{"get", "endpoints", "--cluster", "a,b"}},
 		{"identity with a set", []string{"get", "sessions", "--cluster", "a,b", "--identity", "/nonexistent"}},
 		{"socket with a set", []string{"get", "sessions", "--cluster", "a,b", "--socket", "/nonexistent"}},
 		{"socket with all", []string{"get", "sessions", "--all-clusters", "--socket", "/nonexistent"}},
@@ -489,7 +499,7 @@ func TestClusterSetFlagRules(t *testing.T) {
 		{"unknown cluster in a set", []string{"get", "sessions", "--cluster", "a,nope"}},
 		{"duplicate in a set", []string{"get", "sessions", "--cluster", "a,a"}},
 		{"empty member", []string{"get", "sessions", "--cluster", "a,"}},
-		{"all-clusters on teams", []string{"get", "teams", "--all-clusters"}},
+		{"all-clusters on endpoints", []string{"get", "endpoints", "--all-clusters"}},
 	}
 	for _, c := range cases {
 		code, _, stderr := runFanGet(t, c.args...)

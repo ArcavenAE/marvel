@@ -100,8 +100,8 @@ func (c *Controller) retireSession(t *api.Team, role *api.Role, sess api.Session
 		return
 	}
 	// One slot per seat: a pending shift request on this seat ends here.
-	if req, ok := t.ShiftRequests[sess.Role]; ok && req.Session == sess.Key() {
-		c.dropShiftRequest(t, sess.Role, "")
+	if _, ok := t.ShiftRequests[sess.Key()]; ok {
+		c.dropShiftRequest(t, sess.Key(), "")
 	}
 
 	template, marker, window := "", "", api.DefaultShiftHandoffWindow
@@ -409,7 +409,8 @@ func (c *Controller) roleRemains(t *api.Team, role string) bool {
 		}
 	}
 	for _, s := range c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role) {
-		if s.Generation != 0 {
+		// A finished row of a removed role is a record, not a seat.
+		if s.Generation != 0 && !finishedRow(s) {
 			return true
 		}
 	}

@@ -36,7 +36,7 @@ func TestOpenCodeIsSessionHomeAssigner(t *testing.T) {
 	if !want || spec.EnvVar != "XDG_DATA_HOME" {
 		t.Fatalf("SessionHome = %+v, %v; want a private home on XDG_DATA_HOME", spec, want)
 	}
-	if len(spec.LinkIn) != 0 || spec.Source != "" {
+	if len(spec.LinkIn) != 0 || spec.Source != "" || spec.PerLogin {
 		t.Errorf("the private home links or seeds from the operator's home: %+v", spec)
 	}
 }

@@ -4,14 +4,18 @@ package session
 
 import (
 	"context"
+	"crypto/pbkdf2"
+	crand "crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -46,6 +50,9 @@ type Manager struct {
 	// environment a session's pane inherits; nil means the driver. A test sets
 	// it to make tmux unable to answer.
 	BearerReader func(tmuxSession, name string) tmux.BearerPresence
+	// HomeReader reads the value of a config home variable in the tmux
+	// environment. Nil asks the driver; tests set it.
+	HomeReader func(tmuxSession, name string) (string, tmux.BearerPresence)
 	// LookPath finds the container runtime CLI; nil means exec.LookPath.
 	LookPath func(string) (string, error)
 	// GOOS is the host OS a sandbox profile is checked against; empty means the
@@ -114,6 +121,37 @@ type Manager struct {
 	StreamDir string
 	// TokenDir holds the per-session heartbeat token files.
 	TokenDir string
+	// LegacyTokenDir is where seats launched before the secret files moved
+	// under the marvel home hold theirs, so deleting a session also removes
+	// the files that seat was started with. Empty skips it.
+	LegacyTokenDir string
+	// LegacyConfirmWindow is how long a legacy-path seat has, after an in-place
+	// password restore, to show an admitted beat. Zero is a minute (secret_legacy.go).
+	LegacyConfirmWindow time.Duration
+	// sessionLocks holds each session's writer lock, by session key.
+	sessionLocks sync.Map
+	// sweepMu guards sweepLock, the flock the start-up sweep holds on a lock file
+	// in the secrets directory for the manager's life (secret_sweep.go).
+	sweepMu   sync.Mutex
+	sweepLock *os.File
+	// repairMu guards repairTotals, the restores of secret files since this
+	// manager started by the cause that needed them, and passHashes, the
+	// derived hash of each bus user's password as last seen (secret_repair.go).
+	repairMu     sync.Mutex
+	repairTotals map[string]int
+	passHashes   map[string]passHashEntry
+	// onsetOpen holds the file paths whose onset event has been emitted and
+	// not yet cleared, so a standing condition on one file never hides the
+	// onset of another, and a relaunch's new paths start their own.
+	onsetOpen map[string]bool
+	// secretHasher derives the hash the pass compares a password file's record
+	// with. Nil is hashSecret; a test replaces it to count calls.
+	secretHasher func(string) string
+	// PreRecordDir is where a record with no recorded path holds its files:
+	// the key-derived names #1628 wrote under <home>/t. This is an interim
+	// legacy class that S6 (aae-orc-fe6d4) replaces with a marked
+	// legacy-path state. Empty means the same directory as TokenDir.
+	PreRecordDir string
 	// ProjectionDir holds the per-session projected policy settings files
 	// (finding-024's contract half). Defaults to <marvel home>/p. A seat
 	// launched under an older default keeps the path it was started with,
@@ -139,6 +177,23 @@ type Manager struct {
 	// tempRoot replaces harnessTempRoot for the sweeps, so a test never reads
 	// or removes anything under the real /tmp. Only tests set it.
 	tempRoot string
+	// Test seams for the codex home a seat gets for its login. nil means the
+	// real call: a random name, the store, os.Symlink and os.Remove. homeLinked
+	// runs after the link is made and before the launch.
+	newHomeName   func() string
+	homeRecordPut func(session, login, path string) error
+	homeSymlink   func(target, link string) error
+	homeRemove    func(path string) error
+	homeLinked    func()
+	// pendingHomes holds, for a seat and login, a new home that a failed launch
+	// step left and that could not be removed.
+	homeMu       sync.Mutex
+	pendingHomes map[string]string
+	// homePrepMu and startingHomes keep the home sweep off the home of a seat
+	// that is starting (home_starting.go). homeMu guards startingHomes.
+	homePrepMu    sync.Mutex
+	startingHomes map[string]string
+	removingHomes map[string]bool
 	// skipBaseCheck turns the spawn-time check of the base a home goes in
 	// (verifiedHomeBase) off. The check is on by default, so a constructor that
 	// forgets this field fails safe. It is unexported and unreachable from
@@ -201,59 +256,192 @@ func (m *Manager) byFile(sess *api.Session) bool {
 	return !ok || c.DeliversTokenByFile()
 }
 
-// tokenFilePath names the session's token file under TokenDir. The name is a
-// digest of the key, so two keys cannot collapse to one file and the key's own
-// characters never reach the filesystem.
+// tokenFilePath names the key-derived token file of a record with no recorded
+// path, under PreRecordDir (or TokenDir). The name is a digest of the key, so
+// two keys cannot collapse to one file and the key's own characters never reach
+// the filesystem. A record with a recorded path never uses it.
 func (m *Manager) tokenFilePath(key string) string {
 	return m.secretFilePath(key, ".token")
 }
 
-// passFilePath names the session's bus password file beside its token file.
+// passFilePath is tokenFilePath for the bus password file.
 func (m *Manager) passFilePath(key string) string {
 	return m.secretFilePath(key, ".pass")
 }
 
 func (m *Manager) secretFilePath(key, ext string) string {
+	dir := m.PreRecordDir
+	if dir == "" {
+		dir = m.TokenDir
+	}
+	if dir == "" {
+		return ""
+	}
+	return secretFileIn(dir, key, ext)
+}
+
+func secretFileIn(dir, key, ext string) string {
 	sum := sha256.Sum256([]byte(key))
-	return filepath.Join(m.TokenDir, hex.EncodeToString(sum[:16])+ext)
+	return filepath.Join(dir, hex.EncodeToString(sum[:16])+ext)
+}
+
+// hexName is the pattern of a recorded secret file name: 128 random bits as 32
+// lowercase hex digits.
+var hexName = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// newSecretName returns a random 128-bit name from crypto/rand.
+func newSecretName() (string, error) {
+	var b [16]byte
+	if _, err := crand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b[:]), nil
+}
+
+// recordSecretPaths picks this launch's token and password file names and puts
+// them on the record, so the same write that stores the hash stores where the
+// files will be. With no secrets directory there are no paths to record.
+func (m *Manager) recordSecretPaths(sess *api.Session) error {
+	if m.TokenDir == "" {
+		return nil
+	}
+	tok, err := newSecretName()
+	if err != nil {
+		return fmt.Errorf("name the token file: %w", err)
+	}
+	pass, err := newSecretName()
+	if err != nil {
+		return fmt.Errorf("name the password file: %w", err)
+	}
+	sess.TokenPath = filepath.Join(m.TokenDir, tok)
+	sess.PassPath = filepath.Join(m.TokenDir, pass)
+	return nil
+}
+
+// tokenPathOf is where the session's token file is: its recorded path, and
+// recorded true, or for a record with none the key-derived path of the interim
+// legacy class (S6, aae-orc-fe6d4, replaces it).
+func (m *Manager) tokenPathOf(sess *api.Session) (path string, recorded bool) {
+	if sess.TokenPath != "" {
+		return sess.TokenPath, true
+	}
+	return m.tokenFilePath(sess.Key()), false
+}
+
+// passPathOf is tokenPathOf for the bus password file.
+func (m *Manager) passPathOf(sess *api.Session) (path string, recorded bool) {
+	if sess.PassPath != "" {
+		return sess.PassPath, true
+	}
+	return m.passFilePath(sess.Key()), false
+}
+
+// secretsDir is the directory recorded secret files must be in: the configured
+// one (MARVEL_TOKEN_DIR, or the layout's), and the layout's own when none is
+// configured. Empty when there is no home to resolve.
+func (m *Manager) secretsDir() string {
+	if m.TokenDir != "" {
+		return m.TokenDir
+	}
+	if l, err := paths.Default(); err == nil {
+		return l.SecretsDir()
+	}
+	return ""
+}
+
+// checkSecretPath is the guard for every write and delete of a recorded secret
+// file: an absolute, clean path that is a direct child of the secrets
+// directory, named by the pattern, with neither the directory nor an existing
+// file at the path a link.
+func (m *Manager) checkSecretPath(path string) error {
+	dir := m.secretsDir()
+	switch {
+	case dir == "":
+		return errors.New("no secrets directory")
+	case !filepath.IsAbs(path) || filepath.Clean(path) != path:
+		return fmt.Errorf("secret path %q is not an absolute, clean path", path)
+	case filepath.Dir(path) != filepath.Clean(dir):
+		return fmt.Errorf("secret path %q is outside the secrets directory %s", path, dir)
+	case !hexName.MatchString(filepath.Base(path)):
+		return fmt.Errorf("secret path %q does not match the name pattern", path)
+	}
+	if fi, err := os.Lstat(dir); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("secrets directory %s is a link", dir)
+	}
+	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
+		return fmt.Errorf("secret path %q is not a regular file (a link, for one)", path)
+	}
+	return nil
 }
 
 // writeTokenFile writes the session's token for a by-file launch: the
 // directory at mode 0700, the file at 0600, replaced by rename so a reader
 // never sees half a token. A session with no token has no file and no error.
+// The write, and the hash and fingerprint it leaves on sess (taken by lstat once
+// the rename is done), happen under the session's writer lock.
 func (m *Manager) writeTokenFile(sess *api.Session) (string, error) {
-	return m.writeSecretFile(m.tokenFilePath(sess.Key()), sess.HeartbeatToken)
+	path, recorded := m.tokenPathOf(sess)
+	var out string
+	var err error
+	m.withSessionLock(sess.Key(), func() {
+		out, err = m.writeSecretFile(path, recorded, sess.HeartbeatToken)
+		if err == nil && out != "" {
+			sess.TokenFileHash = api.HashHeartbeatToken(sess.HeartbeatToken)
+			sess.TokenFileStat = fingerprintOfFile(out)
+		}
+	})
+	return out, err
 }
 
 // writePassFile is writeTokenFile for the team's bus password.
 func (m *Manager) writePassFile(sess *api.Session, password string) (string, error) {
-	return m.writeSecretFile(m.passFilePath(sess.Key()), password)
+	path, recorded := m.passPathOf(sess)
+	var out string
+	var err error
+	m.withSessionLock(sess.Key(), func() {
+		out, err = m.writeSecretFile(path, recorded, password)
+		if err == nil && out != "" {
+			sess.PassFileHash = hashSecret(password)
+			sess.PassFileStat = fingerprintOfFile(out)
+		}
+	})
+	return out, err
 }
 
-// writeSecretFile places value at path under the private token directory. An
-// empty value has no file and no error.
-func (m *Manager) writeSecretFile(path, value string) (string, error) {
+// writeSecretFile places value at path, in a private directory. A recorded
+// path passes the guard first. An empty value has no file and no error.
+func (m *Manager) writeSecretFile(path string, recorded bool, value string) (string, error) {
 	if value == "" {
 		return "", nil
 	}
-	if m.TokenDir == "" {
+	if path == "" {
 		return "", errors.New("no token directory")
 	}
-	if err := os.MkdirAll(m.TokenDir, 0o700); err != nil {
+	if recorded {
+		if err := m.checkSecretPath(path); err != nil {
+			return "", err
+		}
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("create token dir: %w", err)
 	}
-	// The default directory sits under the shared temp directory, where
-	// another account could have made it first. Unlike a harness home there
-	// is no safe fallback location for a secret, so a directory that is not a
-	// private directory of this user is refused (compare harnessHomeBase).
-	fi, err := os.Lstat(m.TokenDir)
+	// The directory is configurable (MARVEL_TOKEN_DIR), and a shared one such
+	// as the temp directory is where another account could have made it first.
+	// Unlike a harness home there is no safe fallback location for a secret,
+	// so a directory that is a link, or not a private directory of this user,
+	// is refused (compare harnessHomeBase).
+	fi, err := os.Lstat(dir)
 	if err != nil {
 		return "", fmt.Errorf("stat token dir: %w", err)
 	}
-	if !fi.IsDir() || fi.Mode().Perm() != 0o700 || !ownedByMe(fi) {
-		return "", fmt.Errorf("token dir %s is not a private directory of this user (mode %v)", m.TokenDir, fi.Mode())
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("secrets directory %s is a link", dir)
 	}
-	tmp, err := os.CreateTemp(m.TokenDir, ".secret-*")
+	if !fi.IsDir() || fi.Mode().Perm() != 0o700 || !ownedByMe(fi) {
+		return "", fmt.Errorf("token dir %s is not a private directory of this user (mode %v)", dir, fi.Mode())
+	}
+	tmp, err := os.CreateTemp(dir, ".secret-*")
 	if err != nil {
 		return "", fmt.Errorf("create token file: %w", err)
 	}
@@ -303,24 +491,325 @@ func (m *Manager) passwordByFile(sess *api.Session, env map[string]string) {
 	}
 }
 
-// removeTokenFile removes the session's token file and its password file.
-// Best effort: a missing file is not an error.
-func (m *Manager) removeTokenFile(key string) {
-	if m.TokenDir == "" {
+// removeTokenFile removes the session's token file and its password file. A
+// record with recorded paths loses exactly those, each through the guard. A
+// record with none is the interim legacy class (S6, aae-orc-fe6d4): its
+// key-derived files go, from the directory it was launched with and from the
+// older temp-directory one. Best effort: a missing file is not an error.
+func (m *Manager) removeTokenFile(sess api.Session) {
+	key := sess.Key()
+	if sess.TokenPath != "" || sess.PassPath != "" {
+		for _, p := range []string{sess.TokenPath, sess.PassPath} {
+			if p == "" {
+				continue
+			}
+			if err := m.checkSecretPath(p); err != nil {
+				log.Printf("warning: not removing secret file for %s: %v", key, err)
+				continue
+			}
+			m.removeFile(key, p)
+		}
 		return
 	}
-	for _, p := range []string{m.tokenFilePath(key), m.passFilePath(key)} {
-		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
-			log.Printf("warning: remove secret file for %s: %v", key, err)
+	var derived []string
+	if p := m.tokenFilePath(key); p != "" {
+		derived = append(derived, p, m.passFilePath(key))
+	}
+	if m.LegacyTokenDir != "" {
+		derived = append(derived, secretFileIn(m.LegacyTokenDir, key, ".token"), secretFileIn(m.LegacyTokenDir, key, ".pass"))
+	}
+	for _, p := range derived {
+		m.removeFile(key, p)
+	}
+}
+
+func (m *Manager) removeFile(key, p string) {
+	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+		log.Printf("warning: remove secret file for %s: %v", key, err)
+	}
+}
+
+// commitWritten stores the written hash and fingerprint a later write left on a
+// copy of the record, so the stored record describes the file now on disk. It
+// copies only the pair that was written (token, password, or both), because the
+// copy can be stale for the other file, and only when the live record still
+// names the same two files: a relaunch under the same key gets new paths, and a
+// late restore for the old incarnation must not stamp its hash on the new one.
+func (m *Manager) commitWritten(sess *api.Session, token, pass bool) {
+	err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
+		if !samePaths(live, sess) {
+			return api.ErrUnchanged
+		}
+		if token {
+			live.TokenFileHash, live.TokenFileStat = sess.TokenFileHash, sess.TokenFileStat
+		}
+		if pass {
+			live.PassFileHash, live.PassFileStat = sess.PassFileHash, sess.PassFileStat
+		}
+		return nil
+	})
+	if err != nil {
+		log.Printf("session %s: record the written secret file: %v", sess.Key(), err)
+	}
+}
+
+// samePaths reports whether two copies of a record name the same token and
+// password files, which is what makes them the same incarnation of a seat.
+func samePaths(a, b *api.Session) bool {
+	return a.TokenPath == b.TokenPath && a.PassPath == b.PassPath
+}
+
+// resolveExisting resolves symlinks in the longest existing prefix of p and
+// appends the rest, so a directory that is not made yet still compares against
+// a resolved temp directory (macOS /var is a link to /private/var).
+func resolveExisting(p string) string {
+	p = filepath.Clean(p)
+	rest := ""
+	for cur := p; ; {
+		if r, err := filepath.EvalSymlinks(cur); err == nil {
+			return filepath.Join(r, rest)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(cur), rest)
+		cur = parent
+	}
+}
+
+// secretFile names which of a seat's two files is meant.
+type secretFile int
+
+const (
+	tokenFile secretFile = iota
+	passFile
+)
+
+// repairCause is why a file needs repair, "" for none.
+type repairCause string
+
+const (
+	repairMissing     repairCause = "missing"
+	repairHashChanged repairCause = "hash-changed"
+	repairFingerprint repairCause = "fingerprint-changed"
+)
+
+// needsRepair compares a record against the lstat of its file (nil for no
+// file) and never opens or hashes the file. For the token the written hash is
+// compared with the record's current hash; for the password, with curPassHash,
+// the pass's hash of the bus password for the recorded BusUser from memory,
+// "" when none could be taken. An empty hash on either side, or a zero
+// fingerprint, means nothing to compare.
+func needsRepair(rec api.Session, f secretFile, cur *api.FileStat, curPassHash string) repairCause {
+	if cur == nil {
+		return repairMissing
+	}
+	var written, current string
+	var stat api.FileStat
+	switch f {
+	case tokenFile:
+		written, current, stat = rec.TokenFileHash, rec.HeartbeatTokenHash, rec.TokenFileStat
+	case passFile:
+		written, current, stat = rec.PassFileHash, curPassHash, rec.PassFileStat
+	}
+	if written != "" && current != "" && written != current {
+		return repairHashChanged
+	}
+	if !stat.IsZero() && stat != *cur {
+		return repairFingerprint
+	}
+	return ""
+}
+
+// sessionLock returns the session's writer lock, made on first use.
+func (m *Manager) sessionLock(key string) *sync.Mutex {
+	l, _ := m.sessionLocks.LoadOrStore(key, new(sync.Mutex))
+	return l.(*sync.Mutex)
+}
+
+// withSessionLock runs fn under the session's writer lock, which covers the
+// launch writes and every later write of that session's secret files. It is not
+// reentrant: fn must not take the lock again.
+func (m *Manager) withSessionLock(key string, fn func()) {
+	l := m.sessionLock(key)
+	l.Lock()
+	defer l.Unlock()
+	fn()
+}
+
+// tryWithSessionLock is withSessionLock for a pass that must not wait: it runs
+// fn and reports true, or reports false when the lock is held.
+func (m *Manager) tryWithSessionLock(key string, fn func()) bool {
+	l := m.sessionLock(key)
+	if !l.TryLock() {
+		return false
+	}
+	defer l.Unlock()
+	fn()
+	return true
+}
+
+// Parameters of hashSecret. They are fixed so a value stored by one daemon run
+// compares with the value another run computes; changing either one changes
+// every stored PassFileHash, so a change is a migration. The salt is at least
+// 16 bytes and the key 32, the floor of FIPS 140-3 for crypto/pbkdf2.
+const (
+	secretHashSalt       = "marvel/session/secret-file-hash/v1"
+	secretHashIterations = 100_000
+	secretHashKeyLen     = 32
+)
+
+// hashSecret is the hex PBKDF2-HMAC-SHA256 of a secret value, with the fixed
+// salt and iteration count above. A fixed salt is acceptable here because the
+// input is a bus password from bus.NewPassword: 256 bits from crypto/rand
+// (internal/bus/render.go:253-259), a machine secret that no one chose, so a
+// precomputed table has nothing to cover. The derivation replaces a bare sha256
+// that CodeQL alert 38 (go/weak-sensitive-data-hashing) flagged, cleared in code
+// by director's order of 2026-11-29.
+//
+// It never returns "": an empty value reads as "no written hash" and would turn
+// the hash-changed check off without a sound. A failure of the derivation is
+// a programming error (the constants above are valid), so it panics.
+func hashSecret(v string) string {
+	key, err := pbkdf2.Key(sha256.New, v, []byte(secretHashSalt), secretHashIterations, secretHashKeyLen)
+	if err != nil {
+		panic(fmt.Sprintf("session: derive secret hash: %v", err))
+	}
+	return hex.EncodeToString(key)
+}
+
+// fingerprintOfFile is the lstat fingerprint of the file at path, taken after
+// it is in place. Zero when it cannot be taken.
+func fingerprintOfFile(path string) api.FileStat {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return api.FileStat{}
+	}
+	fp, _ := api.FingerprintOf(fi)
+	return fp
+}
+
+// BackfillSecretFiles is the reconcile pass step for the written hash and
+// fingerprint. A running record with recorded paths and no written hash, which an
+// S1-only build leaves, is filled from lstat and from the record's own hashes: the
+// token's written hash is HeartbeatTokenHash, the password's is the hash of the
+// bus password for the recorded BusUser when the bus offers the lookup. It
+// skips a launch in flight (state pending, or its session lock held), opens no
+// file, restores no file and mints nothing. It returns how many records it filled.
+func (m *Manager) BackfillSecretFiles() int {
+	n := 0
+	for _, sess := range m.store.ListSessions() {
+		if !sess.State.CountsAsAlive() || sess.State == api.SessionPending {
+			continue
+		}
+		key := sess.Key()
+		m.tryWithSessionLock(key, func() {
+			if m.backfillOne(sess) {
+				n++
+			}
+		})
+	}
+	return n
+}
+
+func (m *Manager) backfillOne(sess api.Session) bool {
+	var tokenFP, passFP api.FileStat
+	var tokenHash, passHash string
+	if sess.TokenPath != "" && sess.TokenFileHash == "" && sess.HeartbeatTokenHash != "" {
+		if fp := fingerprintOfFile(sess.TokenPath); !fp.IsZero() {
+			tokenFP, tokenHash = fp, sess.HeartbeatTokenHash
 		}
 	}
+	if sess.PassPath != "" && sess.PassFileStat.IsZero() {
+		if fp := fingerprintOfFile(sess.PassPath); !fp.IsZero() {
+			passFP = fp
+			if lookup, ok := m.Bus.(BusPasswordLookup); ok && sess.BusUser != "" {
+				if pass, found := lookup.PasswordFor(sess.BusUser); found {
+					passHash = m.passHashFor(sess.BusUser, pass)
+				}
+			}
+		}
+	}
+	if tokenFP.IsZero() && passFP.IsZero() {
+		return false
+	}
+	stamped := false
+	err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
+		if !samePaths(live, &sess) {
+			return api.ErrUnchanged // the store reads this as no change and returns nil
+		}
+		stamped = true
+		if !tokenFP.IsZero() && live.TokenFileHash == "" {
+			live.TokenFileHash, live.TokenFileStat = tokenHash, tokenFP
+		}
+		if !passFP.IsZero() && live.PassFileStat.IsZero() {
+			live.PassFileHash, live.PassFileStat = passHash, passFP
+		}
+		return nil
+	})
+	if err != nil {
+		log.Printf("session %s: backfill secret file records: %v", sess.Key(), err)
+		return false
+	}
+	return stamped
+}
+
+// CheckSecretDirs raises an event at start when the MARVEL_TOKEN_DIR override
+// points under the temp directory, which the OS purges.
+func (m *Manager) CheckSecretDirs() {
+	dir := os.Getenv("MARVEL_TOKEN_DIR")
+	if dir == "" {
+		return
+	}
+	tmp := os.TempDir()
+	if !within(resolveExisting(dir), resolveExisting(tmp)) {
+		return
+	}
+	log.Printf("secret files: MARVEL_TOKEN_DIR %s is under the temp directory %s, which the system purges", dir, tmp)
+	events.Emit(m.Events, events.Event{
+		Kind:     events.KindSecretDirInTemp,
+		Severity: events.SeverityWarning,
+		Actor:    m.actorID(),
+		Message:  fmt.Sprintf("MARVEL_TOKEN_DIR %s is under the temp directory %s, which the system purges; seat secret files there can vanish", dir, tmp),
+	})
 }
 
 func defaultTokenDir() string {
 	if dir := os.Getenv("MARVEL_TOKEN_DIR"); dir != "" {
 		return dir
 	}
-	return daemonTempDir("marvel-tokens")
+	layout, err := paths.Default()
+	if err != nil {
+		log.Printf("secret files: no marvel home to keep them in: %v", err)
+		return ""
+	}
+	return layout.SecretsDir()
+}
+
+// legacyTempTokenDir is the temp-directory token directory seats launched
+// before #1628 hold their files in. With no resolvable home there is none:
+// secrets get no per-pid directory, which a later daemon could not find.
+func legacyTempTokenDir() string {
+	layout, err := paths.Default()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(os.TempDir(), "marvel-tokens-"+layout.Tag())
+}
+
+// preRecordTokenDir is where #1628 wrote key-derived files for a record with no
+// recorded path (the interim legacy class, S6 aae-orc-fe6d4): the
+// MARVEL_TOKEN_DIR override when it was set, else <home>/t.
+func preRecordTokenDir() string {
+	if dir := os.Getenv("MARVEL_TOKEN_DIR"); dir != "" {
+		return dir
+	}
+	layout, err := paths.Default()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(layout.Home, "t")
 }
 
 // NewManager creates a session manager with the default runtime adapter registry.
@@ -336,6 +825,8 @@ func NewManager(store *api.Store, driver TmuxDriver) *Manager {
 		adapters:          runtime.NewRegistry(),
 		StreamDir:         defaultStreamDir(),
 		TokenDir:          defaultTokenDir(),
+		LegacyTokenDir:    legacyTempTokenDir(),
+		PreRecordDir:      preRecordTokenDir(),
 		ProjectionDir:     defaultProjectionDir(),
 		BackendOverlayDir: defaultBackendOverlayDir(),
 		instances:         make(map[string]*runtime.TmuxInstance),
@@ -507,10 +998,11 @@ func privateLeafRefusal(path string, mine func(os.FileInfo) bool) (why string, v
 // the base that passed. If the base vanishes between the check and the home,
 // the selection runs once more; if it vanishes again the spawn is refused. A
 // refusal is returned for every validation failure; ok is false with no refusal
-// only for an ordinary error, which the caller also turns into a refusal.
-func (m *Manager) homeUnderVerifiedBase(key, dir string) (home string, ok bool, refusal string) {
+// only for an ordinary error, which the caller also turns into a refusal. A
+// home a sweep is removing is refused too, before anything is made at its path.
+// The caller holds homePrepMu.
+func (m *Manager) homeUnderVerifiedBase(key, dir, leaf string) (home string, ok bool, refusal string) {
 	base := filepath.Dir(dir)
-	leaf := filepath.Base(m.harnessHomeFor(key))
 	for attempt := 0; attempt < 2; attempt++ {
 		use, good, why := m.verifiedHomeBase(key, base)
 		if why != "" {
@@ -525,6 +1017,9 @@ func (m *Manager) homeUnderVerifiedBase(key, dir string) (home string, ok bool, 
 		home = dir
 		if use != base {
 			home = filepath.Join(use, leaf)
+		}
+		if m.beingRemoved(home) {
+			return "", false, removalRefusal(home)
 		}
 		why, validation, vanished := privateLeafRefusal(home, m.mine)
 		switch {
@@ -599,6 +1094,19 @@ func (m *Manager) harnessHomeFor(key string) string {
 	return filepath.Join(m.HarnessHomeDir, hex.EncodeToString(sum[:6]))
 }
 
+// unusedHomeName is a random home name that nothing is at, for a home that must
+// be new. It is random, not derived from the session key, so two launches under
+// one key, as two firings of a scheduled role are, get different homes.
+func (m *Manager) unusedHomeName() (string, bool) {
+	for range 4 {
+		name := m.homeName()
+		if _, err := os.Lstat(filepath.Join(m.HarnessHomeDir, name)); errors.Is(err, fs.ErrNotExist) {
+			return name, true
+		}
+	}
+	return "", false
+}
+
 // defaultBackendOverlayDir keeps one daemon's backend overlays away from
 // another's, or honors MARVEL_BACKEND_OVERLAY_DIR so a shakedown can point at
 // the design's on-repo location (.session/backend-swaps/overlays).
@@ -662,8 +1170,9 @@ func tmuxSessionName(workspace string) string {
 }
 
 // AdoptOrKill reconciles marvel-* tmux state against the recorded
-// intent in the store. Called at daemon startup. For each marvel-*
-// tmux session:
+// intent in the store. It is the attended form, behind `marvel reap
+// --confirm`; a daemon start uses AdoptOrReclaim or AdoptOrLeave. For each
+// marvel-* tmux session:
 //
 //   - If the workspace is NOT in the store, the whole tmux session is
 //     killed (the pre-L2 clean-slate behavior for unrecorded workspaces).
@@ -691,6 +1200,14 @@ func tmuxSessionName(workspace string) string {
 // orphan-pane bug that motivated the original kill-all behavior).
 func (m *Manager) AdoptOrKill() (adopted, killed int, err error) {
 	return m.reconcilePrefix(marvelSessionPrefix, KillUnrecorded)
+}
+
+// AdoptOrReclaim is the unattended form of AdoptOrKill, the one
+// `marvel daemon --reclaim` runs at start.
+// Nobody has seen a list before it runs, so it also leaves every session a
+// client is attached to (docs/design/reap-and-finished-seats.md, R3).
+func (m *Manager) AdoptOrReclaim() (adopted, killed int, err error) {
+	return m.reconcilePrefix(marvelSessionPrefix, KillUnattended)
 }
 
 // AdoptOrLeave adopts panes matching recorded intent and LEAVES
@@ -723,9 +1240,41 @@ const (
 	// The default.
 	LeaveUnrecorded UnrecordedPolicy = iota
 	// KillUnrecorded destroys it. Reachable only through an explicit
-	// operator act: `marvel daemon --reclaim` or the reaper.
+	// operator act: the reaper.
 	KillUnrecorded
+	// KillUnattended is KillUnrecorded for a pass nobody is watching,
+	// `marvel daemon --reclaim`: a session with a client attached is left.
+	KillUnattended
 )
+
+// spareReason says why an unattended pass must not destroy anything in the
+// session, or "" when it may. Not knowing who is attached is not permission.
+func (m *Manager) spareReason(policy UnrecordedPolicy, name string) string {
+	if policy != KillUnattended {
+		return ""
+	}
+	attached, err := m.driver.SessionAttached(name)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("could not tell whether a client is attached: %v", err)
+	case attached:
+		return "a client is attached"
+	}
+	return ""
+}
+
+// reportSpared records state an unattended reclaim left running, and why.
+func (m *Manager) reportSpared(verb, actor, workspace, what, why string) {
+	log.Printf("%s[%s]: left %s running: %s", verb, actor, what, why)
+	events.Emit(m.Events, events.Event{
+		Kind:      events.KindReconcileLeft,
+		Severity:  events.SeverityWarning,
+		Workspace: workspace,
+		Actor:     actor,
+		Message: fmt.Sprintf(
+			"left %s running: %s. Reclaim with `marvel reap` if it is stale", what, why),
+	})
+}
 
 // adoptOrKillPrefix preserves the kill-policy entry point for tests that
 // assert the reclaim behavior against a unique prefix.
@@ -758,8 +1307,11 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 	// in what they do to state they do not recognise, and a reader
 	// diagnosing a missing fleet needs to know which one ran.
 	verb, pastTense := "AdoptOrLeave", "left running"
-	if policy == KillUnrecorded {
+	switch policy {
+	case KillUnrecorded:
 		verb, pastTense = "AdoptOrKill", "killed"
+	case KillUnattended:
+		verb, pastTense = "AdoptOrReclaim", "killed"
 	}
 
 	for _, name := range names {
@@ -785,6 +1337,10 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 						"left tmux session %s running: workspace not in this daemon's records. "+
 							"Reclaim with `marvel reap` if it is stale", name),
 				})
+				continue
+			}
+			if why := m.spareReason(policy, name); why != "" {
+				m.reportSpared(verb, actor, workspace, "tmux session "+name, why)
 				continue
 			}
 			if kerr := m.driver.KillSession(name); kerr != nil {
@@ -820,6 +1376,9 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 			if sessKey, ok := recordedByPane[p.ID]; ok {
 				adopted++
 				m.recordPanePID(sessKey, p.PID)
+				if rec, gerr := m.store.GetSession(sessKey); gerr == nil {
+					m.restoreSecretFilesFor(rec)
+				}
 				log.Printf("%s[%s]: adopted pane %s (session %s)", verb, actor, p.ID, sessKey)
 				events.Emit(m.Events, events.Event{
 					Kind:      events.KindReconcileAdopted,
@@ -856,6 +1415,10 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 						"left pane %s running: not in this daemon's records. "+
 							"Reclaim with `marvel reap` if it is stale", p.ID),
 				})
+				continue
+			}
+			if why := m.spareReason(policy, name); why != "" {
+				m.reportSpared(verb, actor, workspace, "pane "+p.ID, why)
 				continue
 			}
 			if kerr := m.driver.KillPane(p.ID); kerr != nil {
@@ -1000,6 +1563,9 @@ func (m *Manager) Create(sess *api.Session) error {
 	if err := m.checkEnvPlaceholder(sess); err != nil {
 		return err
 	}
+	if err := m.checkSecretArgs(sess); err != nil {
+		return err
+	}
 	image, inContainer, err := m.containerPlacement(sess)
 	if err != nil {
 		return err
@@ -1008,6 +1574,9 @@ func (m *Manager) Create(sess *api.Session) error {
 	// from a plan that carries no sandbox (see unwrappedProfiledLaunch).
 	profiled := m.roleNamesSandbox(sess)
 	if err := m.checkSandbox(sess); err != nil {
+		return err
+	}
+	if err := dropBearerEnv(sess); err != nil {
 		return err
 	}
 	sess.State = api.SessionPending
@@ -1023,6 +1592,9 @@ func (m *Manager) Create(sess *api.Session) error {
 	}
 	sess.HeartbeatToken = token
 	sess.HeartbeatTokenHash = hash
+	if err := m.recordSecretPaths(sess); err != nil {
+		return fmt.Errorf("create session %s: %w", sess.Key(), err)
+	}
 
 	if err := m.store.CreateSession(sess); err != nil {
 		return fmt.Errorf("create session %s: %w", sess.Key(), err)
@@ -1033,6 +1605,9 @@ func (m *Manager) Create(sess *api.Session) error {
 		return fmt.Errorf("ensure tmux session %s: %w", tmuxSess, err)
 	}
 
+	// The home the launch is given is kept from the sweep until this returns,
+	// by which time the session record names it.
+	defer m.doneStarting(sess.Key())
 	plan := m.planLaunch(sess)
 	if plan.sandboxFail != nil {
 		_ = m.store.DeleteSession(sess.Key())
@@ -1047,7 +1622,7 @@ func (m *Manager) Create(sess *api.Session) error {
 	if plan.homeRefusal != "" {
 		_ = m.store.DeleteSession(sess.Key())
 		m.teardownViews(sess.Key())
-		return m.refuseHarnessHome(sess, plan.homeRefusal)
+		return m.refuseHome(sess, plan.homeRefusal, plan.homeRefusalKind)
 	}
 	m.clearHarnessHomeRefusal(sess)
 	if plan.dirRefusal != "" {
@@ -1228,6 +1803,7 @@ func commitLaunchRecord(live, sess *api.Session, paneID string, pid int) {
 	live.BackendResolved = sess.BackendResolved
 	live.BackendCredentialSource = sess.BackendCredentialSource
 	live.AmbientBearer = sess.AmbientBearer
+	live.HomeSource, live.HomePath = sess.HomeSource, sess.HomePath
 	live.BackendOverlayPath = sess.BackendOverlayPath
 	// The projected file this launch was started with, kept so a policy
 	// edit still reaches it after the projection directory moves.
@@ -1235,6 +1811,13 @@ func commitLaunchRecord(live, sess *api.Session, paneID string, pid int) {
 	// What marvel named this launch, kept so the binding survives a
 	// daemon restart. Empty when the runtime has no id pin.
 	live.HarnessSessionID = sess.HarnessSessionID
+	// The broker user the launch logged in as, so a missing password file is
+	// restored for that user and not for the one Credential names later.
+	live.BusUser = sess.BusUser
+	// What the launch wrote and how the files looked afterwards, so a later
+	// pass compares records and never opens a file.
+	live.TokenFileHash, live.TokenFileStat = sess.TokenFileHash, sess.TokenFileStat
+	live.PassFileHash, live.PassFileStat = sess.PassFileHash, sess.PassFileStat
 	// Where this session's harness state lives, kept so the binding
 	// survives a daemon restart. Empty when the runtime shares the
 	// operator's own home.
@@ -1352,6 +1935,53 @@ func (m *Manager) checkEnvPlaceholder(sess *api.Session) error {
 	return fmt.Errorf("refuse to start session %s: %s: %w", sess.Key(), why, ErrEnvPlaceholderRefused)
 }
 
+// dropBearerEnv leaves literal credentials out of the session's env before the
+// record is stored. Apply and run refuse them first; this covers a team record
+// stored before that check. Launch already leaves them out of the pane, so the
+// seat runs as it did. A role with a backend overlay is refused instead, as the
+// overlay builder refuses it, so that dropping the key cannot start it. The
+// session gets its own copy: the map is shared with the role. Only key names
+// are logged.
+func dropBearerEnv(sess *api.Session) error {
+	keys := api.BearerEnvKeys(sess.Runtime.Env)
+	if len(keys) == 0 {
+		return nil
+	}
+	if backendOverlayEnabled(sess.Runtime.Backend) {
+		return fmt.Errorf("create session %s: build backend overlay: %s carries a literal credential; declare a helper pointer (awsCredentialExport or apiKeyHelper) instead", sess.Key(), keys[0])
+	}
+	env := maps.Clone(sess.Runtime.Env)
+	for _, k := range keys {
+		delete(env, k)
+		log.Printf("warning: session %s: env %q left out of the session record, it carries a literal credential; remove it from the role and apply again (ADR-009)", sess.Key(), k)
+	}
+	sess.Runtime.Env = env
+	return nil
+}
+
+// secretArgRefusalSuffix keys the secret-argument refusal apart from the others.
+const secretArgRefusalSuffix = "#secret-arg"
+
+// checkSecretArgs refuses a spawn whose codex args would carry a literal secret.
+// Apply and run refuse them first; this covers a team record stored before that
+// check and every path that spawns from a stored spec. It runs before the row
+// is stored and before the launch command is logged. It is here and not in the
+// codex adapter because a failed Prepare falls back to a direct launch of the
+// same args.
+func (m *Manager) checkSecretArgs(sess *api.Session) error {
+	key := sess.Workspace + "/" + sess.Team + "/" + sess.Role + secretArgRefusalSuffix
+	m.refusedMu.Lock()
+	defer m.refusedMu.Unlock()
+	err := api.CodexSecretArgRefusal(sess.Runtime)
+	if err == nil {
+		delete(m.refused, key)
+		return nil
+	}
+	msg := fmt.Sprintf("not started: %s/%s: %v; change the role's args and apply again", sess.Team, sess.Role, err)
+	m.noteRefusal(sess, key, RefusalSecretArg, events.KindSessionPlacementRefused, "", msg)
+	return fmt.Errorf("refuse to start session %s: %w: %w", sess.Key(), err, ErrPlacementRefused)
+}
+
 // harnessHomeRefusalSuffix keys the harness home refusal apart from the
 // directory and container ones, so each clears on its own.
 const harnessHomeRefusalSuffix = "#harness-home"
@@ -1363,11 +1993,21 @@ const harnessHomeRefusalSuffix = "#harness-home"
 // refusal stands, is logged every refusalLogEvery and is listed by describe,
 // until the directory is cleaned up.
 func (m *Manager) refuseHarnessHome(sess *api.Session, why string) error {
+	return m.refuseHome(sess, why, events.KindSessionPlacementRefused)
+}
+
+// refuseHome is refuseHarnessHome reported under the event kind of the step
+// that failed.
+func (m *Manager) refuseHome(sess *api.Session, why string, kind events.Kind) error {
 	key := sess.Workspace + "/" + sess.Team + "/" + sess.Role + harnessHomeRefusalSuffix
-	msg := fmt.Sprintf("not started: %s/%s has no usable harness home base: %s; the seat is not started and does not share the operator's home (remove or fix the directory, then it starts on the next pass)", sess.Team, sess.Role, why)
+	next := "remove or fix the directory, then it starts on the next pass"
+	if strings.HasSuffix(why, beingRemovedEnding) {
+		next = "it starts on a later pass"
+	}
+	msg := fmt.Sprintf("not started: %s/%s has no usable harness home: %s; the seat is not started and does not share the operator's home (%s)", sess.Team, sess.Role, why, next)
 	m.refusedMu.Lock()
 	defer m.refusedMu.Unlock()
-	m.noteRefusal(sess, key, RefusalHarnessHome, events.KindSessionPlacementRefused, "", msg)
+	m.noteRefusal(sess, key, RefusalHarnessHome, kind, "", msg)
 	return fmt.Errorf("refuse to start session %s: %s: %w", sess.Key(), why, ErrPlacementRefused)
 }
 
@@ -1483,6 +2123,8 @@ type launchPlan struct {
 	// homeRefusal is set when no harness home base passed the spawn-time check
 	// and at least one failed validation; the spawn is not made.
 	homeRefusal string
+	// homeRefusalKind is the event that reports homeRefusal.
+	homeRefusalKind events.Kind
 	// dirRefusal is set when a directory the launch writes into (the projection,
 	// backend overlay or stream directory) is not a private directory of this
 	// user; the spawn is not made and nothing is written in it.
@@ -1496,87 +2138,70 @@ type launchPlan struct {
 // adapter whose harness keeps all of its state under one relocatable
 // directory.
 //
-// The directory is per session KEY, not per launch, so a restart lands back
-// in the same place: the point is to separate this agent's state from every
+// The directory is per session KEY unless the adapter asks for a new home at
+// each launch (spec.Fresh, freehand), so a restart otherwise lands back in the
+// same place: the point is to separate this agent's state from every
 // other agent's, not to discard it between respawns. A session whose record
 // already names a home that is still a private directory of this user keeps
 // it, so moving the default base never moves a seat that is already running
 // (marvel#1142); only a session with no usable recorded home gets the
 // current base.
 //
+// A codex home is kept to its login instead (loginHome, codex_home_login.go).
+//
 // A home that cannot be prepared holds the spawn, with the reason, and the
-// reconciler tries again; the seat is never started in the shared home. A
-// missing source entry is skipped, and a failed link is logged and put on the
-// ring as session.home-link-failed; neither is fatal.
-func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtime.Adapter) (refusal string) {
+// reconciler tries again; the seat is never started in the shared home.
+func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtime.Adapter) (hold *homeHold) {
 	assigner, ok := adapter.(runtime.SessionHomeAssigner)
 	if !ok || m.HarnessHomeDir == "" {
-		return ""
+		return nil
 	}
 	spec, want := assigner.SessionHome(lctx)
 	if !want || spec.EnvVar == "" {
-		return ""
+		return nil
 	}
-	dir := m.harnessHomeFor(lctx.Session.Key())
-	if rec := lctx.Session.HarnessHome; rec != "" {
-		if why := recordedHomeRefusal(rec, spec.Socket, m.socketLimit()); why == "" {
-			dir = rec
-		} else {
-			log.Printf("session %s: recorded harness home %s is not kept (%s), using %s",
-				lctx.Session.Key(), rec, why, dir)
-		}
-	}
-	if !m.skipBaseCheck {
-		home, ok, why := m.homeUnderVerifiedBase(lctx.Session.Key(), dir)
-		if why != "" {
+	m.homePrepMu.Lock()
+	defer m.homePrepMu.Unlock()
+	var dir string
+	if spec.PerLogin {
+		home, why := m.loginHome(lctx.Session.Key(), spec)
+		if why != nil {
 			return why
 		}
-		if !ok {
-			return fmt.Sprintf("private %s is unavailable and the seat would share the operator's home", spec.EnvVar)
-		}
 		dir = home
-	} else if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Sprintf("private %s is unavailable and the seat would share the operator's home: %v", spec.EnvVar, err)
-	}
-	for _, name := range spec.LinkIn {
-		if spec.Source == "" {
-			break
-		}
-		src := filepath.Join(spec.Source, name)
-		if _, err := os.Stat(src); err != nil {
-			// Not logged in yet, or this harness does not keep that file.
-			// The session reports its own auth state; marvel does not
-			// refuse a spawn over it.
-			continue
-		}
-		dst := filepath.Join(dir, name)
-		if _, err := os.Lstat(dst); err == nil {
-			continue
-		}
-		if err := os.Symlink(src, dst); err != nil {
-			log.Printf("session %s: could not link %s into the private %s: %v",
-				lctx.Session.Key(), name, spec.EnvVar, err)
-			// The ring carries the entry name and the bare errno, not the
-			// os.LinkError, whose text holds the operator's source path and the
-			// private-home destination.
-			cause := err
-			var le *os.LinkError
-			if errors.As(err, &le) {
-				cause = le.Err
+	} else {
+		dir = m.harnessHomeFor(lctx.Session.Key())
+		leaf := filepath.Base(dir)
+		rec := lctx.Session.HarnessHome
+		if spec.Fresh {
+			name, ok := m.unusedHomeName()
+			if !ok {
+				return held("no unused name for a new %s", spec.EnvVar)
 			}
-			msg := fmt.Sprintf("could not link %s into the private %s: %v", name, spec.EnvVar, cause)
-			// The seat still starts, and reports its own auth state; the ring
-			// says which entry it is missing. One event per failed link per
-			// launch, since a launch that is not held happens once.
-			events.Emit(m.Events, events.Event{
-				Kind:      events.KindSessionHomeLinkFailed,
-				Severity:  events.SeverityWarning,
-				Workspace: lctx.Session.Workspace,
-				Team:      lctx.Session.Team,
-				Role:      lctx.Session.Role,
-				Session:   lctx.Session.Name,
-				Message:   msg,
-			})
+			leaf, rec = name, ""
+			dir = filepath.Join(m.HarnessHomeDir, leaf)
+		}
+		if rec != "" {
+			if why := recordedHomeRefusal(rec, spec.Socket, m.socketLimit()); why == "" {
+				dir = rec
+			} else {
+				log.Printf("session %s: recorded harness home %s is not kept (%s), using %s",
+					lctx.Session.Key(), rec, why, dir)
+			}
+		}
+		if !m.skipBaseCheck {
+			home, ok, why := m.homeUnderVerifiedBase(lctx.Session.Key(), dir, leaf)
+			if why != "" {
+				return held("%s", why)
+			}
+			if !ok {
+				return held("private %s is unavailable and the seat would share the operator's home", spec.EnvVar)
+			}
+			dir = home
+		} else if m.beingRemoved(dir) {
+			return held("%s", removalRefusal(dir))
+		} else if err := os.MkdirAll(dir, 0o700); err != nil {
+			return held("private %s is unavailable and the seat would share the operator's home: %v", spec.EnvVar, err)
 		}
 	}
 	if spec.Seed != nil {
@@ -1586,7 +2211,7 @@ func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtim
 		// the session.
 		if err := spec.Seed(dir); err != nil {
 			if spec.SeedRequired {
-				return fmt.Sprintf("seeding the private %s failed: %v", spec.EnvVar, err)
+				return held("seeding the private %s failed: %v", spec.EnvVar, err)
 			}
 			log.Printf("session %s: seeding the private %s: %v",
 				lctx.Session.Key(), spec.EnvVar, err)
@@ -1595,12 +2220,13 @@ func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtim
 	if spec.Socket != "" {
 		checkHomeSocket(lctx.Session.Key(), dir, spec.Socket)
 	}
+	m.markStarting(lctx.Session.Key(), dir) // Create drops the mark when it returns
 	lctx.HarnessHomePath = dir
 	lctx.Session.HarnessHome = dir
 	// The login the private home links from, for the account key. The private
 	// home itself differs for every session and would give each its own key.
 	lctx.Session.AccountHome = spec.Source
-	return ""
+	return nil
 }
 
 // socketLimit is the unix socket path ceiling a recorded home is held to. It is
@@ -1683,6 +2309,9 @@ func (m *Manager) assignSessionID(lctx *runtime.LaunchContext, adapter runtime.A
 // daemon. ok is false when the cluster maps no such need or holds no value.
 type SeatSecretSource interface {
 	SeatSecret(need string) (name string, value []byte, ok bool)
+	// SeatSecretName says which variable a need is delivered as, without
+	// reading the value.
+	SeatSecretName(need string) (name string, ok bool)
 }
 
 // wrapSeatSecrets wraps the launch command so the pane reads each secret its
@@ -1699,6 +2328,14 @@ func (m *Manager) wrapSeatSecrets(sess *api.Session, role api.Role, plan *launch
 	}
 	if m.SeatSecrets == nil {
 		fail(role.SeatSecrets[0], "", "this daemon holds no seat secrets")
+		return
+	}
+	// A role names one source for the key, not two. Refused before any value
+	// is read.
+	if stub := runtime.FreehandKeySourceRefusal(sess.Runtime, role.SeatSecrets, m.SeatSecrets.SeatSecretName); stub != "" {
+		plan.command = stub
+		sess.SecretNote = "freehand launch refused: key-source (key_source is \"command\" and seat_secrets maps the same key)"
+		log.Printf("session %s: %s", sess.Key(), sess.SecretNote)
 		return
 	}
 	wait := m.SeatSecretWait
@@ -1757,6 +2394,40 @@ func joinSecretNotes(old, add string) string {
 // harness's structured output, planLaunch creates the sink first and
 // hands the path down; the adapter reports back whether it used it.
 func (m *Manager) planLaunch(sess *api.Session) launchPlan {
+	plan := m.planLaunchBase(sess)
+	accountHome, fromAccount := m.applyAccountOverride(sess, &plan)
+	m.recordHomeSource(sess, tmuxSessionName(sess.Workspace), accountHome, fromAccount)
+	return plan
+}
+
+// applyAccountOverride lays the env of the account a failover override puts the
+// seat's role on over the plan's env (I-1104 FO5, design sections 2 and 5.1). It
+// runs once, at the spawn the plan is for, and so reaches no seat that is already
+// running. An override that covers no role of the seat, or whose account declares
+// no env, changes nothing. The account env is operator-declared like a role's, so
+// it goes through runtime.MergeDeclaredEnv and is refused the same keys: the
+// identity credentials, a literal bearer, and where the seat reaches marvel.
+// It returns the config home the account env set, so the record of the launch
+// is taken from the same read as the launch.
+func (m *Manager) applyAccountOverride(sess *api.Session, plan *launchPlan) (configHome string, set bool) {
+	env := m.store.AccountEnvForSeat(sess.Workspace, sess.Team, sess.Role)
+	if len(env) == 0 {
+		return "", false
+	}
+	if plan.env == nil {
+		plan.env = make(map[string]string, len(env))
+	}
+	// Checked before the merge: an account may not move a freehand seat's home.
+	if stub := runtime.FreehandAccountEnvRefusal(sess.Runtime, env); stub != "" {
+		plan.command = stub
+		return "", false
+	}
+	runtime.MergeDeclaredEnv(plan.env, sess.Name, "account env", env)
+	configHome, set = env[claudeConfigDirName]
+	return configHome, set
+}
+
+func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 	// What this launch passes the harness as --setting-sources is recorded
 	// below. A fallback to the direct command passes none, and a re-plan must
 	// not carry the previous launch's value forward.
@@ -1810,6 +2481,12 @@ func (m *Manager) planLaunch(sess *api.Session) launchPlan {
 	}
 
 	adapter := m.adapters.Resolve(sess.Runtime.Name)
+	// freehand by name under another adapter would run with none of its checks.
+	if stub := runtime.FreehandNamedElsewhere(sess.Runtime, adapter.Name()); stub != "" {
+		refused := m.directPlan(sess)
+		refused.command = stub
+		return refused
+	}
 	// A harness that may publish its environment gets the token by file.
 	// When the file cannot be written the launch carries no token at all:
 	// falling back to the environment would hand the secret to the very
@@ -1886,6 +2563,11 @@ func (m *Manager) planLaunch(sess *api.Session) launchPlan {
 				lctx.BusPassword = ""
 			} else {
 				lctx.BusPasswordFile = path
+				// Recorded only once the file exists, so a password that was
+				// not filed at launch is not written later for no reader.
+				if path != "" {
+					sess.BusUser = user
+				}
 			}
 		}
 	}
@@ -1914,8 +2596,8 @@ func (m *Manager) planLaunch(sess *api.Session) launchPlan {
 	// The container half, for a harness that offers no id pin: give the
 	// session a private state home so its own artifacts are the only ones
 	// in it (aae-orc-ca7y).
-	if why := m.prepareSessionHome(lctx, adapter); why != "" {
-		return launchPlan{homeRefusal: why}
+	if hold := m.prepareSessionHome(lctx, adapter); hold != nil {
+		return launchPlan{homeRefusal: hold.why, homeRefusalKind: hold.kind}
 	}
 
 	// Ask before building: an adapter that never streams (or one asked
@@ -1964,6 +2646,7 @@ func (m *Manager) planLaunch(sess *api.Session) launchPlan {
 		parser, perr := runtime.NewStreamParser(result.Stream.Format, runtime.StreamParserConfig{
 			AgentID:   sess.Key(),
 			Workspace: sess.Workspace,
+			Home:      sess.HarnessHome,
 		})
 		if perr != nil {
 			// The adapter named a format marvel cannot read. The session
@@ -2013,6 +2696,16 @@ func (m *Manager) CanStreamRole(r api.ManifestRole) bool {
 		Session: &api.Session{Runtime: rt},
 		Role:    &api.Role{Name: r.Name, Replicas: r.Replicas, Runtime: rt},
 	})
+}
+
+// CanMeterRole reports whether a manifest role would launch a session whose
+// tokens marvel counts: its harness streams and usage has a profile for it.
+func (m *Manager) CanMeterRole(r api.ManifestRole) bool {
+	name := r.Runtime.Image
+	if name == "" {
+		name = r.Runtime.Command
+	}
+	return m.CanStreamRole(r) && usage.Metered(m.adapters.Resolve(name).Name())
 }
 
 // CanFeedContextRole reports whether a role's harness can honour
@@ -2379,6 +3072,10 @@ func backendEnvLookup(env map[string]string) func(string) string {
 // used for ad-hoc sessions or when the adapter can't resolve.
 func (m *Manager) directPlan(sess *api.Session) launchPlan {
 	cmd, env := m.directCommand(sess)
+	// freehand is started only for a role marvel can check it against.
+	if stub := runtime.FreehandWithoutRole(sess.Runtime); stub != "" {
+		cmd = stub
+	}
 	return launchPlan{command: cmd, env: env}
 }
 
@@ -2394,6 +3091,9 @@ func (m *Manager) directCommand(sess *api.Session) (string, map[string]string) {
 	// The same lineage the adapter path stamps (runtime.constructedEnv).
 	if sess.Predecessor != "" {
 		envs[api.PredecessorEnv] = sess.Predecessor
+	}
+	if sess.DirectorStart != "" {
+		envs[api.DirectorStartEnv] = sess.DirectorStart
 	}
 	if !sess.HandoffRequestedAt.IsZero() {
 		envs[api.HandoffRequestedAtEnv] = sess.HandoffRequestedAt.UTC().Format(time.RFC3339)
@@ -2538,7 +3238,8 @@ func (m *Manager) dropSession(sess api.Session, message string) error {
 	// session). Best-effort; a missing file is not an error.
 	m.sweepBackendOverlay(sess)
 	m.teardownViews(key)
-	m.removeTokenFile(key)
+	m.removeTokenFile(sess)
+	m.sessionLocks.Delete(key)
 
 	log.Printf("session %s deleted", key)
 	events.Emit(m.Events, events.Event{
@@ -2596,6 +3297,29 @@ func (l *paneListing) status(paneID string) (tmux.PaneStatus, error) {
 	return l.m.driver.PaneStatus(paneID)
 }
 
+// SurvivingPanes reports, by session key, which sessions hold a pane that still
+// exists and is not dead. It reads only: it reaps, kills and writes nothing, so
+// the daemon can ask it before the boot reap (docs/design/resume-on-boot.md
+// section 2.2). A tmux outage is an error and an empty answer, never a fleet of
+// vanished panes.
+func (m *Manager) SurvivingPanes() (map[string]bool, error) {
+	out := make(map[string]bool)
+	panes := &paneListing{m: m}
+	for _, sess := range m.store.ListSessions() {
+		if sess.PaneID == "" {
+			continue
+		}
+		st, err := panes.status(sess.PaneID)
+		if err != nil {
+			return nil, fmt.Errorf("pane status for %s: %w", sess.Key(), err)
+		}
+		if st.Exists && !st.Dead {
+			out[sess.Key()] = true
+		}
+	}
+	return out, nil
+}
+
 // ReapDead marks sessions whose tmux pane no longer exists as Crashed
 // (keeping them in the store with PaneID cleared so operators see the
 // transient via `marvel get sessions`) and returns enough identity
@@ -2648,6 +3372,16 @@ func (m *Manager) ReapDead() []ReapedSession {
 		// reclaim the window so the store, not tmux, carries the marker.
 		// Only for panes marvel made: the fence from finding-014 holds on
 		// this path too, and a foreign dead pane is left for its owner.
+		//
+		// An interactive pane that died inside the early-exit window is read
+		// first: its last output goes on the crash record with its exit
+		// status (aae-orc-2t0sg), because nothing else keeps it.
+		earlyTail := ""
+		if st.Exists && st.Dead && st.Created && sess.Runtime.Mode != api.RuntimeModeHeadless {
+			if out, cerr := capturePaneTail(m.driver, lostPane); cerr == nil {
+				earlyTail = exitTail(out)
+			}
+		}
 		if st.Exists && st.Dead && st.Created {
 			if kerr := m.driver.KillPane(lostPane); kerr != nil {
 				log.Printf("warning: session %s: reclaim dead pane %s: %v", sess.Key(), lostPane, kerr)
@@ -2723,7 +3457,11 @@ func (m *Manager) ReapDead() []ReapedSession {
 			continue
 		}
 
-		log.Printf("session %s: pane %s gone (%s), marking crashed", sess.Key(), lostPane, describeExit(st))
+		gone := fmt.Sprintf("pane %s gone (%s)", lostPane, describeExit(st))
+		if earlyTail != "" {
+			gone += ": last output: " + earlyTail
+		}
+		log.Printf("session %s: %s, marking crashed", sess.Key(), gone)
 		m.clearStaleCrashed(sessions, marked, sess.Workspace, sess.Team, sess.Role, sess.Key())
 		if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
 			live.State = api.SessionCrashed
@@ -2755,7 +3493,7 @@ func (m *Manager) ReapDead() []ReapedSession {
 			Team:      sess.Team,
 			Role:      sess.Role,
 			Session:   sess.Key(),
-			Message:   fmt.Sprintf("pane %s gone (%s)", lostPane, describeExit(st)),
+			Message:   gone,
 		})
 		m.recordScheduledRun(sess, api.RunFailed, st.ExitStatus, tail)
 	}
@@ -2901,6 +3639,12 @@ type BusEnv interface {
 	GlobalRole(role api.Role) string
 }
 
+// BusPasswordLookup is what a bus offers to restore a seat's password file: the
+// password of a named broker user, which is the user the seat launched as.
+type BusPasswordLookup interface {
+	PasswordFor(user string) (string, bool)
+}
+
 // ErrPlacementRefused is wrapped by the error a refused spawn returns, so a
 // caller can tell a placement refusal, which the manager already reports, from
 // any other spawn failure.
@@ -2967,6 +3711,7 @@ const (
 	RefusalHarnessHome      = "harness home"
 	RefusalPrivateDir       = "private directory"
 	RefusalEnvPlaceholder   = "env placeholder"
+	RefusalSecretArg        = "secret arg"
 	// The reasons a profiled spawn is refused; all key under #sandbox.
 	RefusalSandboxHost      = "sandbox host"
 	RefusalSandboxProfile   = "sandbox profile"

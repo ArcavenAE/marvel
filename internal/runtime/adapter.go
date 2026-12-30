@@ -170,6 +170,14 @@ type ProjectionTarget struct {
 // whole mutable state under one relocatable directory, and what is needed
 // in a private one for the harness to work?".
 type SessionHomeSpec struct {
+	// PerLogin keeps a home to one seat and one login directory (Source): the
+	// session manager uses it again only as long as it is as marvel left it,
+	// and always makes the LinkIn links.
+	PerLogin bool
+	// Fresh gives every launch a new home that nothing earlier has written to.
+	// The home recorded for the session is not used again. It stays on disk, and
+	// the home sweep keeps a used one as kept-history.
+	Fresh bool
 	// EnvVar is the environment variable that relocates the state tree,
 	// e.g. CODEX_HOME. The adapter sets it in Prepare; naming it here lets
 	// the manager report which lever it is honouring.
@@ -187,9 +195,10 @@ type SessionHomeSpec struct {
 	// bearer authority at a third party, which SOUL section 3 and ADR-009
 	// place outside the custody boundary.
 	//
-	// A named entry that does not exist under Source is skipped, not an
-	// error: an operator who has not logged that harness in yet is not a
-	// spawn failure, they are a session that will report it themselves.
+	// The link is made even when the entry does not exist under Source yet:
+	// an operator who has not logged that harness in yet is not a spawn
+	// failure, they are a session that will report it themselves.
+	// Only a PerLogin home gets these links; on any other they are ignored.
 	LinkIn []string
 	// Seed writes the files marvel AUTHORS into the private home, after the
 	// links are in place. It is the positive allowlist beside LinkIn: a
@@ -447,6 +456,7 @@ func NewRegistry() *Registry {
 	r.Register(&Codex{})
 	r.Register(&OpenCode{})
 	r.Register(&Goose{})
+	r.Register(&Freehand{})
 	r.Register(&Simulator{})
 	r.Register(&Generic{})
 	return r
@@ -611,6 +621,9 @@ func constructedEnvQuiet(ctx *LaunchContext, quiet bool) map[string]string {
 	if ctx.Session.Predecessor != "" {
 		env[api.PredecessorEnv] = ctx.Session.Predecessor
 	}
+	if ctx.Session.DirectorStart != "" {
+		env[api.DirectorStartEnv] = ctx.Session.DirectorStart
+	}
 	if !ctx.Session.HandoffRequestedAt.IsZero() {
 		env[api.HandoffRequestedAtEnv] = ctx.Session.HandoffRequestedAt.UTC().Format(time.RFC3339)
 	}
@@ -740,6 +753,9 @@ func mergeRoleEnv(ctx *LaunchContext, env map[string]string) map[string]string {
 func MergeDeclaredEnv(env map[string]string, session, what string, declared map[string]string) {
 	for k, v := range declared {
 		switch {
+		case !api.IsEnvName(k):
+			log.Printf("warning: session %s: %s key starting %q refused, it is not a variable name", session, what, api.EnvNameLead(k))
+			continue
 		case roleEnvRefused(k):
 			log.Printf("warning: session %s: %s %q refused, marvel owns the credentials that prove a session's identity", session, what, k)
 			continue

@@ -1,6 +1,7 @@
 package bus
 
 import (
+	"encoding/base64"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -466,7 +467,40 @@ func TestManagerCredentialIsTeamNameAndMintedPassword(t *testing.T) {
 	if got, _ := m.TeamPassword("ops"); got != pw {
 		t.Error("Credential password differs from TeamPassword")
 	}
+	// A seat that launched as the team user is restored by name, whichever user
+	// Credential names later.
+	if got, ok := m.PasswordFor("ops"); !ok || got != pw {
+		t.Errorf("PasswordFor(ops) = %v, %v; want the team password", got != "", ok)
+	}
+	if _, ok := m.PasswordFor("nobody"); ok {
+		t.Error("PasswordFor named a password for a user that was never rendered")
+	}
 	if _, _, ok := m.Credential("nobody", "worker"); ok {
 		t.Error("credential for an unapplied team")
+	}
+}
+
+// Guard: a stored hash of a bus password is safe unsalted only while the
+// password is random and long. NewPassword is the one mint (manager.go calls
+// it for the team, seat and role users): 32 bytes from crypto/rand, so 256
+// bits. S2 stores sha256 of these passwords at rest.
+func TestNewPasswordIs256RandomBits(t *testing.T) {
+	a, err := NewPassword()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewPassword()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(a)
+	if err != nil {
+		t.Fatalf("password is not URL-safe base64: %v", err)
+	}
+	if len(raw) != 32 {
+		t.Errorf("password carries %d bytes, want 32 (256 bits)", len(raw))
+	}
+	if a == b {
+		t.Error("two minted passwords are equal")
 	}
 }

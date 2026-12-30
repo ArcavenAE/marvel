@@ -36,7 +36,7 @@ func TestSeriesKeepsItsReadingsThroughARestart(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("samples after a restart = %d, want 2", len(got))
 	}
-	if got[0].UsedPercent != 10 || got[1].UsedPercent != 14 || got[0].Session != "ws/a" || !got[0].At.Equal(seriesT0) {
+	if pctOf(got[0]) != 10 || pctOf(got[1]) != 14 || got[0].Session != "ws/a" || !got[0].At.Equal(seriesT0) {
 		t.Fatalf("samples after a restart = %+v, want the two readings as written", got)
 	}
 }
@@ -136,7 +136,7 @@ func TestSeriesAttachLoadsOnlyTheMemoryWindow(t *testing.T) {
 
 	after := attachedSeries(t, dir, now)
 	got := after.Samples(k, "seven_day", time.Time{}, time.Time{})
-	if len(got) != 1 || got[0].UsedPercent != 50 {
+	if len(got) != 1 || pctOf(got[0]) != 50 {
 		t.Fatalf("memory after a restart = %+v, want only the reading inside the eight-day window", got)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "2026-10-30.jsonl")); err != nil {
@@ -154,7 +154,7 @@ func TestSeriesAttachSkipsAMalformedLine(t *testing.T) {
 	}
 	s := attachedSeries(t, dir, seriesT0)
 	got := s.Samples(k, "five_hour", time.Time{}, time.Time{})
-	if len(got) != 1 || got[0].UsedPercent != 7 {
+	if len(got) != 1 || pctOf(got[0]) != 7 {
 		t.Fatalf("samples = %+v, want the one good line kept and the bad lines skipped", got)
 	}
 }

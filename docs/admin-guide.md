@@ -8,10 +8,10 @@ management, and operational concerns.
 ### Software the host needs
 
 - **tmux 3.5 or later.** Every session runs in a tmux pane, so tmux is required. Version 3.5 gives a reliable exit status for a finished headless run; an older server loses the exit code for a share of exits, and marvel then treats the result as unknown and retries it, never as completion.
-- **nats-server, only for a managed bus.** A cluster that declares a managed message bus needs `nats-server` on the daemon's PATH. A cluster with no bus does not. The version the fleet was verified against is pinned in `mise.toml`, which is in a source checkout; from a source checkout `mise install` fetches it. An install user pins nats-server another way, or reads the version in that file.
-- **A logged-in harness, only for a real seat.** A seat that runs Claude Code, Codex or opencode needs that harness installed and logged in. The demo from `marvel example demo` and the simulator need no harness and no login.
+- **nats-server, only for a managed bus.** A cluster that declares a managed message bus needs `nats-server` on the daemon's PATH. A cluster with no bus does not. marvel needs nats-server 2.14.0 or newer, the floor `marvel doctor` checks. The fleet is verified against 2.15.0, pinned in `mise.toml`, which is in a source checkout; from a source checkout `mise install` fetches it. An install user installs a release at or above 2.14.0 by any means (for example `brew install nats-server`).
+- **A logged-in harness, only for a real seat.** A seat that runs Claude Code, Codex, opencode, goose or freehand needs that harness installed and able to reach its model: logged in or, for goose, with a provider key in goose's own keychain entry or the seat's environment; goose's provider and model come from `GOOSE_PROVIDER` and `GOOSE_MODEL` in the role's env. marvel has an adapter for each; see "Freehand seats" for what freehand needs. The demo from `marvel example demo` and the simulator need no harness and no login.
 
-`marvel doctor` reads the host and prints one line per check, with a fix line under each failure. It writes nothing.
+`marvel doctor` reads the host and prints one line per check, with a fix line under each failure. It writes nothing itself; a harness's own status command may write that harness's files. A `login` line that passes means a login is saved, not that the vendor still accepts it, and an unknown login does not fail the command. Claude's status may also count a key set in the environment doctor runs in, and opencode's login is not checked. goose has no status command that only reads, so doctor skips it. For freehand, only a saved login counts.
 
 ### The host must stay awake
 
@@ -165,12 +165,57 @@ host (each with a different socket path). Put the socket in a directory only
 the daemon's user can enter (mode 0700), such as `<marvel home>/run`, and not
 in a shared directory such as `/tmp` or `/var/run`.
 
+### Starting the daemon on macOS
+
+On macOS the daemon's session decides whether its seats can log in. Claude Code
+reads its credential from the login keychain, and macOS grants keychain access by
+security session, not by environment or `HOME`. A daemon parented under a
+detached tmux server runs in a session with no access to the login keychain, so
+every seat it starts comes up at the login prompt while `marvel get sessions`
+reads `running`. Nothing in marvel's own health checks shows it
+([finding-041](../_kos/findings/finding-041-daemon-needs-a-keychain-capable-session.md)).
+
+Start the daemon from your own login terminal: a Terminal or iTerm window you
+opened as yourself, not a detached tmux session and not an ssh session that has
+no keychain. If the shell is a Claude Code shell, drop its session markers on the
+way in:
+
+```bash
+env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT -u AI_AGENT marvel daemon &
+```
+
+Finding-041 reports that a daemon started in such a terminal passes the
+terminal's keychain access to the seats it spawns. Then run `marvel doctor`. Its
+`keychain` line asks the daemon, from the daemon's own session, whether it can
+reach the default keychain's settings. The check runs `security show-keychain-info`
+with no keychain named, which reads those settings and never an item. The daemon's
+answer to doctor carries two booleans and, on a failure, a short class (an exit
+status, a timeout or a missing program). The rendered line carries no keychain
+content.
+
+The line is a fact and not a verdict. When the settings are reachable it prints
+`INFO`, not `PASS`, because finding-041's failure is a refused item read and
+nobody has yet shown that this command fails in such a session, so a reachable
+answer does not prove the credential is. It does not say a seat's credential is
+valid either; the `login` lines cover that. When the command fails, the line is a
+`FAIL` that names how it failed and says to start the daemon again from a login
+terminal if it was not started from one. The failure of that command in a bad
+session has not been measured, so the `FAIL` branch is covered by tests that stand
+in for the command and not by a run in a session without keychain access.
+Measuring it on a seat in such a session is open follow-up work.
+
 ### Background daemon
 
 ```bash
 marvel daemon --mrvl &
-# or with systemd, launchd, etc.
 ```
+
+Marvel ships no systemd unit and no launchd plist. What is supported today is
+starting the daemon yourself from a login terminal, as above. Whether a launchd agent that
+runs in your login session can reach the keychain has not been measured in this
+repository: finding-041 measured only the detached tmux case, and only that case
+is known to fail. A shipped unit file or plist, with its keychain behavior
+measured, is follow-up work.
 
 By default the daemon tees its stderr into `~/.marvel/log/daemon.log`
 and writes its pid to `~/.marvel/run/daemon.pid`. Both are created
@@ -385,11 +430,20 @@ Each file holds one public key (blank and `#` comment lines are ignored).
 A file with two keys, other text, or options on the key line is refused and
 nothing is written. To hand someone a key that can only push, list and
 delete credentials, add `--scope credential-push`; the command prints
-`authorized <fingerprint> scope=<scope>` when it succeeds.
+`authorized <fingerprint> scope=<scope>` when it succeeds. `--scope file`
+makes a key that may only call `marvel cp`, and only where the daemon owner's
+cp policy also allows it (see [The cp policy](#the-cp-policy)). Today every cp
+call is refused.
 
 ```bash
 marvel keys authorize --scope credential-push /path/to/client.pub
 ```
+
+**If you edited `authorized_keys` by hand:** a line with any option other than
+`marvel-scope` (`from=`, `restrict`, `command=` and the like) no longer
+authenticates, because marvel enforces none of them. A quoted or misspelled
+`marvel-scope` is refused too. Remove the other options from the line; the
+daemon log names the one it refused.
 
 ### Listing authorized clients
 
@@ -628,6 +682,24 @@ session marvel did not start. `hub.ca_file` trusts a TLS hub from the leaf
 remote; it must be an absolute path, or `~`-relative, because the broker
 process resolves it rather than the daemon.
 
+`leaf_class: leaf-director` marks the one cluster whose broker also carries the
+director seat. On that cluster the seat user also gets the director's grants on
+the hub: send to any cluster's supervisor inbox, read its own hub inbox, and
+write director presence. These limits stop mistakes; they are not a hard
+boundary between your own users on that broker. The link's credential on the hub
+must also be of the `leaf-director` class. Leave the key out everywhere else.
+
+The key needs both `seat` and `hub`. Any other value, or the key without them,
+refuses the cluster's service list: the daemon starts, logs why, and attaches no
+bus. After a reexec, a broker that was already running is left as it was, with
+its old grants and nothing supervising it: connected seats keep working, new
+seats get no bus, and the class line in `nats-server.conf` still shows the
+earlier render. Fix the key and reexec again.
+
+A change to `leaf_class` takes effect only after a daemon reexec. A cluster
+with a `hub` says which class it renders in `nats-server.conf`, so check the line
+before relying on it: `# leaf_class: leaf-director`, or `# leaf_class: none`.
+
 ### Switching a running broker to managed
 
 If a broker is already running on the port you declare, and a service manager
@@ -636,16 +708,34 @@ manager starts it again, or a `RunAtLoad` job brings it back at the next login,
 and it holds the port that marvel needs. Marvel refuses to adopt a stranger on
 its port, and that refusal is not a check you should rely on. In this order:
 
-1. Move the old job's service file aside to a directory you keep, so a restart
+1. Check the new config on a copy, and leave the live file alone for now. A
+   daemon that restarts with a managed entry while the old broker still holds the
+   port does not start at all. Copy `~/.marvel/config.yaml` (or the one in your
+   marvel home) into an empty scratch directory with a short path, keeping the
+   name `config.yaml`; marvel refuses a home too long for its socket path. In the
+   copy, write the
+   `mode: managed` entry in place of any bus entry the cluster has; a second one
+   under another name passes this check and then stops the daemon from starting,
+   so look for one by eye. Run the new build by its path, with an absolute path for the directory:
+
+   ```bash
+   <new marvel> --marvel-home <scratch directory> config list
+   ```
+
+   It reads the copy, refuses a bad bus entry and prints why, without touching the
+   daemon. The step passes only when it exits 0 and lists your own cluster's name:
+   with no `config.yaml` there it lists a default cluster and exits 0. An older build ignores a key it does not know, so a check with one
+   proves nothing about that key.
+2. Move the old job's service file aside to a directory you keep, so a restart
    or login does not load it again and you can put it back.
-2. Stop the job through the service manager (`launchctl bootout <domain>/<label>`,
+3. Stop the job through the service manager (`launchctl bootout <domain>/<label>`,
    `systemctl stop <unit>`), not with `kill`. A killed job that is set to
    restart comes back.
-3. Check the port is free (`lsof -nP -iTCP:<port> -sTCP:LISTEN` prints nothing).
+4. Check the port is free (`lsof -nP -iTCP:<port> -sTCP:LISTEN` prints nothing).
    Do not start the managed broker while it is occupied.
-4. Add the `mode: managed` entry and restart the daemon, which reads its
-   config only at start.
-5. If the cluster leafs into a hub, push the leaf seed again
+5. Keep the old `config.yaml`, put the checked copy in its place, and restart
+   the daemon, which reads its config only at start.
+6. If the cluster leafs into a hub, push the leaf seed again
    (`marvel credential put bus/leaf --value-file <seed file>`); a stop and
    start of the daemon drops it.
 
@@ -753,7 +843,7 @@ last reading in place, and the daemon logs when the warning clears.
 
 ### A reload the broker refuses
 
-When marvel rewrites the broker's conf for a change a running broker can take on a reload (a team added, the leaf toggled), it sends the broker SIGHUP and then reads the broker's own answer from its log. A broker that declines the whole reload, as nats-server does when a setting that cannot be reloaded changed, keeps its old configuration and applies none of the rest. marvel records `bus.reload-refused` at error severity with the broker's reason, and the render reports it as a `bus.rendered` warning that reads "bus config rendered, but the broker refused the reload". The leaf connect and disconnect toggle treats a refusal as a failure: it rolls the toggle back and does not persist the decision. The daemon-side path from the toggle to the event is not tested end to end. A reload the broker accepts records `bus.reloaded` as before. Read it with `marvel events --kind bus.reload-refused`. The files on disk are in force again after the broker restarts. If the broker does not answer within three seconds, the reload reads as accepted, as it did before this check existed.
+When marvel rewrites the broker's conf for a change a running broker can take on a reload (a team added, the leaf toggled), it sends the broker SIGHUP and then reads the broker's own answer from its log. The reload marvel asks for when it adopts a running broker after a reexec is read the same way. A broker that declines the whole reload, as nats-server does when a setting that cannot be reloaded changed, keeps its old configuration and applies none of the rest. marvel records `bus.reload-refused` at error severity with the broker's reason, and the render reports it as a `bus.rendered` warning that reads "bus config rendered, but the broker refused the reload". The leaf connect and disconnect toggle treats a refusal as a failure: it rolls the toggle back and does not persist the decision. The daemon-side path from the toggle to the event is not tested end to end. A reload the broker accepts records `bus.reloaded` as before. Read it with `marvel events --kind bus.reload-refused`. The files on disk are in force again after the broker restarts. If no answer is read within three seconds, or the log cannot be read, marvel records a `bus.reload-unanswered` warning in place of the broker supervisor's `bus.reloaded` and does not treat the reload as failed. A leaf connect or disconnect records the daemon's own `bus.reloaded` only when the broker's answer was read; without one the toggle still succeeds and is persisted.
 
 ### The write probe
 
@@ -1064,6 +1154,107 @@ command's own `model` or its agent's comes first, or title generation, where
 `agent.title.model` comes first. Which one wins in the interactive TUI is not
 checked here. `opencode debug config` and `opencode debug agent <name>` show
 what a host resolves.
+
+## Freehand seats
+
+freehand has no permission mode and no sandbox of its own, so marvel starts it only for a role that does not rely on either. A guard that reads shell commands is required:
+
+```toml
+[team.role.runtime]
+image = "freehand"
+command = "freehand"
+mode = "headless"
+prompt = "..."
+
+  [team.role.runtime.freehand]
+  guard = "/absolute/path/to/guard"
+```
+
+`image = "freehand"` picks the adapter. Set it when `command` is a path: a role that names freehand and resolves to another adapter is refused with `no-adapter`, and a `runtime.freehand` table on such a role is refused at apply. That refusal goes by the command's name, so a link or a wrapper under another name is not caught.
+
+The guard is an executable that gets a shell command as JSON on stdin; a non-zero exit blocks the command. It reads the command text only. The guard is a check, not containment: a command it lets through can change freehand's settings for the rest of the run, so a guard should allow a short list. It does not see MCP tool calls.
+
+The role declares the Bedrock key by name (`seat_secrets = ["bedrock"]`), and the cluster's `seat_env.secrets` maps that name to `AWS_BEARER_TOKEN_BEDROCK`. Naming `seat_env.secrets` replaces marvel's default mapping, so keep the `bd` entry beside it if seats use bd.
+
+A role whose command reads its own key, from an operator's keychain for example, sets `key_source = "command"` in `[team.role.runtime.freehand]`. marvel then never holds the key, and `command` must name something other than `freehand`.
+
+The key is left out of the environment of freehand's commands; that is not a security boundary.
+
+A role may pass `--model` and `--effort` in `args`; everything else is refused. The task goes last, as `--print=<prompt>`.
+
+A refused launch exits 78 and prints `marvel: freehand launch refused: <reason>`:
+
+| Reason | What to change |
+|---|---|
+| `no-prompt` | give the headless role a prompt |
+| `relative-root` | the seat's private home could not be made |
+| `permission-mode` | drop `permissions` (or set `bypassPermissions`) and any `policy` |
+| `no-guard` | set `guard` to an absolute, executable file |
+| `tcc-deny-off` | remove `tcc_deny = false` |
+| `role-env-conflict` | remove `FREEHAND_HOME` from the env of the role and of any account it fails over to |
+| `command` | make `runtime.command` one plain path or name and put the words after it in `runtime.args` |
+| `no-role` | start freehand from a team role, not as an ad hoc session |
+| `no-adapter` | set `image = "freehand"` |
+| `model-route` | name `openai.gpt-oss-*` or GPT 5.4 or later, pass no `--provider`, `--api-base` or `--api-key-env`, and use a region of the commercial or government partitions. The check reads only the shape of the name, so a name that is no real region, such as `us-north-1`, passes and the seat fails after it starts |
+| `role-args` | pass only `--model` and `--effort`, one value each |
+| `key-source` | with `key_source = "command"`, set a `command` not named `freehand` and leave the key out of `seat_secrets` |
+| `no-credential` | supply the key and its mapping |
+
+The routes were measured in `us-east-1` only. Each launch starts in a new home. The home and its transcript stay after the run, and the home sweep lists a used one as `kept-history`. The seat's work folder stays untrusted, so its `AGENTS.md` and project skills are not loaded.
+
+## The cp policy
+
+`marvel cp` is off until the host's owner installs a policy file. The daemon
+looks for one file per host, and no flag or variable moves it:
+
+| Host | Path |
+|---|---|
+| Linux | `/etc/marvel/cp.toml` |
+| macOS | `/private/etc/marvel/cp.toml` (`/etc` is a link there) |
+
+The file and every directory above it must belong to a user other than the
+daemon's and must not be writable by the daemon's user, so create it with
+administrator rights. It is read on every call: removing it, or setting
+`enabled = false`, takes effect on the next one.
+
+**Do not install a policy with `enabled = true` yet.** It changes nothing
+today. When the reader check is built, a policy already installed starts to
+let calls through with no further step.
+
+```bash
+sudo install -d -m 0755 -o root /etc/marvel
+sudo install -m 0644 -o root cp.toml /etc/marvel/cp.toml
+```
+
+```toml
+enabled = true
+
+[workspaces.build]
+jail = "/srv/marvel-cp/build"
+directions = ["put", "get"]
+
+[[workspaces.build.callers]]
+id = "SHA256:..."   # a key fingerprint; read the warning on "local" below
+directions = ["put", "get"]
+```
+
+A caller row with `id = "local"` names the daemon's own socket, which every
+seat on the host holds: it allows any of them, and marvel cannot yet tell one
+from another (A5). Name `local` for nothing unless that is what you mean.
+
+The schema and each refusal are in [`design/marvel-cp.md`](design/marvel-cp.md)
+(A1 to A8). Daemons on one host share the file, and it names workspaces, so two
+daemons with a workspace of the same name get the same rule. A daemon protects
+its own home only, so list a second daemon's home in `refuse_roots`.
+
+Every call is still refused: with no policy as A2, with a valid one as A8,
+until the reader check is built. Each refusal writes one line to
+`~/.marvel/log/cp-audit.jsonl`, including a key whose scope does not allow the
+method and a request whose parameters do not parse. Three kinds write none,
+because the daemon is not serving the call: one made while it is adopting at
+start or held by a suspend, and a request too large to be read. If the daemon
+cannot open the audit file it says so in its log and refuses every call, also
+without a line.
 
 ## Data directory
 
@@ -1479,7 +1670,7 @@ message. `marvel get budgets` gives the standing picture:
 ```
 WORKSPACE  TEAM  DIMENSION     LIMIT    OBSERVED  HEADROOM  STATE       WINDOW  NOTE
 fanout     crew  max_sessions  6        6         0         at-ceiling  -       -
-fanout     crew  max_tokens    2000000  412118    1587882   ok          14m3s   partial: some sessions unobserved, so this is a floor
+fanout     crew  max_tokens    2000000  412118    1587882   ok          14m3s   partial: some sessions unobserved or behind, so this is a floor
 ```
 
 Read the STATE column carefully, because two of its values look alike and
@@ -1508,7 +1699,8 @@ fan-out's cost is mostly in sessions that already exited. Killing sessions
 does not un-spend tokens. Raise `max_tokens` and re-apply.
 
 Two notes in the table matter for trust. `partial` means some contributing
-session was never observed, so the figure is a floor rather than a small
+session was never observed, or that a freehand session's count fell behind its
+run or got no result line. Either way the figure is a floor rather than a small
 number, which is why a refusal against it is still sound while an admission
 carries a caveat. `suspect` means the meter caught a cumulation violation
 and the figure may be inflated, so check `marvel daemon logs` before raising

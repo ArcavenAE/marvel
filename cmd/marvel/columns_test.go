@@ -219,3 +219,24 @@ func TestColumnsPreferenceFromClientConfig(t *testing.T) {
 		t.Errorf("flag over config: headers = %v, want %v", got, want)
 	}
 }
+
+// The column was HOME. The old name still selects it, in a flag or a saved
+// preference, because an unknown column name is an error.
+func TestColumnHomeStillAcceptedAsAlias(t *testing.T) {
+	for name, cols := range map[string][]sessionColumn{
+		"flag":       columnsOrFatal(t, "home", nil),
+		"preference": columnsOrFatal(t, "", []string{"home"}),
+	} {
+		if len(cols) != 1 || cols[0].name != "authhome" {
+			t.Errorf("%s: home selected %v, want the authhome column", name, headersOf(cols))
+		}
+	}
+}
+
+// The header says which home it is: the one that selects the login.
+func TestServiceHeaderIsAuthhome(t *testing.T) {
+	want := []string{"RUNTIME", "BACKEND", "CRED", "AUTHHOME", "LOGIN"}
+	if got := headersOf(columnsOrFatal(t, "service", nil)); !reflect.DeepEqual(got, want) {
+		t.Errorf("service headers = %v, want %v", got, want)
+	}
+}

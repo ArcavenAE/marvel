@@ -43,6 +43,8 @@ marvel never decides what is worth a person's attention, and director never read
 | the top processes by RSS | the `ps` pass `RunMetrics` already runs (`internal/procstat`), widened | top 10, with pid, parent, elapsed time, CPU time and command name |
 | fseventsd RSS | the same rows, by command name | darwin only; a GAP line on linux |
 | orphaned CPU | the same rows, across passes | section 2.1 |
+| load averages | `vm.loadavg` by in-process sysctl (linux: `/proc/loadavg`) | the 1, 5 and 15 minute figures; no line, so state none; no exec |
+| host CPU busy share | linux: the aggregate line of `/proc/stat`, the busy share between two samples | no line, state none. On darwin it is a GAP: macOS has no sysctl for CPU ticks and the build has no cgo or mach binding for `host_statistics` (director ruling on I-876, option b). The first sample, and one after a counter went backwards, says "first sample". |
 
 ### 2.1 The orphan case
 

@@ -71,7 +71,13 @@ func (d *Daemon) evaluateLimits(now time.Time) {
 		}
 		if change == api.LimitCleared {
 			ev.Kind, ev.Severity = events.KindSessionUnlimited, events.SeverityInfo
-			ev.Message = fmt.Sprintf("limit cleared (%s): was %s", reason, prov.Text())
+			// One reset rule: a session limited on a window ends on that window's
+			// account.window-reset, and says so.
+			why := reason
+			if reason == api.LimitClearResetReached {
+				why = string(events.KindAccountWindowReset)
+			}
+			ev.Message = fmt.Sprintf("limit cleared (%s): was %s", why, prov.Text())
 		}
 		events.Emit(d.events, ev)
 		if change == api.LimitCleared && sess.State.CountsAsAlive() {
@@ -96,7 +102,7 @@ func (d *Daemon) RunLimits(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			d.limitsPass(time.Now().UTC(), d.evaluateLimits, d.evaluatePaneMenus, d.refreshPaneReads)
+			d.limitsPass(time.Now().UTC(), d.accountEventsPass, d.evaluateLimits, d.evaluatePaneMenus, d.refreshPaneReads)
 		}
 	}
 }

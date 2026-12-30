@@ -326,6 +326,7 @@ var pinnedRecipeCredentialProbe = []struct {
 	{"OPENAI_API_KEY", true},
 	{"SOME_VENDOR_AUTH_TOKEN", true},
 	{"X_BEARER_TOKEN_Y", true},
+	{"CODEX_ACCESS_TOKEN", true},
 	{"MARVEL_BACKEND_API_KEY_HELPER", false},
 	{"DIRECTOR_NATS_URL", false},
 	{"EDITOR", false},

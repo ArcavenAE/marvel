@@ -29,7 +29,7 @@ marvel daemon [flags]
       --log-max-total int                   cap total disk usage across --log-file and archives in MiB (0 disables)
       --mrvl seconds[=:6785]                start mrvl:// listener (use --mrvl=:<port> for a custom port)
       --pidfile string                      write pid to this file on start, remove on stop (empty string disables) (default "~/.marvel/run/daemon.pid")
-      --reclaim                             destroy marvel tmux state this daemon does not own, instead of leaving it running
+      --reclaim                             destroy marvel tmux state this daemon does not own, instead of leaving it running; a session with a client attached is still left
       --shift-timeout duration              abort and roll back a shift that has not reached readiness within this Go duration (0 uses the built-in 10m default; env MARVEL_SHIFT_TIMEOUT is the fallback when this flag is unset)
       --socket string                       Unix socket path (default ~/.marvel/run/marvel.sock, or $MARVEL_SOCKET)
       --state-bolt string                   bbolt L2 file for durable state (empty string disables persistence; daemon restart loses state and kills running agents per pre-L2 contract C12) (default "~/.marvel/state/marvel.bolt")

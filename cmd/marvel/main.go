@@ -279,8 +279,10 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(resumeCmd())
 	root.AddCommand(hibernateCmd())
 	root.AddCommand(wakeCmd())
+	root.AddCommand(failoverCmd())
 	root.AddCommand(doctorCmd())
 	root.AddCommand(credentialCmd())
+	root.AddCommand(cpCmd())
 	root.AddCommand(busCmd())
 	root.AddCommand(backendCmd())
 	root.AddCommand(handoffCmd())
@@ -479,6 +481,7 @@ Examples:
 
 				AccountSeriesDir:       seriesDir,
 				AccountSeriesRetention: seriesRetention,
+				CP:                     daemon.CPWiringFor(layout),
 			})
 			if err != nil {
 				return lockedStateHint(err, pidFilePath, cmd.Root())
@@ -550,7 +553,7 @@ Examples:
 	cmd.Flags().StringVar(&listenSocket, "socket", "",
 		"Unix socket path (default "+config.DefaultSocket()+", or $"+config.SocketEnv+")")
 	cmd.Flags().BoolVar(&reclaim, "reclaim", false,
-		"destroy marvel tmux state this daemon does not own, instead of leaving it running")
+		"destroy marvel tmux state this daemon does not own, instead of leaving it running; a session with a client attached is still left")
 	cmd.Flags().StringVar(&logFilePath, "log-file", defaultLog,
 		"tee daemon stderr to this file (empty string disables)")
 	cmd.Flags().StringVar(&pidFilePath, "pidfile", defaultPid,
@@ -1286,8 +1289,8 @@ func getCmd() *cobra.Command {
 	var since time.Duration
 	cmd := &cobra.Command{
 		Use:   "get <resource-type>",
-		Short: "List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, account-readings, account-logins, vitals)",
-		Long: `List resources (sessions, teams, workspaces, endpoints, policies, credentials, budgets, vitals).
+		Short: "List resources (" + strings.Join(daemonrpc.GetKindNames(), ", ") + ")",
+		Long: `List resources (` + strings.Join(daemonrpc.GetKindNames(), ", ") + `).
 
 get account-readings lists the stamped readings of each account window the daemon holds: the percent
 used, the reset time in UTC, when it was observed and the session that reported it. They are kept
@@ -1330,7 +1333,7 @@ the age of the reading. A - means no reading. Sessions on one account repeat the
 cells; nothing is summed or averaged across rows. On a cluster-set read the ACCOUNT
 key folds in the cluster, so its keys differ from a single-cluster read.
 
-SERVICE (opt-in, --columns service) is a set: RUNTIME, BACKEND, CRED, HOME and LOGIN,
+SERVICE (opt-in, --columns service) is a set: RUNTIME, BACKEND, CRED, AUTHHOME and LOGIN,
 which say in words which account a session spends against: harness, backend,
 credential source, the account home, then the login label the role or team declared
 with account_label. The backend is the one the environment resolved to, written
@@ -1340,10 +1343,34 @@ The label is declared, never checked against the login. Every one of these cells
 is diagnostic only: nothing gates or acts on it. They are the first columns cut on a narrow terminal when
 they came from rest. KEY and CLUSTER are columns too: on a cluster-set read KEY leads
 the table when no column list is given, and a list decides whether it prints.
+On a terminal the default table leaves out a column that is blank in every row; in -w a column
+the watch has shown stays shown while it runs. A column list is never thinned.
 For a session on the operator's own login the source reads ambient:api-key+oauth-token
 when those variable names were set in the tmux environment at spawn (names only, never
 values); plain ambient means none were seen or the session was spawned before it was
 recorded, and ambient:? means tmux could not say.
+Where a role or declared account names a login home, login-dir means the names
+were checked at spawn and none was seen, so the seat uses the declared home,
+ambient:<kind>!login-dir means one was seen that outranks it, and login-dir:?
+means marvel does not know.
+login-dir is a declaration: marvel does not open that directory, and marvel get
+does not ask the harness who is signed in. Claude Code's documentation
+(code.claude.com/docs/en/authentication, read 2026-12-17; not tested here) ranks
+these above the stored login: ANTHROPIC_AUTH_TOKEN, ANTHROPIC_API_KEY,
+CLAUDE_CODE_OAUTH_TOKEN, an apiKeyHelper setting, and a cloud provider selected with
+CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX or CLAUDE_CODE_USE_FOUNDRY. It says
+a settings file can set CLAUDE_CODE_OAUTH_TOKEN, and that a Claude apps gateway
+sign-in is used in place of all of them. This is marvel's reading, not on the cited
+page: marvel does not see what a settings file, a launch wrapper or a shell startup
+file sets. Console sign-ins made without an API key are stored outside the
+configuration directory, so two directories do not keep them apart.
+CRED reads ? for a codex seat on an ambient source, since marvel cannot tell how
+codex obtains its credential. AUTHHOME reads <name> (tmux) where a claude seat's
+role and account named no home and the tmux environment held CLAUDE_CONFIG_DIR at
+spawn. AUTHHOME reads ? where marvel cannot tell: tmux could not say, or the seat
+was spawned before the home was recorded and its role env names none.
+For a codex seat AUTHHOME is the home its auth.json is linked from (the daemon's
+CODEX_HOME or ~/.codex), not the seat's private home.
 Absence is not proof of no key. To list seats that inherited a key:
   marvel get sessions -o json | jq '.[] | select(.ambient_bearer // "" | test("^(api-key|auth-token|oauth-token)"))'
 
@@ -1408,7 +1435,9 @@ cluster that answered, a TOTAL row, and a note under it for each column, for a +
 bound, for a column that covers fewer sessions than its row, for a cluster that was
 still starting and for a cluster that shares a daemon with another. A cluster that
 answered gets no status line on stderr then; every other outcome keeps its line, and the
-lines follow the table. The single-cluster line and the watch frame are unchanged.
+lines follow the table. The watch across clusters draws the same table and TOTAL row
+without the per-column notes, and a note for each cluster that has not answered or holds
+an old read. The single-cluster line is unchanged.
 
 A trailing * on a LAST-ACTIVE or ACTIVE% value means a statusline or heartbeat reported
 it, which is weaker than token flow: * reported by statusline or heartbeat,
@@ -1462,12 +1491,29 @@ under ? sort, ? lists every key, q quits.`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			watching := cmd.Flags().Changed("watch")
 			args := getArgs
+			kind, ok := daemonrpc.FindGetKind(args[0])
+			if !ok || kind.Hidden {
+				return errors.New(daemonrpc.UnknownGetKindError(args[0]))
+			}
+			// --load has its own refusals for -w, below, which name --load.
+			if watching && !kind.Watch && !load {
+				return fmt.Errorf("get %s does not support --watch; it works for %s", kind.Name, strings.Join(daemonrpc.WatchKindNames(), ", "))
+			}
 			names, fan, err := clusterSet(args[0], allClusters)
 			if err != nil {
 				return err
 			}
 			if fan && args[0] == "vitals" {
 				return runFanOutVitals(cmd, names, output, cmd.Flags().Changed("output"), watching, columns, load)
+			}
+			if fan && kind.Name == "teams" {
+				return runFanOutTeams(cmd, names, output, cmd.Flags().Changed("output"), columns, load)
+			}
+			if fan && kind.Name == "workspaces" {
+				return runFanOutWorkspaces(cmd, names, output, cmd.Flags().Changed("output"), columns, load)
+			}
+			if fan && kind.Name == "schedules" {
+				return runFanOutSchedules(cmd, names, output, cmd.Flags().Changed("output"), columns, load)
 			}
 			if fan {
 				interval, err := time.Duration(0), error(nil)
@@ -1485,8 +1531,6 @@ under ? sort, ? lists every key, q quits.`,
 				switch {
 				case load:
 					return fmt.Errorf("--load applies to get teams only")
-				case watching:
-					return fmt.Errorf("get account-readings does not support --watch")
 				case columns != "":
 					return fmt.Errorf("--columns applies to get sessions only")
 				}
@@ -1500,8 +1544,6 @@ under ? sort, ? lists every key, q quits.`,
 				switch {
 				case load:
 					return fmt.Errorf("--load applies to get teams only")
-				case watching:
-					return fmt.Errorf("get account-logins does not support --watch")
 				case columns != "":
 					return fmt.Errorf("--columns applies to get sessions only")
 				}
@@ -1515,8 +1557,6 @@ under ? sort, ? lists every key, q quits.`,
 				switch {
 				case load:
 					return fmt.Errorf("--load applies to get teams only")
-				case watching:
-					return fmt.Errorf("get vitals does not support --watch")
 				case columns != "":
 					return fmt.Errorf("--columns applies to get sessions only")
 				}
@@ -1571,7 +1611,7 @@ under ? sort, ? lists every key, q quits.`,
 			return getResources(args[0], cols, headerText, fitOptions{width: terminalWidth(), explicit: explicit, noTrunc: noTrunc})
 		},
 	}
-	cmd.Flags().BoolVar(&allClusters, "all-clusters", false, "with get sessions or get vitals: read every cluster in the client config, in parallel, each under its own 10 s timer")
+	cmd.Flags().BoolVar(&allClusters, "all-clusters", false, "with get sessions, get teams, get workspaces, get schedules or get vitals: read every cluster in the client config, in parallel, each under its own 10 s timer")
 	cmd.Flags().StringVar(&account, "account", "", "with get account-readings: keep the accounts whose key contains this text")
 	cmd.Flags().DurationVar(&since, "since", 0, "with get account-readings: keep readings no older than this, as 1h or 90m, at least 1s (default: every reading held)")
 	cmd.Flags().BoolVar(&load, "load", false, "with get teams: one row per team with seats, mean ACTIVE% and limited seats")
@@ -1582,7 +1622,7 @@ under ? sort, ? lists every key, q quits.`,
 		"sessions columns, comma-separated and in order (overrides display.session_columns); names: "+validColumnNames())
 	cmd.Flags().BoolVar(&header, "header", false,
 		"print the daemon header above the sessions table even when stdout is not a terminal")
-	cmd.Flags().StringVarP(&output, "output", "o", "", "print get team or get workspace as json or yaml (desired and observed sections), or get sessions as json or yaml (a list; with a cluster set, {clusters, sessions})")
+	cmd.Flags().StringVarP(&output, "output", "o", "", "print get team or get workspace as json or yaml (desired and observed sections), get budgets as a list of rows with resets_at and reading_age_seconds, or get sessions as json or yaml (a list; with a cluster set, {clusters, sessions})")
 	return cmd
 }
 
@@ -1662,10 +1702,18 @@ func getResources(resourceType string, cols []sessionColumn, header string, fit 
 		return printCredentials(resp.Result)
 	case "budgets", "budget":
 		return printBudgets(resp.Result)
-	default:
+	case "failovers", "failover":
+		return printFailovers(resp.Result)
+	case "schedules", "schedule":
+		return printSchedules(resp.Result)
+	case "register", "registers":
+		// A table for register is a later ticket (aae-orc-isz15); until then
+		// it prints the rows as the daemon sent them.
 		fmt.Println(string(resp.Result))
+		return nil
+	default:
+		return fmt.Errorf("get %s: no printer for this kind", resourceType)
 	}
-	return nil
 }
 
 // planCmd is the read-only preview surface (aae-orc-nrk1): it prints the
@@ -1849,6 +1897,9 @@ func describeCmd() *cobra.Command {
 					return err
 				}
 				if result, err = withTokenSource(result); err != nil {
+					return err
+				}
+				if result, err = withSecretRepairs(result); err != nil {
 					return err
 				}
 			}
@@ -2258,7 +2309,7 @@ func killCmd() *cobra.Command {
 }
 
 func shiftCmd() *cobra.Command {
-	var role string
+	var role, session string
 	var noHandoff bool
 	cmd := &cobra.Command{
 		Use:   "shift <workspace/team>",
@@ -2271,12 +2322,19 @@ the marker, and the shift starts when it arrives. If the window ends without it,
 the seat keeps running and marvel emits team.shift-handoff-missing; run the shift
 again with --no-handoff to proceed without one. A shift of the whole team that
 covers such a role is refused until you name the role with --role or pass
---no-handoff. A role that declares no handoff shifts at once.`,
+--no-handoff. A role that declares no handoff shifts at once.
+
+With --session <key>, only that one seat is replaced: a successor starts at the
+seat's own generation, and the seat is deleted once the successor is ready. Its
+siblings keep running and the team's generation does not change. A role that
+declares a handoff is asked for it first, as above. --session and --role are
+exclusive.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			params, _ := json.Marshal(map[string]any{
 				"team_key":   args[0],
 				"role":       role,
+				"session":    session,
 				"no_handoff": noHandoff,
 			})
 			resp, err := send(daemonrpc.Request{
@@ -2293,6 +2351,15 @@ covers such a role is refused until you name the role with --role or pass
 				Status string `json:"status"`
 			}
 			_ = json.Unmarshal(resp.Result, &out)
+			if session != "" {
+				if out.Status == "handoff_requested" {
+					fmt.Printf("handoff requested from session/%s; the replacement starts when the seat writes it (marvel shift %s --session %s --no-handoff replaces it without one)%s\n",
+						session, args[0], session, actedOn())
+					return nil
+				}
+				fmt.Printf("replacement started for session/%s%s\n", session, actedOn())
+				return nil
+			}
 			if out.Status == "handoff_requested" {
 				fmt.Printf("handoff requested from team/%s role/%s; the shift starts when the seat writes it (marvel shift %s --role %s --no-handoff shifts without one)%s\n",
 					args[0], role, args[0], role, actedOn())
@@ -2307,6 +2374,7 @@ covers such a role is refused until you name the role with --role or pass
 		},
 	}
 	cmd.Flags().StringVar(&role, "role", "", "shift only this role (default: all roles)")
+	cmd.Flags().StringVar(&session, "session", "", "replace only this session, leaving its siblings running (excludes --role)")
 	cmd.Flags().BoolVar(&noHandoff, "no-handoff", false, "shift without asking a role that declares a handoff for it")
 	return cmd
 }
@@ -2892,7 +2960,7 @@ Client-side (on your machine, for connecting to a daemon):
   marvel keys doctor            # audit and fix ~/.marvel/ permissions
 
 Daemon-side (on the machine running marvel daemon):
-  marvel keys authorize <file>  # add a client's pubkey (--scope admin|credential-push)
+  marvel keys authorize <file>  # add a client's pubkey (--scope admin|credential-push|file)
   marvel keys authorized        # list authorized clients and their scope
   marvel keys revoke <fp>       # remove a client by fingerprint
   marvel keys host-fingerprint  # print this daemon's host key fingerprint`,
@@ -3058,7 +3126,7 @@ Daemon-side (on the machine running marvel daemon):
 		},
 	}
 	authorize.Flags().StringVar(&authScope, "scope", string(daemon.ScopeAdmin),
-		"authority for this key: admin (every method) or credential-push (push, list, delete credentials only)")
+		"authority for this key: admin (every method), credential-push (push, list, delete credentials only) or file (file.put and file.get only)")
 	cmd.AddCommand(authorize)
 
 	// Daemon-side: keys authorized (formerly: list)
@@ -3219,6 +3287,15 @@ the acts that destroy that.`,
 		Example: `  marvel stop              # detach, agents keep running
   marvel stop --keep-bus   # detach and leave a managed nats-server up for the next daemon
   marvel stop --teardown   # end every agent, then stop`,
+		// A positional argument reads as "stop this session", and the
+		// daemon would take it as "stop yourself". Refuse it before any
+		// dial and point at the verb that stops one session.
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 0 {
+				return nil
+			}
+			return fmt.Errorf("marvel stop takes no arguments, and stops the whole daemon (got %q); to stop one session use: marvel delete session <workspace/name>", strings.Join(args, " "))
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			params, _ := json.Marshal(map[string]bool{"teardown": teardown, "keep_bus": keepBus})
 			resp, err := send(daemonrpc.Request{Method: "stop", Params: params})
@@ -3443,9 +3520,10 @@ type watchSort struct {
 	showHelp     bool
 	lastSessions []api.Session
 	columns      []sessionColumn
-	explicit     bool // the operator named the columns
-	noTrunc      bool // --no-trunc
-	showHeader   bool // print the daemon header on each frame
+	explicit     bool            // the operator named the columns
+	shownCols    map[string]bool // default columns this watch has drawn; they stay drawn
+	noTrunc      bool            // --no-trunc
+	showHeader   bool            // print the daemon header on each frame
 
 	// The cursor (slice 1 of the jump key): the selected session by
 	// identity, the status line under the table, the screen height the frame
@@ -3767,6 +3845,9 @@ func newSessionRow(s api.Session, homes serviceHomes) sessionRow {
 	ctx := "-"
 	switch {
 	case s.ContextAt.IsZero():
+		if s.ContextInDoubt {
+			ctx = "?"
+		}
 	case s.ContextAt.After(lastActiveClock().Add(rowTolerance(s))):
 		// A stamp later than the client's clock allows: the reading's age
 		// cannot be told, so it reads ? (aae-orc-nprld).
@@ -3783,6 +3864,10 @@ func newSessionRow(s api.Session, homes serviceHomes) sessionRow {
 		ctx = "?"
 	default:
 		ctx = fmt.Sprintf("%.0f%%", s.ContextPercent)
+		// The harness's own figure matched no window: shown, marked.
+		if s.ContextInDoubt {
+			ctx += "?"
+		}
 	}
 	// Likewise for the sampler: a session the sampler has not
 	// reached (no pid, or a platform with no process table reader)
@@ -3812,6 +3897,25 @@ func newSessionRow(s api.Session, homes serviceHomes) sessionRow {
 	// only: a terminated session's last advisory is not news.
 	if s.State == api.SessionRunning && s.ActivityState == api.ActivityStalled {
 		health += " (stalled)"
+	}
+	// A seat whose beats and reports are refused for presenting no token reads
+	// "(refused: <cause>)" on every healthcheck type: the daemon names the cause
+	// from the recorded token file, and S3, S6 and S10 reuse this suffix for
+	// their own conditions. Running sessions only, like the advisory above.
+	if s.State == api.SessionRunning && s.RefusedCause != "" {
+		health += " (refused: " + s.RefusedCause + ")"
+	}
+	// A secret file the daemon could not restore stays here until a restore
+	// succeeds (token-not-held after a restart, write-failed). Same rule as
+	// the refusal suffix: every healthcheck type, running sessions only.
+	// A seat cast before the recorded-path change reads its legacy mark here in
+	// place of token-not-held: the daemon cannot restore its token in place, and
+	// the remedy is the re-cast that describe recommends (I-872 S6).
+	if s.State == api.SessionRunning && s.LegacyPath != "" {
+		health += " (" + s.LegacyPath + ")"
+	}
+	if s.State == api.SessionRunning && s.SecretRepairFailed != "" && (s.LegacyPath == "" || s.SecretRepairFailed != "token-not-held") {
+		health += " (repair failed: " + s.SecretRepairFailed + ")"
 	}
 	// The harness-state watchdog's verdict (docs/design/harness-state-
 	// watchdog-p1.md section 5): only a high-confidence logged-out shows
@@ -4027,7 +4131,7 @@ func renderWatchFrame(ws *watchSort, interval time.Duration, now time.Time) stri
 	if ws.showHeader {
 		header = renderHeader(ws.header, now)
 	}
-	fit := fitOptions{width: terminalWidth(), explicit: ws.explicit, noTrunc: ws.noTrunc}
+	fit := fitOptions{width: terminalWidth(), explicit: ws.explicit, noTrunc: ws.noTrunc, sticky: ws.stickyColumns()}
 
 	if ws.late {
 		if ws.asOf.IsZero() {
@@ -4062,6 +4166,16 @@ func renderWatchFrame(ws *watchSort, interval time.Duration, now time.Time) stri
 	buf.WriteString(ws.sessionsViewTotals(ws.lastSessions, header, fit, buf.String(), ws.singleTotals(ws.lastSessions, fit.width, heldAsOf)))
 	ws.writeStatus(&buf)
 	return buf.String()
+}
+
+// stickyColumns is the set of default columns this watch has drawn. A column in it
+// is drawn even when every row is blank on a later frame, so the layout does not
+// shift between redraws.
+func (ws *watchSort) stickyColumns() map[string]bool {
+	if ws.shownCols == nil {
+		ws.shownCols = map[string]bool{}
+	}
+	return ws.shownCols
 }
 
 // newWatchState is the watch screen's starting state: in the order plain get
@@ -4192,10 +4306,42 @@ func renderSessionsPartsShown(sessions []api.Session, cols []sessionColumn, head
 	if wantsComposer(cols) {
 		b.WriteString(composerGapLines(sessions, &tally))
 	}
+	b.WriteString(refusedSeatsLine(sessions))
 	b.WriteString(tally.line())
 	// The totals follow the columns the fit drew, which on the default view
 	// include opt-in columns the operator never listed (design section 2.1).
 	return header, res.table, b.String(), res.cols
+}
+
+// refusedSeatsLine is the one line the default sessions view prints when any
+// running seat is refused for presenting no token: how many, and how many per
+// cause. It is empty when none is, so a healthy fleet's view is unchanged.
+func refusedSeatsLine(sessions []api.Session) string {
+	byCause := map[string]int{}
+	n := 0
+	for _, s := range sessions {
+		if s.State == api.SessionRunning && s.RefusedCause != "" {
+			byCause[s.RefusedCause]++
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	causes := make([]string, 0, len(byCause))
+	for c := range byCause {
+		causes = append(causes, c)
+	}
+	sort.Strings(causes)
+	parts := make([]string, len(causes))
+	for i, c := range causes {
+		parts[i] = fmt.Sprintf("%s %d", c, byCause[c])
+	}
+	noun := "seats"
+	if n == 1 {
+		noun = "seat"
+	}
+	return fmt.Sprintf("REFUSED %d %s: %s\n", n, noun, strings.Join(parts, ", "))
 }
 
 // composerGapLines names each seat whose COMPOSER cell is unknown for a reason
@@ -4223,10 +4369,7 @@ func printTeams(data json.RawMessage) error {
 	_, _ = fmt.Fprintf(w, "WORKSPACE\tTEAM\tROLE\tREPLICAS\tRUNTIME\n")
 	for _, t := range teams {
 		for _, r := range t.Roles {
-			rt := r.Runtime.Name
-			if rt == "" {
-				rt = r.Runtime.Command
-			}
+			rt := roleRuntime(r)
 			_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\n", tally.key(t.Workspace), tally.key(t.Name), tally.draw(r.Name), r.Replicas, tally.draw(rt))
 		}
 	}
@@ -4242,11 +4385,8 @@ func printWorkspaces(data json.RawMessage) error {
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintf(w, "NAME\tAGE\n")
 	for _, ws := range workspaces {
-		age := "unknown"
-		if !ws.CreatedAt.IsZero() {
-			age = strings.TrimSuffix(fmt.Sprintf("%v", ws.CreatedAt.Format("2006-01-02 15:04")), " ")
-		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\n", tally.key(ws.Name), age)
+		cells := workspaceCells(ws)
+		_, _ = fmt.Fprintf(w, "%s\t%s\n", tally.key(ws.Name), cells[1])
 	}
 	return flushWithNote(w, os.Stdout, &tally)
 }
@@ -4361,7 +4501,7 @@ func renderBudgetTable(rows []admission.Row) string {
 	var tally undrawTally
 	var buf bytes.Buffer
 	w := tabwriter.NewWriter(&buf, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintf(w, "WORKSPACE\tTEAM\tDIMENSION\tLIMIT\tOBSERVED\tHEADROOM\tSTATE\tWINDOW\tNOTE\n")
+	_, _ = fmt.Fprintf(w, "WORKSPACE\tTEAM\tDIMENSION\tLIMIT\tOBSERVED\tHEADROOM\tSTATE\tWINDOW\tAGE\tRESETS\tNOTE\n")
 	for _, r := range rows {
 		if r.Reading != "" {
 			writeAccountRow(w, r, &tally)
@@ -4371,7 +4511,7 @@ func renderBudgetTable(rows []admission.Row) string {
 		if note == "" {
 			note = "-"
 		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\t%s\n",
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%s\t%s\t-\t-\t%s\n",
 			tally.key(r.Workspace), tally.key(r.Team), r.Dimension, r.Limit, r.Observed, r.Headroom,
 			tally.draw(r.State), formatWindow(r.Window), tally.draw(note))
 	}
@@ -4401,16 +4541,24 @@ func writeAccountRow(w io.Writer, r admission.Row, tally *undrawTally) {
 	case r.Reading == "stale" && r.ReadingAgeSeconds > 0:
 		observed = fmt.Sprintf("%s (%s ago)", value, formatUntil(time.Duration(r.ReadingAgeSeconds)*time.Second))
 	}
+	if r.State == "reset-passed" && (r.Reading == "fresh" || r.Reading == "stale") {
+		observed = "last " + value
+	}
+	// RESETS is the time itself in UTC, never a countdown read at view time.
 	resets := "-"
 	if r.ResetsAt != nil {
-		resets = formatUntil(time.Until(*r.ResetsAt))
+		resets = r.ResetsAt.UTC().Format(time.RFC3339)
+	}
+	age := "-"
+	if r.Reading == "fresh" || r.Reading == "stale" {
+		age = formatUntil(time.Duration(r.ReadingAgeSeconds) * time.Second)
 	}
 	state := r.State
 	if state == "" {
 		state = "-"
 	}
-	_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t-\t%s\t-\t%s\t%s\t%s %s; %s\n",
-		tally.key(r.Workspace), tally.key(r.Team), r.Dimension, observed, tally.draw(state), resets, tally.draw(r.Account), tally.draw(r.AccountWindow), tally.draw(r.Note))
+	_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t-\t%s\t-\t%s\t-\t%s\t%s\t%s %s; %s\n",
+		tally.key(r.Workspace), tally.key(r.Team), r.Dimension, observed, tally.draw(state), age, resets, tally.draw(r.Account), tally.draw(r.AccountWindow), tally.draw(r.Note))
 }
 
 // floorOneDecimal prints v with one decimal, dropping the rest instead of

@@ -23,9 +23,24 @@ type teamDescription struct {
 	// supervisor is seen here (docs/design/host-health-guard.md section 4.4).
 	// Omitted when no role has one.
 	PendingShiftRequests []shiftRequestDescription `json:"PendingShiftRequests,omitempty"`
+	// StandingReplacements are the per-seat replacements in flight, each with
+	// its predecessor, successor, cause and reason. Omitted when none stands.
+	StandingReplacements []replacementDescription `json:"StandingReplacements,omitempty"`
 	// PendingHibernateRequests are the open handoff requests of a hibernate,
 	// one per seat, in the same shape and beside the shift requests above.
 	PendingHibernateRequests []shiftRequestDescription `json:"PendingHibernateRequests,omitempty"`
+}
+
+// replacementDescription is one standing per-seat replacement as describe shows
+// it (docs/design/per-seat-replace.md D9 part B).
+type replacementDescription struct {
+	Role        string    `json:"role"`
+	Predecessor string    `json:"predecessor"`
+	Successor   string    `json:"successor"`
+	Cause       string    `json:"cause"`
+	Reason      string    `json:"reason"`
+	StartedAt   time.Time `json:"started_at"`
+	Age         string    `json:"age"`
 }
 
 // shiftRequestDescription is one pending handoff request as describe shows it.
@@ -98,13 +113,20 @@ func (d *Daemon) describeTeam(key string) (teamDescription, error) {
 	out.Conditions = append(out.Conditions, d.exposureConditions(t)...)
 	out.Conditions = append(out.Conditions, scheduleRefusedConditions(t)...)
 	now := time.Now()
-	for _, role := range slices.Sorted(maps.Keys(t.ShiftRequests)) {
-		req := t.ShiftRequests[role]
+	for _, key := range slices.Sorted(maps.Keys(t.ShiftRequests)) {
+		req := t.ShiftRequests[key]
 		out.PendingShiftRequests = append(out.PendingShiftRequests, shiftRequestDescription{
-			Role: role, Session: req.Session, Cause: req.Cause, RequestedAt: req.RequestedAt,
+			Role: req.Role, Session: req.Session, Cause: req.Cause, RequestedAt: req.RequestedAt,
 			Age: now.Sub(req.RequestedAt).Truncate(time.Second).String(), Escalated: req.Escalated, EscalatedAt: req.EscalatedAt,
 			DeliveredCount: req.DeliveredCount, LastDeliveredAt: req.LastDeliveredAt,
 			NoticeUndelivered: req.NoticeUndelivered,
+		})
+	}
+	for _, key := range slices.Sorted(maps.Keys(t.Replacements)) {
+		r := t.Replacements[key]
+		out.StandingReplacements = append(out.StandingReplacements, replacementDescription{
+			Role: r.Role, Predecessor: r.Predecessor, Successor: r.Successor, Cause: r.Cause, Reason: r.Reason,
+			StartedAt: r.StartedAt, Age: now.Sub(r.StartedAt).Truncate(time.Second).String(),
 		})
 	}
 	for _, session := range slices.Sorted(maps.Keys(t.HibernateRequests)) {
@@ -124,42 +146,54 @@ func (d *Daemon) describeTeam(key string) (teamDescription, error) {
 		if role.Schedule == nil {
 			continue
 		}
-		s := scheduleDescription{
-			Role:       role.Name,
-			Cron:       role.Schedule.Cron,
-			Timezone:   role.Schedule.Timezone,
-			StaleAfter: role.Schedule.StaleAfter.String(),
-			Runs:       []runDescription{},
-		}
-		if _, observes := api.ScheduleZoneFacts(role.Schedule.Timezone, time.Now().UTC(), time.Now().UTC()); observes && !role.Schedule.DSTAck {
-			s.DSTWarning = "timezone " + role.Schedule.Timezone + " observes daylight saving and the schedule has no dst_ack"
-		}
-		if st, ok := d.store.GetScheduleStatus(t.Key() + "/" + role.Name); ok {
-			s.Since = st.Since
-			s.LastSucceededAt = st.LastSucceededAt
-			s.Stale = st.Stale
-			s.Firing = st.Firing
-			s.Frozen = st.Frozen
-			s.Suspended = st.Suspended
-			if !st.NextDueAt.IsZero() {
-				next := st.NextDueAt
-				s.NextDue = &next
-			}
-			// Newest first: the run an operator asks about is the last one.
-			for i := len(st.History) - 1; i >= 0; i-- {
-				r := st.History[i]
-				// The stderr tail is the run record's, read by the operator's
-				// reap; describe team does not show it (api.RunRecord).
-				r.StderrTail = ""
-				s.Runs = append(s.Runs, runDescription{
-					RunRecord: r,
-					Duration:  r.Duration().String(),
-				})
-			}
-		}
+		s, _, _ := d.joinScheduleStatus(t, role)
 		out.Schedules = append(out.Schedules, s)
 	}
 	return out, nil
+}
+
+// joinScheduleStatus is the declared-role-to-status join: a scheduled role's
+// block joined to its stored status. describe team and get schedules both call
+// it, so the two reads cannot drift. The stored status, and whether one
+// exists, come back beside the block for the reader that needs more of it than
+// the block carries.
+func (d *Daemon) joinScheduleStatus(t api.Team, role api.Role) (scheduleDescription, api.ScheduleStatus, bool) {
+	s := scheduleDescription{
+		Role:       role.Name,
+		Cron:       role.Schedule.Cron,
+		Timezone:   role.Schedule.Timezone,
+		StaleAfter: role.Schedule.StaleAfter.String(),
+		Runs:       []runDescription{},
+	}
+	if _, observes := api.ScheduleZoneFacts(role.Schedule.Timezone, time.Now().UTC(), time.Now().UTC()); observes && !role.Schedule.DSTAck {
+		s.DSTWarning = "timezone " + role.Schedule.Timezone + " observes daylight saving and the schedule has no dst_ack"
+	}
+	st, ok := d.store.GetScheduleStatus(t.Key() + "/" + role.Name)
+	if !ok {
+		return s, st, false
+	}
+	s.Since = st.Since
+	s.LastSucceededAt = st.LastSucceededAt
+	s.Stale = st.Stale
+	s.Firing = st.Firing
+	s.Frozen = st.Frozen
+	s.Suspended = st.Suspended
+	if !st.NextDueAt.IsZero() {
+		next := st.NextDueAt
+		s.NextDue = &next
+	}
+	// Newest first: the run an operator asks about is the last one.
+	for i := len(st.History) - 1; i >= 0; i-- {
+		r := st.History[i]
+		// The stderr tail is the run record's, read by the operator's
+		// reap; describe team does not show it (api.RunRecord).
+		r.StderrTail = ""
+		s.Runs = append(s.Runs, runDescription{
+			RunRecord: r,
+			Duration:  r.Duration().String(),
+		})
+	}
+	return s, st, true
 }
 
 // scheduleRefusedConditions names each stored scheduled role that is held
