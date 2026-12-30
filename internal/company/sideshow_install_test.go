@@ -17,7 +17,8 @@ import (
 
 // The tests in this file have the real sideshow install two made-up libraries,
 // and have this package read what it wrote. They prove that the two tools agree
-// on the layout, the version names and the tree hash.
+// on the layout, the version names and the tree hash. CI shows this on Linux
+// only: no macOS job runs this package.
 
 const (
 	installedRole = "roles/builder--steady.md"
@@ -25,10 +26,12 @@ const (
 )
 
 // envWithoutGit is the process environment with every GIT_* variable removed,
-// so a git hook that runs the suite cannot point a command at its repository.
+// so a git hook that runs the suite cannot point a command at its repository,
+// and with the machine-wide git config turned off, so its hooks and templates
+// are not used.
 func envWithoutGit(extra ...string) []string {
 	env := slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
-	return append(env, extra...)
+	return append(append(env, "GIT_CONFIG_NOSYSTEM=1"), extra...)
 }
 
 func runIn(t *testing.T, dir string, env []string, name string, args ...string) string {
@@ -40,6 +43,15 @@ func runIn(t *testing.T, dir string, env []string, name string, args ...string) 
 		t.Fatalf("%s %s in %s: %v\n%s", name, strings.Join(args, " "), dir, err, out)
 	}
 	return string(out)
+}
+
+// orderPair adds two files whose paths sort by bytes in a different order from
+// the one a folder walk visits them in, so a tree hash that does not sort its
+// entries differs from one that does.
+func orderPair(files map[string]string) map[string]string {
+	files["x/builder.md"] = "A made-up note beside a folder.\n"
+	files["x/builder/note.md"] = "A made-up note inside it.\n"
+	return files
 }
 
 // commitLibrary writes files into a new scratch repository, commits them, and
@@ -99,15 +111,15 @@ func installLibraries(t *testing.T) installed {
 	sum := sha256.Sum256([]byte(role))
 	defs := replaceOnce(t, goodDefs, "version = \""+libVer+"\"\n", "")
 	defs = replaceOnce(t, defs, "sha256 = \""+hex64+"\"", "sha256 = \""+hex.EncodeToString(sum[:])+"\"")
-	defsSrc, defsVersion := commitLibrary(t, map[string]string{
+	defsSrc, defsVersion := commitLibrary(t, orderPair(map[string]string{
 		"company.toml": defs,
 		installedRole:  role,
 		installedTmpl:  "You are starting a made-up seat.\n",
-	})
-	recipesSrc, _ := commitLibrary(t, map[string]string{
+	}))
+	recipesSrc, _ := commitLibrary(t, orderPair(map[string]string{
 		"company.toml":          goodRecs,
 		"recipes/bus-seat.toml": strings.Replace(goodRecipe, `, "notes"]`, "]", 1),
-	})
+	}))
 
 	home, sideshowHome := t.TempDir(), t.TempDir()
 	writableOnCleanup(t, sideshowHome)
