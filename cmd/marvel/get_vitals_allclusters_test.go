@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/arcavenae/marvel/internal/config"
+	"github.com/arcavenae/marvel/internal/daemonrpc"
 	"github.com/arcavenae/marvel/internal/hostvitals"
 )
 
@@ -224,5 +225,340 @@ func TestAllClustersStillRefusedForOtherReads(t *testing.T) {
 		if want := "apply to get sessions, get teams, get workspaces, get schedules and get vitals only"; !strings.Contains(stderr, want) {
 			t.Errorf("get %s --all-clusters: stderr lacks the intended refusal %q:\n%s", res, want, stderr)
 		}
+	}
+}
+
+// member is one cluster's daemon in a grouping test. An empty id sends no
+// identity, and a negative seats sends no seat figure.
+type member struct {
+	host     string
+	id       any
+	pid      int
+	started  string
+	identity any // replaces the identity built from id, pid and started
+	at       time.Time
+	seats    int
+	edit     func(*hostvitals.Snapshot)
+}
+
+var memberAt = time.Date(2026, 11, 20, 21, 55, 0, 0, time.UTC)
+
+func (m member) reply(t *testing.T) daemonrpc.Response {
+	t.Helper()
+	snap := sampledSnapshot()
+	at := memberAt
+	if !m.at.IsZero() {
+		at = m.at
+	}
+	snap.At, snap.Gaps = &at, nil
+	snap.Reading.MemTotal = 48 << 30
+	snap.Thresholds = append(snap.Thresholds,
+		hostvitals.Threshold{Name: "seat memory", Line: "no line", State: "none", Detail: "own seat line"},
+		hostvitals.Threshold{Name: "login expiry", Line: "no line", State: "none", Detail: "login of " + m.host})
+	if m.edit != nil {
+		m.edit(&snap)
+	}
+	data, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result map[string]any
+	if err := json.Unmarshal(data, &result); err != nil {
+		t.Fatal(err)
+	}
+	if m.seats >= 0 && snap.Sampled {
+		result["seat_count"], result["seat_rss_bytes"] = m.seats, uint64(m.seats)<<32
+	}
+	switch {
+	case m.identity != nil:
+		result["identity"] = m.identity
+	case m.id != nil:
+		started := m.started
+		if started == "" {
+			started = "2026-11-20T00:00:00Z"
+		}
+		result["identity"] = map[string]any{"boot_id_hash": m.id, "pid": m.pid, "started_at": started}
+	}
+	if data, err = json.Marshal(result); err != nil {
+		t.Fatal(err)
+	}
+	return daemonrpc.Response{Result: data, DaemonHost: m.host}
+}
+
+// socketOf serves one member and returns its socket.
+func socketOf(t *testing.T, m member) string {
+	t.Helper()
+	sock, _ := vitalsFakeDaemon(t, m.reply(t))
+	return sock
+}
+
+// readGroups configures the named sockets as clusters and returns the text
+// view, the JSON view and the JSON document's computers.
+func readGroups(t *testing.T, clusters ...config.Cluster) (text, doc string, computers []map[string]any) {
+	t.Helper()
+	clusterConfig(t, clusters...)
+	code, text, errOut := runFanGet(t, "get", "vitals", "--all-clusters")
+	if code != 0 {
+		t.Fatalf("exit %d; stderr %q", code, errOut)
+	}
+	code, doc, errOut = runFanGet(t, "get", "vitals", "--all-clusters", "-o", "json")
+	if code != 0 {
+		t.Fatalf("json exit %d; stderr %q", code, errOut)
+	}
+	var got struct {
+		Computers []map[string]any `json:"computers"`
+	}
+	if err := json.Unmarshal([]byte(doc), &got); err != nil {
+		t.Fatalf("decode %q: %v", doc, err)
+	}
+	return text, doc, got.Computers
+}
+
+func cluster(name, sock string) config.Cluster { return config.Cluster{Name: name, Socket: sock} }
+
+// linesWith are the lines of text that hold s.
+func linesWith(text, s string) []string {
+	var out []string
+	for _, l := range strings.Split(text, "\n") {
+		if strings.Contains(l, s) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+func wantIn(t *testing.T, text string, wants ...string) {
+	t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(text, want) {
+			t.Errorf("output lacks %q:\n%s", want, text)
+		}
+	}
+}
+
+// seatsOf is the seats object of the only computers entry.
+func seatsOf(t *testing.T, computers []map[string]any) map[string]any {
+	t.Helper()
+	if len(computers) != 1 {
+		t.Fatalf("computers = %v, want one entry", computers)
+	}
+	seats, _ := computers[0]["seats"].(map[string]any)
+	return seats
+}
+
+func TestVitalsGroupsClustersOnOneComputer(t *testing.T) {
+	a := socketOf(t, member{host: "box-one", id: "id1", pid: 1, seats: 2})
+	b := socketOf(t, member{host: "box-one", id: "id1", pid: 2, seats: 3})
+	text, _, computers := readGroups(t, cluster("a", a), cluster("b", b))
+	wantIn(t, text, "computer box-one (a, b)")
+	if n := len(linesWith(text, "swap used")); n != 1 {
+		t.Errorf("swap used appears %d times, want once:\n%s", n, text)
+	}
+	if got := linesWith(text, "seat memory"); len(got) != 1 || !strings.Contains(got[0], "5 seats, 20.0 GiB of 48.0 GiB (41%)") || !strings.Contains(got[0], "a, b") {
+		t.Errorf("seat memory lines = %q", got)
+	}
+	seats := seatsOf(t, computers)
+	if seats["count"] != float64(5) || seats["complete"] != true || seats["rss_bytes"] != float64(5<<32) {
+		t.Errorf("seats = %v", seats)
+	}
+}
+
+func TestVitalsGroupUsesTheNewestSample(t *testing.T) {
+	swap := func(detail string) func(*hostvitals.Snapshot) {
+		return func(s *hostvitals.Snapshot) { s.Thresholds[0].Detail = detail }
+	}
+	a := socketOf(t, member{host: "box-one", id: "id1", pid: 1, seats: 1, edit: swap("older swap")})
+	b := socketOf(t, member{host: "box-one", id: "id1", pid: 2, seats: 1, at: memberAt.Add(time.Minute), edit: swap("newer swap")})
+	text, _, computers := readGroups(t, cluster("a", a), cluster("b", b))
+	wantIn(t, text, "newer swap", "host vitals from b, sampled 2026-11-20T21:56:00Z")
+	if strings.Contains(text, "older swap") {
+		t.Errorf("rows are mixed across members:\n%s", text)
+	}
+	if len(computers) != 1 || computers[0]["figures_from"] != "b" {
+		t.Errorf("computers = %v, want figures_from b", computers)
+	}
+}
+
+func TestVitalsGroupMarksAPartialSeatSum(t *testing.T) {
+	a := socketOf(t, member{host: "box-one", id: "id1", pid: 1, seats: 2})
+	off := socketOf(t, member{host: "box-one", id: "id1", pid: 2, seats: -1, edit: func(s *hostvitals.Snapshot) { *s = hostvitals.Snapshot{} }})
+	text, _, computers := readGroups(t, cluster("a", a), cluster("b", off))
+	line := strings.Join(linesWith(text, "seat memory"), "\n")
+	wantIn(t, line, "at least 2 seats, 8.0 GiB", "no figure from b")
+	if strings.Contains(line, "%") {
+		t.Errorf("a partial sum carries a percentage: %q", line)
+	}
+	if seats := seatsOf(t, computers); seats["count"] != float64(2) || seats["complete"] != false {
+		t.Errorf("seats = %v, want a count of 2 and complete false", seats)
+	}
+
+	zero := socketOf(t, member{host: "box-one", id: "id1", pid: 3, seats: 0})
+	text, _, _ = readGroups(t, cluster("a", a), cluster("b", zero))
+	if line := strings.Join(linesWith(text, "seat memory"), "\n"); strings.Contains(line, "at least") || !strings.Contains(line, "2 seats") {
+		t.Errorf("zero seats read as missing: %q", line)
+	}
+}
+
+func TestVitalsGroupCountsAProvenDaemonOnce(t *testing.T) {
+	sock := socketOf(t, member{host: "box-one", id: "id1", pid: 1, seats: 3})
+	text, _, computers := readGroups(t, cluster("a", sock), cluster("b", sock))
+	wantIn(t, text, "b is the same daemon as a", "3 seats")
+	if strings.Contains(text, "6 seats") {
+		t.Errorf("one daemon's seats counted twice:\n%s", text)
+	}
+	if seats := seatsOf(t, computers); seats["count"] != float64(3) || seats["complete"] != true {
+		t.Errorf("seats = %v", seats)
+	}
+	for _, key := range []string{"process RSS", "login expiry"} {
+		if n := len(linesWith(text, key)); n != 1 {
+			t.Errorf("%s appears %d times for one daemon, want once:\n%s", key, n, text)
+		}
+	}
+}
+
+func TestVitalsGroupSeatsAreUnknownWhenOneDaemonIsNotProven(t *testing.T) {
+	one := member{host: "box-one", id: "id1", pid: 9, seats: 5}
+	restarted := one
+	restarted.started, restarted.seats = "2026-11-20T01:00:00Z", 2
+	for _, tt := range []struct {
+		name     string
+		clusters func(t *testing.T) []config.Cluster
+		reason   string
+	}{
+		{"equal pid and start time, no shared evidence", func(t *testing.T) []config.Cluster {
+			return []config.Cluster{cluster("a", socketOf(t, one)), cluster("b", socketOf(t, one))}
+		}, "b may be the same daemon as a"},
+		{"equal pid, another start time", func(t *testing.T) []config.Cluster {
+			return []config.Cluster{cluster("a", socketOf(t, one)), cluster("b", socketOf(t, restarted))}
+		}, "b may be the same daemon as a"},
+		{"a proven pair and a third that may be it", func(t *testing.T) []config.Cluster {
+			sock := socketOf(t, one)
+			return []config.Cluster{cluster("a", sock), cluster("b", sock), cluster("c", socketOf(t, one))}
+		}, "c may be the same daemon as a"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			text, _, computers := readGroups(t, tt.clusters(t)...)
+			wantIn(t, text, "seat memory unknown: "+tt.reason)
+			seats := seatsOf(t, computers)
+			_, count := seats["count"]
+			_, size := seats["rss_bytes"]
+			if count || size || seats["complete"] != false {
+				t.Errorf("seats = %v, want no figures and complete false", seats)
+			}
+		})
+	}
+}
+
+func TestVitalsGroupNamesTheFiguresMember(t *testing.T) {
+	for _, tt := range []struct {
+		bAt                     time.Time
+		from, name, other, says string
+	}{
+		{memberAt.Add(time.Minute), "b", "box-two", "a", "a reports box-one"},
+		{memberAt.Add(-time.Minute), "a", "box-one", "b", "b reports box-two"},
+	} {
+		a := socketOf(t, member{host: "box-one", id: "id1", pid: 1, seats: 1})
+		b := socketOf(t, member{host: "box-two", id: "id1", pid: 2, seats: 1, at: tt.bAt})
+		text, _, computers := readGroups(t, cluster("a", a), cluster("b", b))
+		wantIn(t, text, "computer "+tt.name+" (a, b), "+tt.says)
+		if len(computers) != 1 || computers[0]["hostname"] != tt.name || computers[0]["figures_from"] != tt.from {
+			t.Fatalf("computers = %v, want hostname %s from %s", computers, tt.name, tt.from)
+		}
+		others, _ := json.Marshal(computers[0]["other_hostnames"])
+		wantIn(t, string(others), `"cluster":"`+tt.other+`"`)
+	}
+}
+
+func TestVitalsGroupKeepsProcessRowsPerCluster(t *testing.T) {
+	a := socketOf(t, member{host: "box-one", id: "id1", pid: 1, seats: 1, edit: func(s *hostvitals.Snapshot) {
+		s.Thresholds[3].State, s.Thresholds[3].Detail = "over", "hog-of-a (pid 5) 30.0 GiB"
+		s.Top = []hostvitals.Proc{{PID: 5, Name: "hog-of-a"}}
+		s.Thresholds = append(s.Thresholds, hostvitals.Threshold{Name: "new row", Line: "no line", State: "none", Detail: "unknown to the client"})
+	}})
+	b := socketOf(t, member{host: "box-one", id: "id1", pid: 2, seats: 1, at: memberAt.Add(time.Minute)})
+	text, _, computers := readGroups(t, cluster("a", a), cluster("b", b))
+	wantIn(t, text, "a: hog-of-a (pid 5) 30.0 GiB", "a: unknown to the client", "top processes, a (seats known to a only)", "top processes, b (seats known to b only)")
+	if n := len(linesWith(text, "process RSS")); n != 2 {
+		t.Errorf("process RSS appears %d times, want one per cluster:\n%s", n, text)
+	}
+	if len(computers) != 1 {
+		t.Errorf("computers = %v, want one entry for both", computers)
+	}
+}
+
+func TestVitalsGroupLabelsWhatOneDaemonCannotKnow(t *testing.T) {
+	a := socketOf(t, member{host: "box-one", id: "id1", pid: 1, seats: 1})
+	b := socketOf(t, member{host: "box-one", id: "id1", pid: 2, seats: 1, edit: func(s *hostvitals.Snapshot) {
+		s.Thresholds[4].State = "gap"
+	}})
+	text, _, _ := readGroups(t, cluster("a", a), cluster("b", b))
+	wantIn(t, text, "orphans, a:", "a: login of box-one", "b: login of box-one")
+	if strings.Contains(text, "orphans, b:") {
+		t.Errorf("an orphan list from a member whose orphan rows are a gap:\n%s", text)
+	}
+	row := linesWith(text, "Acme Helper")
+	if len(row) == 0 || !strings.HasSuffix(strings.TrimRight(row[0], " "), "?") {
+		t.Errorf("an unmatched seat does not read ?: %q\n%s", row, text)
+	}
+}
+
+func TestVitalsNeverPrintsTheIdentity(t *testing.T) {
+	const id, pid, started = "SENTINEL-ID", 424242, "2031-07-08T09:10:11Z"
+	a := socketOf(t, member{host: "box-one", id: id, pid: pid, started: started, seats: 1})
+	b := socketOf(t, member{host: "box-one", id: id, pid: pid + 1, started: started, seats: 1})
+	text, doc, computers := readGroups(t, cluster("a", a), cluster("b", b))
+	for _, secret := range []string{id, "424242", "424243", "2031-07-08", "identity", "boot_id"} {
+		if strings.Contains(text, secret) || strings.Contains(doc, secret) {
+			t.Errorf("%q is printed:\n%s\n%s", secret, text, doc)
+		}
+	}
+	if len(computers) != 1 {
+		t.Errorf("computers = %v, want one group", computers)
+	}
+}
+
+func TestVitalsMalformedIdentityIsNoID(t *testing.T) {
+	const secret = "SENTINEL-BAD"
+	for name, identity := range map[string]any{
+		"not an object":   secret,
+		"wrong type":      map[string]any{"boot_id_hash": secret, "pid": secret, "started_at": "2026-11-20T00:00:00Z"},
+		"no pid":          map[string]any{"boot_id_hash": secret, "started_at": "2026-11-20T00:00:00Z"},
+		"zero start time": map[string]any{"boot_id_hash": secret, "pid": 4, "started_at": "0001-01-01T00:00:00Z"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := socketOf(t, member{host: "box-one", id: secret, pid: 1, seats: 1})
+			b := socketOf(t, member{host: "box-one", identity: identity, seats: 1})
+			text, doc, computers := readGroups(t, cluster("a", a), cluster("b", b))
+			if strings.Contains(text, secret) || strings.Contains(doc, secret) {
+				t.Errorf("the malformed identity is printed:\n%s\n%s", text, doc)
+			}
+			wantIn(t, text, "cluster b:", "swap used")
+			if len(computers) != 2 {
+				t.Errorf("computers = %v, want one entry for each", computers)
+			}
+		})
+	}
+}
+
+// Guard: it passes before grouping exists, and fails a build that groups by
+// name.
+func TestVitalsSameNameDifferentIDStaysApart(t *testing.T) {
+	a := socketOf(t, member{host: "box-one", id: "id1", pid: 1, seats: 1})
+	b := socketOf(t, member{host: "box-one", id: "id2", pid: 2, seats: 1})
+	text, _, computers := readGroups(t, cluster("a", a), cluster("b", b))
+	wantIn(t, text, "cluster a:", "cluster b:")
+	if strings.Contains(text, "computer ") || len(computers) == 1 {
+		t.Errorf("a name grouped two computers:\n%s\n%v", text, computers)
+	}
+}
+
+// Guard: two clusters with no id are not equal.
+func TestVitalsWithoutAnIDNeverGroups(t *testing.T) {
+	a := socketOf(t, member{host: "box-one", seats: 1})
+	b := socketOf(t, member{host: "box-one", id: "", pid: 1, seats: 1})
+	text, _, computers := readGroups(t, cluster("a", a), cluster("b", b))
+	wantIn(t, text, "cluster a:", "cluster b:")
+	if strings.Contains(text, "computer ") || len(computers) == 1 {
+		t.Errorf("clusters with no id were grouped:\n%s\n%v", text, computers)
 	}
 }

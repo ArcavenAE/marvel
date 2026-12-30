@@ -172,6 +172,9 @@ type Daemon struct {
 	// field so a test does not depend on the machine it runs on.
 	readHostName func() (string, error)
 
+	// readBootID reads the hashed boot id that host.vitals sends, "" for none.
+	readBootID func() string
+
 	// composerClient reports whether a workspace is a client one, whose
 	// panes the COMPOSER column never reads, or an error when its manifest
 	// cannot be read. New sets the workspace scope; nil captures nothing.

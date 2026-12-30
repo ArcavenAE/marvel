@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"testing"
 
 	"github.com/arcavenae/marvel/internal/daemonrpc"
@@ -201,5 +202,32 @@ func TestNewReadsTheHostName(t *testing.T) {
 	}
 	if d.readHostName == nil {
 		t.Error("New built a daemon with no host name reader")
+	}
+}
+
+// host.vitals carries the identity the client groups by: the hashed boot id
+// with the pid and start time version reports. A failed read sends none, and
+// is tried again on the next request.
+func TestHostVitalsReplyCarriesIdentity(t *testing.T) {
+	t.Parallel()
+	reads := []string{"", "cafe", "later"}
+	d := &Daemon{home: "/h", startedAt: sampleTime}
+	d.readBootID = func() string {
+		id := reads[0]
+		reads = reads[1:]
+		return id
+	}
+	identity := func() any {
+		result, _ := serveRaw(t, d, `{"method":"host.vitals"}`)["result"].(map[string]any)
+		return result["identity"]
+	}
+	if got := identity(); got != nil {
+		t.Errorf("identity = %v after a failed read, want none", got)
+	}
+	for range 2 {
+		got, _ := identity().(map[string]any)
+		if got["boot_id_hash"] != "cafe" || got["pid"] != float64(os.Getpid()) || got["started_at"] != "2026-01-02T03:04:05Z" {
+			t.Errorf("identity = %v, want the first good read, this pid and the start time", got)
+		}
 	}
 }
