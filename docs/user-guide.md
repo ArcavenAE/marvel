@@ -1286,10 +1286,18 @@ when it starts, again once per `cooldown` while it lasts, and
 `failover.proposal-ended` follows when it stops.
 
 Two files per policy under `~/.marvel/failover/<workspace>/<policy>/` survive a
-restart. `decisions.jsonl` gets a line each time the decision, its accounts or
-the policy's mode changes; a new percentage alone adds none. `proposals.jsonl`
-gets a line when a proposal is entered and when it is left. Read `decisions.jsonl`
-to judge a week of dry run.
+restart. `decisions.jsonl` gets a line when the decision, its reason, its
+accounts or the policy's mode changes (a new percentage alone adds none), and
+repeats the current decision when the last line is more than an hour old. So a
+line holds until the next one, and a gap of more than an hour and a few minutes
+means the policy was not evaluated: the daemon was down or the cluster
+suspended. A `disabled` line stands until the next line and is not repeated.
+`proposals.jsonl` gets a line when a proposal is entered and when it is left. A
+proposal can be entered again after a stale reading, so the number of entries is
+not a number of moves. With `when: reset` a failback proposal rests on the reset
+recorded at failover and has no percentage (section 6 of the design). Read
+`decisions.jsonl` to judge a week of dry run. `get failovers` shows dashes after
+a restart until the first evaluation.
 
 Readings come from the seats running on an account. An account no seat runs on
 has none, so it shows `no-reading` or `stale` and is never proposed as a metered

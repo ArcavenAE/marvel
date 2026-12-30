@@ -27,6 +27,10 @@ import (
 const (
 	// failoverRecentKept is how many decisions describe failover gives.
 	failoverRecentKept = 20
+	// failoverRepeatAfter is how old the last decision line may get before an
+	// unchanged decision is written again. A longer gap in the log is time the
+	// policy was not evaluated: the daemon down or the cluster suspended.
+	failoverRepeatAfter = time.Hour
 	// The proposal log's two events.
 	failoverProposalEntered = "entered"
 	failoverProposalLeft    = "left"
@@ -45,6 +49,14 @@ type failoverPolicyState struct {
 	proposal *api.FailoverRecord
 	// saidAt is when the open proposal was last put on the event ring.
 	saidAt time.Time
+	// owed is the log lines not yet written, oldest first.
+	owed []failoverLine
+}
+
+// failoverLine is one record and the log it belongs in.
+type failoverLine struct {
+	file   string
+	record api.FailoverRecord
 }
 
 // failoverEvaluator holds the per-policy state. dir is the root of the logs,
@@ -115,31 +127,61 @@ func (e *failoverEvaluator) read(p api.Failover, file string) []api.FailoverReco
 	return out
 }
 
-// append adds one line to a log. A write that fails is said in the daemon log;
-// the decision stays in memory.
-func (e *failoverEvaluator) append(p api.Failover, file string, r api.FailoverRecord) {
+// record puts a line behind any the policy still owes and writes what it can.
+func (e *failoverEvaluator) record(p api.Failover, st *failoverPolicyState, file string, r api.FailoverRecord) {
+	st.owed = append(st.owed, failoverLine{file, r})
+	e.flush(p, st)
+}
+
+// flush writes the owed lines in order. A write that fails is said in the
+// daemon log; that line and those after it wait for the next evaluation.
+func (e *failoverEvaluator) flush(p api.Failover, st *failoverPolicyState) {
+	for len(st.owed) > 0 {
+		l := st.owed[0]
+		if err := e.append(p, l.file, l.record); err != nil {
+			log.Printf("warning: failover %s: append to %s: %v", p.Key(), l.file, err)
+			return
+		}
+		st.owed = st.owed[1:]
+	}
+}
+
+// append adds one line to a log. A log that does not end in a newline (a write
+// cut short) gets one first, so the record keeps a line of its own.
+func (e *failoverEvaluator) append(p api.Failover, file string, r api.FailoverRecord) error {
 	path := e.path(p, file)
 	if path == "" {
-		return
+		return nil
 	}
-	err := func() error {
-		line, err := json.Marshal(r)
-		if err != nil {
-			return err
-		}
-		if err := os.MkdirAll(filepath.Dir(path), paths.ModeDir); err != nil {
-			return err
-		}
-		f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-		if err != nil {
-			return err
-		}
-		_, werr := f.Write(append(line, '\n'))
-		return errors.Join(werr, f.Close())
-	}()
+	line, err := json.Marshal(r)
 	if err != nil {
-		log.Printf("warning: failover %s: append to %s: %v", p.Key(), file, err)
+		return err
 	}
+	if err := os.MkdirAll(filepath.Dir(path), paths.ModeDir); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	werr := func() error {
+		info, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if n := info.Size(); n > 0 {
+			last := make([]byte, 1)
+			if _, err := f.ReadAt(last, n-1); err != nil {
+				return err
+			}
+			if last[0] != '\n' {
+				line = append([]byte{'\n'}, line...)
+			}
+		}
+		_, err = f.Write(append(line, '\n'))
+		return err
+	}()
+	return errors.Join(werr, f.Close())
 }
 
 // failoverMessage is a proposal event's sentence.
@@ -155,7 +197,7 @@ func failoverMessage(p api.Failover, r api.FailoverRecord) string {
 func (e *failoverEvaluator) endProposal(em events.Emitter, p api.Failover, st *failoverPolicyState, r api.FailoverRecord) {
 	was := *st.proposal
 	r.Event = failoverProposalLeft
-	e.append(p, failoverProposalsFile, r)
+	e.record(p, st, failoverProposalsFile, r)
 	st.proposal, st.saidAt = nil, time.Time{}
 	em.Emit(events.Event{
 		Kind: events.KindFailoverProposalEnded, Severity: events.SeverityInfo,
@@ -164,21 +206,27 @@ func (e *failoverEvaluator) endProposal(em events.Emitter, p api.Failover, st *f
 	})
 }
 
-// observe takes one decision of an enabled policy: it keeps it, logs a change,
-// and says a proposal once on entering it and again once per cooldown.
+// keep adds a line to the decision log and to the ones describe gives.
+func (e *failoverEvaluator) keep(p api.Failover, st *failoverPolicyState, r api.FailoverRecord) {
+	e.record(p, st, failoverDecisionsFile, r)
+	st.recent = append(st.recent, r)
+	st.recent = st.recent[max(0, len(st.recent)-failoverRecentKept):]
+}
+
+// observe takes one decision of an enabled policy: it keeps it, logs a change
+// or an hour without a line, and says a proposal once on entering it and again once per cooldown.
 func (e *failoverEvaluator) observe(em events.Emitter, p api.Failover, on string, dec api.FailoverDecision, now time.Time) {
 	st := e.state(p)
+	e.flush(p, st)
 	rec := api.FailoverRecord{
 		At: now, Decision: dec.String(), Detail: dec.Detail, Mode: p.Mode, On: on,
 		From: dec.From, To: dec.To, Percent: dec.Percent, ReadAt: dec.ReadAt, ResetsAt: dec.ResetsAt,
 	}
 	same := func(o api.FailoverRecord) bool {
-		return o.Decision == rec.Decision && o.From == rec.From && o.To == rec.To && o.On == rec.On && o.Mode == rec.Mode
+		return o.Decision == rec.Decision && o.Detail == rec.Detail && o.From == rec.From && o.To == rec.To && o.On == rec.On && o.Mode == rec.Mode
 	}
-	if n := len(st.recent); n == 0 || !same(st.recent[n-1]) {
-		e.append(p, failoverDecisionsFile, rec)
-		st.recent = append(st.recent, rec)
-		st.recent = st.recent[max(0, len(st.recent)-failoverRecentKept):]
+	if n := len(st.recent); n == 0 || !same(st.recent[n-1]) || now.Sub(st.recent[n-1].At) > failoverRepeatAfter {
+		e.keep(p, st, rec)
 	}
 
 	if st.proposal != nil && (dec.Kind != api.DecisionPropose || st.proposal.From != dec.From || st.proposal.To != dec.To) {
@@ -189,7 +237,7 @@ func (e *failoverEvaluator) observe(em events.Emitter, p api.Failover, on string
 		if entering {
 			entered := rec
 			entered.Event = failoverProposalEntered
-			e.append(p, failoverProposalsFile, entered)
+			e.record(p, st, failoverProposalsFile, entered)
 			st.proposal = &entered
 		}
 		if entering || now.Sub(st.saidAt) >= p.Cooldown {
@@ -216,13 +264,18 @@ func (e *failoverEvaluator) observe(em events.Emitter, p api.Failover, on string
 	st.evaluation = ev
 }
 
-// disabled drops a disabled policy's evaluation and ends its open proposal. A
-// disabled policy is not evaluated and writes no decision.
+// disabled drops a disabled policy's evaluation, records once that it was
+// disabled and ends its open proposal. A disabled policy is not evaluated.
 func (e *failoverEvaluator) disabled(em events.Emitter, p api.Failover, now time.Time) {
 	st := e.state(p)
+	e.flush(p, st)
 	st.evaluation = nil
+	rec := api.FailoverRecord{At: now, Decision: api.DecisionDisabled, Mode: p.Mode}
+	if n := len(st.recent); n > 0 && st.recent[n-1].Decision != api.DecisionDisabled {
+		e.keep(p, st, rec)
+	}
 	if st.proposal != nil {
-		e.endProposal(em, p, st, api.FailoverRecord{At: now, Decision: api.DecisionDisabled, Mode: p.Mode})
+		e.endProposal(em, p, st, rec)
 	}
 }
 
