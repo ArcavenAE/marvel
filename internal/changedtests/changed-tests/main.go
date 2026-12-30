@@ -43,9 +43,9 @@ func run(base string) error {
 		fmt.Println("changed-tests: picked", r.Dir, strings.Join(r.Tests, " "))
 	}
 	for _, s := range skipped {
-		fmt.Println("changed-tests: skipped", strings.TrimSpace(s.Path+" "+s.Test)+":", s.Reason)
+		fmt.Printf("changed-tests: skipped (%s): %s\n", s.Reason, strings.TrimSpace(s.Path+" "+s.Test))
 	}
-	fmt.Println("changed-tests: not looked at: helpers, fixtures, package-level tables, TestMain, fuzz and example functions, and tests in renamed or moved files that did not change")
+	fmt.Println("changed-tests: not looked at: helpers, fixtures, package-level tables, TestMain, fuzz and example functions, and tests in renamed or moved files that did not change. A picked test may skip on this runner, for want of a tool for example, and the job still passes")
 	if len(runs) == 0 {
 		fmt.Println("changed-tests: no new or edited test function")
 		return nil
