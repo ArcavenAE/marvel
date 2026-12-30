@@ -208,6 +208,108 @@ class NullModel(unittest.TestCase):
         self.assertIn("refused: transcript_bad_model:", p.stderr)
 
 
+def record(mid, usage, model="<synthetic>"):
+    return {"type": "assistant", "isSidechain": False, "sessionId": "orch", "version": "2.1.283",
+            "timestamp": "2026-10-15T10:00:05.000Z",
+            "message": {"id": mid, "model": model, "role": "assistant", "content": [], "usage": usage}}
+
+
+def zero_usage(**extra):
+    usage = {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0,
+             "server_tool_use": {"web_search_requests": 0}, "service_tier": None}
+    usage.update(extra)
+    return usage
+
+
+class CostCommand(unittest.TestCase):
+    """The cost command on the fixture run with its unmeasured supervisor taken out, so it can price."""
+
+    def cost(self, *records, dead_seat=(), otel_extra=()):
+        with tempfile.TemporaryDirectory() as d:
+            run = os.path.join(d, "run")
+            shutil.copytree(RUN, run)
+            with open(os.path.join(run, "run.json"), encoding="utf-8") as f:
+                conf = json.load(f)
+            conf["seats"] = [s for s in conf["seats"] if s["name"] != "sup"]
+            if dead_seat:
+                conf["seats"].append({"name": "dead", "kind": "branch", "role": "vsdd-implementer",
+                                      "transcript": "dead.jsonl"})
+                with open(os.path.join(run, "dead.jsonl"), "w", encoding="utf-8") as f:
+                    f.writelines(json.dumps(r) + "\n" for r in dead_seat)
+            with open(os.path.join(run, "run.json"), "w", encoding="utf-8") as f:
+                json.dump(conf, f)
+            with open(os.path.join(run, "orch.jsonl"), "a", encoding="utf-8") as f:
+                f.writelines("\n" + json.dumps(r) for r in records)
+            otel = os.path.join(d, "otel.jsonl")
+            shutil.copyfile(OTEL, otel)
+            with open(otel, "a", encoding="utf-8") as f:
+                f.writelines("\n" + json.dumps(e) for e in otel_extra)
+            return subprocess.run([sys.executable, "-I", "-B", os.path.join(HERE, "meter.py"), "cost", run,
+                                   "--otel", otel], capture_output=True, text=True)
+
+    def priced(self, *records, **kw):
+        p = self.cost(*records, **kw)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)["cost"]
+
+    def refused(self, cause, *records, **kw):
+        p = self.cost(*records, **kw)
+        self.assertEqual(p.returncode, 4, p.stderr or p.stdout[:200])
+        self.assertIn("refused: %s:" % cause, p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertEqual(p.stdout.strip(), "")
+
+    def test_guard_a_run_with_one_failed_request_is_priced(self):
+        cost = self.priced(record("m_failed", zero_usage()))
+        self.assertEqual(cost["synthetic_left_out"], 1)
+        self.assertEqual(float(cost["transcript_usd"]), 0.020682)
+
+    def test_a_seat_with_only_failed_requests_is_priced_at_zero_and_named(self):
+        cost = self.priced(dead_seat=[record("m_dead", zero_usage())])
+        self.assertEqual(float(cost["by_seat"]["dead"]["usd"]), 0.0)
+        self.assertEqual(cost.get("seats_all_left_out"), ["dead"])
+
+    def test_a_later_copy_holding_usage_is_not_dropped_behind_an_empty_one(self):
+        self.refused("conflicting_duplicates", record("m_failed", zero_usage()),
+                     record("m_failed", zero_usage(output_tokens=7)))
+
+    def test_a_later_copy_with_other_usage_is_judged_by_itself(self):
+        self.refused("unpriced_model", record("m_failed", zero_usage()),
+                     record("m_failed", zero_usage(server_tool_use={"web_search_requests": 2})))
+
+    def test_two_copies_of_a_priced_message_with_different_usage_are_refused(self):
+        usage = {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0,
+                 "cache_read_input_tokens": 0}
+        self.refused("conflicting_duplicates", record("m_two", usage, "claude-opus-5-5"),
+                     record("m_two", dict(usage, output_tokens=1), "claude-opus-5-5"))
+
+    def test_a_synthetic_record_without_the_known_fields_is_not_left_out(self):
+        for usage in ({}, {"input": 5}, zero_usage(input_tokens=None)):
+            with self.subTest(usage=usage):
+                self.refused("unpriced_model", record("m_odd", usage))
+
+    def test_a_synthetic_record_with_any_number_above_zero_is_not_left_out(self):
+        for extra in ({"server_tool_use": {"web_search_requests": 1}}, {"iterations": [{"output_tokens": 3}]}):
+            with self.subTest(extra=extra):
+                self.refused("unpriced_model", record("m_more", zero_usage(**extra)))
+
+    def test_a_negative_number_is_refused(self):
+        for rec in (record("m_neg", zero_usage(server_tool_use={"web_search_requests": -1})),
+                    record("m_neg", zero_usage(input_tokens=-1), "claude-opus-5-5")):
+            with self.subTest(model=rec["message"]["model"]):
+                self.refused("transcript_bad_usage", rec)
+
+    def test_a_usage_or_token_of_the_wrong_type_is_refused_by_name(self):
+        for usage in (None, 5, "none", zero_usage(input_tokens="5"),
+                      zero_usage(cache_creation={"ephemeral_5m_input_tokens": "1"})):
+            with self.subTest(usage=usage):
+                self.refused("transcript_bad_usage", record("m_type", usage, "claude-opus-5-5"))
+
+    def test_an_otel_token_of_the_wrong_type_is_refused_by_name(self):
+        self.refused("otel_bad_tokens", otel_extra=[{"event": "api_request", "query_source": "agent",
+                                                    "model": "claude-sonnet-5-5", "input_tokens": "5"}])
+
+
 class MeterCli(unittest.TestCase):
     def test_the_fixture_has_an_unmeasured_supervisor_so_cost_refuses_it(self):
         p = subprocess.run([sys.executable, "-I", "-B", os.path.join(HERE, "meter.py"), "cost", RUN, "--otel", OTEL],
