@@ -77,12 +77,20 @@ func placeholderCell(v string) string {
 	return v
 }
 
-// clusterCell is the cluster a row was read from, or a dash on a plain read.
+// singleClusterName is the cluster a one-cluster read asked for, set by get
+// for the length of the command. Empty when a socket chose the daemon.
+var singleClusterName string
+
+// clusterCell is the cluster a row was read from, else the one cluster this
+// read named, else a dash. It leaves Session.Cluster alone, which KEY reads.
 func clusterCell(s api.Session) string {
-	if s.Cluster == "" {
-		return "-"
+	switch {
+	case s.Cluster != "":
+		return s.Cluster
+	case singleClusterName != "":
+		return singleClusterName
 	}
-	return s.Cluster
+	return "-"
 }
 
 // serviceBackend is the backend as resolved, with the intent only where it

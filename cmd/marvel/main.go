@@ -1353,6 +1353,8 @@ The label is declared, never checked against the login. Every one of these cells
 is diagnostic only: nothing gates or acts on it. They are the first columns cut on a narrow terminal when
 they came from rest. KEY and CLUSTER are columns too: on a cluster-set read KEY leads
 the table when no column list is given, and a list decides whether it prints.
+HOSTNAME is the computer the answering daemon says it runs on, - when it sends none.
+CLUSTER is - on a one-cluster read through --socket or MARVEL_SOCKET.
 On a terminal the default table leaves out a column that is blank in every row; in -w a column
 the watch has shown stays shown while it runs. A column list is never thinned.
 For a session on the operator's own login the source reads ambient:api-key+oauth-token
@@ -1607,6 +1609,12 @@ under ? sort, ? lists every key, q quits.`,
 			case columns != "":
 				return fmt.Errorf("--columns applies to get sessions only")
 			}
+			if sessions {
+				if _, _, rung, err := resolveDaemonRung(); err == nil {
+					singleClusterName = clientClusterName(rung)
+					defer func() { singleClusterName = "" }()
+				}
+			}
 			if watching {
 				interval, err := watchInterval(watchSec)
 				if err != nil {
@@ -1699,7 +1707,7 @@ func getResources(resourceType string, cols []sessionColumn, header string, fit 
 
 	switch resourceType {
 	case "sessions", "session":
-		return printSessions(resp.Result, cols, header, fit)
+		return printSessions(resp.Result, resp.DaemonHost, cols, header, fit)
 	case "teams", "team":
 		return printTeams(resp.Result)
 	case "workspaces", "workspace":
@@ -3779,7 +3787,15 @@ func fetchSessionsWith(composer bool) ([]api.Session, error) {
 	if err := json.Unmarshal(resp.Result, &sessions); err != nil {
 		return nil, err
 	}
+	nameHost(sessions, resp.DaemonHost)
 	return sessions, nil
+}
+
+// nameHost gives each row the computer name its reply carried.
+func nameHost(sessions []api.Session, host string) {
+	for i := range sessions {
+		sessions[i].Host = host
+	}
 }
 
 // formatBytes renders a byte count in the units an operator scanning a
@@ -3817,6 +3833,7 @@ type sessionRow struct {
 	tin, cr, cw, hit string
 	composer         string
 	pane             string
+	hostname         string
 }
 
 // newSessionRow derives a session's cells. The absence rules live here, in
@@ -4015,6 +4032,7 @@ func newSessionRow(s api.Session, homes serviceHomes) sessionRow {
 		home:       serviceHome(s, homes),
 		login:      loginCell(s),
 		cluster:    clusterCell(s),
+		hostname:   dash(s.Host),
 		composer:   composerCell(s),
 		pane:       paneCell(s),
 		workspace:  s.Workspace, team: s.Team, role: s.Role, generation: gen,
@@ -4262,11 +4280,12 @@ func watchSessionsLoop(interval time.Duration, cols []sessionColumn, explicit, n
 
 // --- Table printers (non-watch) ---
 
-func printSessions(data json.RawMessage, cols []sessionColumn, header string, fit fitOptions) error {
+func printSessions(data json.RawMessage, host string, cols []sessionColumn, header string, fit fitOptions) error {
 	var sessions []api.Session
 	if err := json.Unmarshal(data, &sessions); err != nil {
 		return err
 	}
+	nameHost(sessions, host)
 	// Default sort: workspace, name, then the full tiebreak.
 	sort.SliceStable(sessions, func(i, j int) bool {
 		return sessionTieLess(sessions[i], sessions[j])

@@ -1614,6 +1614,11 @@ reply. `get vitals` puts it in its heading, the `get sessions` header has a
 key. When no name arrives, as from an older daemon, the text says
 `not reported` and the key is left out. Two computers can share a short name.
 
+In `get sessions`, the `hostname` column shows the same name on each row, and
+`-` when none arrived. The `cluster` column names the cluster on a read of one
+cluster too, except through `--socket` or `MARVEL_SOCKET`, which name none.
+Both are opt-in: name them in `--columns` or `display.session_columns`.
+
 A process of the user's own that started under a seat and lost its parent shows
 up as an orphan, since marvel cannot tell a wanted app from a leftover. To keep
 such a process out of the list, name its bundle or executable path in the cluster

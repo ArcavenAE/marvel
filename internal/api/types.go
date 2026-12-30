@@ -339,7 +339,10 @@ type Session struct {
 	// Cluster names the cluster a row was read from. The client sets it when
 	// one view reads several clusters; it is not on the wire, so a daemon
 	// cannot name its own cluster or another's.
-	Cluster       string       `json:"-" toml:"-"`
+	Cluster string `json:"-" toml:"-"`
+	// Host is the computer the answering daemon said it runs on. The client
+	// sets it from the reply envelope; like Cluster it is not on the wire.
+	Host          string       `json:"-" toml:"-"`
 	Team          string       `toml:"team"`
 	Role          string       `toml:"role"`
 	Generation    int64        `toml:"-"`
