@@ -88,8 +88,8 @@ func TestTheDirectorPromptIsAnsweredOnceAndConfirmed(t *testing.T) {
 	r := newRig(t)
 	raw := screen(t)
 	res := parkedAt(t, raw)
-	r.a.Parked(seat(false), raw, res)
-	r.a.Parked(seat(false), raw, res) // the next watchdog pass sees the same screen
+	r.parked(seat(false), raw, res)
+	r.parked(seat(false), raw, res) // the next watchdog pass sees the same screen
 	if len(r.sent) != 1 || r.sent[0] != "%9" {
 		t.Fatalf("sent = %v, want one answer to pane %%9", r.sent)
 	}
@@ -103,7 +103,7 @@ func TestTheDirectorPromptIsAnsweredOnceAndConfirmed(t *testing.T) {
 func TestAnotherChannelIsNeverAnsweredAndIsSaid(t *testing.T) {
 	r := newRig(t)
 	raw := strings.ReplaceAll(screen(t), "server:director", "server:other")
-	r.a.Parked(seat(false), raw, parkedAt(t, raw))
+	r.parked(seat(false), raw, parkedAt(t, raw))
 	if len(r.sent) != 0 {
 		t.Fatalf("a key was sent for another channel: %v", r.sent)
 	}
@@ -116,7 +116,7 @@ func TestAnotherChannelIsNeverAnsweredAndIsSaid(t *testing.T) {
 func TestARoleThatTurnedFirstRunAnswersOffIsNotAnswered(t *testing.T) {
 	r := newRig(t)
 	raw := screen(t)
-	r.a.Parked(seat(true), raw, parkedAt(t, raw))
+	r.parked(seat(true), raw, parkedAt(t, raw))
 	if len(r.sent) != 0 {
 		t.Fatalf("a key was sent although first_run_answers = false: %v", r.sent)
 	}
@@ -129,7 +129,7 @@ func TestARoleThatTurnedFirstRunAnswersOffIsNotAnswered(t *testing.T) {
 func TestAPromptWithTheCursorOffOptionOneIsNotAnswered(t *testing.T) {
 	r := newRig(t)
 	raw := strings.Replace(strings.Replace(screen(t), "❯ 1.", "  1.", 1), "    2. Exit", "  ❯ 2. Exit", 1)
-	r.a.Parked(seat(false), raw, parkedAt(t, raw))
+	r.parked(seat(false), raw, parkedAt(t, raw))
 	if len(r.sent) != 0 {
 		t.Fatalf("a key was sent with the cursor on Exit: %v", r.sent)
 	}
@@ -143,8 +143,8 @@ func TestAKeyThatLeavesThePromptUpIsSaidAndNotRepeated(t *testing.T) {
 	raw := screen(t)
 	r.after = raw // the screen did not move on
 	res := parkedAt(t, raw)
-	r.a.Parked(seat(false), raw, res)
-	r.a.Parked(seat(false), raw, res)
+	r.parked(seat(false), raw, res)
+	r.parked(seat(false), raw, res)
 	if len(r.sent) != 1 {
 		t.Fatalf("sent = %v, want one key even though the prompt stayed", r.sent)
 	}
@@ -161,9 +161,9 @@ func TestClearedAllowsTheNextAppearanceToBeAnswered(t *testing.T) {
 	r := newRig(t)
 	raw := screen(t)
 	res := parkedAt(t, raw)
-	r.a.Parked(seat(false), raw, res)
+	r.parked(seat(false), raw, res)
 	r.a.Cleared(seat(false))
-	r.a.Parked(seat(false), raw, res)
+	r.parked(seat(false), raw, res)
 	if len(r.sent) != 2 {
 		t.Fatalf("sent = %v, want one answer per appearance", r.sent)
 	}
@@ -181,7 +181,7 @@ func TestNearMissesOfTheDirectorLineAreNeverAnswered(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
 			raw := strings.ReplaceAll(screen(t), "Channels: server:director", line)
-			r.a.Parked(seat(false), raw, parkedAt(t, raw))
+			r.parked(seat(false), raw, parkedAt(t, raw))
 			if len(r.sent) != 0 {
 				t.Fatalf("a key was sent for %q: %v", line, r.sent)
 			}
@@ -204,7 +204,7 @@ func TestOnlyAParkedDevChannelsVerdictIsAnswered(t *testing.T) {
 	for name, res := range map[string]panestate.Result{"another pattern": other, "not parked": notParked} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
-			r.a.Parked(seat(false), raw, res)
+			r.parked(seat(false), raw, res)
 			if len(r.sent) != 0 || len(r.ring.Snapshot(events.Filter{}, 0)) != 0 {
 				t.Fatalf("sent %v and %d events for %s", r.sent, len(r.ring.Snapshot(events.Filter{}, 0)), name)
 			}
@@ -215,7 +215,7 @@ func TestOnlyAParkedDevChannelsVerdictIsAnswered(t *testing.T) {
 func TestAScreenThatIsNotThePromptIsLeftAlone(t *testing.T) {
 	r := newRig(t)
 	raw := "> hello\n"
-	r.a.Parked(seat(false), raw, parkedAt(t, raw))
+	r.parked(seat(false), raw, parkedAt(t, raw))
 	if len(r.sent) != 0 || len(r.ring.Snapshot(events.Filter{}, 0)) != 0 {
 		t.Fatalf("sent %v and %d events for a screen that is not the prompt", r.sent, len(r.ring.Snapshot(events.Filter{}, 0)))
 	}
@@ -226,8 +226,8 @@ func TestASendErrorIsSaidAndTheKeyIsNotRetried(t *testing.T) {
 	r.sendEr = errors.New("no such pane")
 	raw := screen(t)
 	res := parkedAt(t, raw)
-	r.a.Parked(seat(false), raw, res)
-	r.a.Parked(seat(false), raw, res)
+	r.parked(seat(false), raw, res)
+	r.parked(seat(false), raw, res)
 	if len(r.sent) != 1 {
 		t.Fatalf("sent = %v, want one attempt", r.sent)
 	}
