@@ -378,10 +378,10 @@ class CostCommand(unittest.TestCase):
 
 
 class WriteSplit(unittest.TestCase):
-    def test_a_split_above_the_total_is_kept_as_recorded_and_listed(self):
+    def test_a_split_above_the_total_is_kept_as_recorded(self):
         tokens, unsplit = ledger.tokens_of({"cache_creation_input_tokens": 100, "cache_creation": {
             "ephemeral_5m_input_tokens": 100, "ephemeral_1h_input_tokens": 50}})
-        self.assertEqual((tokens["write_5m"], tokens["write_1h"], unsplit), (100, 50, True))
+        self.assertEqual((tokens["write_5m"], tokens["write_1h"], unsplit), (100, 50, False))
 
     # Guard: holds before and after the change.
     def test_guard_a_split_below_the_total_fills_the_five_minute_count(self):
