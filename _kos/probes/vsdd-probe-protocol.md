@@ -160,6 +160,40 @@ The toggle was answered as not reliable for cache isolation and as changing what
 
 **The Enterprise login expiry.** The Enterprise login on the probe host expires 2027-01-20T08:04:37Z, read there on 2026-12-30 with `env -u CLAUDE_CONFIG_DIR claude auth status | jq '{loggedIn, subscriptionType, loginExpiresAt}'`. Every run reads it again at its start with the same command and records the output, because a new sign-in moves the date and a sign-out ends the login sooner. The filter stays in the command, since the unfiltered output holds the account's email and organization ids. No run starts unless `loggedIn` is true and its expected end (the pilot's longest run time plus margin) is before the expiry just read. A re-login is the operator's act, at a block boundary, never mid-block. The fairness read-back for "Auth" hashes the `claude auth status` lines that name the login method, account and organization, and records the expiry line in clear. A re-login that changes only the expiry is then not drift. A change to any hashed line is drift, and the series is void from that block.
 
+## 6a. A run that stops at the pack's model-family rule
+
+rc.25's workflow asks for three model families (Claude, GPT-5.4 and Gemini) at two gates that every pilot and series run reaches. Both say `fail_action: block`. The probe leaves them as shipped, in both arms, and its host offers only Claude models. No program in the pack was found that enforces either gate, so a run stops there or goes on according to how its agent reads the text.
+
+**The rule (ruled 2026-12-30):** a run that stops at one of these gates is its own outcome, a model-gate stop. It is reported per arm and is not retried.
+
+| gate | where in `workflows/greenfield.lobster` | what it asks |
+|---|---|---|
+| Phase 3 preflight | `dx-engineer-preflight` and its gate, lines 568-600 | all three families reachable |
+| Phase 4 | `phase-4-gate`, lines 1034-1048 | the holdout evaluator ran on a different family |
+
+**How to recognize it.** marvel's session state does not show it: a headless session that ends its turn exits 0 and is stored `succeeded`. Read the step trace and the orchestrator's transcript. A run is a model-gate stop when all three hold:
+
+1. The run ended with no verified completion of the final state commit (brief s8.6), and no usage-limit message or crash ended it.
+2. The step trace stops at one of the two gates:
+   - **Phase 3 preflight:** `dx-engineer-preflight` ran, and no story step ran after it. No story worktree exists, and in arm B no branch seat was dispatched.
+   - **Phase 4:** `phase-3-gate` passed and `phase-4-holdout-evaluation` was started, and no later phase ran.
+3. The orchestrator's last messages, or the report of the agent it had dispatched, give a missing or wrong model family as a reason for stopping.
+
+The record names the gate, quotes the reason from the transcript, and lists any other unmet criterion given with it. The preflight gate also checks tools, keys and MCP servers. A stop there that does not name a model family is an ordinary stall, not this outcome.
+
+A run that goes on past a gate is not this outcome. Its record says what the agent wrote about the criterion: met, waived, or not mentioned.
+
+**How it counts:**
+
+- **It stays in the analysis, at its full cost.** Every started series run counts, stalls included (brief s8.5), and there are no exclusions (section 7).
+- **Its block stands.** The run is not repeated, the block is not void, and no spare is drawn.
+- **A stop at the Phase 3 preflight has zero accepted stories.** No story has been delivered, and the seed snapshot fails every scenario (brief s9.1).
+- **A stop at the Phase 4 gate: OPEN.** Its stories may already be merged, and no existing rule says whether they are scored. This is ruled before the smoke run.
+- **Model-gate stops per arm** are a reported secondary, beside limit stops, by gate and with no verdict.
+- **In the pilot,** a stop with zero accepted stories follows the brief's existing rule: the blind stop does not fire, the pilot card names the run, and the operator decides (brief s8.5).
+
+**Branch seats do not run the preflight.** In arm B it belongs to the orchestrator seat. A branch seat is told to run only `per-story-delivery.md` step 2, items a to g, for its own stories (brief s3). The preflight is not among them: it comes earlier, as step P3-01 of `greenfield-sequence.md`. Phase 4 also runs in the orchestrator seat. Nothing technical prevents a branch seat from starting a preflight, so the step trace is checked for one, and any found is a fidelity record.
+
 ## 7. Exclusions
 
 None. A canary hit counts the run as zero accepted, with a sensitivity analysis without that run beside each axis. Its cost stays in.
