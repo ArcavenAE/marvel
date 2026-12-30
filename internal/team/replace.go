@@ -135,6 +135,8 @@ func collapseReplacements(t *api.Team, role string, rows []api.Session) ([]api.S
 // replacement with none. Caller holds c.mu.
 func (c *Controller) startReplacement(t *api.Team, role *api.Role, pred api.Session, cause, reason string, req *api.ShiftRequest) error {
 	switch {
+	case len(role.UnknownKeys) > 0:
+		return fmt.Errorf("team %s: role %s is held for keys this release does not know (%s); it starts no replacement", t.Key(), role.Name, strings.Join(role.UnknownKeys, ", "))
 	case t.Shift.Phase != api.ShiftNone:
 		return fmt.Errorf("team %s: shift already in progress (phase: %s)", t.Key(), t.Shift.Phase)
 	case t.Pruning != nil:

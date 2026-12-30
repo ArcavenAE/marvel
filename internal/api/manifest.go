@@ -1484,7 +1484,7 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 				for _, k := range live.dropUnknown() {
 					m.removed = append(m.removed, team.Key()+": "+k)
 				}
-				live.Roles = roles
+				live.Roles = m.keepHolds(team, live.Roles, roles)
 				live.Budget = budget
 				live.ResumeOnBoot = cloneBoolPtr(mt.ResumeOnBoot)
 				live.Claims = claim(live.Claims, source, now)

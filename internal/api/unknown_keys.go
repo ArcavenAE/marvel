@@ -56,6 +56,15 @@ func extraNames(extras []extraKey) []string {
 	return out
 }
 
+// redactExtras keeps each unknown key's path and replaces its value.
+func redactExtras(extras []extraKey) []extraKey {
+	out := slices.Clone(extras)
+	for i := range out {
+		out[i].raw = json.RawMessage(`"` + Redacted + `"`)
+	}
+	return out
+}
+
 // UnmarshalJSON reads a stored role and holds it when it carries a key this
 // release does not know.
 func (r *Role) UnmarshalJSON(b []byte) error {
@@ -71,7 +80,7 @@ func (r *Role) UnmarshalJSON(b []byte) error {
 	r.raw = bytes.Clone(b)
 	r.UnknownKeys = extraNames(r.extra)
 	r.Held = "stored with keys this release does not know (" + strings.Join(r.UnknownKeys, ", ") +
-		"); it does not start until an entry without them is applied"
+		"); it does not start until an entry with no unknown key is applied"
 	return nil
 }
 

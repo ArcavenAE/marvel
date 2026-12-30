@@ -2528,6 +2528,10 @@ roles:
 		if t.Hibernate.Covers(role.Name) {
 			continue
 		}
+		// A held role starts nothing, so it is asked for no handoff either.
+		if len(role.UnknownKeys) > 0 {
+			continue
+		}
 		conds := role.Shift.Conditions()
 		// Each seat's request moves on by itself: a role may hold several
 		// (docs/design/per-seat-replace.md D8).

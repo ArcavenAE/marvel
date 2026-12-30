@@ -1,0 +1,101 @@
+package api
+
+import (
+	"encoding/json"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func heldStore(t *testing.T) *Store {
+	t.Helper()
+	s, _ := openStored(t, storedTeam(t))
+	t.Cleanup(func() { _ = s.CloseBolt() })
+	return s
+}
+
+func applyNewRole(t *testing.T, s *Store, extra string) (*Manifest, Role) {
+	t.Helper()
+	m, err := ParseManifestBytes([]byte("[workspace]\nname = \"ws\"\n[[team]]\nname = \"crew\"\n[[team.role]]\nname = \"new\"\nreplicas = 0\n" + extra + "[team.role.runtime]\ncommand = \"/bin/sleep\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Apply(s); err != nil {
+		t.Fatal(err)
+	}
+	tm, err := s.GetTeam("ws/crew")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m, tm.Roles[0]
+}
+
+func TestAHeldRoleStaysHeldWhileTheFileStillHasAnUnknownKey(t *testing.T) {
+	_, role := applyNewRole(t, heldStore(t), "library = \"x\"\n")
+	if role.Held == "" || !slices.Equal(role.UnknownKeys, []string{"Library"}) {
+		t.Errorf("held = %q, unknown = %v, want the hold kept", role.Held, role.UnknownKeys)
+	}
+	if role.Replicas != 0 {
+		t.Errorf("replicas = %d, want the file's known fields applied", role.Replicas)
+	}
+}
+
+func TestAnApplyNamesTheRoleKeysItDrops(t *testing.T) {
+	m, role := applyNewRole(t, heldStore(t), "")
+	if role.Held != "" {
+		t.Errorf("held = %q, want the hold ended", role.Held)
+	}
+	if !slices.Contains(m.RemovedKeys(), "ws/crew/new: Library") {
+		t.Errorf("removed = %v, want the role key named", m.RemovedKeys())
+	}
+}
+
+// A role key and a team key, one of each nested, with values no answer may hold.
+func secretTeam(t *testing.T) []byte {
+	t.Helper()
+	r := strings.NewReplacer(
+		`"b":1,"a":2`, `"token":"secret-role"`,
+		`"TeamLibrary":"y"`, `"TeamLibrary":"secret-team"`,
+		`"Runtime":{`, `"Runtime":{"Launch":"secret-nested",`,
+	)
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(r.Replace(string(storedTeam(t)))), &fields); err != nil {
+		t.Fatal(err)
+	}
+	budget, ok := fields["Budget"].(map[string]any)
+	if !ok {
+		t.Fatalf("fixture has no Budget object: %v", fields)
+	}
+	budget["MaxSpice"] = "secret-budget"
+	b, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestRedactSendsUnknownKeyNamesAndNotValues(t *testing.T) {
+	s, path := openStored(t, secretTeam(t))
+	tm, err := s.GetTeam("ws/crew")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(Redact([]Team{tm}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "secret-") {
+		t.Errorf("answer holds an unknown value: %s", b)
+	}
+	for _, name := range []string{`"Library"`, `"TeamLibrary"`, `"Launch"`, `"MaxSpice"`} {
+		if !strings.Contains(string(b), name) {
+			t.Errorf("answer lost the name %s", name)
+		}
+	}
+	stored := string(rewrite(t, s, path))
+	for _, v := range []string{"secret-role", "secret-team", "secret-nested", "secret-budget"} {
+		if !strings.Contains(stored, v) {
+			t.Errorf("the store lost %s: %s", v, stored)
+		}
+	}
+}

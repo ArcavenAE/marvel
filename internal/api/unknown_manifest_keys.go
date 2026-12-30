@@ -18,6 +18,29 @@ func (m *Manifest) UnknownKeys() []string { return m.unknown }
 // replaced, each as "workspace/team: key".
 func (m *Manifest) RemovedKeys() []string { return m.removed }
 
+// keepHolds returns the roles an apply stores over the live ones. A held role
+// stays held, with its stored keys, while the file's entry for it still has an
+// unknown key. An entry without one ends the hold, and the dropped keys are
+// named in removed, as they are for a role the file no longer has.
+func (m *Manifest) keepHolds(team *Team, live, applied []Role) []Role {
+	out := slices.Clone(applied)
+	for _, old := range live {
+		if len(old.extra) == 0 {
+			continue
+		}
+		i := slices.IndexFunc(out, func(r Role) bool { return r.Name == old.Name })
+		prefix := team.Name + "/" + old.Name + ": "
+		if i >= 0 && slices.ContainsFunc(m.unknown, func(k string) bool { return strings.HasPrefix(k, prefix) }) {
+			out[i].extra, out[i].UnknownKeys, out[i].Held = old.extra, old.UnknownKeys, old.Held
+			continue
+		}
+		for _, k := range old.UnknownKeys {
+			m.removed = append(m.removed, team.Key()+"/"+old.Name+": "+k)
+		}
+	}
+	return out
+}
+
 // unknownManifestKeys walks the team tables of a manifest decoded without a
 // schema. tag is the format's struct tag, "toml" or "yaml".
 func unknownManifestKeys(doc map[string]any, tag string) []string {

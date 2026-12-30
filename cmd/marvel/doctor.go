@@ -591,7 +591,7 @@ func checkHeldRoles(r *doctorReport, in doctorInput) {
 		}
 		for _, role := range t.Roles {
 			if len(role.UnknownKeys) > 0 {
-				r.line(statWarn, "held-role", fmt.Sprintf("team %s role %s is held for keys this release does not know: %s", t.Key(), role.Name, strings.Join(role.UnknownKeys, ", ")), "apply an entry without them")
+				r.line(statWarn, "held-role", fmt.Sprintf("team %s role %s is held for keys this release does not know: %s", t.Key(), role.Name, strings.Join(role.UnknownKeys, ", ")), "apply an entry with no unknown key")
 			}
 		}
 	}

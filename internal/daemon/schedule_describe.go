@@ -234,7 +234,7 @@ func scheduleRefusedConditions(t api.Team) []roleCondition {
 			out = append(out, roleCondition{
 				Role: t.Roles[i].Name, Type: "UnknownKeys", Status: "True",
 				Message: "stored with keys this release does not know (" + strings.Join(keys, ", ") +
-					"); it does not launch until an entry without them is applied",
+					"); it does not launch until an entry with no unknown key is applied",
 			})
 			continue
 		}
