@@ -1,6 +1,6 @@
 # Probe brief: vsdd-factory as a marvel team, one session per parallel branch
 
-**Status:** proposed; the operator ruled its open decisions on 2026-10-15, except the probe host. Nothing in this brief has run.
+**Status:** proposed; the operator ruled its open decisions on 2026-10-15 and the probe host on 2026-10-16, on a condition (s0.1, R3). No pilot or series run has started; the step-0 reads are in `vsdd-probe-protocol.md`.
 **Question:** `_kos/nodes/frontier/question-vsdd-factory-as-marvel-team.yaml`
 **Idea:** `_kos/ideas/vsdd-factory-as-marvel-team-pack.md`
 **Origin:** the operator's idea, worked by a twelve-seat design party on 2026-10-14. Every cite below was checked by one command during that party.
@@ -25,13 +25,13 @@
 
 ## 0.1 Operator rulings
 
-The operator ruled on 2026-10-15. One ruling is still open: R3, the probe host. No step on either track spends on models before R3 is ruled: M3 is track M's first model spend, and B2 is track B's.
+The operator ruled on 2026-10-15, and on R3, the probe host, on 2026-10-16. R3 holds only if three checks on the host pass. No step on either track spends on models before R3 is ruled: M3 is track M's first model spend, and B2 is track B's.
 
 | ruling | ruled | gates |
 |---|---|---|
 | R1. Spend | the full ceiling (s11). The pilot card (M6) still reports, and every stop rule in s8.5 still binds | M3 and B2, each track's first model spend; B3 follows B2 |
 | R2. The decision metric | a separate verdict per axis (s9.3, s9.4), not one primary | M1, which freezes it into the protocol |
-| R3. The probe host | **open.** The candidates are two named fleet hosts. The host must keep the account quiet (s6, inter-run gap) and sign unattended (S15) | M3 and B2, since the live tests and the drill run on the probe host |
+| R3. The probe host | corporate, provided its three checks pass: the account, unattended signing (S15) and the versions (card vsdd-c6-host, 2026-10-16). The host must keep the account quiet (s6, inter-run gap) and sign unattended (S15) | M3 and B2, since the live tests and the drill run on the probe host |
 | R4. The permission mode | `auto`, the same in both arms, with classifier requests metered (s11) | M1 |
 | R5. The marvel CLI surface | the flags and verb in s4, behind an experimental flag | B1 |
 
