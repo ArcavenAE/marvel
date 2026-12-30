@@ -221,6 +221,13 @@ const (
 	// (docs/design/account-failover-policy.md section 2.1).
 	KindFailoverHeld     Kind = "failover.held"
 	KindFailoverReleased Kind = "failover.released"
+	// KindFailoverProposed and KindFailbackProposed say a policy's decision
+	// became a proposal, and again once per cooldown while it stays one.
+	// KindFailoverProposalEnded says it left that state. Nothing moves on any
+	// of them (design section 2.2).
+	KindFailoverProposed      Kind = "failover.proposed"
+	KindFailbackProposed      Kind = "failback.proposed"
+	KindFailoverProposalEnded Kind = "failover.proposal-ended"
 	// KindTeamWoken records that a woken team's last seat started and the
 	// hibernate mark cleared (section 6, step 4). Message names the seats
 	// started fresh, and the supervisors not up by their health timeout.
@@ -682,6 +689,9 @@ var allKinds = []Kind{
 	KindTeamWaking,
 	KindFailoverHeld,
 	KindFailoverReleased,
+	KindFailoverProposed,
+	KindFailbackProposed,
+	KindFailoverProposalEnded,
 	KindTeamWoken,
 	KindTeamResumedOnBoot,
 	KindShiftHandoffUndelivered,

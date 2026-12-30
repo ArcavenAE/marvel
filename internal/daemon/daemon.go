@@ -308,6 +308,11 @@ type Daemon struct {
 	// accountWarn reports an account window reaching the cluster's warning
 	// level, once per window (marvel#1340).
 	accountWarn *accountWarner
+	// failoverEval evaluates the failover policies and records the decisions
+	// (aae-orc-s4gir). It moves nothing.
+	failoverEval *failoverEvaluator
+	// failoverDir is Options.FailoverDir.
+	failoverDir string
 	// accountEvents emits the account window events (aae-orc-pugqi).
 	accountEvents     *accountEvents
 	accountEventsMu   sync.Mutex
@@ -427,6 +432,9 @@ type Options struct {
 	// Empty keeps the series in memory only, as tests that build a daemon
 	// directly do. The CLI sets it to <home>/state/account-series.
 	AccountSeriesDir string
+	// FailoverDir, when non-empty, is where the failover decision and proposal
+	// logs are kept (marvel home failover/). Empty keeps them in memory.
+	FailoverDir string
 	// AccountSeriesRetention is how long a day file is kept. Zero or less means
 	// api.DefaultPersistRetention, 90 days.
 	AccountSeriesRetention time.Duration
@@ -638,6 +646,8 @@ func NewWithOptions(opts Options) (*Daemon, error) {
 
 		accountSeriesDir:       opts.AccountSeriesDir,
 		accountSeriesRetention: opts.AccountSeriesRetention,
+		failoverDir:            opts.FailoverDir,
+		failoverEval:           newFailoverEvaluator(""),
 	}
 	teamCtrl.Suspended = d.clusterSuspended
 	driver.SetSuspendGate(d.clusterSuspended)
@@ -785,6 +795,9 @@ func (d *Daemon) Start(socketPath string) (err error) {
 	// The account window events remember what they said beside the series, so a
 	// restart does not say a crossing again.
 	d.accountEvents = newAccountEvents(d.events, eventsDir)
+	// The failover logs are written only by the daemon that holds the root,
+	// like the series above.
+	d.failoverEval = newFailoverEvaluator(d.failoverDir)
 
 	// Refuse to start if a pid file already points at a live process.
 	if d.pidFile != "" {
@@ -2003,7 +2016,7 @@ func (d *Daemon) handleGet(params json.RawMessage) daemonrpc.Response {
 	case "budgets":
 		result = d.budgetRows()
 	case "failovers":
-		result = d.store.ListFailoverViews()
+		result = d.failoverViews()
 	case "account-logins":
 		result = d.accountLogins(time.Now().UTC())
 	case "keychain-access":
@@ -2073,6 +2086,8 @@ func (d *Daemon) handleDescribe(params json.RawMessage) daemonrpc.Response {
 		}
 	case "team":
 		result, err = d.describeTeam(p.Name)
+	case "failover":
+		result, err = d.describeFailover(p.Name)
 	case "workspace":
 		result, err = d.store.GetWorkspace(p.Name)
 	case "endpoint":

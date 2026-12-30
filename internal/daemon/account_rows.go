@@ -214,6 +214,9 @@ func (d *Daemon) recordAccountLimits(req api.AccountLimitsRequest, now time.Time
 		if reading, state := d.accounts.Reading(key, now); state == api.ReadingFresh {
 			d.accountWarn.observe(key, sess.Workspace, reading.Windows, now)
 		}
+		if d.failoverListed(key) {
+			d.evaluateFailovers(now)
+		}
 	}
 	return respond(map[string]any{"account": key.String(), "stored": stored})
 }

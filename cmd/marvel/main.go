@@ -347,6 +347,15 @@ func resolveShiftTimeout(flagVal time.Duration, flagChanged bool, env string) (t
 // quota readings when --account-series-retention is not passed.
 const accountSeriesRetentionEnv = "MARVEL_ACCOUNT_SERIES_RETENTION"
 
+// failoverDir is where the failover logs go, empty (memory only) when no home
+// resolved.
+func failoverDir(layout paths.Layout) string {
+	if layout.Home == "" {
+		return ""
+	}
+	return layout.FailoverDir()
+}
+
 // resolveAccountSeriesRetention picks the retention for the account series
 // day files: the flag when the operator set it, else the environment variable
 // parsed as a Go duration, else zero, which the daemon reads as 90 days.
@@ -482,6 +491,7 @@ Examples:
 				AccountSeriesDir:       seriesDir,
 				AccountSeriesRetention: seriesRetention,
 				CP:                     daemon.CPWiringFor(layout),
+				FailoverDir:            failoverDir(layout),
 			})
 			if err != nil {
 				return lockedStateHint(err, pidFilePath, cmd.Root())

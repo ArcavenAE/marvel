@@ -215,6 +215,7 @@ func resetText(w api.AccountWindow) string {
 func (d *Daemon) evaluateAccountEvents(now time.Time) {
 	d.accountEvents.evaluate(d.accounts, now)
 	d.accountEvents.evaluateSchedules(d.store.ListAccounts(), d.accounts, now)
+	d.evaluateFailovers(now)
 }
 
 // accountEventsPass is the tick form: it evaluates at most once per period.
