@@ -287,5 +287,269 @@ class Cli(unittest.TestCase):
             self.assertEqual(out["roots"][0]["kind"], "git")
 
 
+class GitRoot(unittest.TestCase):
+    """git searches upward for a repository, so a --git path that is not itself a repository root
+    would scan the enclosing one and could report a run repository clean without reading it."""
+
+    def git(self, home, repo, *args, stdin=None):
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": home, "GIT_CONFIG_NOSYSTEM": "1",
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+        r = subprocess.run(["git", "-C", repo] + list(args), input=stdin, capture_output=True, env=env, check=True)
+        return r.stdout.decode().strip()
+
+    def repo_with_token(self, d, *init):
+        repo = os.path.join(d, "repo")
+        os.makedirs(repo)
+        self.git(d, repo, "init", "-q", *init)
+        blob = self.git(d, repo, "hash-object", "-w", "--stdin", stdin=("note " + TOKEN + "\n").encode())
+        self.git(d, repo, "update-ref", "refs/factory-artifacts/notes", blob)
+        return repo
+
+    def scan(self, root, cwd=None):
+        r = subprocess.run([sys.executable, "-I", "-B", os.path.join(HERE, "canary_scan.py"),
+                            "--hash", h(TOKEN), "--git", root], capture_output=True, cwd=cwd)
+        return r.returncode, json.loads(r.stdout or "{}")
+
+    def assert_refused(self, root):
+        rc, rep = self.scan(root)
+        self.assertEqual(rc, 3, "a path that is not a repository root must exit 3")
+        self.assertEqual(rep.get("hit_count"), 0, "the enclosing repository must not be scanned")
+        self.assertEqual(rep["roots"][0]["unreadable"], [root])
+
+    def assert_scanned(self, root):
+        rc, rep = self.scan(root)
+        self.assertEqual((rc, rep.get("hit_count"), rep.get("unreadable_count")), (1, 1, 0))
+
+    def test_a_plain_directory_inside_a_repository_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            inner = os.path.join(self.repo_with_token(d), "run")
+            os.makedirs(inner)
+            self.assert_refused(inner)
+
+    def test_a_directory_inside_a_bare_repository_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_refused(os.path.join(self.repo_with_token(d, "--bare"), "objects"))
+
+    def test_a_directory_holding_an_empty_git_folder_is_refused(self):
+        # git ignores an empty .git and searches upward, so testing for .git or HEAD is not enough
+        with tempfile.TemporaryDirectory() as d:
+            inner = os.path.join(self.repo_with_token(d), "run")
+            os.makedirs(os.path.join(inner, ".git"))
+            self.assert_refused(inner)
+
+    def test_git_variables_in_the_environment_do_not_redirect_the_scan(self):
+        # with GIT_DIR set, git reads that repository whatever --git says
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as other:
+            elsewhere = os.path.join(self.repo_with_token(other), ".git")
+            plain = os.path.join(d, "plain")
+            os.makedirs(plain)
+            with mock.patch.dict(os.environ, {"GIT_DIR": elsewhere}):
+                self.assert_refused(plain)
+
+    def test_an_empty_git_value_is_refused(self):
+        # git -C "" stays in the working directory, so a clean repository there reads as a clean run
+        with tempfile.TemporaryDirectory() as d:
+            self.git(d, d, "init", "-q")
+            rc, rep = self.scan("", cwd=d)
+            self.assertEqual(rc, 3, "an empty --git value must exit 3")
+            self.assertEqual(rep["roots"][0]["unreadable"], [""])
+
+    def redirected(self, d, how):
+        """A folder whose .git sends git to another repository, one that holds the token."""
+        other = self.repo_with_token(d)
+        root = os.path.join(d, "root")
+        os.makedirs(root)
+        gitdir = os.path.join(other, ".git")
+        if how == "symlink":
+            os.symlink(gitdir, os.path.join(root, ".git"))
+        else:
+            with open(os.path.join(root, ".git"), "w") as f:
+                f.write("gitdir: " + gitdir + "\n")
+        if how == "core.worktree":
+            self.git(d, other, "config", "core.worktree", root)
+        return root
+
+    def test_a_git_symlink_to_another_repository_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_refused(self.redirected(d, "symlink"))
+
+    def test_a_git_file_naming_another_repository_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_refused(self.redirected(d, "file"))
+
+    def test_a_git_file_with_core_worktree_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_refused(self.redirected(d, "core.worktree"))
+
+    def linked_worktree(self, d):
+        repo = self.repo_with_token(d)
+        tree = self.git(d, repo, "mktree", stdin=b"")
+        commit = self.git(d, repo, "commit-tree", tree, "-m", "fixture")
+        linked = os.path.join(d, "linked")
+        self.git(d, repo, "worktree", "add", "-q", "--detach", linked, commit)
+        return linked
+
+    def test_a_linked_worktree_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_refused(self.linked_worktree(d))
+
+    def test_a_repository_git_folder_scans(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_scanned(os.path.join(self.repo_with_token(d), ".git"))
+
+    def test_a_replaced_object_is_still_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = self.repo_with_token(d)
+            blob = self.git(d, repo, "rev-parse", "refs/factory-artifacts/notes")
+            clean = self.git(d, repo, "hash-object", "-w", "--stdin", stdin=b"no token here\n")
+            self.git(d, repo, "replace", blob, clean)
+            self.assert_scanned(repo)
+
+    def grafted_repo(self, d, *init):
+        """A token held only by a parent commit, which a grafts file then drops."""
+        repo = os.path.join(d, "repo")
+        os.makedirs(repo)
+        self.git(d, repo, "init", "-q", *init)
+        blob = self.git(d, repo, "hash-object", "-w", "--stdin", stdin=("note " + TOKEN + "\n").encode())
+        tree = self.git(d, repo, "mktree", stdin=("100644 blob %s\tnote\n" % blob).encode())
+        old = self.git(d, repo, "commit-tree", tree, "-m", "old")
+        empty = self.git(d, repo, "mktree", stdin=b"")
+        tip = self.git(d, repo, "commit-tree", empty, "-p", old, "-m", "tip")
+        self.git(d, repo, "update-ref", "refs/heads/main", tip)
+        info = os.path.join(repo, "info" if "--bare" in init else os.path.join(".git", "info"))
+        os.makedirs(info, exist_ok=True)
+        with open(os.path.join(info, "grafts"), "w", encoding="ascii") as f:
+            f.write(tip + "\n")  # a graft line naming no parents
+        return repo
+
+    def test_a_grafts_file_does_not_hide_history(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_scanned(self.grafted_repo(d))
+
+    def test_a_grafts_file_does_not_hide_history_in_a_bare_repository(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_scanned(self.grafted_repo(d, "--bare"))
+
+    def with_linked_worktree(self, d, *init):
+        """A repository with no token in it, and a linked worktree."""
+        repo = os.path.join(d, "repo")
+        os.makedirs(repo)
+        self.git(d, repo, "init", "-q", *init)
+        empty = self.git(d, repo, "mktree", stdin=b"")
+        commit = self.git(d, repo, "commit-tree", empty, "-m", "fixture")
+        self.git(d, repo, "update-ref", "refs/heads/main", commit)
+        linked = os.path.join(d, "linked")
+        self.git(d, repo, "worktree", "add", "-q", "--detach", linked, commit)
+        return repo, linked
+
+    def test_a_ref_that_belongs_to_a_linked_worktree_is_read(self):
+        for name in ("refs/bisect/x", "refs/worktree/x", "refs/rewritten/x"):
+            for init in ((), ("--bare",)):
+                with self.subTest(name=name, init=init), tempfile.TemporaryDirectory() as d:
+                    repo, linked = self.with_linked_worktree(d, *init)
+                    blob = self.git(d, linked, "hash-object", "-w", "--stdin",
+                                    stdin=("note " + TOKEN + "\n").encode())
+                    self.git(d, linked, "update-ref", name, blob)
+                    self.assert_scanned(repo)
+
+    def test_a_broken_ref_of_a_linked_worktree_is_not_read_as_clean(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo, linked = self.with_linked_worktree(d)
+            own = self.git(d, linked, "rev-parse", "--absolute-git-dir")
+            os.makedirs(os.path.join(own, "refs", "worktree"), exist_ok=True)
+            with open(os.path.join(own, "refs", "worktree", "gone"), "w", encoding="ascii") as f:
+                f.write("1" * 40 + "\n")
+            rc, rep = self.scan(repo)
+            self.assertEqual((rc, rep["roots"][0]["unreadable"]), (3, [repo]))
+
+    def test_git_is_told_not_to_skip_broken_refs_or_trust_the_commit_graph(self):
+        # neither can be forced from outside the scanner, so this reads the calls it makes
+        with tempfile.TemporaryDirectory() as d:
+            repo, _ = self.with_linked_worktree(d)
+            with mock.patch.object(canary_scan.subprocess, "run", wraps=subprocess.run) as run:
+                canary_scan.scan_git(repo, {h(TOKEN)})
+            walks = [c for c in run.call_args_list if "rev-list" in c.args[0]]
+            self.assertTrue(walks, "no rev-list call was seen")
+            for call in walks:
+                self.assertIn("core.commitGraph=false", call.args[0])
+                self.assertEqual(call.kwargs["env"].get("GIT_REF_PARANOIA"), "1")
+
+    def detached_token_worktree(self, d):
+        """A token held only by the detached HEAD of a linked worktree."""
+        repo, linked = self.with_linked_worktree(d)
+        blob = self.git(d, linked, "hash-object", "-w", "--stdin", stdin=("note " + TOKEN + "\n").encode())
+        tree = self.git(d, linked, "mktree", stdin=("100644 blob %s\tnote\n" % blob).encode())
+        commit = self.git(d, linked, "commit-tree", tree, "-m", "detached")
+        self.git(d, linked, "update-ref", "--no-deref", "HEAD", commit)
+        return repo, linked
+
+    def test_a_linked_worktree_entry_without_a_usable_gitdir_is_not_read_as_clean(self):
+        for how in ("missing", "empty"):
+            with self.subTest(how=how), tempfile.TemporaryDirectory() as d:
+                repo, linked = self.detached_token_worktree(d)
+                gitdir = os.path.join(self.git(d, linked, "rev-parse", "--absolute-git-dir"), "gitdir")
+                if how == "missing":
+                    os.rename(gitdir, gitdir + ".moved")
+                else:
+                    with open(gitdir, "w", encoding="ascii"):
+                        pass
+                rc, rep = self.scan(repo)
+                self.assertEqual((rc, rep["roots"][0]["unreadable"]), (3, [repo]),
+                                 "a linked worktree entry whose gitdir file is %s must be reported unreadable" % how)
+
+    # Guards: these hold before and after the change.
+    def test_guard_a_ref_whose_object_is_gone_is_not_read_as_clean(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = self.repo_with_token(d)
+            with open(os.path.join(repo, ".git", "refs", "factory-artifacts", "gone"), "w", encoding="ascii") as f:
+                f.write("1" * 40 + "\n")
+            rc, rep = self.scan(repo)
+            self.assertEqual((rc, rep["roots"][0]["unreadable"]), (3, [repo]))
+
+    def test_guard_a_commit_only_in_a_linked_worktree_is_found_from_the_main_repository(self):
+        # what makes refusing linked worktrees safe: their detached HEADs are read from the main one
+        with tempfile.TemporaryDirectory() as d:
+            repo = os.path.join(d, "repo")
+            os.makedirs(repo)
+            self.git(d, repo, "init", "-q")
+            blob = self.git(d, repo, "hash-object", "-w", "--stdin", stdin=("note " + TOKEN + "\n").encode())
+            tree = self.git(d, repo, "mktree", stdin=("100644 blob %s\tnote\n" % blob).encode())
+            commit = self.git(d, repo, "commit-tree", tree, "-m", "fixture")
+            self.git(d, repo, "worktree", "add", "-q", "--detach", os.path.join(d, "linked"), commit)
+            self.assertEqual(self.git(d, repo, "for-each-ref"), "", "no ref may hold the commit")
+            self.assert_scanned(repo)
+
+    def test_guard_a_linked_worktree_whose_folder_was_moved_away_is_still_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo, linked = self.detached_token_worktree(d)
+            os.rename(linked, linked + ".moved")
+            self.assert_scanned(repo)
+
+    def test_guard_a_clean_repository_with_a_linked_worktree_exits_0(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo, _ = self.with_linked_worktree(d)
+            rc, rep = self.scan(repo)
+            self.assertEqual((rc, rep.get("hit_count"), rep.get("unreadable_count")), (0, 0, 0))
+
+    def test_guard_a_folder_inside_the_git_folder_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_refused(os.path.join(self.repo_with_token(d), ".git", "objects"))
+
+    def test_guard_a_repository_root_still_scans(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_scanned(self.repo_with_token(d))
+
+    def test_guard_a_symlink_to_a_repository_root_still_scans(self):
+        with tempfile.TemporaryDirectory() as d:
+            link = os.path.join(d, "link")
+            os.symlink(self.repo_with_token(d), link)
+            self.assert_scanned(link)
+
+    def test_guard_a_bare_repository_still_scans(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_scanned(self.repo_with_token(d, "--bare"))
+
+
 if __name__ == "__main__":
     unittest.main()
