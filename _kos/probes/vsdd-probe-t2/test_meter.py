@@ -333,8 +333,62 @@ class CostCommand(unittest.TestCase):
                 self.refused("otel_bad_tokens", otel_extra=[{"event": "api_request", "query_source": "agent",
                                                             "model": "claude-sonnet-5-5", "input_tokens": bad}])
 
+    KNOWN = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+    SPLIT = ("ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens")
+    OTEL_COUNTS = ("input_tokens", "cache_creation_tokens", "cache_read_tokens", "output_tokens")
+
+    def bad_counts_refused(self, bad, why):
+        """bad in each transcript field, each split field and each OTEL count, one run per place."""
+        for name in self.KNOWN + self.SPLIT:
+            extra = {"cache_creation": {name: bad}} if name in self.SPLIT else {name: bad}
+            with self.subTest(transcript=name):
+                p = self.cost(record("m_bad", zero_usage(**extra), "claude-opus-5-5"))
+                self.assert_refusal(p, "transcript_bad_usage", why)
+        for name in self.OTEL_COUNTS:
+            with self.subTest(otel=name):
+                p = self.cost(otel_extra=[{"event": "api_request", "query_source": "agent",
+                                           "model": "claude-sonnet-5-5", name: bad}])
+                self.assert_refusal(p, "otel_bad_tokens", why)
+
+    def assert_refusal(self, p, cause, why):
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertEqual(p.returncode, 4, p.stderr or p.stdout[:200])
+        self.assertIn("refused: %s:" % cause, p.stderr)
+        self.assertIn(why, p.stderr)
+        self.assertEqual(p.stdout.strip(), "")
+
+    def test_a_float_token_count_is_refused_as_not_whole(self):
+        for bad in (1.5, 5.0):
+            with self.subTest(bad=bad):
+                self.bad_counts_refused(bad, "not a whole number")
+
+    def test_a_huge_token_count_is_refused_as_above_the_limit(self):
+        for bad in (1000000001, 10 ** 400):
+            with self.subTest(digits=len(str(bad))):
+                self.bad_counts_refused(bad, "above 1000000000")
+
+    def test_floats_that_add_up_to_infinity_are_refused(self):
+        big = zero_usage(input_tokens=1e308)
+        p = self.cost(record("m_inf1", big, "claude-opus-5-5"), record("m_inf2", big, "claude-opus-5-5"))
+        self.assert_refusal(p, "transcript_bad_usage", "not a whole number")
+
+    # Guard: holds before and after the change.
+    def test_guard_a_count_at_the_limit_is_read(self):
+        self.assertIsNone(ledger.bad_usage(zero_usage(input_tokens=1000000000), False))
+
 
 class WriteSplit(unittest.TestCase):
+    def test_a_split_above_the_total_is_kept_as_recorded_and_listed(self):
+        tokens, unsplit = ledger.tokens_of({"cache_creation_input_tokens": 100, "cache_creation": {
+            "ephemeral_5m_input_tokens": 100, "ephemeral_1h_input_tokens": 50}})
+        self.assertEqual((tokens["write_5m"], tokens["write_1h"], unsplit), (100, 50, True))
+
+    # Guard: holds before and after the change.
+    def test_guard_a_split_below_the_total_fills_the_five_minute_count(self):
+        tokens, unsplit = ledger.tokens_of({"cache_creation_input_tokens": 100, "cache_creation": {
+            "ephemeral_5m_input_tokens": 10, "ephemeral_1h_input_tokens": 50}})
+        self.assertEqual((tokens["write_5m"], tokens["write_1h"], unsplit), (50, 50, True))
+
     def test_a_one_hour_count_above_the_total_keeps_the_split_as_recorded(self):
         for total, five, hour in ((0, 0, 740), (10, 10, 740), (100, 0, 159)):
             with self.subTest(total=total, five=five, hour=hour):
