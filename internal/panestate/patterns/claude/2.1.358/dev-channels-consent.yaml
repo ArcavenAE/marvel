@@ -1,0 +1,25 @@
+# Built from a plain `tmux capture-pane -p` of a claude 2.1.358 seat held at
+# the prompt (80 columns, sha256 of the capture baadd387a364d2bff68447dde442dd104a8e53261776acc97d872538ee56e5cd).
+# The sample beside this file is that capture from the rule line down: the
+# launcher's lines above the prompt are left out, and no other line is changed.
+#
+# The rows are the 2.1.345 rows; the prompt reads the same at 2.1.358.
+#
+# Range: 2.1.358 only. No version between 2.1.345 and it was captured. The
+# reason is "other", as at 2.1.310.
+id: dev-channels-consent
+version: 1
+harness: claude
+harness_version: 2.1.358
+version_range:
+  min: 2.1.358
+  max: 2.1.358
+state: parked
+reason: other
+sample_width: 80
+var_runes: 1
+rows:
+  - "  {{var}} 1. I am using this for local development"
+  - "  {{var}} 2. Exit"
+  - ""
+  - "  enter to confirm · esc to cancel"

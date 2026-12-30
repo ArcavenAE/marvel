@@ -198,6 +198,10 @@ func TestLoadRefusesMoreThanOneVariableSpanPerRow(t *testing.T) {
 // capture was stored. No key was sent to any of them. The record is a
 // draft document in the orchestrator repo (sha256 prefix a1035e61c992).
 //
+// claude/2.1.358/dev-channels-consent, a plain `tmux capture-pane -p` of a seat
+// held at the prompt on claude 2.1.358, 80 columns, with the launcher lines
+// above the prompt left out of the sample. The capture sha256 is in the yaml.
+//
 // claude/2.1.345/dev-channels-consent is the one exception, and it is RECONSTRUCTED,
 // not captured: it is built from an 8-line excerpt kinu read at 03:44Z on 2026-12-11,
 // with the blank rows and the cursor column restored from the 2.1.310 sample. It
@@ -213,7 +217,7 @@ func TestOnlyCapturedPatternSetsShip(t *testing.T) {
 	for _, p := range sets {
 		names = append(names, p.Harness+"/"+p.HarnessVersion+"/"+p.ID)
 	}
-	if got, want := strings.Join(names, ","), "claude/2.1.290/logged-out,claude/2.1.310/dev-channels-consent,claude/2.1.345/dev-channels-consent"; got != want {
+	if got, want := strings.Join(names, ","), "claude/2.1.290/logged-out,claude/2.1.310/dev-channels-consent,claude/2.1.345/dev-channels-consent,claude/2.1.358/dev-channels-consent"; got != want {
 		t.Fatalf("shipped pattern sets = %q, want %q. A set is a claim that a real harness drew that screen: add its P-WD1 capture record (harness version, pane_current_command, how it was isolated) to this test's comment and name it here", got, want)
 	}
 }
