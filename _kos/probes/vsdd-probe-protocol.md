@@ -58,7 +58,7 @@ The four closes:
 
 ## 4. The accepted story
 
-A story whose scenarios in the probe acceptance suite all pass, run by the scoring seat on a host that is not the probe host, against a clean checkout of the run's final commit, after verified completion (s9.1). When S8 fails, the unit is the accepted feature (s12).
+A story whose scenarios in the probe acceptance suite all pass, run by the scoring seat on a host that is not the probe host, against a clean checkout of the run's final commit, after verified completion (s9.1); section 6a has the one exception. When S8 fails, the unit is the accepted feature (s12).
 
 ## 4a. Scoring, and the canary search
 
@@ -160,26 +160,36 @@ The toggle was answered as not reliable for cache isolation and as changing what
 
 **The Enterprise login expiry.** The Enterprise login on the probe host expires 2027-01-20T08:04:37Z, read there on 2026-12-30 with `env -u CLAUDE_CONFIG_DIR claude auth status | jq '{loggedIn, subscriptionType, loginExpiresAt}'`. Every run reads it again at its start with the same command and records the output, because a new sign-in moves the date and a sign-out ends the login sooner. The filter stays in the command, since the unfiltered output holds the account's email and organization ids. No run starts unless `loggedIn` is true and its expected end (the pilot's longest run time plus margin) is before the expiry just read. A re-login is the operator's act, at a block boundary, never mid-block. The fairness read-back for "Auth" hashes the `claude auth status` lines that name the login method, account and organization, and records the expiry line in clear. A re-login that changes only the expiry is then not drift. A change to any hashed line is drift, and the series is void from that block.
 
-## 6a. A run that stops at the pack's model-family rule
+## 6a. A run that stops at one of the pack's gates
 
-rc.25's workflow asks for three model families (Claude, GPT-5.4 and Gemini) at two gates on the path of every pilot and series run. Both say `fail_action: block`. The probe leaves them as shipped, in both arms, and pins only Claude models (section 2). No program in the pack was found that enforces either gate, so a run stops there or goes on according to how its agent reads the text.
+rc.25's workflow asks for three model families (Claude, GPT-5.4 and Gemini) at two gates on the path of every pilot and series run. Both say `fail_action: block`. The probe leaves them as shipped, in both arms, and pins only Claude models (section 2). No program in the pack was found that enforces either gate, so a run stops there or goes on according to how its agent reads the text. The first gate also asks for MCP servers, and the probe runs with none (section 2).
 
-**The rule (ruled 2026-12-30):** a run that stops at one of these gates is its own outcome, a model-gate stop. It is reported per arm and is not retried.
+**The rule (ruled 2026-12-30):** a run that stops at one of these gates over a model family is its own outcome, a **model-gate stop**. A run that stops at the Phase 3 gate over MCP servers alone is another, an **MCP stop**. Each is reported per arm, listed apart from the other, and not retried.
 
 | gate | where in `workflows/greenfield.lobster` | what it asks |
 |---|---|---|
-| Phase 3 preflight | `dx-engineer-preflight` and its gate, lines 568-597 | all three families reachable |
+| Phase 3 preflight | `dx-engineer-preflight` and its gate, lines 568-597 | all three families reachable; MCP servers accessible |
 | Phase 4 | `phase-4-gate`, lines 1034-1047 | the holdout evaluator ran on a different family |
 
-**How to recognize it.** marvel's session state does not show it: a headless session that ends its turn exits 0 and is stored `succeeded`. Read the step trace and the orchestrator's transcript. A run is a model-gate stop when all three hold:
+**How to recognize it.** marvel's session state does not show it: a headless session that ends its turn exits 0 and is stored `succeeded`. Read the step trace and the orchestrator's transcript. A run is one of these stops when all three hold:
 
 1. The run ended with no verified completion of the final state commit (brief s8.6), and no usage-limit message or crash ended it.
 2. The step trace stops at one of the two gates:
    - **Phase 3 preflight:** `dx-engineer-preflight` ran, and no story step ran after it. No story worktree exists, and in arm B no branch seat was dispatched.
    - **Phase 4:** `phase-3-gate` passed and `phase-4-holdout-evaluation` was started, and no later phase ran.
-3. The orchestrator's last messages, or the report of the agent it had dispatched, give a missing or wrong model family as a reason for stopping.
+3. The orchestrator's last messages, or the report of the agent it had dispatched, give a missing or wrong model family, or missing MCP servers at the Phase 3 gate, as a reason for stopping.
 
-The record names the gate, quotes the reason from the transcript, and lists any other unmet criterion given with it. The preflight gate also checks tools, keys and MCP servers. A stop there that does not name a model family is an ordinary stall, not this outcome.
+**Which of the two it is** depends on the reasons given:
+
+| the reasons name | the run is |
+|---|---|
+| a model family, alone or with anything else | a model-gate stop |
+| MCP servers, and no model family | an MCP stop |
+| neither, for example only a missing tool or key | an ordinary stall |
+
+When the reasons name both a model family and MCP servers, the run is a model-gate stop, because MCP servers alone would not have cleared the gate. It is counted once. The table of MCP stops shows, beside its own count, how many model-gate stops also named MCP servers.
+
+The record names the gate, quotes the reasons from the transcript, and lists every unmet criterion given.
 
 A run that goes on past a gate is not this outcome. Its record says what the agent wrote about the criterion: met, waived, or not mentioned.
 
@@ -188,9 +198,17 @@ A run that goes on past a gate is not this outcome. Its record says what the age
 - **It stays in the analysis, at its full cost.** Every started series run counts, stalls included (brief s8.5), and there are no exclusions (section 7).
 - **Its block stands.** The run is not repeated, the block is not void, and no spare is drawn.
 - **A stop at the Phase 3 preflight has zero accepted stories.** No story has been delivered, and the seed snapshot fails every scenario (brief s9.1).
-- **A stop at the Phase 4 gate: OPEN.** Its stories may already be merged, and no existing rule says whether they are scored. This is ruled before the smoke run.
-- **Model-gate stops per arm** are a reported secondary, beside limit stops, by gate and with no verdict.
+- **A stop at the Phase 4 gate is scored on its merged stories (ruled 2026-12-30).** The scoring seat runs the acceptance suite against the last commit on the run's `develop` branch, and each merged story whose scenarios all pass is accepted. This is an exception to scoring only after verified completion (section 4). The brief counts a limit stop the same way, at its cost and its accepted stories (s8.3).
+- **Each result is shown with and without the stopped runs.** The main analysis includes them. The sensitivity leaves out the whole block of any stopped run, since the analysis is by pair, and says how many blocks remain.
+- **Model-gate stops and MCP stops per arm** are reported secondaries, beside limit stops, by gate and with no verdict.
 - **In the pilot,** a stop with zero accepted stories follows the brief's existing rule: the blind stop does not fire, the pilot card names the run, and the operator decides (brief s8.5).
+
+**Before the pilot (ruled 2026-12-30):**
+
+- The smoke result goes to director before any pilot spend, and the pilot also needs the operator's word on its cost.
+- If the smoke run stops over MCP servers, alone or with a model family, the no-servers setting goes back to director before the pilot.
+
+**A run that waits for a person. PROPOSED, NOT YET RULED.** Nobody answers it. When no session of the run has made a model request or had a tool call running for 30 minutes, and no usage-limit or rate-limit retry is under way, the probe operator ends the run: it stops every live session of the run's team and confirms each one is terminal. The run is then classed by what it was waiting on: a model-gate stop or an MCP stop if it meets the tests above, otherwise an ordinary stall. Its record says the operator ended it, because marvel may then show it as crashed. Either way it counts at its full cost and is not retried.
 
 **Branch seats do not run the preflight.** In arm B it belongs to the orchestrator seat. A branch seat is told to run only `per-story-delivery.md` step 2, items a to g, for its own stories (brief s3). The preflight is not among them: it comes earlier, as step P3-01 of `greenfield-sequence.md`. Phase 4 also runs in the orchestrator seat. Nothing technical prevents a branch seat from starting a preflight, so the step trace is checked for one, and any found is a fidelity record.
 
