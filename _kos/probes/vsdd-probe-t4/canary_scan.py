@@ -7,12 +7,16 @@ targets. A token embedded in a longer hex run is found; a token split by a line
 break or changed by one character is not (the check is exact).
 
 Roots: a directory tree or a file (--tree), and a git repository (--git), where
-every object reachable from every ref is read (`git rev-list --all --objects`
-into `git cat-file --batch`). It reads only. The report gives each hit's file
+the objects reachable from its refs are read (`git rev-list --all --objects`
+into `git cat-file --batch`), with replace refs ignored. A linked worktree or a submodule folder
+is refused. A clean exit says nothing about reflog entries, unreachable objects, submodule
+repositories or history cut off by a shallow clone. It reads only. The report gives each hit's file
 or object and offset, the windows scanned and the bytes read. No content is
-printed. Exit 0 for no hit and nothing unreadable, 1 for a hit, 2 for a usage error, and 3
+printed. Exit 0 holds only if nothing writes to the repository or the scanned folders during the
+scan, so run it after the seats that write there have stopped; the scan does not detect a write.
+Exit 0 for no hit and nothing unreadable, 1 for a hit, 2 for a usage error, and 3
 when there was no hit but something could not be read (a missing root, a directory that
-cannot be listed, a file that cannot be opened, a git failure): such a scan proves nothing
+cannot be listed, a file that cannot be opened, a --git path that is not a repository itself, a git failure): such a scan proves nothing
 about what it did not read, so it never exits 0.
 
 Standard library only. Usage:
@@ -107,24 +111,65 @@ def _object_chunks(pipe, size):
         yield b
 
 
+def _repository_git_dir(repo, env):
+    """The common git directory of repo, when the repository git reads for repo is repo itself: it is
+    repo (a bare repository, or a .git folder) or repo/.git. git searches upward and follows a
+    .git file or symlink, so anything else could be answered with another repository."""
+    r = subprocess.run(["git", "-C", repo, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                       capture_output=True, check=True, env=env)
+    common = os.path.realpath(os.fsdecode(r.stdout.rstrip(b"\n")))
+    root = os.path.realpath(repo)
+    return common if common in (root, os.path.join(root, ".git")) else None
+
+
+def _rev_lists(repo, common, env):
+    """One walk from every ref, then one inside each linked worktree for the refs only it can see."""
+    walk = ["-c", "core.commitGraph=false", "rev-list", "--objects"]
+    commands = [["git", "-C", repo, *walk, "--all"]]
+    linked = os.path.join(common, "worktrees")
+    if os.path.isdir(linked):
+        own = ["--glob=refs/bisect", "--glob=refs/worktree", "--glob=refs/rewritten"]
+        for name in sorted(os.listdir(linked)):
+            entry = os.path.join(linked, name)
+            # with this file missing or empty, --all leaves the worktree's HEAD out and git reports no error
+            with open(os.path.join(entry, "gitdir"), "rb") as f:
+                if not f.read():
+                    raise OSError("linked worktree entry with an empty gitdir file: " + entry)
+            commands.append(["git", "--git-dir", entry, *walk, *own])
+    return b"".join(subprocess.run(c, capture_output=True, check=True, env=env).stdout for c in commands)
+
+
 def scan_git(repo, targets):
-    """Scan every object reachable from every ref. It never raises on a git failure: the report
-    keeps every hit found so far and lists the repo under "unreadable", so a hit found before a
+    """Scan the objects reachable from the refs, in a repository nothing is writing to. It never
+    raises on a git failure: the report keeps every hit found so far and lists the repo under "unreadable", so a hit found before a
     failure is not lost and a failure is not read as clean."""
     rep = {"hits": [], "objects": 0, "bytes": 0, "windows": 0, "missing": 0, "unreadable": []}
+    # GIT_DIR and its kind would make git read another repository than the one named
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    # a replace ref would have git read a substitute in place of the object that holds the text
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    # info/grafts would give a commit other parents and drop its history; the above does not cover it
+    env["GIT_GRAFT_FILE"] = os.devnull
+    # a ref git cannot read must fail the walk rather than drop out of it, whatever git's default
+    env["GIT_REF_PARANOIA"] = "1"
     try:
-        rl = subprocess.run(["git", "-C", repo, "rev-list", "--all", "--objects"], capture_output=True, check=True)
+        # git -C "" stays in the current directory, so an empty value is refused before git runs
+        common = _repository_git_dir(repo, env) if repo else None
+        if not common:
+            rep["unreadable"].append(repo)
+            return rep
+        listed = _rev_lists(repo, common, env)
     except (subprocess.CalledProcessError, OSError):
         rep["unreadable"].append(repo)
         return rep
     names = {}
-    for line in rl.stdout.decode("utf-8", "replace").splitlines():
+    for line in listed.decode("utf-8", "replace").splitlines():
         sha, _, path = line.partition(" ")
         names[sha] = path
     with tempfile.TemporaryFile() as lst:
         lst.write(("\n".join(names) + "\n").encode() if names else b"")
         lst.seek(0)
-        p = subprocess.Popen(["git", "-C", repo, "cat-file", "--batch"], stdin=lst, stdout=subprocess.PIPE)
+        p = subprocess.Popen(["git", "-C", repo, "cat-file", "--batch"], stdin=lst, stdout=subprocess.PIPE, env=env)
         failed = False
         try:
             while True:

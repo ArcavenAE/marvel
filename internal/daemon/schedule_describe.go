@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -14,6 +16,33 @@ import (
 // scheduled role, so its output is what it was before.
 type teamDescription struct {
 	api.Team
+	teamBlocks
+}
+
+// MarshalJSON and UnmarshalJSON join the team's own encoding to the blocks.
+// Without them api.Team's methods are promoted and the blocks are lost.
+func (d teamDescription) MarshalJSON() ([]byte, error) {
+	team, err := json.Marshal(d.Team)
+	if err != nil {
+		return nil, err
+	}
+	blocks, err := json.Marshal(d.teamBlocks)
+	if err != nil || string(blocks) == "{}" {
+		return team, err
+	}
+	return append(append(team[:len(team)-1:len(team)-1], ','), blocks[1:]...), nil
+}
+
+func (d *teamDescription) UnmarshalJSON(b []byte) error {
+	if err := json.Unmarshal(b, &d.teamBlocks); err != nil {
+		return err
+	}
+	return json.Unmarshal(b, &d.Team)
+}
+
+// teamBlocks is what describe adds beside the team. UnmarshalJSON reads the
+// team from the same object, so these names are never team keys.
+type teamBlocks struct {
 	Schedules []scheduleDescription `json:"Schedules,omitempty"`
 	// Conditions are standing conditions of the team's roles, such as a spawn
 	// refused for its directory. Omitted when there are none.
@@ -201,6 +230,14 @@ func (d *Daemon) joinScheduleStatus(t api.Team, role api.Role) (scheduleDescript
 func scheduleRefusedConditions(t api.Team) []roleCondition {
 	var out []roleCondition
 	for i := range t.Roles {
+		if keys := t.Roles[i].UnknownKeys; len(keys) > 0 {
+			out = append(out, roleCondition{
+				Role: t.Roles[i].Name, Type: "UnknownKeys", Status: "True",
+				Message: "stored with keys this release does not know (" + strings.Join(keys, ", ") +
+					"); it does not launch until an entry with no unknown key is applied",
+			})
+			continue
+		}
 		if why := t.Roles[i].Held; why != "" {
 			out = append(out, roleCondition{
 				Role: t.Roles[i].Name, Type: "ScheduleRefused", Status: "True",

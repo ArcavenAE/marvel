@@ -68,7 +68,7 @@ func TestTheRawCaptureIsNeverClassifiedOrAnswered(t *testing.T) {
 	}
 	r := newRig(t)
 	good := parkedAt(t, read(t, strippedCapture))
-	r.a.Parked(seat(false), raw, good)
+	r.parked(seat(false), raw, good)
 	if len(r.sent) != 0 {
 		t.Fatalf("a key was sent for the raw capture: %v", r.sent)
 	}
@@ -78,8 +78,8 @@ func TestTheRealPromptIsAnsweredOnceAndConfirmed(t *testing.T) {
 	r := newRig(t)
 	raw := read(t, strippedCapture)
 	res := parkedAt(t, raw)
-	r.a.Parked(seat(false), raw, res)
-	r.a.Parked(seat(false), raw, res)
+	r.parked(seat(false), raw, res)
+	r.parked(seat(false), raw, res)
 	if len(r.sent) != 1 || r.sent[0] != "%9" {
 		t.Fatalf("sent = %v, want one answer to pane %%9", r.sent)
 	}

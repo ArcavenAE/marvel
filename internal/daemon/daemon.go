@@ -79,6 +79,9 @@ const DefaultLogBufferLines = 10000
 
 // Daemon is the marvel daemon.
 type Daemon struct {
+	// refuseUnknownKeys makes an apply reject a team file with a key this
+	// release does not know. Off means report.
+	refuseUnknownKeys bool
 	keychainProbeState
 	// timing holds the timing histograms and the overrun throttle.
 	timing *timing.Registry
@@ -308,6 +311,11 @@ type Daemon struct {
 	// accountWarn reports an account window reaching the cluster's warning
 	// level, once per window (marvel#1340).
 	accountWarn *accountWarner
+	// failoverEval evaluates the failover policies and records the decisions
+	// (aae-orc-s4gir). It moves nothing.
+	failoverEval *failoverEvaluator
+	// failoverDir is Options.FailoverDir.
+	failoverDir string
 	// accountEvents emits the account window events (aae-orc-pugqi).
 	accountEvents     *accountEvents
 	accountEventsMu   sync.Mutex
@@ -427,6 +435,9 @@ type Options struct {
 	// Empty keeps the series in memory only, as tests that build a daemon
 	// directly do. The CLI sets it to <home>/state/account-series.
 	AccountSeriesDir string
+	// FailoverDir, when non-empty, is where the failover decision and proposal
+	// logs are kept (marvel home failover/). Empty keeps them in memory.
+	FailoverDir string
 	// AccountSeriesRetention is how long a day file is kept. Zero or less means
 	// api.DefaultPersistRetention, 90 days.
 	AccountSeriesRetention time.Duration
@@ -638,6 +649,8 @@ func NewWithOptions(opts Options) (*Daemon, error) {
 
 		accountSeriesDir:       opts.AccountSeriesDir,
 		accountSeriesRetention: opts.AccountSeriesRetention,
+		failoverDir:            opts.FailoverDir,
+		failoverEval:           newFailoverEvaluator(""),
 	}
 	teamCtrl.Suspended = d.clusterSuspended
 	driver.SetSuspendGate(d.clusterSuspended)
@@ -785,6 +798,9 @@ func (d *Daemon) Start(socketPath string) (err error) {
 	// The account window events remember what they said beside the series, so a
 	// restart does not say a crossing again.
 	d.accountEvents = newAccountEvents(d.events, eventsDir)
+	// The failover logs are written only by the daemon that holds the root,
+	// like the series above.
+	d.failoverEval = newFailoverEvaluator(d.failoverDir)
 
 	// Refuse to start if a pid file already points at a live process.
 	if d.pidFile != "" {
@@ -838,6 +854,7 @@ func (d *Daemon) Start(socketPath string) (err error) {
 	d.loadHostVitals(socketPath)
 	d.loadCredentialReveal(socketPath)
 	d.loadRemoteAttach(socketPath)
+	d.loadUnknownKeys(socketPath)
 	d.loadAccountWarn(socketPath)
 	d.loadSeatEnv(socketPath)
 	d.loadLoginExpiry(socketPath)
@@ -1670,6 +1687,10 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 	if err := api.ScheduleHistoryCap(m, d.scheduleHistoryMax); err != nil {
 		return daemonrpc.Response{Error: "parse manifest: " + err.Error()}
 	}
+	if unknown := m.UnknownKeys(); d.refuseUnknownKeys && len(unknown) > 0 {
+		return daemonrpc.Response{Error: "apply manifest: keys this release does not know: " +
+			strings.Join(unknown, "; ") + "; nothing was applied (team_file_unknown_keys is refuse)"}
+	}
 	// A prune with no source to own the teams is refused before anything is
 	// stored.
 	if p.Prune && strings.TrimSpace(p.ManifestSource) == "" {
@@ -1919,7 +1940,7 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 	out := map[string]any{
 		"status":     "applied",
 		"workspace":  m.Workspace.Name,
-		"advisories": append(append(append(workDirAdvisories, advisories...), scheduleAdvisories...), backlogAdvisories...),
+		"advisories": append(append(append(append(workDirAdvisories, advisories...), scheduleAdvisories...), backlogAdvisories...), unknownKeyNotes(m)...),
 		// Sessions of the applied teams still on an older runtime than their
 		// role's. Information, not a warning: under operator ruling D4 this
 		// is the normal state right after an apply.
@@ -2003,7 +2024,7 @@ func (d *Daemon) handleGet(params json.RawMessage) daemonrpc.Response {
 	case "budgets":
 		result = d.budgetRows()
 	case "failovers":
-		result = d.store.ListFailoverViews()
+		result = d.failoverViews()
 	case "account-logins":
 		result = d.accountLogins(time.Now().UTC())
 	case "keychain-access":
@@ -2073,6 +2094,8 @@ func (d *Daemon) handleDescribe(params json.RawMessage) daemonrpc.Response {
 		}
 	case "team":
 		result, err = d.describeTeam(p.Name)
+	case "failover":
+		result, err = d.describeFailover(p.Name)
 	case "workspace":
 		result, err = d.store.GetWorkspace(p.Name)
 	case "endpoint":
@@ -2182,14 +2205,19 @@ func (d *Daemon) handleScale(params json.RawMessage) daemonrpc.Response {
 	// instead of "role not found". The scan reads the snapshot GetTeam
 	// already returned.
 	old := -1
+	var unknown []string
 	for _, r := range t.Roles {
 		if r.Name == p.Role {
-			old = r.Replicas
+			old, unknown = r.Replicas, r.UnknownKeys
 			break
 		}
 	}
 	if old < 0 {
 		return daemonrpc.Response{Error: fmt.Sprintf("role %s not found in team %s", p.Role, p.TeamKey)}
+	}
+	// Nothing could bring back a seat a scale-down of a held role ended.
+	if len(unknown) > 0 && p.Replicas < old {
+		return daemonrpc.Response{Error: fmt.Sprintf("team %s: role %s is held for keys this release does not know (%s); it cannot be scaled down", p.TeamKey, p.Role, strings.Join(unknown, ", "))}
 	}
 
 	// Structural validity first, before admission and before anything

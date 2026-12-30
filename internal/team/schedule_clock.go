@@ -52,6 +52,10 @@ func (c *Controller) stepScheduleClock(t *api.Team, role *api.Role, now time.Tim
 	if m := t.Hibernate; m != nil && m.State == api.HibernateHibernated && m.Covers(role.Name) {
 		return
 	}
+	// A held role's clock starts nothing and replaces no run.
+	if heldForKeys(role) {
+		return
+	}
 	key := t.Workspace + "/" + t.Name + "/" + role.Name
 	var live []string
 	for _, s := range c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role.Name) {

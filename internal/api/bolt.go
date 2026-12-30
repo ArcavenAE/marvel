@@ -297,6 +297,10 @@ func (s *Store) rehydrate() error {
 			// never launches, and its siblings load as before. A re-apply of a
 			// valid manifest replaces the role and clears the mark.
 			for i := range t.Roles {
+				if len(t.Roles[i].UnknownKeys) > 0 {
+					log.Printf("rehydrate: team %s role %s is held: %s", t.Key(), t.Roles[i].Name, t.Roles[i].Held)
+					continue
+				}
 				if why := StoredScheduleRefusal(t.Roles[i]); why != "" {
 					t.Roles[i].Held = why
 					log.Printf("rehydrate: team %s role %s is a stored scheduled role refused now and is held: %s", t.Key(), t.Roles[i].Name, why)

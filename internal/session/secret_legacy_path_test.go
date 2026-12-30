@@ -1,8 +1,6 @@
 package session
 
 import (
-	"bytes"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -360,9 +358,7 @@ func TestALegacyTokenFileIsNeverWrittenInPlace(t *testing.T) {
 // The condition is logged when it changes, not on every pass (the comment on
 // setRepairFailed). A standing token-not-held logged each 2 s pass until now.
 func TestAStandingRepairConditionIsLoggedOnceNotOnEveryPass(t *testing.T) {
-	var buf bytes.Buffer
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	buf := captureLog(t)
 	mgr := busTokenManager(t)
 	_, tokenPath, _ := liveSeat(t, mgr, false) // only the token's hash is held
 	purge(t, tokenPath)

@@ -100,6 +100,6 @@ shim never retries and never reports a story done.
 
 ## Not here
 
-Live tests 1 and 2 (section 4) run on the probe host and wait on the host
-ruling (section 0.1, R3). The protocol file records the pack hash, the patch
+Live tests 1 and 2 (section 4) run on the probe host. The host is ruled,
+and they wait on its three checks being recorded as passed (section 0.1, R3). The protocol file records the pack hash, the patch
 hash and the arm-b counter in use; this directory does not write it.
