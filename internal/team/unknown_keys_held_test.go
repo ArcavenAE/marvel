@@ -135,7 +135,7 @@ func TestAHeldRoleKeepsItsExcessSeats(t *testing.T) {
 	}
 }
 
-func TestAStandingReplacementOfAHeldRoleIsDroppedAndEndsNoSeat(t *testing.T) {
+func TestAStandingReplacementOfAHeldRoleIsKeptAndEndsNoSeat(t *testing.T) {
 	f, seats := heldFixture(t, "held-pair", maxAgeRole(""), 2)
 	pair := api.Replacement{
 		Predecessor: seats[0].Key(), Successor: seats[1].Key(), Role: testShiftRole,
@@ -147,8 +147,8 @@ func TestAStandingReplacementOfAHeldRoleIsDroppedAndEndsNoSeat(t *testing.T) {
 	f.ctrl.advanceReplacement(&tm, &tm.Roles[0], pair)
 	f.ctrl.mu.Unlock()
 	f.wantSeats(seats)
-	if got := f.held().Replacements; len(got) != 0 {
-		t.Errorf("replacements = %v, want the held role's entry dropped", got)
+	if got := f.held().Replacements; len(got) != 1 {
+		t.Errorf("replacements = %v, want the held role's entry kept", got)
 	}
 }
 
@@ -334,6 +334,10 @@ func TestAPruneEndsAStandingPairOfAHeldRole(t *testing.T) {
 			t.Errorf("seat %s is still there, want the prune to end it", s.Key())
 		}
 	}
+	f.movePairs()
+	if got := f.held().Replacements; len(got) != 0 {
+		t.Errorf("replacements after the prune = %v, want none", got)
+	}
 }
 
 func TestAHealthyRoleStillShiftsBesideAHeldPair(t *testing.T) {
@@ -380,5 +384,60 @@ func TestAWakeDoesNotWaitOnAHeldRole(t *testing.T) {
 	}
 	if msg := f.only(events.KindTeamWoken).Message; !strings.Contains(msg, testShiftRole) {
 		t.Errorf("woken message = %q, want the held role named", msg)
+	}
+}
+
+// holdThenEnd ticks a held role with a standing pair, then ends the hold. The
+// successor starts in state.
+func holdThenEnd(t *testing.T, ws string, state api.SessionState) (*listFixture, api.Session, api.Session) {
+	t.Helper()
+	f, seats := heldFixture(t, ws, maxAgeRole(""), 1)
+	succ := api.Session{
+		Name: "squad-" + testShiftRole + "-g1-1", Workspace: ws, Team: "squad",
+		Role: testShiftRole, Generation: 1, State: state, CreatedAt: f.clock.Now(),
+	}
+	f.update(func(tm *api.Team) { tm.Roles[0].Held, tm.Roles[0].UnknownKeys = "", nil })
+	seedSession(t, f.store, succ)
+	f.update(func(tm *api.Team) {
+		tm.Roles[0].Held, tm.Roles[0].UnknownKeys = "unknown key", []string{"Library"}
+		tm.Replacements = map[string]api.Replacement{seats[0].Key(): {
+			Predecessor: seats[0].Key(), Successor: succ.Key(), Role: testShiftRole,
+			Cause: api.ShiftTriggerMaxAge, StartedAt: f.clock.Now(),
+		}}
+	})
+	f.movePairs()
+	f.ticks(1)
+	if got := f.held().Replacements; len(got) != 1 {
+		t.Errorf("replacements while held = %v, want the entry kept", got)
+	}
+	f.update(func(tm *api.Team) { tm.Roles[0].Held, tm.Roles[0].UnknownKeys = "", nil })
+	f.movePairs()
+	f.ticks(1)
+	return f, seats[0], succ
+}
+
+func TestAHoldEndingOnAnUnreadySuccessorKeepsTheOldSeat(t *testing.T) {
+	f, old, succ := holdThenEnd(t, "held-unready", api.SessionPending)
+	if _, ok := f.held().Retiring[old.Key()]; ok {
+		t.Error("the old seat is retiring, want it kept while its successor is not ready")
+	}
+	f.clock.Advance(24 * time.Hour)
+	f.movePairs()
+	if _, err := f.store.GetSession(succ.Key()); err == nil {
+		t.Error("the unready successor is still there past the shift timeout")
+	}
+	if _, err := f.store.GetSession(old.Key()); err != nil {
+		t.Errorf("the old seat is gone: %v", err)
+	}
+}
+
+func TestAHoldEndingOnAReadySuccessorEndsTheOldSeat(t *testing.T) {
+	f, old, succ := holdThenEnd(t, "held-ready", api.SessionRunning)
+	f.movePairs()
+	if _, err := f.store.GetSession(old.Key()); err == nil {
+		t.Error("the old seat is still there, want the replacement to finish")
+	}
+	if _, err := f.store.GetSession(succ.Key()); err != nil {
+		t.Errorf("the new seat is gone: %v", err)
 	}
 }

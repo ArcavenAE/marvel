@@ -172,3 +172,10 @@ func TestAnApplyNamesTheRoleItKeptAsStored(t *testing.T) {
 		}
 	}
 }
+
+// YAML reads a bare number as a number, and the decoder still takes it as a name.
+func TestANumericNameIsReadAsTheName(t *testing.T) {
+	if got := nameOf(map[string]any{"name": 7}); got != "7" {
+		t.Errorf("name = %q, want 7", got)
+	}
+}
