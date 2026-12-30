@@ -79,6 +79,9 @@ const DefaultLogBufferLines = 10000
 
 // Daemon is the marvel daemon.
 type Daemon struct {
+	// refuseUnknownKeys makes an apply reject a team file with a key this
+	// release does not know. Off means report.
+	refuseUnknownKeys bool
 	keychainProbeState
 	// timing holds the timing histograms and the overrun throttle.
 	timing *timing.Registry

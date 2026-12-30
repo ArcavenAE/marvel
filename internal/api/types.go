@@ -1036,6 +1036,9 @@ type Role struct {
 	// start and never written: json:"-" keeps it out of the stored row and the
 	// team's JSON.
 	Held string `toml:"-" json:"-"`
+	// UnknownKeys names the keys of a stored role that this release does not
+	// know.
+	UnknownKeys []string `toml:"-" json:"-"`
 	// MaxRestarts caps the number of restarts for any single replica
 	// slot in this role before the reconciler gives up and leaves the
 	// session in SessionFailed. Zero means unlimited; negative values

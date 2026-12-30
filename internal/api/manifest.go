@@ -388,6 +388,10 @@ func ParseManifestBytes(data []byte) (*Manifest, error) {
 	return validateManifest(ym)
 }
 
+// UnknownKeys names the team and role keys of the file that this release does
+// not know.
+func (m *Manifest) UnknownKeys() []string { return nil }
+
 func parseManifestYAML(data []byte) (*Manifest, error) {
 	m, err := unmarshalManifestYAML(data)
 	if err != nil {
