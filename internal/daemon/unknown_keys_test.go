@@ -1,6 +1,10 @@
 package daemon
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -39,5 +43,68 @@ func TestDescribeNamesARoleHeldForAnUnknownKey(t *testing.T) {
 	}})
 	if len(got) != 1 || got[0].Role != "new" || got[0].Type != "UnknownKeys" || !strings.Contains(got[0].Message, "Library") {
 		t.Errorf("conditions = %+v, want one UnknownKeys condition naming the role and key", got)
+	}
+}
+
+// teamWithUnknownKey stores a team as a newer release would have written it.
+func teamWithUnknownKey(t *testing.T, d *Daemon) {
+	t.Helper()
+	if err := d.store.CreateWorkspace(&api.Workspace{Name: "ws"}); err != nil {
+		t.Fatal(err)
+	}
+	var tm api.Team
+	row := `{"Name":"crew","Workspace":"ws","Company":"c","Roles":[{"Name":"worker","Library":"l","Replicas":0}]}`
+	if err := json.Unmarshal([]byte(row), &tm); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.store.CreateTeam(&tm); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// marvel doctor reads teams over this RPC, so the names have to arrive.
+func TestGetTeamsCarriesUnknownKeys(t *testing.T) {
+	d := newHandlerDaemon(t)
+	teamWithUnknownKey(t, d)
+	resp := d.handleGet(mustMarshal(t, daemonrpc.GetParams{ResourceType: "teams"}))
+	var teams []api.Team
+	if err := json.Unmarshal(resp.Result, &teams); err != nil || len(teams) != 1 {
+		t.Fatalf("get teams = %s %s", resp.Result, resp.Error)
+	}
+	if !slices.Contains(teams[0].UnknownKeys, "Company") || !slices.Contains(teams[0].Roles[0].UnknownKeys, "Library") || teams[0].Roles[0].Held == "" {
+		t.Errorf("team = %v, role = %v held %q, want both keys and the hold", teams[0].UnknownKeys, teams[0].Roles[0].UnknownKeys, teams[0].Roles[0].Held)
+	}
+}
+
+func TestApplyPrintsTheTeamKeysItRemoved(t *testing.T) {
+	d := newHandlerDaemon(t)
+	teamWithUnknownKey(t, d)
+	manifest := strings.Replace(unknownKeyManifest, "frobnicate = true\n", "", 1)
+	resp := d.handleApply(mustMarshal(t, daemonrpc.ApplyParams{ManifestData: []byte(manifest)}))
+	if resp.Error != "" {
+		t.Fatal(resp.Error)
+	}
+	if !strings.Contains(string(resp.Result), "Company") {
+		t.Errorf("apply result = %s, want the removed team key named", resp.Result)
+	}
+}
+
+func TestTheHostSettingReachesApply(t *testing.T) {
+	const sock = "/tmp/m-unknown.sock"
+	for value, want := range map[string]bool{"report": false, "refuse": true} {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		if err := os.MkdirAll(filepath.Join(home, ".marvel"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		yaml := "clusters:\n  - name: mine\n    socket: " + sock + "\n    team_file_unknown_keys: " + value + "\n"
+		if err := os.WriteFile(filepath.Join(home, ".marvel", "config.yaml"), []byte(yaml), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		d := &Daemon{refuseUnknownKeys: !want}
+		d.loadUnknownKeys(sock)
+		if d.refuseUnknownKeys != want {
+			t.Errorf("%s: refuse = %v, want %v", value, d.refuseUnknownKeys, want)
+		}
 	}
 }

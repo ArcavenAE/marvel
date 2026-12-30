@@ -345,6 +345,9 @@ type Cluster struct {
 	// ScheduleHistoryMax caps schedule.history on any role this cluster
 	// applies.
 	ScheduleHistoryMax int `yaml:"schedule_history_max,omitempty"`
+	// TeamFileUnknownKeys is what apply does with a team file key this release
+	// does not know: "report" (the default) or "refuse".
+	TeamFileUnknownKeys string `yaml:"team_file_unknown_keys,omitempty"`
 	// ResumeOnBoot and ResumeOnBootWithin are the cluster's resume-on-boot
 	// setting and its freshness window (docs/design/resume-on-boot.md section
 	// 2.5). Read them through ResumeOnBootEnabled and ResumeOnBootWindow.

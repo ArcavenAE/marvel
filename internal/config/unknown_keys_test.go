@@ -34,3 +34,31 @@ func TestSaveKeepsKeysItDoesNotKnow(t *testing.T) {
 		}
 	}
 }
+
+// A removed cluster stays removed, and the kept one keeps its own keys.
+func TestSaveKeepsUnknownKeysWithTheirCluster(t *testing.T) {
+	t.Setenv("MARVEL_HOME", t.TempDir())
+	path, err := configPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := "current_cluster: a\nclusters:\n  - name: a\n    of_a: 1\n  - name: b\n    of_b: 2\n"
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.CurrentCluster, cfg.Clusters = "b", cfg.Clusters[1:]
+	if err := Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "of_b") || strings.Contains(string(b), "of_a") {
+		t.Errorf("saved config = %s, want of_b kept and of_a gone with its cluster", b)
+	}
+}
