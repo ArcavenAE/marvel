@@ -135,6 +135,12 @@ def read_otel(path):
                     if v is not None and not (ledger.is_number(v) and ledger.is_finite(v) and v >= 0):
                         raise InputError("otel_bad_tokens", "%s line %d: %s is not a count"
                                          % (os.path.basename(path), n, k))
+                    if isinstance(v, float):
+                        raise InputError("otel_bad_tokens", "%s line %d: %s is not a whole number"
+                                         % (os.path.basename(path), n, k))
+                    if v is not None and v > ledger.MAX_TOKENS:
+                        raise InputError("otel_bad_tokens", "%s line %d: %s is above %d"
+                                         % (os.path.basename(path), n, k, ledger.MAX_TOKENS))
                 events.append(e)
     return events
 

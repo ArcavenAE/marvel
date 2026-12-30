@@ -26,6 +26,7 @@ ONE_HOUR_SHARE_LIMIT = 0.001  # the pin in brief section 6: under 0.1%
 # <synthetic> marks a record Claude Code wrote itself, such as for a failed request
 SYNTHETIC = "<synthetic>"
 LEFT_OUT = "<synthetic, left out>"  # one whose usage shows nothing to price
+MAX_TOKENS = 1_000_000_000  # no one request comes near this; a larger count is a fault
 KNOWN_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
 
 
@@ -66,8 +67,12 @@ def bad_usage(usage, synthetic):
     if any(v is not None and not (is_number(v) and is_finite(v)) for v in counts) or (
             synthetic and not all(is_finite(n) for n in numbers(usage))):
         return "a token count that is not a number"
+    if any(isinstance(v, float) for v in counts):
+        return "a token count that is not a whole number"
     if any(v is not None and v < 0 for v in counts) or (synthetic and any(n < 0 for n in numbers(usage))):
         return "a negative number"
+    if any(v is not None and v > MAX_TOKENS for v in counts):
+        return "a token count above %d" % MAX_TOKENS
     return None
 
 
@@ -108,9 +113,8 @@ def tokens_of(usage):
     if isinstance(split, dict) and "ephemeral_5m_input_tokens" in split:
         w1 = split.get("ephemeral_1h_input_tokens", 0) or 0
         w5 = split["ephemeral_5m_input_tokens"] or 0
-        # a 1-hour count above the total: taking it from the total would leave a negative 5-minute
-        # count, so the split is kept as recorded
-        if w5 + w1 != total_w and w1 <= total_w:
+        # only a split that adds up to less than the total is filled; a larger one is kept as recorded
+        if w5 + w1 < total_w:
             unsplit = True
             w5 = total_w - w1
     else:

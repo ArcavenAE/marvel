@@ -111,8 +111,11 @@ These are readings, not rulings. Each is a line in `ledger.py` or `meter.py`.
   copy are merged, since one API message can span several transcript records.
 - **A write with no 5-minute/1-hour split** is kept as 5-minute and listed
   under `unsplit_writes`.
-- **A 1-hour write count above the write total** is kept with the split as recorded, so the
-  5-minute count is never negative.
+- **A split that does not add up to the write total.** One that adds up to more is kept as
+  recorded. One that adds up to less has the 5-minute count filled from the total and is listed
+  under `unsplit_writes`.
+- **Token counts** must be whole numbers from 0 to 1,000,000,000. A fraction, a float or a larger
+  number refuses the run by name, in a transcript or in OTEL.
 - **OTEL-only pricing.** OTEL has no write split, so creation tokens are
   priced at the 5-minute rate.
 - **Reconcile.** Per class (input, creation, read, output), main thread and
