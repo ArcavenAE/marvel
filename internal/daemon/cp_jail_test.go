@@ -698,3 +698,69 @@ func TestCPJailRefusesARootThatIsNotAbsolute(t *testing.T) {
 		t.Errorf("detail %q does not name an owner-listed root that is not absolute", r.Detail)
 	}
 }
+
+// cp never writes into a library folder: the company store, which marvel lists
+// itself, or an installed library folder, which the owner lists. Both are kept
+// out whether the jail or the folder is reached by path or through a link.
+func TestCPJailKeepsOutOfLibraryFolders(t *testing.T) {
+	kinds := map[string]func(f *jailFixture, library string) error{
+		"company store": func(f *jailFixture, library string) error {
+			f.roots = []cpRoot{{Class: "company store", Path: library}}
+			_, err := f.open()
+			return err
+		},
+		"installed library": func(f *jailFixture, library string) error {
+			_, err := f.open(library)
+			return err
+		},
+	}
+	// Each case sets the jail and returns the folder as it is listed.
+	cases := map[string]struct {
+		rule  string
+		setUp func(f *jailFixture, library string) string
+	}{
+		"the jail is inside the folder": {"C12", func(f *jailFixture, library string) string {
+			f.jail = filepath.Join(library, "pack")
+			return library
+		}},
+		"the jail holds the folder": {"C12", func(f *jailFixture, library string) string {
+			f.jail = f.base
+			return library
+		}},
+		"the jail is a link into the folder": {"C5", func(f *jailFixture, library string) string {
+			f.jail = filepath.Join(f.base, "link")
+			f.must(os.Symlink(filepath.Join(library, "pack"), f.jail))
+			return library
+		}},
+		"the jail is under a link into the folder": {"C5", func(f *jailFixture, library string) string {
+			alias := filepath.Join(f.base, "alias")
+			f.must(os.Symlink(library, alias))
+			f.jail = filepath.Join(alias, "pack")
+			return library
+		}},
+		"the folder is a link to a directory inside the jail": {"C12", func(f *jailFixture, _ string) string {
+			inside := filepath.Join(f.jail, "library")
+			f.must(os.Mkdir(inside, 0o755))
+			alias := filepath.Join(f.base, "alias")
+			f.must(os.Symlink(inside, alias))
+			return alias
+		}},
+		"the folder is a link to a directory holding the jail": {"C12", func(f *jailFixture, library string) string {
+			f.jail = filepath.Join(library, "pack")
+			alias := filepath.Join(f.base, "alias")
+			f.must(os.Symlink(library, alias))
+			return alias
+		}},
+	}
+	for kind, open := range kinds {
+		for name, c := range cases {
+			t.Run(kind+"/"+name, func(t *testing.T) {
+				f := newJailFixture(t)
+				library := filepath.Join(f.base, "library")
+				f.must(os.MkdirAll(filepath.Join(library, "pack"), 0o755))
+				listed := c.setUp(f, library)
+				wantRule(t, open(f, listed), c.rule)
+			})
+		}
+	}
+}
