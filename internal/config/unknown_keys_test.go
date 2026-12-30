@@ -62,3 +62,32 @@ func TestSaveKeepsUnknownKeysWithTheirCluster(t *testing.T) {
 		t.Errorf("saved config = %s, want of_b kept and of_a gone with its cluster", b)
 	}
 }
+
+// seat_env writes itself through its own type, which must not drop a key.
+func TestSaveKeepsAnUnknownSeatEnvKey(t *testing.T) {
+	t.Setenv("MARVEL_HOME", t.TempDir())
+	path, err := configPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := "clusters:\n  - name: local\n    seat_env:\n      unset: [FOO]\n      path_append: [/opt/bin]\ncurrent_cluster: local\n"
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"FOO", "path_append", "/opt/bin"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("saved config lost %s:\n%s", want, b)
+		}
+	}
+}
