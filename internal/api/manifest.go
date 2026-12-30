@@ -65,6 +65,10 @@ type Manifest struct {
 	// Failovers says when a team moves between accounts (I-1076 FO3). Parsed,
 	// validated and stored; nothing acts on it yet.
 	Failovers []ManifestFailover `toml:"failover" yaml:"failovers"`
+	// unknown and removed back UnknownKeys and RemovedKeys.
+	unknown []string
+	removed []string
+	kept    []string
 }
 
 // ManifestPolicy is a policy section of a manifest — a named Claude Code
@@ -409,6 +413,7 @@ func unmarshalManifestYAML(data []byte) (*Manifest, error) {
 	if err := yaml.Unmarshal(data, &m); err != nil {
 		return nil, fmt.Errorf("parse yaml manifest: %w", err)
 	}
+	var err error
 	var probe replicasProbe
 	if err := yaml.Unmarshal(data, &probe); err == nil {
 		probe.mark(&m)
@@ -416,6 +421,13 @@ func unmarshalManifestYAML(data []byte) (*Manifest, error) {
 	var shiftProbe shiftKeysProbe
 	if err := yaml.Unmarshal(data, &shiftProbe); err == nil {
 		shiftProbe.mark(&m)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("parse yaml manifest: read its unknown keys: %w", err)
+	}
+	if m.unknown, err = unknownManifestKeys(doc, "yaml", m.Teams); err != nil {
+		return nil, fmt.Errorf("parse yaml manifest: %w", err)
 	}
 	return &m, nil
 }
@@ -443,6 +455,13 @@ func unmarshalManifestTOML(data []byte) (*Manifest, error) {
 	var shiftProbe shiftKeysProbe
 	if err := toml.Unmarshal(data, &shiftProbe); err == nil {
 		shiftProbe.mark(&m)
+	}
+	var doc map[string]any
+	if err := toml.Unmarshal(data, &doc); err != nil {
+		return nil, fmt.Errorf("parse toml manifest: read its unknown keys: %w", err)
+	}
+	if m.unknown, err = unknownManifestKeys(doc, "toml", m.Teams); err != nil {
+		return nil, fmt.Errorf("parse toml manifest: %w", err)
 	}
 	return &m, nil
 }
@@ -1245,6 +1264,7 @@ func (m *Manifest) Apply(store *Store) error {
 // sweep under one lock hold, after the team loop succeeds.
 func (m *Manifest) ApplyFrom(store *Store, source string) error {
 	now := time.Now().UTC()
+	m.removed = nil
 	// A policy whose scope meets another of the same manifest is refused at
 	// parse, in validateFailovers. A policy that another manifest source
 	// declares or holds the scope of is refused here, before anything is
@@ -1469,7 +1489,10 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 		// edited role list takes effect — the worst available split.
 		if _, err := store.GetTeam(team.Key()); err == nil {
 			if err := store.UpdateTeam(team.Key(), func(live *Team) error {
-				live.Roles = roles
+				for _, k := range live.dropUnknown() {
+					m.removed = append(m.removed, team.Key()+": "+k)
+				}
+				live.Roles = m.keepHolds(team, live.Roles, roles)
 				live.Budget = budget
 				live.ResumeOnBoot = cloneBoolPtr(mt.ResumeOnBoot)
 				live.Claims = claim(live.Claims, source, now)

@@ -26,6 +26,9 @@ type SeatEnv struct {
 	// declare it; a manifest names a need and never a value. Left out, it maps bd
 	// to BEADS_DOLT_PASSWORD; an empty map (secrets: {}) opts out.
 	Secrets map[string]string `yaml:"secrets,omitempty"`
+	// Extra keeps the keys this release does not know, so Save writes them
+	// back.
+	Extra map[string]any `yaml:",inline"`
 }
 
 // seatEnvYAML is SeatEnv as it is written. Secrets is a pointer so an absent map
@@ -35,12 +38,13 @@ type seatEnvYAML struct {
 	PathPrepend []string           `yaml:"path_prepend,omitempty"`
 	Unset       []string           `yaml:"unset,omitempty"`
 	Secrets     *map[string]string `yaml:"secrets,omitempty"`
+	Extra       map[string]any     `yaml:",inline"`
 }
 
 // MarshalYAML writes a nil Secrets as no key and an empty, non-nil Secrets as
 // `secrets: {}`, so a save does not turn an opt-out back into the default.
 func (s SeatEnv) MarshalYAML() (any, error) {
-	out := seatEnvYAML{PathPrepend: s.PathPrepend, Unset: s.Unset}
+	out := seatEnvYAML{PathPrepend: s.PathPrepend, Unset: s.Unset, Extra: s.Extra}
 	if s.Secrets != nil {
 		out.Secrets = &s.Secrets
 	}

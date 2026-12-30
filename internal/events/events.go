@@ -307,6 +307,9 @@ const (
 	// surface, not judge — but the event lets an operator or a test tell the
 	// two apart, which len(oldGen)==0 alone could not. See aae-orc-094e.
 	KindShiftDrainedEmpty Kind = "team.shift-drained-empty"
+	// KindRoleHeld records that a role is held for stored keys this release
+	// does not know, once per hold.
+	KindRoleHeld Kind = "role.held"
 	// KindTeamPruned records a team marvel work --prune deleted, with the
 	// manifest source whose prune it was (docs/design/work-prune.md
 	// section 5).
@@ -705,6 +708,7 @@ var allKinds = []Kind{
 	KindHandoffPutRefused,
 	KindShiftRoleReady,
 	KindShiftDrainedEmpty,
+	KindRoleHeld,
 	KindTeamPruned,
 	KindSessionRetired,
 	KindRoleSaturated,

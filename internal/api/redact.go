@@ -259,6 +259,14 @@ func redactValue(v reflect.Value) reflect.Value {
 				out.Field(i).Set(redactValue(v.Field(i)))
 			}
 		}
+		// A key this release does not know may hold anything, so its value
+		// never leaves. raw is dropped, or the role would be sent as stored.
+		switch x := out.Addr().Interface().(type) {
+		case *Role:
+			x.extra, x.raw = redactExtras(x.extra), nil
+		case *Team:
+			x.extra = redactExtras(x.extra)
+		}
 		return out
 	}
 	return v

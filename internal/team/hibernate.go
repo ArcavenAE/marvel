@@ -82,6 +82,11 @@ func (c *Controller) Hibernate(teamKey string, opt HibernateOptions) (HibernateR
 			return HibernateReport{}, fmt.Errorf("%w: team %s has no role %q", ErrHibernateRefused, teamKey, name)
 		}
 	}
+	for _, r := range t.Roles {
+		if (len(opt.Roles) == 0 || slices.Contains(opt.Roles, r.Name)) && heldForKeys(&r) {
+			return HibernateReport{}, fmt.Errorf("%w: role %s is held for keys this release does not know (%s); its seats could not be started again", ErrHibernateRefused, r.Name, strings.Join(r.UnknownKeys, ", "))
+		}
+	}
 	now := c.nowUTC()
 	if err := c.store.UpdateTeam(teamKey, func(live *api.Team) error {
 		roles := api.HibernateRolesAfter(live.Hibernate, opt.Roles)
@@ -140,7 +145,7 @@ func (c *Controller) advanceHibernate(t *api.Team, now time.Time) {
 func (c *Controller) coveredRoles(t *api.Team) (workers, supervisors []*api.Role) {
 	for i := range t.Roles {
 		role := &t.Roles[i]
-		if !t.Hibernate.Covers(role.Name) {
+		if !t.Hibernate.Covers(role.Name) || heldForKeys(role) {
 			continue
 		}
 		if api.IsSupervisorRole(*role) {
@@ -329,6 +334,10 @@ func (c *Controller) advanceHibernateRequest(t *api.Team, req api.ShiftRequest, 
 	role := roleOf(t, sess.Role)
 	if role == nil {
 		c.dropHibernateRequest(t, req.Session)
+		return
+	}
+	// The request stays, so the seat can still be ended by name.
+	if heldForKeys(role) {
 		return
 	}
 	rr := withShift(role)
@@ -583,10 +592,15 @@ func aliveSeats(t *api.Team, role string, rows []api.Session) int {
 // advanceWake clears the mark once every covered role has its replicas alive,
 // and says what the wake did. Caller holds c.mu.
 func (c *Controller) advanceWake(t *api.Team) {
-	var notUp []string
+	var notUp, held []string
 	for i := range t.Roles {
 		role := &t.Roles[i]
 		if !t.Hibernate.Covers(role.Name) {
+			continue
+		}
+		// A held role starts nothing, so the wake cannot wait for its seats.
+		if heldForKeys(role) {
+			held = append(held, role.Name)
 			continue
 		}
 		if aliveSeats(t, role.Name, c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role.Name)) < t.DesiredReplicas(role) {
@@ -616,6 +630,10 @@ func (c *Controller) advanceWake(t *api.Team) {
 	sev := events.SeverityInfo
 	if len(notUp) > 0 {
 		msg += "; supervisor not up by its health timeout: " + strings.Join(notUp, ", ")
+		sev = events.SeverityWarning
+	}
+	if len(held) > 0 {
+		msg += "; held for unknown keys and not started: " + strings.Join(held, ", ")
 		sev = events.SeverityWarning
 	}
 	delete(c.hibernateSaid, t.Key())

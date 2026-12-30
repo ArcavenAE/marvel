@@ -79,6 +79,9 @@ const DefaultLogBufferLines = 10000
 
 // Daemon is the marvel daemon.
 type Daemon struct {
+	// refuseUnknownKeys makes an apply reject a team file with a key this
+	// release does not know. Off means report.
+	refuseUnknownKeys bool
 	keychainProbeState
 	// timing holds the timing histograms and the overrun throttle.
 	timing *timing.Registry
@@ -851,6 +854,7 @@ func (d *Daemon) Start(socketPath string) (err error) {
 	d.loadHostVitals(socketPath)
 	d.loadCredentialReveal(socketPath)
 	d.loadRemoteAttach(socketPath)
+	d.loadUnknownKeys(socketPath)
 	d.loadAccountWarn(socketPath)
 	d.loadSeatEnv(socketPath)
 	d.loadLoginExpiry(socketPath)
@@ -1683,6 +1687,10 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 	if err := api.ScheduleHistoryCap(m, d.scheduleHistoryMax); err != nil {
 		return daemonrpc.Response{Error: "parse manifest: " + err.Error()}
 	}
+	if unknown := m.UnknownKeys(); d.refuseUnknownKeys && len(unknown) > 0 {
+		return daemonrpc.Response{Error: "apply manifest: keys this release does not know: " +
+			strings.Join(unknown, "; ") + "; nothing was applied (team_file_unknown_keys is refuse)"}
+	}
 	// A prune with no source to own the teams is refused before anything is
 	// stored.
 	if p.Prune && strings.TrimSpace(p.ManifestSource) == "" {
@@ -1932,7 +1940,7 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 	out := map[string]any{
 		"status":     "applied",
 		"workspace":  m.Workspace.Name,
-		"advisories": append(append(append(workDirAdvisories, advisories...), scheduleAdvisories...), backlogAdvisories...),
+		"advisories": append(append(append(append(workDirAdvisories, advisories...), scheduleAdvisories...), backlogAdvisories...), unknownKeyNotes(m)...),
 		// Sessions of the applied teams still on an older runtime than their
 		// role's. Information, not a warning: under operator ruling D4 this
 		// is the normal state right after an apply.
@@ -2197,14 +2205,19 @@ func (d *Daemon) handleScale(params json.RawMessage) daemonrpc.Response {
 	// instead of "role not found". The scan reads the snapshot GetTeam
 	// already returned.
 	old := -1
+	var unknown []string
 	for _, r := range t.Roles {
 		if r.Name == p.Role {
-			old = r.Replicas
+			old, unknown = r.Replicas, r.UnknownKeys
 			break
 		}
 	}
 	if old < 0 {
 		return daemonrpc.Response{Error: fmt.Sprintf("role %s not found in team %s", p.Role, p.TeamKey)}
+	}
+	// Nothing could bring back a seat a scale-down of a held role ended.
+	if len(unknown) > 0 && p.Replicas < old {
+		return daemonrpc.Response{Error: fmt.Sprintf("team %s: role %s is held for keys this release does not know (%s); it cannot be scaled down", p.TeamKey, p.Role, strings.Join(unknown, ", "))}
 	}
 
 	// Structural validity first, before admission and before anything
