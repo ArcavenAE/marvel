@@ -51,10 +51,13 @@ An older daemon and a failed read look the same to the client, so no view says "
 
 A hash of the **boot id**: `kern.bootsessionuuid` on macOS, `/proc/sys/kernel/random/boot_id` on Linux. It is random, the same for every process under one kernel, and new at each boot. It is not a permanent machine id, and no name in the code or output calls it one.
 
+**Decided:** director, 2026-12-30. Part C may group by the hashed boot id. **The cost:** marvel cannot use it to recognize a computer across restarts. After a reboot the same computer has a new id, so nothing may store the id or compare it with an earlier one. A later feature that must know a computer over time needs its own identifier and its own decision.
+
 | | Boot id (chosen) | Hardware id |
 |---|---|---|
 | Fits the need | yes: only running daemons are compared, and none outlives a reboot | yes |
 | Links pasted output | until the next reboot | for the life of the computer |
+| Recognizes a computer after a restart | no | yes |
 | macOS read | a named sysctl | a raw system call number, or cgo, which release builds turn off |
 | Linux read | a file marvel already reads (`internal/childproof`) | `/etc/machine-id`, which cloned machines can share |
 
@@ -159,7 +162,7 @@ Additive on the wire: older clients and older daemons keep working, and existing
 
 ## 6. Choices and dissent
 
-- **Boot id, not a permanent id:** 4 of 4. The request behind this work said "a stable machine id", so this choice needs a yes from whoever asked before C is built. A and B do not depend on it.
+- **Boot id, not a permanent id:** 4 of 4. The request behind this work said "a stable machine id", so the choice was put to director, who allowed it on 2026-12-30 (section 3.1).
 - **Name on the envelope:** 4 of 4 in the last round, after a 2 to 2 split. The other option was one more call per cluster.
 - **One copy of the name:** 3 of 4. The security panelist would also keep it in the snapshot, so that the JSON is the daemon's own words.
 - **Never print the id:** 4 of 4, after two panelists first wanted it in JSON.
