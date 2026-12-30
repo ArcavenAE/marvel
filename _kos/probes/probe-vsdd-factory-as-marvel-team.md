@@ -1,6 +1,6 @@
 # Probe brief: vsdd-factory as a marvel team, one session per parallel branch
 
-**Status:** proposed; the operator ruled its open decisions on 2026-10-15 and the probe host on 2026-10-16, on a condition (s0.1, R3). No pilot or series run has started; the step-0 reads are in `vsdd-probe-protocol.md`.
+**Status:** proposed; the operator ruled its open decisions on 2026-10-15 and the probe host on 2026-10-16, on a condition (s0.1, R3). No pilot or series run has started. `vsdd-probe-protocol.md` holds the step-0 reads and records one step-0 smoke run on 2026-11-20, which made model requests.
 **Question:** `_kos/nodes/frontier/question-vsdd-factory-as-marvel-team.yaml`
 **Idea:** `_kos/ideas/vsdd-factory-as-marvel-team-pack.md`
 **Origin:** the operator's idea, worked by a twelve-seat design party on 2026-10-14. Every cite below was checked by one command during that party.
@@ -25,13 +25,13 @@
 
 ## 0.1 Operator rulings
 
-The operator ruled on 2026-10-15, and on R3, the probe host, on 2026-10-16. R3 holds only if three checks on the host pass. No step on either track spends on models before R3 is ruled: M3 is track M's first model spend, and B2 is track B's.
+The operator ruled on 2026-10-15, and on R3, the probe host, on 2026-10-16. R3 holds only if three checks on the host pass. No step on either track spends on models until those three checks are recorded as passed, with the date of each, in the `probe host` row of `vsdd-probe-protocol.md`, section 2. M3 is track M's first model spend, and B2 is track B's. The checks need no model request: the signing check is one signed commit made unattended on the host, and S15 repeats it from a branch seat during M3. The step-0 smoke run of 2026-11-20 does not stand in for the checks.
 
 | ruling | ruled | gates |
 |---|---|---|
 | R1. Spend | the full ceiling (s11). The pilot card (M6) still reports, and every stop rule in s8.5 still binds | M3 and B2, each track's first model spend; B3 follows B2 |
 | R2. The decision metric | a separate verdict per axis (s9.3, s9.4), not one primary | M1, which freezes it into the protocol |
-| R3. The probe host | corporate, provided its three checks pass: the account, unattended signing (S15) and the versions (card vsdd-c6-host, 2026-10-16). The host must keep the account quiet (s6, inter-run gap) and sign unattended (S15) | M3 and B2, since the live tests and the drill run on the probe host |
+| R3. The probe host | corporate, provided its three checks pass: the account, unattended signing and the versions (card vsdd-c6-host, 2026-10-16). The host need not keep the account quiet: the operator dropped that on 2026-11-20, and section 6 of the protocol file says what replaces it | M3 and B2, since the live tests and the drill run on the probe host |
 | R4. The permission mode | `auto`, the same in both arms, with classifier requests metered (s11) | M1 |
 | R5. The marvel CLI surface | the flags and verb in s4, behind an experimental flag | B1 |
 
@@ -51,14 +51,14 @@ Track M (measurement) and track B (the arm B build) start together and join at s
 |---|---|---|---|
 | M1. Pre-register (s8) | this brief merged; R2 and R4 ruled | protocol file at a sha | none |
 | M2. Test project and suite (s9, s12) | M1 | both frozen at a sha; canary planted | none |
-| M3. Smoke (s5) | pack verified; R1 and R3 ruled | every smoke check passes | (a), if hooks cannot load headless |
+| M3. Smoke (s5) | pack verified; R1 ruled; R3 ruled and its three checks recorded as passed | every smoke check passes | (a), if hooks cannot load headless |
 | M3b. Ledger and meter (s10, s11) | M3 | the reader passes its fixture and reconciles one smoke run | none |
 | M4. Seed (s12) | M2, M3 | Phase 2 snapshot at a sha, its wave widths recorded; exit check S8 (resume) | (a), if the seed cannot meet s12 after two revisions of the brief. A brief revision returns the probe to M2; the suite is re-frozen before the next seed. |
 | M4b. Suite mapping | M4 | scenarios tagged with the seed's story ids, or with the brief's features if S8 failed (s12), and frozen; the seed snapshot, or the test project's start commit, fails every scenario | none |
 | M5. Pilot | M3b, M4b; prices frozen; token ceiling set | 3 arm A runs: noise floor per axis, serial estimate per wave | (b), by s8.5's blind stop |
 | M6. Pilot card | M5 | spend; computed n (reported only); the spread with its 80% and 95% intervals; per-run cost and accepted stories, naming any run with zero accepted; the serial estimate beside rate-limit retries in the node; blocks per weekly window the quota allows, and the projected series end date | none; R1 approved the full ceiling, so the series goes on unless a stop rule fires |
 | B1. marvel PR (s4) | R5 ruled | merged and tested | none |
-| B2. Patch and shim (s3, s4) | B1; R1 and R3 ruled | arm B pack at a sha | none |
+| B2. Patch and shim (s3, s4) | B1; R1 ruled; R3 ruled and its three checks recorded as passed | arm B pack at a sha | none |
 | B3. Entry drill (s7) | B2 | D1 to D5 pass | none; a failure is a defect to fix |
 | 8. Fidelity run | M6 go, B3 | one arm B run, outside the statistics; checklist from transcripts | (a), if a step cannot be reproduced |
 | 9. Paired series | 8 | 7 blocks of one run per arm, order by the protocol, no interim looks | none |

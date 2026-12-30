@@ -6,7 +6,7 @@ Freezing: this file lands with FILL fields, values that can only be read on the 
 
 What the freeze does not wait on, and what the pilot does: T2 (aae-orc-ou94x, the meter on live transcripts) and T6 (aae-orc-sbp9j, arm B's live tests and entry drill) are still open, and both wait on live runs. The freeze does not wait on them. The pilot does: it starts only after both close.
 
-Rulings this file applies: R1 to R4 as the brief records them; the probe host (corporate) and the Enterprise account, both ruled by the operator; the smallest effects in section 5, ruled by the operator on 2026-11-20; the run-start check and the pinned tool surface in section 2, ruled by director on 2026-11-20. This file decides none of them.
+Rulings this file applies: R1 to R4 as the brief records them; the probe host (corporate, provided its three checks pass) and the Enterprise account, both ruled by the operator; the smallest effects in section 5, ruled by the operator on 2026-11-20; the run-start check and the pinned tool surface in section 2, ruled by director on 2026-11-20. This file decides none of them.
 
 ## 1. The question and its four closes
 
@@ -34,7 +34,7 @@ The four closes:
 | TTL | `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`, `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=5m`; `FORCE_PROMPT_CACHING_5M` and `ENABLE_PROMPT_CACHING_1H` unset | brief s6 |
 | permission mode | `auto`, as `--permission-mode` in both arms; classifier requests metered from OTEL | R4 |
 | account | the Enterprise login (operator, 2026-11-20), the probe host's default login. Recorded by label and by the sha256 of the `claude auth status` lines that name the login method, account and organization, never by a credential. Step 0, 2026-11-20: subscription type `enterprise`, sha256 `5c23875659109759a73ce9ac7bcd13aa29ae9274af3dc3df3b3a4ee0ed49ed6d` of the four `claude auth status` JSON lines `authMethod`, `email`, `orgId` and `orgName`, in that order, each line as printed | brief s6 |
-| probe host | corporate | ruling vsdd-c6-host |
+| probe host | corporate, provided its three checks pass: the account, unattended signing and the versions. Recorded as passed: none yet. Each check is recorded here with its date and result, and no step spends on models until all three are (brief s0.1) | ruling vsdd-c6-host, 2026-10-16 |
 | marvel commit and tmux version | the probe daemon reports `marvel 0.1.0-alpha.20261119.082809.d22405c (alpha)`, commit `d22405cb8abb62532b6a031b924374de61966263`; `tmux -L <probe socket> -V` prints `tmux 3.7c` | step 0 |
 | analysis | `compare.py` at the marvel sha this file freezes with: alpha 0.05, seed 1, resamples 10000; coverage sims 1000, seed 7, resamples 500, sigma_block 0.2, sigma_run 0.2, rho 0.5 | `vsdd-probe-t7`; values as in its example input |
 | price table | `vsdd-probe-t2/prices.json` at the same sha | brief s11 |
