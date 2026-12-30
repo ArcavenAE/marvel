@@ -202,12 +202,11 @@ func TestLoadRefusesMoreThanOneVariableSpanPerRow(t *testing.T) {
 // held at the prompt on claude 2.1.358, 80 columns, with the launcher lines
 // above the prompt left out of the sample. The capture sha256 is in the yaml.
 //
-// claude/2.1.345/dev-channels-consent is the one exception, and it is RECONSTRUCTED,
-// not captured: it is built from an 8-line excerpt kinu read at 03:44Z on 2026-12-11,
-// with the blank rows and the cursor column restored from the 2.1.310 sample. It
-// ships only so a draft PR can be tested, and no merge happens on it: the raw 2.1.345
-// capture, with its version and sha256, replaces the pattern and its sample first
-// (director, 2026-12-11). When it does, this paragraph is replaced by the capture record.
+// claude/2.1.345/dev-channels-consent, built from a raw capture of the prompt on
+// claude 2.1.345, 80 columns, with its color sequences. The sample is that
+// capture with the color sequences removed. The raw form is kept as
+// internal/devchan/testdata/claude-2.1.345-dev-channels.raw, sha256 prefix
+// 11a0556545db, and a devchan test pins its hash and the stripped form.
 func TestOnlyCapturedPatternSetsShip(t *testing.T) {
 	sets, err := LoadEmbedded()
 	if err != nil {
