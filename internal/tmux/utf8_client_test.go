@@ -105,11 +105,22 @@ func TestPanesAreReadableWithoutAUTF8Locale(t *testing.T) {
 			if err != nil || command == "" || width <= 0 {
 				t.Errorf("PaneForeground = %q, %d, %v; want a command and a width", command, width, err)
 			}
-			panes, err := d.ListPanes("s")
+			// The pane's shell may not have started sleep yet on a busy host, so
+			// the command alone is waited for. Anything else that is wrong fails
+			// on the first read.
+			var panes []PaneInfo
 			var found PaneInfo
-			for _, p := range panes {
-				if p.ID == pane {
-					found = p
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+				panes, err = d.ListPanes("s")
+				found = PaneInfo{}
+				for _, p := range panes {
+					if p.ID == pane {
+						found = p
+					}
+				}
+				if err != nil || found.ID != pane || found.PID == "" || !found.Created ||
+					found.Command == "sleep" || time.Now().After(deadline) {
+					break
 				}
 			}
 			if err != nil || found.ID != pane || found.PID == "" || found.Command != "sleep" || !found.Created {
