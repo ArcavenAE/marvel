@@ -1419,9 +1419,12 @@ type ShiftState struct {
 
 // Team declares desired state: a cohesive unit of agents with heterogeneous roles.
 type Team struct {
-	Name      string `toml:"name"`
-	Workspace string `toml:"workspace"`
-	Roles     []Role `toml:"role"`
+	// UnknownKeys names the stored team keys, with their paths, that this
+	// release does not know.
+	UnknownKeys []string `toml:"-" json:"-"`
+	Name        string   `toml:"name"`
+	Workspace   string   `toml:"workspace"`
+	Roles       []Role   `toml:"role"`
 	// WorkDir is where the team's sessions run unless a role declares its
 	// own; empty means the workspace root. Absolute once applied.
 	WorkDir string `toml:"workdir,omitempty"`

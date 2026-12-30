@@ -392,6 +392,10 @@ func ParseManifestBytes(data []byte) (*Manifest, error) {
 // not know.
 func (m *Manifest) UnknownKeys() []string { return nil }
 
+// RemovedKeys names the stored team keys that the last apply of this file
+// replaced.
+func (m *Manifest) RemovedKeys() []string { return nil }
+
 func parseManifestYAML(data []byte) (*Manifest, error) {
 	m, err := unmarshalManifestYAML(data)
 	if err != nil {
