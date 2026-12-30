@@ -51,14 +51,14 @@ Track M (measurement) and track B (the arm B build) start together and join at s
 |---|---|---|---|
 | M1. Pre-register (s8) | this brief merged; R2 and R4 ruled | protocol file at a sha | none |
 | M2. Test project and suite (s9, s12) | M1 | both frozen at a sha; canary planted | none |
-| M3. Smoke (s5) | pack verified; R1 ruled; R3 ruled and its three checks recorded as passed | every smoke check passes | (a), if hooks cannot load headless |
+| M3. Smoke (s5) | pack verified; R1 ruled; R3 ruled and its three checks recorded as passed; `meter.py` matches `claude-sonnet-5` exactly and prices it (s11) | every smoke check passes | (a), if hooks cannot load headless |
 | M3b. Ledger and meter (s10, s11) | M3 | the reader passes its fixture and reconciles one smoke run | none |
 | M4. Seed (s12) | M2, M3 | Phase 2 snapshot at a sha, its wave widths recorded; exit check S8 (resume) | (a), if the seed cannot meet s12 after two revisions of the brief. A brief revision returns the probe to M2; the suite is re-frozen before the next seed. |
 | M4b. Suite mapping | M4 | scenarios tagged with the seed's story ids, or with the brief's features if S8 failed (s12), and frozen; the seed snapshot, or the test project's start commit, fails every scenario | none |
 | M5. Pilot | M3b, M4b; prices frozen; token ceiling set | 3 arm A runs: noise floor per axis, serial estimate per wave | (b), by s8.5's blind stop |
 | M6. Pilot card | M5 | spend; computed n (reported only); the spread with its 80% and 95% intervals; per-run cost and accepted stories, naming any run with zero accepted; the serial estimate beside rate-limit retries in the node; blocks per weekly window the quota allows, and the projected series end date | none; R1 approved the full ceiling, so the series goes on unless a stop rule fires |
 | B1. marvel PR (s4) | R5 ruled | merged and tested | none |
-| B2. Patch and shim (s3, s4) | B1; R1 ruled; R3 ruled and its three checks recorded as passed | arm B pack at a sha | none |
+| B2. Patch and shim (s3, s4) | B1; R1 ruled; R3 ruled and its three checks recorded as passed; `meter.py` matches `claude-sonnet-5` exactly and prices it (s11) | arm B pack at a sha | none |
 | B3. Entry drill (s7) | B2 | D1 to D5 pass | none; a failure is a defect to fix |
 | 8. Fidelity run | M6 go, B3 | one arm B run, outside the statistics; checklist from transcripts | (a), if a step cannot be reproduced |
 | 9. Paired series | 8 | 7 blocks of one run per arm, order by the protocol, no interim looks | none |
