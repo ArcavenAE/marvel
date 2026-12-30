@@ -331,6 +331,22 @@ class GitRoot(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assert_refused(os.path.join(self.repo_with_token(d, "--bare"), "objects"))
 
+    def test_a_directory_holding_an_empty_git_folder_is_refused(self):
+        # git ignores an empty .git and searches upward, so testing for .git or HEAD is not enough
+        with tempfile.TemporaryDirectory() as d:
+            inner = os.path.join(self.repo_with_token(d), "run")
+            os.makedirs(os.path.join(inner, ".git"))
+            self.assert_refused(inner)
+
+    def test_git_variables_in_the_environment_do_not_redirect_the_scan(self):
+        # with GIT_DIR set, git reads that repository whatever --git says
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as other:
+            elsewhere = os.path.join(self.repo_with_token(other), ".git")
+            plain = os.path.join(d, "plain")
+            os.makedirs(plain)
+            with mock.patch.dict(os.environ, {"GIT_DIR": elsewhere}):
+                self.assert_refused(plain)
+
     # Guards: these hold before and after the change.
     def test_guard_a_repository_root_still_scans(self):
         with tempfile.TemporaryDirectory() as d:
