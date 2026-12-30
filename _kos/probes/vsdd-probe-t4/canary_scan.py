@@ -129,6 +129,8 @@ def scan_git(repo, targets):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     # a replace ref would have git read a substitute in place of the object that holds the text
     env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    # info/grafts would give a commit other parents and drop its history; the above does not cover it
+    env["GIT_GRAFT_FILE"] = os.devnull
     try:
         # git -C "" stays in the current directory, so an empty value is refused before git runs
         if not repo or not _is_repository_root(repo, env):

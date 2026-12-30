@@ -27,12 +27,13 @@ folder. The path is accepted only when git's common directory for it is that pat
 folder. Anything else is reported unreadable, including an empty value, a folder inside a
 repository, and a `.git` file or symlink that leads elsewhere.
 
-A linked worktree is refused: name the main repository instead. A submodule folder has a `.git`
+A linked worktree is refused: name the main repository instead. A linked worktree's own refs
+(`refs/bisect`, `refs/worktree` and `refs/rewritten`) are not read. A submodule folder has a `.git`
 file, so it is refused with exit 3.
 
-`GIT_*` variables from the caller are not passed to git, and replace refs are ignored. A clean
-exit says nothing about reflog entries, unreachable objects, submodule repositories or history cut
-off by a shallow clone.
+`GIT_*` variables from the caller are not passed to git, and replace refs and grafts files are
+ignored. A clean exit says nothing about reflog entries, unreachable objects, submodule
+repositories or history cut off by a shallow clone.
 
 Exit 0 means no hit and everything was read, 1 a hit, 2 a usage error, and 3 no hit but something
 could not be read (a missing root, a directory that cannot be listed, a file that cannot be
