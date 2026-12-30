@@ -104,6 +104,10 @@ func (l Layout) ClientKeyPub(name string) string { return l.ClientKey(name) + ".
 // DefaultClientKey returns the path to the default client private key.
 func (l Layout) DefaultClientKey() string { return l.ClientKey(DefaultClientKeyName) }
 
+// FailoverDir holds the failover decision and proposal logs, one directory per
+// policy (docs/design/account-failover-policy.md section 4.1).
+func (l Layout) FailoverDir() string { return filepath.Join(l.Home, "failover") }
+
 // LogDir returns the daemon's log directory.
 func (l Layout) LogDir() string { return filepath.Join(l.Home, "log") }
 

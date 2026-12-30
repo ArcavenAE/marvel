@@ -1262,6 +1262,40 @@ Two notices come from the reading side:
 - `handoff` without `handoff_marker`, or the reverse;
 - keys this marvel does not know.
 
+## Account failover: what a policy would do
+
+A manifest's `failovers` section says when a team should move from one login to
+another (the schema is in
+[account-failover-policy.md](design/account-failover-policy.md), section 2).
+The daemon evaluates each enabled policy and records its decision. It moves
+nothing: no seat is shifted, restarted or given another login, in either
+`dry-run` or `enabled` mode. The part that moves a team is not built.
+
+A policy is evaluated once a minute and whenever a new reading of one of its
+accounts arrives. A disabled policy is not evaluated.
+
+```sh
+marvel get failovers                  # ON, DECISION, READING and PROPOSED per policy
+marvel describe failover demo/nights  # the policy and its last 20 decisions
+marvel events                         # failover.proposed, failback.proposed, failover.proposal-ended
+```
+
+A decision is `hold: <reason>` or `propose: failover` / `propose: failback`;
+section 4 of the design lists the reasons. A proposal is put on the event ring
+when it starts, again once per `cooldown` while it lasts, and
+`failover.proposal-ended` follows when it stops.
+
+Two files per policy under `~/.marvel/failover/<workspace>/<policy>/` survive a
+restart. `decisions.jsonl` gets a line each time the decision, its accounts or
+the policy's mode changes; a new percentage alone adds none. `proposals.jsonl`
+gets a line when a proposal is entered and when it is left. Read `decisions.jsonl`
+to judge a week of dry run.
+
+Readings come from the seats running on an account. An account no seat runs on
+has none, so it shows `no-reading` or `stale` and is never proposed as a metered
+target. Declare a login that sends no usable reading (an Enterprise login today)
+as `metered = true`, the default, so no move onto it is proposed.
+
 ## Connecting to remote daemons
 
 ### Named clusters (recommended)
