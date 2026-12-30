@@ -441,3 +441,28 @@ func TestAHoldEndingOnAReadySuccessorEndsTheOldSeat(t *testing.T) {
 		t.Errorf("the new seat is gone: %v", err)
 	}
 }
+
+// The shift timeout does not run against a held role's pair.
+func TestAHeldRolesUnreadySuccessorOutlivesTheShiftTimeout(t *testing.T) {
+	f, seats := heldFixture(t, "held-overdue", maxAgeRole(""), 1)
+	succ := api.Session{
+		Name: "squad-" + testShiftRole + "-g1-1", Workspace: "held-overdue", Team: "squad",
+		Role: testShiftRole, Generation: 1, State: api.SessionPending, CreatedAt: f.clock.Now(),
+	}
+	f.update(func(tm *api.Team) { tm.Roles[0].Held, tm.Roles[0].UnknownKeys = "", nil })
+	seedSession(t, f.store, succ)
+	f.update(func(tm *api.Team) {
+		tm.Roles[0].Held, tm.Roles[0].UnknownKeys = "unknown key", []string{"Library"}
+		tm.Replacements = map[string]api.Replacement{seats[0].Key(): {
+			Predecessor: seats[0].Key(), Successor: succ.Key(), Role: testShiftRole,
+			Cause: api.ShiftTriggerMaxAge, StartedAt: f.clock.Now(),
+		}}
+	})
+	f.clock.Advance(24 * time.Hour)
+	f.movePairs()
+	f.ticks(1)
+	f.wantSeats([]api.Session{seats[0], succ})
+	if got := f.held().Replacements; len(got) != 1 {
+		t.Errorf("replacements = %v, want the entry kept", got)
+	}
+}
