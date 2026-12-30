@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -173,9 +174,120 @@ func TestAnApplyNamesTheRoleItKeptAsStored(t *testing.T) {
 	}
 }
 
-// YAML reads a bare number as a number, and the decoder still takes it as a name.
-func TestANumericNameIsReadAsTheName(t *testing.T) {
-	if got := nameOf(map[string]any{"name": 7}); got != "7" {
-		t.Errorf("name = %q, want 7", got)
+// The walk must name an entry as the decoder names it, or a hold on it ends.
+func TestAKeyIsReportedUnderTheNameTheDecoderReads(t *testing.T) {
+	for _, name := range []string{"007", "1e3", "0x1f", "2026-01-02"} {
+		t.Run(name, func(t *testing.T) {
+			m, err := ParseManifestBytes([]byte("workspace: {name: ws}\nteams:\n  - name: " + name + "\n    spice: x\n    roles:\n      - name: " + name + "\n        library: x\n        replicas: 0\n        runtime: {command: /bin/sleep}\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := []string{name + "/" + name + ": library", name + ": spice"}
+			if got := m.UnknownKeys(); !slices.Equal(got, want) {
+				t.Errorf("unknown = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func applyYAMLRole(t *testing.T, s *Store, entry string) (*Manifest, Role) {
+	t.Helper()
+	m, err := ParseManifestBytes([]byte("workspace: {name: ws}\nteams:\n  - name: crew\n    roles:\n" + entry))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Apply(s); err != nil {
+		t.Fatal(err)
+	}
+	tm, err := s.GetTeam("ws/crew")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m, tm.Roles[0]
+}
+
+func TestAHoldIsKeptForARoleNamedByANumber(t *testing.T) {
+	s, _ := openStored(t, bytes.Replace(storedTeam(t), []byte(`"Name":"new"`), []byte(`"Name":"007"`), 1))
+	t.Cleanup(func() { _ = s.CloseBolt() })
+	m, role := applyYAMLRole(t, s, "      - name: 007\n        library: x\n        replicas: 0\n        runtime: {command: /bin/sleep}\n")
+	if role.Held == "" {
+		t.Errorf("the hold ended with an unknown key still in the entry (removed = %v)", m.RemovedKeys())
+	}
+}
+
+// YAML decodes a mapping with a key that is not text into another map type.
+func TestAKeyThatIsNotTextIsUnknownAndHidesNoOther(t *testing.T) {
+	for _, tc := range []struct {
+		name, doc string
+		want      []string
+	}{
+		{"role", "  - name: crew\n    roles:\n      - name: new\n        7: x\n        library: x\n        replicas: 0\n        runtime: {command: /bin/sleep}\n", []string{"crew/new: 7", "crew/new: library"}},
+		{"team", "  - name: crew\n    7: x\n    spice: x\n    roles:\n      - name: new\n        replicas: 0\n        runtime: {command: /bin/sleep}\n", []string{"crew: 7", "crew: spice"}},
+		{"nested", "  - name: crew\n    roles:\n      - name: new\n        replicas: 0\n        runtime: {command: /bin/sleep, true: x}\n", []string{"crew/new: runtime.true"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := ParseManifestBytes([]byte("workspace: {name: ws}\nteams:\n" + tc.doc))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := m.UnknownKeys(); !slices.Equal(got, tc.want) {
+				t.Errorf("unknown = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAHoldIsKeptWhenTheEntryHasAKeyThatIsNotText(t *testing.T) {
+	m, role := applyYAMLRole(t, heldStore(t), "      - name: new\n        7: x\n        replicas: 0\n        runtime: {command: /bin/sleep}\n")
+	if role.Held == "" {
+		t.Errorf("the hold ended with an unknown key still in the entry (removed = %v)", m.RemovedKeys())
+	}
+}
+
+// An unknown key's value can be one the schema-less decode refuses.
+func TestAFileTheWalkCannotReadIsRefused(t *testing.T) {
+	_, err := ParseManifestBytes([]byte("workspace: {name: ws}\nteams:\n  - name: crew\n    roles:\n      - name: new\n        library: {[a]: 1}\n        replicas: 0\n        runtime: {command: /bin/sleep}\n"))
+	if err == nil {
+		t.Error("parse passed a file whose unknown keys could not be read")
+	}
+}
+
+// TOML matches a key in any case, so two of them would name an entry either way.
+func TestAnEntryWithTwoNameKeysIsRefused(t *testing.T) {
+	for _, tc := range []struct{ label, team, role string }{
+		{"team", "name = \"crew\"\nNAME = \"other\"\n", "name = \"new\"\n"},
+		{"role", "name = \"crew\"\n", "name = \"new\"\nNAME = \"other\"\n"},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			_, err := ParseManifestBytes([]byte("[workspace]\nname = \"ws\"\n[[team]]\n" + tc.team + "[[team.role]]\n" + tc.role + "replicas = 0\n[team.role.runtime]\ncommand = \"/bin/sleep\"\n"))
+			if err == nil || !strings.Contains(err.Error(), "more than one name key") {
+				t.Errorf("error = %v, want a refusal of the second name key", err)
+			}
+		})
+	}
+}
+
+// The decoder skips a null list entry, so names must be matched past it.
+func TestANullEntryDoesNotShiftTheNames(t *testing.T) {
+	m, err := ParseManifestBytes([]byte("workspace: {name: ws}\nteams:\n  - ~\n  - name: crew\n    roles:\n      - ~\n      - name: new\n        library: x\n        replicas: 0\n        runtime: {command: /bin/sleep}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.UnknownKeys(); !slices.Equal(got, []string{"crew/new: library"}) {
+		t.Errorf("unknown = %v, want [crew/new: library]", got)
+	}
+}
+
+// Another tool may store the unknown keys of a role in another order.
+func TestARoleIsNotKeptWholeForTheOrderOfItsKeys(t *testing.T) {
+	var old Role
+	if err := json.Unmarshal([]byte(`{"Name":"new","Library":1,"Spice":2}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	slices.Reverse(old.UnknownKeys)
+	m := &Manifest{unknown: []string{"crew/new: library"}}
+	out := m.keepHolds(&Team{Workspace: "ws", Name: "crew"}, []Role{old}, []Role{{Name: "new", Replicas: 3}})
+	if out[0].Replicas != 3 || len(m.KeptRoles()) != 0 {
+		t.Errorf("replicas = %d, kept = %v, want the file applied", out[0].Replicas, m.KeptRoles())
 	}
 }

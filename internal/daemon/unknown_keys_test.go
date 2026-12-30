@@ -26,6 +26,19 @@ func TestApplyRefusesAnUnknownKeyWhenTheHostSaysRefuse(t *testing.T) {
 	}
 }
 
+func TestApplyRefusesAKeyThatIsNotTextWhenTheHostSaysRefuse(t *testing.T) {
+	d := newHandlerDaemon(t)
+	d.refuseUnknownKeys = true
+	manifest := "workspace: {name: ws}\nteams:\n  - name: crew\n    roles:\n      - name: worker\n        replicas: 0\n        7: x\n        runtime: {command: /bin/sleep}\n"
+	resp := d.handleApply(mustMarshal(t, daemonrpc.ApplyParams{ManifestData: []byte(manifest)}))
+	if !strings.Contains(resp.Error, "crew/worker: 7") {
+		t.Errorf("apply error = %q, want a refusal naming the key", resp.Error)
+	}
+	for _, team := range d.store.ListTeams() {
+		t.Errorf("team %s was stored", team.Key())
+	}
+}
+
 func TestApplyReportsAnUnknownKeyByDefault(t *testing.T) {
 	d := newHandlerDaemon(t)
 	resp := d.handleApply(mustMarshal(t, daemonrpc.ApplyParams{ManifestData: []byte(unknownKeyManifest)}))
