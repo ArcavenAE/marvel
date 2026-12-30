@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -367,7 +368,25 @@ func (w *watchdog) visit(now time.Time, s api.Session) {
 	case res.State == panestate.StateLoggedOut, res.State == panestate.StateParked:
 		w.set(now, s, res, adapter.Name(), version, width)
 		if w.answer != nil {
-			w.answer.Parked(s, raw, res, nil)
+			w.answer.Parked(s, raw, res, func() (string, panestate.Result, error) {
+				var none panestate.Result
+				cmd, _, err := w.readPane(s.PaneID)
+				if err != nil {
+					return "", none, errors.New("the pane could not be read")
+				}
+				if v, front := rule.Foreground(cmd); !front || v != version {
+					return "", none, errors.New("the harness version in the pane changed")
+				}
+				screen, err := w.capture(s.PaneID)
+				if err != nil {
+					return "", none, errors.New("the screen could not be captured")
+				}
+				rows, err := panestate.Normalize(s.PaneID, screen)
+				if err != nil {
+					return "", none, errors.New("the screen could not be read")
+				}
+				return screen, panestate.Classify(w.sets, adapter.Name(), version, rows), nil
+			})
 		}
 	default:
 		w.clearEvent(s, "the block no longer fully matches")
