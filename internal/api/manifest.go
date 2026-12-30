@@ -68,6 +68,7 @@ type Manifest struct {
 	// unknown and removed back UnknownKeys and RemovedKeys.
 	unknown []string
 	removed []string
+	kept    []string
 }
 
 // ManifestPolicy is a policy section of a manifest — a named Claude Code

@@ -149,3 +149,26 @@ func TestAKeptKeyUnderAnOmittedBlockSurvivesAReload(t *testing.T) {
 		t.Error("held is empty after a reload, want the hold kept")
 	}
 }
+
+// An apply says which held role it left as stored, and only then.
+func TestAnApplyNamesTheRoleItKeptAsStored(t *testing.T) {
+	var old Role
+	if err := json.Unmarshal([]byte(`{"Name":"new","Shift":{"Newthing":1}}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	team := &Team{Workspace: "ws", Name: "crew"}
+	for _, tc := range []struct {
+		name  string
+		entry Role
+		want  []string
+	}{
+		{"block left out", Role{Name: "new", Replicas: 3}, []string{"ws/crew/new"}},
+		{"block kept", Role{Name: "new", Replicas: 3, Shift: &ShiftPolicy{}}, nil},
+	} {
+		m := &Manifest{unknown: []string{"crew/new: library"}}
+		m.keepHolds(team, []Role{old}, []Role{tc.entry})
+		if got := m.KeptRoles(); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: kept roles = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

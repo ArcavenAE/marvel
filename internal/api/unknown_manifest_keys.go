@@ -19,6 +19,10 @@ func (m *Manifest) UnknownKeys() []string { return m.unknown }
 // replaced, each as "workspace/team: key".
 func (m *Manifest) RemovedKeys() []string { return m.removed }
 
+// KeptRoles names the held roles an apply kept as stored, so that the file's
+// settings for them were not applied, each as "workspace/team/role".
+func (m *Manifest) KeptRoles() []string { return m.kept }
+
 // keepHolds returns the roles an apply stores over the live ones. A held role
 // stays held, with its stored keys, while the file's entry for it still has an
 // unknown key. An entry without one ends the hold, and the dropped keys are
