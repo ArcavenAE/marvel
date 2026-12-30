@@ -12,7 +12,7 @@ into `git cat-file --batch`). It reads only. The report gives each hit's file
 or object and offset, the windows scanned and the bytes read. No content is
 printed. Exit 0 for no hit and nothing unreadable, 1 for a hit, 2 for a usage error, and 3
 when there was no hit but something could not be read (a missing root, a directory that
-cannot be listed, a file that cannot be opened, a git failure): such a scan proves nothing
+cannot be listed, a file that cannot be opened, a --git path that is not a repository root, a git failure): such a scan proves nothing
 about what it did not read, so it never exits 0.
 
 Standard library only. Usage:
@@ -107,13 +107,32 @@ def _object_chunks(pipe, size):
         yield b
 
 
+def _is_repository_root(repo, env):
+    """True when repo is itself the repository git finds for it: a work tree's top level or a
+    bare repository's own directory. git searches upward, so a plain folder inside another
+    checkout would otherwise be answered with that checkout."""
+    def rev_parse(flag):
+        r = subprocess.run(["git", "-C", repo, "rev-parse", flag], capture_output=True, check=True, env=env)
+        return os.fsdecode(r.stdout.rstrip(b"\n"))
+
+    # inside a bare repository's subfolders git also answers "bare", so compare the paths either way
+    found = rev_parse("--absolute-git-dir" if rev_parse("--is-bare-repository") == "true" else "--show-toplevel")
+    return os.path.realpath(found) == os.path.realpath(repo)
+
+
 def scan_git(repo, targets):
     """Scan every object reachable from every ref. It never raises on a git failure: the report
     keeps every hit found so far and lists the repo under "unreadable", so a hit found before a
     failure is not lost and a failure is not read as clean."""
     rep = {"hits": [], "objects": 0, "bytes": 0, "windows": 0, "missing": 0, "unreadable": []}
+    # GIT_DIR and its kind would make git read another repository than the one named
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     try:
-        rl = subprocess.run(["git", "-C", repo, "rev-list", "--all", "--objects"], capture_output=True, check=True)
+        if not _is_repository_root(repo, env):
+            rep["unreadable"].append(repo)
+            return rep
+        rl = subprocess.run(["git", "-C", repo, "rev-list", "--all", "--objects"], capture_output=True, check=True,
+                            env=env)
     except (subprocess.CalledProcessError, OSError):
         rep["unreadable"].append(repo)
         return rep
@@ -124,7 +143,7 @@ def scan_git(repo, targets):
     with tempfile.TemporaryFile() as lst:
         lst.write(("\n".join(names) + "\n").encode() if names else b"")
         lst.seek(0)
-        p = subprocess.Popen(["git", "-C", repo, "cat-file", "--batch"], stdin=lst, stdout=subprocess.PIPE)
+        p = subprocess.Popen(["git", "-C", repo, "cat-file", "--batch"], stdin=lst, stdout=subprocess.PIPE, env=env)
         failed = False
         try:
             while True:
