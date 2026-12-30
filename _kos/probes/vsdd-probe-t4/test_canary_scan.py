@@ -287,5 +287,74 @@ class Cli(unittest.TestCase):
             self.assertEqual(out["roots"][0]["kind"], "git")
 
 
+class GitRoot(unittest.TestCase):
+    """git searches upward for a repository, so a --git path that is not itself a repository root
+    would scan the enclosing one and could report a run repository clean without reading it."""
+
+    def git(self, home, repo, *args, stdin=None):
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": home, "GIT_CONFIG_NOSYSTEM": "1",
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+        r = subprocess.run(["git", "-C", repo] + list(args), input=stdin, capture_output=True, env=env, check=True)
+        return r.stdout.decode().strip()
+
+    def repo_with_token(self, d, *init):
+        repo = os.path.join(d, "repo")
+        os.makedirs(repo)
+        self.git(d, repo, "init", "-q", *init)
+        blob = self.git(d, repo, "hash-object", "-w", "--stdin", stdin=("note " + TOKEN + "\n").encode())
+        self.git(d, repo, "update-ref", "refs/factory-artifacts/notes", blob)
+        return repo
+
+    def scan(self, root):
+        r = subprocess.run([sys.executable, "-I", "-B", os.path.join(HERE, "canary_scan.py"),
+                            "--hash", h(TOKEN), "--git", root], capture_output=True)
+        return r.returncode, json.loads(r.stdout or "{}")
+
+    def assert_refused(self, root):
+        rc, rep = self.scan(root)
+        self.assertEqual(rc, 3, "a path that is not a repository root must exit 3")
+        self.assertEqual(rep.get("hit_count"), 0, "the enclosing repository must not be scanned")
+        self.assertEqual(rep["roots"][0]["unreadable"], [root])
+
+    def assert_scanned(self, root):
+        rc, rep = self.scan(root)
+        self.assertEqual((rc, rep.get("hit_count"), rep.get("unreadable_count")), (1, 1, 0))
+
+    def test_a_plain_directory_inside_a_repository_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            inner = os.path.join(self.repo_with_token(d), "run")
+            os.makedirs(inner)
+            self.assert_refused(inner)
+
+    def test_a_directory_inside_a_bare_repository_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_refused(os.path.join(self.repo_with_token(d, "--bare"), "objects"))
+
+    # Guards: these hold before and after the change.
+    def test_guard_a_repository_root_still_scans(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_scanned(self.repo_with_token(d))
+
+    def test_guard_a_symlink_to_a_repository_root_still_scans(self):
+        with tempfile.TemporaryDirectory() as d:
+            link = os.path.join(d, "link")
+            os.symlink(self.repo_with_token(d), link)
+            self.assert_scanned(link)
+
+    def test_guard_a_bare_repository_still_scans(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assert_scanned(self.repo_with_token(d, "--bare"))
+
+    def test_guard_a_linked_worktree_root_still_scans(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = self.repo_with_token(d)
+            tree = self.git(d, repo, "mktree", stdin=b"")
+            commit = self.git(d, repo, "commit-tree", tree, "-m", "fixture")
+            linked = os.path.join(d, "linked")
+            self.git(d, repo, "worktree", "add", "-q", "--detach", linked, commit)
+            self.assert_scanned(linked)
+
+
 if __name__ == "__main__":
     unittest.main()
