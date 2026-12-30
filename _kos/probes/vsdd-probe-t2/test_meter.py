@@ -60,6 +60,37 @@ class MeterFixture(unittest.TestCase):
         self.assertIsNone(c["by_model"]["claude-mystery-9"]["usd"])
 
 
+class ModelMatch(unittest.TestCase):
+    """A model id is priced by its own entry: the entry itself, or the entry plus -YYYYMMDD."""
+
+    def setUp(self):
+        self.table = meter.load_prices(os.path.join(HERE, "prices.json"))
+
+    def test_the_classifier_model_is_priced_with_its_own_read_price(self):
+        self.assertEqual(meter.price_key("claude-sonnet-5", self.table), "sonnet-5")
+        self.assertEqual(self.table["sonnet-5"], {"input": D("2"), "write_5m": D("2.50"), "write_1h": D("4"),
+                                                  "read": D("0.20"), "output": D("10")})
+
+    def test_a_later_sonnet_5_model_stays_unpriced(self):
+        self.assertIsNone(meter.price_key("claude-sonnet-5-9", self.table))
+
+    def test_a_dated_id_is_priced(self):
+        for model, key in (("claude-sonnet-5-20261101", "sonnet-5"),
+                           ("claude-sonnet-5-5-20261101", "sonnet-5.5"),
+                           ("claude-opus-5-6-20261101", "opus-5.6")):
+            self.assertEqual(meter.price_key(model, self.table), key, model)
+
+    def test_any_other_suffix_stays_unpriced(self):
+        for model in ("claude-opus-5-5-9", "claude-sonnet-5-6-fast", "claude-sonnet-5-5-2026110",
+                      "claude-sonnet-5-5-202611011", "claude-sonnet-5-5-20261101-x", "claude-sonnet-5-5[1m]"):
+            self.assertIsNone(meter.price_key(model, self.table), model)
+
+    def test_the_5_5_and_5_6_ids_keep_their_own_rows(self):
+        for model, key in (("claude-opus-5-5", "opus-5.5"), ("claude-sonnet-5-5", "sonnet-5.5"),
+                           ("claude-opus-5-6", "opus-5.6"), ("claude-sonnet-5-6", "sonnet-5.6")):
+            self.assertEqual(meter.price_key(model, self.table), key, model)
+
+
 class OtelRows(unittest.TestCase):
     def setUp(self):
         self.led = ledger.read_run(RUN)
