@@ -1641,6 +1641,9 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 
 	tmuxSess := tmuxSessionName(sess.Workspace)
 	if err := m.driver.NewSession(tmuxSess); err != nil {
+		// No pane can follow, so a kept row would count as a seat.
+		_ = m.store.DeleteSession(sess.Key())
+		m.teardownViews(sess.Key())
 		return fmt.Errorf("ensure tmux session %s: %w", tmuxSess, err)
 	}
 
