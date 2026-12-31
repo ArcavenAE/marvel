@@ -1,4 +1,5 @@
 cluster  alpha (rung: env, <socket>)
+host     not reported
 mrvl://  off
 bus      none
 totals   3 sessions
