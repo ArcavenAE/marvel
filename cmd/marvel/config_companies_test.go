@@ -1,0 +1,302 @@
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/spf13/cobra"
+
+	"github.com/arcavenae/marvel/internal/company"
+	"github.com/arcavenae/marvel/internal/config"
+)
+
+// The commands that write the client config's companies block
+// (docs/design/companies.md, "Checking a role's libraries").
+
+// runConfigCmd runs `marvel config <args>` under a parent, as the binary does,
+// and returns what it printed.
+func runConfigCmd(args ...string) (string, error) {
+	root := &cobra.Command{Use: "marvel", SilenceUsage: true, SilenceErrors: true}
+	root.AddCommand(configCmd())
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs(append([]string{"config"}, args...))
+	err := root.Execute()
+	return out.String(), err
+}
+
+// configHome points the layout at a temp home holding text as config.yaml.
+func configHome(t *testing.T, text string) (home, path string) {
+	t.Helper()
+	home = t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MARVEL_HOME", "")
+	t.Setenv("MARVEL_SOCKET", "")
+	path = filepath.Join(home, ".marvel", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return home, path
+}
+
+const plainConfig = "clusters:\n    - name: local\ncurrent_cluster: local\n"
+
+func companiesNow(t *testing.T) config.Companies {
+	t.Helper()
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	return cfg.Companies
+}
+
+func fileText(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// mustRefuse fails unless the command errs naming want and leaves the file as
+// it was.
+func mustRefuse(t *testing.T, path, want string, args ...string) {
+	t.Helper()
+	before := fileText(t, path)
+	_, err := runConfigCmd(args...)
+	if err == nil {
+		t.Errorf("config %s: accepted, want a refusal", strings.Join(args, " "))
+	} else if !strings.Contains(err.Error(), want) {
+		t.Errorf("config %s: refusal %q does not name %q", strings.Join(args, " "), err, want)
+	}
+	if after := fileText(t, path); after != before {
+		t.Errorf("config %s: a refused command changed the file:\n%s", strings.Join(args, " "), after)
+	}
+}
+
+func mustRun(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := runConfigCmd(args...)
+	if err != nil {
+		t.Fatalf("config %s: %v", strings.Join(args, " "), err)
+	}
+	return out
+}
+
+func TestToolPathSetByCommandIsTheOneTheStartReads(t *testing.T) {
+	configHome(t, plainConfig)
+	mustRun(t, "tools", "set", "director-mcp", "/opt/tools/director-mcp")
+	if got := companiesNow(t).Tools["director-mcp"]; got != "/opt/tools/director-mcp" {
+		t.Errorf("tool director-mcp = %q after set, want /opt/tools/director-mcp", got)
+	}
+}
+
+func TestRelativeToolPathIsRefused(t *testing.T) {
+	_, path := configHome(t, plainConfig)
+	mustRefuse(t, path, "bin/director-mcp", "tools", "set", "director-mcp", "bin/director-mcp")
+}
+
+func TestVarSetByCommandIsKept(t *testing.T) {
+	configHome(t, plainConfig)
+	mustRun(t, "vars", "set", "bus.global_domain", "hub")
+	if got := companiesNow(t).Vars["bus.global_domain"]; got != "hub" {
+		t.Errorf("var bus.global_domain = %q after set, want hub", got)
+	}
+}
+
+func TestLibraryFolderIsAddedAndRemoved(t *testing.T) {
+	home, _ := configHome(t, plainConfig)
+	a, b := filepath.Join(home, "libs-a"), filepath.Join(home, "libs-b")
+	for _, d := range []string{a, b} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustRun(t, "companies", "add", a)
+	mustRun(t, "companies", "add", b)
+	mustRun(t, "companies", "add", a)
+	if got := companiesNow(t).Roots; !slices.Equal(got, []string{a, b}) {
+		t.Errorf("roots = %v after adding %s, %s and %s again", got, a, b, a)
+	}
+	mustRun(t, "companies", "remove", a)
+	if got := companiesNow(t).Roots; !slices.Equal(got, []string{b}) {
+		t.Errorf("roots = %v after removing %s, want only %s", got, a, b)
+	}
+}
+
+func TestLibraryFolderThatCannotBeUsedIsRefused(t *testing.T) {
+	home, path := configHome(t, plainConfig)
+	missing := filepath.Join(home, "no-such-folder")
+	mustRefuse(t, path, missing, "companies", "add", missing)
+	file := filepath.Join(home, "a-file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mustRefuse(t, path, file, "companies", "add", file)
+	mustRefuse(t, path, "libs", "companies", "add", "libs")
+	mustRefuse(t, path, missing, "companies", "remove", missing)
+}
+
+func TestLibraryIsAcceptedAndDropped(t *testing.T) {
+	configHome(t, plainConfig)
+	h := strings.Repeat("a1", 32)
+	mustRun(t, "companies", "accept", "acme-roles", "2026-11-01-ecc28ac", h)
+	got := companiesNow(t).Accepted
+	if len(got) != 1 || got[0].Name != "acme-roles" || got[0].Version != "2026-11-01-ecc28ac" || got[0].Hash != h {
+		t.Fatalf("accepted = %+v after accept", got)
+	}
+	mustRun(t, "companies", "drop", "acme-roles", "2026-11-01-ecc28ac", h)
+	if got := companiesNow(t).Accepted; len(got) != 0 {
+		t.Errorf("accepted = %+v after drop, want none", got)
+	}
+}
+
+func TestAcceptRefusesAHashThatIsNotTheInstalledOne(t *testing.T) {
+	home, path := configHome(t, plainConfig)
+	root := filepath.Join(home, "libs")
+	dir := filepath.Join(root, "acme-roles", "v1")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "company.toml"), []byte("name = \"acme-roles\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	real, err := company.TreeHash(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustRun(t, "companies", "add", root)
+	mustRefuse(t, path, real, "companies", "accept", "acme-roles", "v1", strings.Repeat("0", 64))
+	mustRefuse(t, path, "abc123", "companies", "accept", "acme-roles", "v1", "abc123")
+}
+
+func TestSpawnLogSetByCommandIsKept(t *testing.T) {
+	_, path := configHome(t, plainConfig)
+	mustRun(t, "companies", "spawn-log", "~/.local/state/marvel/spawn.log")
+	if got := companiesNow(t).SpawnLog; got != "~/.local/state/marvel/spawn.log" {
+		t.Errorf("spawn_log = %q after set", got)
+	}
+	mustRefuse(t, path, "logs/spawn.log", "companies", "spawn-log", "logs/spawn.log")
+}
+
+func TestEachHostSettingHasAWayToShowItsPresentValue(t *testing.T) {
+	h := strings.Repeat("b2", 32)
+	configHome(t, plainConfig+`companies:
+    roots: [/srv/libs]
+    accepted:
+        - {name: acme-roles, version: v1, hash: `+h+`}
+    tools: {director-mcp: /opt/tools/director-mcp}
+    vars: {bus.global_domain: hub}
+    spawn_log: /var/log/spawn.log
+`)
+	for args, want := range map[string][]string{
+		"companies list": {"/srv/libs", "acme-roles", "v1", h, "/var/log/spawn.log"},
+		"tools list":     {"director-mcp", "/opt/tools/director-mcp"},
+		"vars list":      {"bus.global_domain", "hub"},
+	} {
+		out, err := runConfigCmd(strings.Fields(args)...)
+		if err != nil {
+			t.Errorf("config %s: %v", args, err)
+		}
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Errorf("config %s does not show %q:\n%s", args, w, out)
+			}
+		}
+	}
+}
+
+func TestSettingAValueKeepsEveryOtherSettingAndComment(t *testing.T) {
+	_, path := configHome(t, `# hosts of this fleet
+clusters:
+    - name: local
+      later_cluster_key: kept-1 # why it is set
+current_cluster: local
+later_top_key:
+    nested: kept-2
+companies:
+    # accepted after review
+    later_companies_key: kept-3
+    vars: {other: kept-4}
+`)
+	mustRun(t, "tools", "set", "director-mcp", "/opt/tools/director-mcp")
+	got := fileText(t, path)
+	for _, want := range []string{
+		"/opt/tools/director-mcp", "# hosts of this fleet", "kept-1", "# why it is set",
+		"kept-2", "# accepted after review", "kept-3", "kept-4",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("after tools set the file lacks %q:\n%s", want, got)
+		}
+	}
+}
+
+// The file is replaced, not written over: a reader that already holds it sees
+// the old bytes to the end, so a write that stops part way leaves no half file.
+func TestSettingAValueReplacesTheFileWhole(t *testing.T) {
+	_, path := configHome(t, plainConfig)
+	held, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = held.Close() })
+	mustRun(t, "vars", "set", "a", "b")
+	var old bytes.Buffer
+	if _, err := old.ReadFrom(held); err != nil {
+		t.Fatal(err)
+	}
+	if old.String() != plainConfig {
+		t.Errorf("the file a reader held was written over:\n%s", old.String())
+	}
+	if got := companiesNow(t).Vars["a"]; got != "b" {
+		t.Errorf("var a = %q after set, want b", got)
+	}
+}
+
+func TestSettingAValueKeepsALinkedConfigLinked(t *testing.T) {
+	home, path := configHome(t, plainConfig)
+	target := filepath.Join(home, "dotfiles-config.yaml")
+	if err := os.Rename(path, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	mustRun(t, "vars", "set", "a", "b")
+	if fi, err := os.Lstat(path); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("config.yaml is no longer a link (err %v)", err)
+	}
+	if !strings.Contains(fileText(t, target), "a: b") {
+		t.Errorf("the link's target lacks the new value:\n%s", fileText(t, target))
+	}
+}
+
+func TestCommandsRunAtOnceLoseNoWrite(t *testing.T) {
+	configHome(t, plainConfig)
+	const n = 20
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := runConfigCmd("vars", "set", fmt.Sprintf("v%d", i), "x"); err != nil {
+				t.Errorf("set v%d: %v", i, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := len(companiesNow(t).Vars); got != n {
+		t.Errorf("%d of %d values kept after %d commands at once", got, n, n)
+	}
+}
