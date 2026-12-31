@@ -290,6 +290,10 @@ func (d *recipeDecoder) params_(tree map[string]any, rec *Recipe) error {
 		if name == "global" {
 			return d.rec("N3")
 		}
+		// The tier blocks are named global.holder and global.non_holder.
+		if strings.HasPrefix(name, "global.") {
+			return d.form(label, "a name that does not begin with global.")
+		}
 		tv, ok := t["type"]
 		if !ok {
 			return d.lib("N19", d.file, label+".type")
@@ -565,6 +569,9 @@ func (d *recipeDecoder) values(rec *Recipe) error {
 	for _, v := range vs {
 		if strings.HasPrefix(v.s, "tool:") && !v.toolOK {
 			return d.rec("N4", v.key)
+		}
+		if strings.HasPrefix(v.s, "tool:") && placeholderRE.MatchString(v.s) {
+			return d.form(v.key, "a tool name with no placeholder")
 		}
 		for _, ph := range placeholderRE.FindAllString(v.s, -1) {
 			inner := ph[1 : len(ph)-1]

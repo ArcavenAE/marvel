@@ -57,7 +57,10 @@ func Render(in RenderInput) (*Launch, error) {
 		if len(in.Params) > 0 {
 			return nil, refuse("N33", in.Team, in.Role)
 		}
-		return &Launch{Prompt: slices.Clone(in.Definition)}, nil
+		if in.RecipeName != "" {
+			return nil, fmt.Errorf("recipe %s was not read", quoteField(in.RecipeName, false))
+		}
+		return &Launch{Prompt: slices.Clone(in.Definition), Env: map[string]string{}}, nil
 	}
 	switch {
 	case rec.Adapter != appliedAdapter:
@@ -98,6 +101,14 @@ func Render(in RenderInput) (*Launch, error) {
 		}
 		return expand(key, value)
 	}
+	// A command the recipe names must still name a program once expanded.
+	program := func(key, value string) string {
+		v := command(key, value)
+		if strings.TrimSpace(v) == "" && fail == nil {
+			fail = refuse("N24", in.RecipeName, key, "a command that does not expand to nothing")
+		}
+		return v
+	}
 	add := func(block string, env map[string]string, args, unset []string) {
 		for _, k := range slices.Sorted(maps.Keys(env)) {
 			out.Env[k] = expand(block+"env."+k, env[k])
@@ -109,25 +120,30 @@ func Render(in RenderInput) (*Launch, error) {
 	}
 
 	if rec.Command != "" {
-		out.Command = command("command", rec.Command)
+		out.Command = program("command", rec.Command)
 	}
 	add("", rec.Env, rec.Args, nil)
-	// The blocks this launch applies, in name order.
-	blocks := map[string]When{}
+	// The blocks this launch applies, in name order. The tier block is listed
+	// beside the parameter blocks, never in one map with them.
+	type block struct {
+		name string
+		when When
+	}
+	var blocks []block
 	for name, w := range rec.When {
 		if in.Params[name] == "true" {
-			blocks[name] = w
+			blocks = append(blocks, block{name, w})
 		}
 	}
 	switch {
 	case in.GlobalHolder && rec.Holder != nil:
-		blocks["global.holder"] = *rec.Holder
+		blocks = append(blocks, block{"global.holder", *rec.Holder})
 	case !in.GlobalHolder && rec.NonHolder != nil:
-		blocks["global.non_holder"] = *rec.NonHolder
+		blocks = append(blocks, block{"global.non_holder", *rec.NonHolder})
 	}
-	for _, name := range slices.Sorted(maps.Keys(blocks)) {
-		w := blocks[name]
-		add("when."+name+".", w.Env, w.Args, w.Unset)
+	slices.SortStableFunc(blocks, func(a, b block) int { return strings.Compare(a.name, b.name) })
+	for _, b := range blocks {
+		add("when."+b.name+".", b.when.Env, b.when.Args, b.when.Unset)
 	}
 	slices.Sort(out.Unset)
 	for _, name := range slices.Sorted(maps.Keys(rec.MCP)) {
@@ -135,7 +151,7 @@ func Render(in RenderInput) (*Launch, error) {
 		if server.Command == "" && fail == nil {
 			fail = refuse("N24", in.RecipeName, "mcp."+name+".command", "a command")
 		}
-		s := NamedMCPServer{Name: name, Command: command("mcp."+name+".command", server.Command)}
+		s := NamedMCPServer{Name: name, Command: program("mcp."+name+".command", server.Command)}
 		for _, a := range server.Args {
 			s.Args = append(s.Args, expand("mcp."+name+".args", a))
 		}
