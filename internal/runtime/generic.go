@@ -19,8 +19,10 @@ const seatHomeEnv = "MARVEL_SEAT_HOME"
 // SessionHome gives a plain command under a sandbox profile a private
 // directory, because the profile's write rule is stated for SESSION_DIR and a
 // command with no harness has no home of its own to state (marvel#1741). With
-// no profile there is nothing to state and no directory is made. The directory
-// starts empty and HOME is left as it is.
+// no profile there is nothing to state and no directory is made. marvel puts
+// nothing in it, but it is derived from the session name, so a later launch
+// under that name finds what an earlier one left unless the earlier session was
+// removed for good. HOME is left as it is.
 func (g *Generic) SessionHome(ctx *LaunchContext) (SessionHomeSpec, bool) {
 	if ctx.SandboxProfile == "" {
 		return SessionHomeSpec{}, false

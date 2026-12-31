@@ -31,7 +31,7 @@ func TestGenericClaimsAPrivateHomeOnlyUnderAProfile(t *testing.T) {
 		t.Errorf("EnvVar = %q, want MARVEL_SEAT_HOME", spec.EnvVar)
 	}
 	if spec.Source != "" || len(spec.LinkIn) != 0 || spec.Seed != nil || spec.PerLogin {
-		t.Errorf("the home must start empty, got %+v", spec)
+		t.Errorf("marvel must put nothing in the home, got %+v", spec)
 	}
 }
 

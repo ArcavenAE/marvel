@@ -110,9 +110,15 @@ Linux hosts are unchanged. The design is in `docs/design/seat-tcc-deny.md`.
 
 A role whose image has no adapter runs a plain command. Under `sandbox_profile`
 marvel makes a private directory for the seat, passes it to the profile as
-`SESSION_DIR`, and sets `MARVEL_SEAT_HOME` to it for the command. The directory
-starts empty. A `MARVEL_SEAT_HOME` in the role's own env is replaced by marvel's.
-Without a profile no directory is made and marvel does not set the variable.
+`SESSION_DIR`, and sets `MARVEL_SEAT_HOME` to it for the command. A
+`MARVEL_SEAT_HOME` in the role's own env is replaced by marvel's. Without a
+profile no directory is made and marvel does not set the variable.
+
+marvel puts nothing in the directory, but do not assume it is empty. It is
+derived from the session name, so a seat restarted under the same name finds the
+files of the run before, and so does a later run given that name, a scheduled
+role's next firing included. Removing the earlier session for good removes the
+directory.
 
 `HOME` is unchanged. A command that writes under `$HOME` is still refused unless
 the profile allows it, so point its state at `$MARVEL_SEAT_HOME` or grant the
