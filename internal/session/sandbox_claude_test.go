@@ -73,6 +73,8 @@ func TestSandboxSessionDirForASeatWithNoPrivateHome(t *testing.T) {
 func TestAHarnessWithNoHomeIsStillRefused(t *testing.T) {
 	t.Parallel()
 	r := newSandboxRig(t, api.Role{}, api.PlacementLocalhost)
+	// With nowhere to make a private home, none is assigned.
+	r.mgr.HarnessHomeDir = ""
 	sess := r.session()
 	sess.HarnessHome = ""
 	plan := r.mgr.planLaunch(sess)
