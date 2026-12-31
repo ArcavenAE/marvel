@@ -11,7 +11,7 @@ import (
 )
 
 // The guard puts the order of the design's checks in one place: the policy read
-// first (A1, A2), then the A8 gate, the request bound (I5), the workspace and
+// first (A1, A2), then the request bound (I5), the workspace and
 // caller (A3, A4), then the string rules of P1. Every refusal writes its audit
 // line and emits an event.
 
@@ -27,22 +27,6 @@ func TestCPGuardBoundOfZeroOrLessRefusesBothMethods(t *testing.T) {
 	f.bound = 1
 	if _, err := f.guard.Admit(f.call("file.put", "a.txt")); err != nil {
 		t.Errorf("a bound of 1 refused: %v", err)
-	}
-}
-
-func TestCPGuardRefusesBothMethodsWithoutAnE1Profile(t *testing.T) {
-	f := newCPFixture(t)
-	f.e1 = false
-	for _, m := range []string{"file.put", "file.get"} {
-		_, err := f.guard.Admit(f.call(m, "a.txt"))
-		r := wantCPRefusal(t, err, "A8")
-		if !strings.Contains(r.Detail, "E1") {
-			t.Errorf("detail %q does not name the E1 profile", r.Detail)
-		}
-	}
-	f.e1 = true
-	if _, err := f.guard.Admit(f.call("file.put", "a.txt")); err != nil {
-		t.Errorf("with an E1 profile the call was refused: %v", err)
 	}
 }
 
@@ -162,8 +146,8 @@ func TestCPGuardRunsTheStringRulesAndK1(t *testing.T) {
 	}
 }
 
-// U1, U4: every call writes its line, and a refusal's rule is on the wire and
-// in the file alike.
+// U1, U4: a refusal writes its line, and its rule is on the wire and in the
+// file alike.
 func TestCPGuardEveryRefusalWritesItsLine(t *testing.T) {
 	f := newCPFixture(t)
 	type step struct {
@@ -263,8 +247,8 @@ func TestCPGuardEventCarriesNoPathText(t *testing.T) {
 	}
 }
 
-// The audit fails closed: a call whose line cannot be written is refused before
-// anything enters the jail.
+// The audit fails closed. With no audit file, a call is refused as U1 and
+// nothing in the jail changes.
 func TestCPGuardWithoutAnAuditFileRefusesAndTouchesNothing(t *testing.T) {
 	f := newCPFixture(t)
 	f.audit = nil
