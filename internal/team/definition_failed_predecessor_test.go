@@ -92,3 +92,56 @@ func TestAtTheDeadlineAFailedSeatKeepsItsPane(t *testing.T) {
 		t.Errorf("abort events = %+v, want one that does not call the kept seat gone", evs)
 	}
 }
+
+// The library check of a standing replacement's new seat is not dropped by the
+// steady pass, whatever the old seat's health.
+func TestAReplacementOfAHealthyDefinitionSeatStartsItsSuccessor(t *testing.T) {
+	f, seats := startedDefinition(t, 1)
+	old := seats[0]
+	tm, err := f.store.GetTeam(restartTeam)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.ctrl.mu.Lock()
+	err = f.ctrl.startReplacement(&tm, &tm.Roles[0], old, replaceCauseOperator, replaceReasonOperator, nil)
+	f.ctrl.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.restarted(old)
+}
+
+func TestASuccessorThatCannotBeKilledAtTheLimitKeepsItsPair(t *testing.T) {
+	f, seats := startedDefinition(t, 1)
+	old := seats[0]
+	f.sicken(old.Key())
+	f.passes(8)
+	next, err := f.store.GetSession(f.pairs()[old.Key()].Successor)
+	if err != nil {
+		t.Fatalf("control: no new seat: %v", err)
+	}
+	if err := f.store.UpdateTeam(restartTeam, func(tm *api.Team) error { tm.Roles[0].MaxRestarts = 1; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	f.ctrl.mu.Lock()
+	f.ctrl.noteCrashAndBackoff(restartWS, "squad", "builder", 1)
+	f.ctrl.mu.Unlock()
+	at := time.Now().UTC().Add(2 * time.Minute)
+	f.ctrl.now = func() time.Time { return at }
+	if err := f.store.UpdateSession(next.Key(), func(s *api.Session) error { s.State = api.SessionFailed; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	f.driver.stuck.Store(next.PaneID)
+	f.passes(4)
+	f.paneKept(old)
+	if got := f.pairs()[old.Key()].Successor; got != next.Key() {
+		t.Fatalf("successor of the pair = %q, want %s kept while its kill fails", got, next.Key())
+	}
+	f.driver.stuck.Store("")
+	f.passes(4)
+	f.paneKept(old)
+	st, err := f.driver.PaneStatus(next.PaneID)
+	if err != nil || st.Exists || f.has(next.Key()) || len(f.pairs()) != 0 {
+		t.Errorf("new pane = %+v, seats = %v, pairs = %v, want the old seat alone", st, keysOf(f.seats()), f.pairs())
+	}
+}
