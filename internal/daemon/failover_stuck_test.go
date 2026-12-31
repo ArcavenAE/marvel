@@ -124,6 +124,61 @@ func TestShortStretchesDoNotAddUp(t *testing.T) {
 	}
 }
 
+// A stale or unreadable primary says nothing about the target, so it leaves
+// the stretch as it was.
+func TestAGapInThePrimaryReadingKeepsTheStretch(t *testing.T) {
+	noWindow := func(t *testing.T, d *Daemon, at time.Time) {
+		t.Helper()
+		pct := 50.0
+		for _, a := range d.store.ListAccounts() {
+			if a.Name == "ultra-a" {
+				w := api.AccountWindow{Name: "five_hour", UsedPercent: &pct, ResetsAt: foT0.Add(time.Hour)}
+				d.accounts.RecordObserved(a.AccountKey(), []api.AccountWindow{w}, "demo/seat", at, at)
+			}
+		}
+	}
+	for _, c := range []struct {
+		name, gap string
+		// primary reports the primary at this minute, if it does.
+		primary func(*testing.T, *Daemon, int, time.Time)
+	}{
+		{"a primary that reports every 20 minutes", "hold: stale", func(t *testing.T, d *Daemon, m int, at time.Time) {
+			if m%20 == 0 {
+				foRead(t, d, "ultra-a", 95, at)
+			}
+		}},
+		{"a primary reading without the window", "hold: no-reading", func(t *testing.T, d *Daemon, m int, at time.Time) {
+			if m >= 16 && m < 20 {
+				noWindow(t, d, at)
+				return
+			}
+			foRead(t, d, "ultra-a", 95, at)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := evalDaemon(t, nil, t.TempDir())
+			foPolicy(t, d, nil)
+			seen := false
+			for m := range 66 {
+				at := foT0.Add(time.Duration(m) * time.Minute)
+				c.primary(t, d, m, at)
+				d.evaluateFailovers(at)
+				seen = seen || foView(t, d).Decision == c.gap
+				want := 0
+				if m >= 30 {
+					want = 1
+				}
+				if n := foStuckCount(d); n != want {
+					t.Fatalf("alerts at minute %d = %d, want %d", m, n, want)
+				}
+			}
+			if !seen {
+				t.Fatalf("setup: no evaluation read %q", c.gap)
+			}
+		})
+	}
+}
+
 // Controls: these pass without the alert and must still pass with it.
 func TestHoldsThatDoNotAlert(t *testing.T) {
 	t.Run("the primary has no reading", func(t *testing.T) {
@@ -157,6 +212,17 @@ func TestHoldsThatDoNotAlert(t *testing.T) {
 		foHot(t, d, 0, 30, 90)
 		if v := foView(t, d); v.Detail != "ultra-b: held" || foStuckCount(d) != 0 {
 			t.Errorf("detail %q, alerts %d; want ultra-b: held and 0", v.Detail, foStuckCount(d))
+		}
+	})
+	t.Run("the primary goes quiet and stays quiet", func(t *testing.T) {
+		d := evalDaemon(t, nil, t.TempDir())
+		foPolicy(t, d, nil)
+		foHot(t, d, 0, 10)
+		for _, m := range []int{30, 60, 90} {
+			d.evaluateFailovers(foT0.Add(time.Duration(m) * time.Minute))
+		}
+		if v := foView(t, d); v.Decision != "hold: stale" || foStuckCount(d) != 0 {
+			t.Errorf("decision %q, alerts %d; want hold: stale and 0", v.Decision, foStuckCount(d))
 		}
 	})
 }
