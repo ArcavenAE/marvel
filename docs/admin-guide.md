@@ -1616,8 +1616,11 @@ key. When no name arrives, as from an older daemon, the text says
 
 In `get sessions`, the `hostname` column shows the same name on each row, and
 `-` when none arrived. The `cluster` column names the cluster on a read of one
-cluster too, except through `--socket` or `MARVEL_SOCKET`, which name none.
-Both are opt-in: name them in `--columns` or `display.session_columns`.
+cluster too. It shows `-` by design where the address is no cluster's own:
+through `--socket` or `MARVEL_SOCKET`, and for a named cluster with no socket or
+server in the client config, which is read on the default socket. The `-` there
+does not mean the read failed. Both columns are opt-in: name them in `--columns`
+or `display.session_columns`.
 
 A process of the user's own that started under a seat and lost its parent shows
 up as an orphan, since marvel cannot tell a wanted app from a leftover. To keep

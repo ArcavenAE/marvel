@@ -342,7 +342,10 @@ type Session struct {
 	Cluster string `json:"-" toml:"-"`
 	// Host is the computer the answering daemon said it runs on. The client
 	// sets it from the reply envelope; like Cluster it is not on the wire.
-	Host          string       `json:"-" toml:"-"`
+	Host string `json:"-" toml:"-"`
+	// AskedCluster is the cluster whose address a one-cluster read used,
+	// empty when none chose it. Set by the client; not on the wire.
+	AskedCluster  string       `json:"-" toml:"-"`
 	Team          string       `toml:"team"`
 	Role          string       `toml:"role"`
 	Generation    int64        `toml:"-"`

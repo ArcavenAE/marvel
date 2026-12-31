@@ -58,7 +58,9 @@ is diagnostic only: nothing gates or acts on it. They are the first columns cut 
 they came from rest. KEY and CLUSTER are columns too: on a cluster-set read KEY leads
 the table when no column list is given, and a list decides whether it prints.
 HOSTNAME is the computer the answering daemon says it runs on, - when it sends none.
-CLUSTER is - on a one-cluster read through --socket or MARVEL_SOCKET.
+CLUSTER on a one-cluster read is - by design where the address is no cluster's own: through
+--socket or MARVEL_SOCKET, and for a named cluster with no socket or server in the client
+config, which is read on the default socket. The - there does not mean the read failed.
 On a terminal the default table leaves out a column that is blank in every row; in -w a column
 the watch has shown stays shown while it runs. A column list is never thinned.
 For a session on the operator's own login the source reads ambient:api-key+oauth-token

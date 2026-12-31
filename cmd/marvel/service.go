@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"path/filepath"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -77,20 +78,11 @@ func placeholderCell(v string) string {
 	return v
 }
 
-// singleClusterName is the cluster a one-cluster read asked for, set by get
-// for the length of the command. Empty when a socket chose the daemon.
-var singleClusterName string
-
-// clusterCell is the cluster a row was read from, else the one cluster this
-// read named, else a dash. It leaves Session.Cluster alone, which KEY reads.
+// clusterCell is the cluster a row was read from, else the one cluster whose
+// address this read used, else a dash. It leaves Session.Cluster alone, which
+// KEY reads.
 func clusterCell(s api.Session) string {
-	switch {
-	case s.Cluster != "":
-		return s.Cluster
-	case singleClusterName != "":
-		return singleClusterName
-	}
-	return "-"
+	return dash(cmp.Or(s.Cluster, s.AskedCluster))
 }
 
 // serviceBackend is the backend as resolved, with the intent only where it
