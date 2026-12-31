@@ -723,3 +723,27 @@ func TestGroupVitalsSSHEvidence(t *testing.T) {
 		}
 	}
 }
+
+// A starting cluster answers, so it has figures, and it keeps the next step
+// that says they may be incomplete.
+func TestGetVitalsAllClustersStartingClusterKeepsItsNextStep(t *testing.T) {
+	resp := snapshotResponse(t, sampledSnapshot())
+	resp.Starting = true
+	sock, _ := vitalsFakeDaemon(t, resp)
+	clusterConfig(t, config.Cluster{Name: "a", Socket: sock})
+
+	code, out, errOut := runFanGet(t, "get", "vitals", "--all-clusters", "-o", "json")
+	if code != exitPartial {
+		t.Fatalf("exit %d, want %d; stderr %q", code, exitPartial, errOut)
+	}
+	var doc vitalsFanOutDocument
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("decode: %v\n%s", err, out)
+	}
+	if len(doc.Clusters) != 1 || doc.Clusters[0].Outcome != outcomeStarting {
+		t.Fatalf("clusters = %+v, want one starting", doc.Clusters)
+	}
+	if got, want := doc.Clusters[0].Next, nextStep(outcomeStarting); got != want {
+		t.Errorf("next = %q, want %q", got, want)
+	}
+}

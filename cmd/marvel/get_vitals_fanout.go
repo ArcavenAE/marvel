@@ -58,7 +58,9 @@ func readClusterVitals(t clusterTarget, timer time.Duration) (clusterRecord, *cl
 	if resp.Starting {
 		rec.Outcome = outcomeStarting
 	}
-	finishRecord(&rec)
+	// Not finishRecord: a starting cluster has figures and keeps its next step.
+	rec.AsOf = time.Now().UTC().Format(time.RFC3339)
+	rec.Next = nextStep(rec.Outcome)
 	m := vitalsMember{cluster: t.Name, evidence: []string{"address " + addressKey(t)}}
 	if k := daemonKey(t.Addr, fp); k != "" {
 		m.evidence = append(m.evidence, k)
