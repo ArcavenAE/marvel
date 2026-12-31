@@ -11,9 +11,11 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 
 	"github.com/arcavenae/marvel/internal/company"
 	"github.com/arcavenae/marvel/internal/config"
+	"github.com/arcavenae/marvel/internal/daemon"
 )
 
 // The commands that write the client config's companies block
@@ -97,8 +99,9 @@ func mustRun(t *testing.T, args ...string) string {
 func TestToolPathSetByCommandIsTheOneTheStartReads(t *testing.T) {
 	configHome(t, plainConfig)
 	mustRun(t, "tools", "set", "director-mcp", "/opt/tools/director-mcp")
-	if got := companiesNow(t).Tools["director-mcp"]; got != "/opt/tools/director-mcp" {
-		t.Errorf("tool director-mcp = %q after set, want /opt/tools/director-mcp", got)
+	// Read where the daemon's session manager reads at a start.
+	if got, ok := daemon.NewLibraryHost().Tool("director-mcp"); !ok || got != "/opt/tools/director-mcp" {
+		t.Errorf("the start reads tool director-mcp = %q, %t after set, want /opt/tools/director-mcp", got, ok)
 	}
 }
 
@@ -299,4 +302,122 @@ func TestCommandsRunAtOnceLoseNoWrite(t *testing.T) {
 	if got := len(companiesNow(t).Vars); got != n {
 		t.Errorf("%d of %d values kept after %d commands at once", got, n, n)
 	}
+}
+
+func TestAcceptRefusesASecondHashForAVersion(t *testing.T) {
+	_, path := configHome(t, plainConfig)
+	first, second := strings.Repeat("c3", 32), strings.Repeat("d4", 32)
+	mustRun(t, "companies", "accept", "acme-roles", "v1", first)
+	mustRefuse(t, path, "marvel config companies drop acme-roles v1 "+first,
+		"companies", "accept", "acme-roles", "v1", second)
+	before := fileText(t, path)
+	mustRun(t, "companies", "accept", "acme-roles", "v1", first)
+	if got := companiesNow(t).Accepted; len(got) != 1 || fileText(t, path) != before {
+		t.Errorf("accepting the same entry again changed the list: %+v", got)
+	}
+}
+
+func TestVarValuesComeBackAsTheyWereGiven(t *testing.T) {
+	configHome(t, plainConfig)
+	for name, value := range map[string]string{"n": "null", "t": "true", "z": "007", "e": "", "y": "a: b # c"} {
+		mustRun(t, "vars", "set", name, value)
+		got, ok := daemon.NewLibraryHost().Var(name)
+		if !ok || got != value {
+			t.Errorf("var %s = %q, %t after set %q", name, got, ok, value)
+		}
+		var raw struct {
+			Companies struct {
+				Vars map[string]any `yaml:"vars"`
+			} `yaml:"companies"`
+		}
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".marvel", "config.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := yaml.Unmarshal(data, &raw); err != nil {
+			t.Fatal(err)
+		}
+		if v, isText := raw.Companies.Vars[name].(string); !isText || v != value {
+			t.Errorf("var %s is written as %#v, want the text %q (loaded %q)", name, raw.Companies.Vars[name], value, cfg.Companies.Vars[name])
+		}
+	}
+}
+
+func TestAConfigThatCannotBeReadIsLeftAlone(t *testing.T) {
+	for name, text := range map[string]string{
+		"unparsable":       "clusters: [\n",
+		"second document":  plainConfig + "---\nlater: kept\n",
+		"bad cluster name": "clusters:\n    - name: \"a b\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, path := configHome(t, text)
+			mustRefuse(t, path, path, "vars", "set", "a", "b")
+		})
+	}
+}
+
+func TestAFirstSettingCreatesAWorkingConfig(t *testing.T) {
+	_, path := configHome(t, plainConfig)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	mustRun(t, "vars", "set", "a", "b")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.CurrentCluster != "local" || len(cfg.Clusters) != 1 || cfg.Clusters[0].Name != "local" || cfg.Companies.Vars["a"] != "b" {
+		t.Errorf("config = %+v, want the local cluster, current_cluster local and var a", cfg)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("no config file after set: %v", err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("new file mode = %v, want 0600", fi.Mode().Perm())
+	}
+}
+
+func TestAnExistingFileModeIsKept(t *testing.T) {
+	_, path := configHome(t, plainConfig)
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mustRun(t, "vars", "set", "a", "b")
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o644 || companiesNow(t).Vars["a"] != "b" {
+		t.Errorf("mode = %v, want 0644 kept with the value set", fi.Mode().Perm())
+	}
+}
+
+func TestAnEmptyCompaniesBlockTakesASetting(t *testing.T) {
+	for name, block := range map[string]string{
+		"no value":  "companies:\n",
+		"flow maps": "companies:\n    tools: {}\n    vars:\n    roots: []\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, _ := configHome(t, plainConfig+block)
+			mustRun(t, "tools", "set", "x", "/opt/x")
+			mustRun(t, "vars", "set", "a", "b")
+			mustRun(t, "companies", "add", home)
+			got := companiesNow(t)
+			if got.Tools["x"] != "/opt/x" || got.Vars["a"] != "b" || !slices.Equal(got.Roots, []string{home}) {
+				t.Errorf("companies = %+v", got)
+			}
+		})
+	}
+}
+
+func TestAWrongVerbIsAnError(t *testing.T) {
+	_, path := configHome(t, plainConfig)
+	mustRefuse(t, path, "acept", "companies", "acept", "a", "v1", "x")
+	mustRefuse(t, path, "sett", "tools", "sett", "a", "/b")
+	mustRefuse(t, path, "sett", "vars", "sett", "a", "b")
 }
