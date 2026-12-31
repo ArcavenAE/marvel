@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -374,4 +375,44 @@ func TestRefusalIsReportedOnceUntilItChanges(t *testing.T) {
 	if got := count(); got != 2 {
 		t.Fatalf("events after the refusal changed = %d, want 2", got)
 	}
+}
+
+// A check that does not end must not read as a normal first step for good: past
+// a minute it is a standing refusal, reported once, until the check answers.
+func TestCheckThatDoesNotEndIsReported(t *testing.T) {
+	host, _ := newHost(t, "ratified")
+	host.block = make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(host.block) }) }
+	t.Cleanup(release)
+	mgr := libManager(t, host, libName)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	mgr.Clock = func() time.Time { return now }
+	count := func() int {
+		n := 0
+		for _, e := range mgr.Events.(*events.Ring).Snapshot(events.Filter{}, 100) {
+			if e.Kind == events.KindSessionPlacementRefused {
+				n++
+			}
+		}
+		return n
+	}
+	wantRefused(t, start(mgr, "builder"), checking)
+	now = now.Add(30 * time.Second)
+	wantRefused(t, start(mgr, "builder"), checking)
+	for i := 0; i < 5; i++ {
+		now = now.Add(time.Minute)
+		wantRefused(t, start(mgr, "builder"), "has not finished after 1m")
+	}
+	if got := count(); got != 1 {
+		t.Fatalf("events for a check that does not end = %d, want 1", got)
+	}
+	release()
+	deadline := time.Now().Add(5 * time.Second)
+	err := start(mgr, "builder")
+	for !strings.Contains(err.Error(), notYet) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+		err = start(mgr, "builder")
+	}
+	wantRefused(t, err, notYet)
 }

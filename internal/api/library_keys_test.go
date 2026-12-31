@@ -115,3 +115,37 @@ func TestRoleParamsRefuseOtherTypes(t *testing.T) {
 		t.Fatalf("refusal must name params.scope and not echo the value: %v", err)
 	}
 }
+
+// recipe, params and allow_proposal do nothing without a definition, so a role
+// that sets one without it is refused and told why, not silently started.
+func TestLibraryRoleKeysNeedADefinition(t *testing.T) {
+	const doc = `
+[workspace]
+name = "acme"
+
+[[team]]
+name = "squad"
+
+  [[team.role]]
+  name = "builder"
+  replicas = 1
+  KEY
+    [team.role.runtime]
+    image = "sleep"
+`
+	for key, line := range map[string]string{
+		"recipe":         `recipe = "bus-seat"`,
+		"params":         `params = { scope = "general" }`,
+		"allow_proposal": `allow_proposal = true`,
+	} {
+		t.Run(key, func(t *testing.T) {
+			_, err := ParseManifestBytes([]byte(strings.Replace(doc, "KEY", line, 1)))
+			if err == nil {
+				t.Fatalf("%s without a definition was accepted", key)
+			}
+			if !strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), "needs a definition") {
+				t.Fatalf("refusal must name %s and say it needs a definition: %v", key, err)
+			}
+		})
+	}
+}
