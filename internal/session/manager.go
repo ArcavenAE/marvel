@@ -1807,6 +1807,8 @@ func (m *Manager) Create(sess *api.Session) error {
 		}
 	}
 	if err := lastErr; err != nil {
+		// No pane follows, so an apply need not wait for the clean-up.
+		applyAllowed()
 		if plan.stream != nil {
 			discardSink(plan.stream.FIFO)
 		}

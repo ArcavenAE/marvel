@@ -265,6 +265,11 @@ func (m *Manager) runLibraryCheck(c *libraryCheck, req libraryRequest, inputs st
 	m.libraryMu.Lock()
 	defer m.libraryMu.Unlock()
 	c.running, c.verdict, c.passed, c.at = false, verdict, pass, m.now()
+	// A check that ends after its role is gone leaves nothing behind.
+	team, err := m.store.GetTeam(req.team.Key())
+	if err != nil || !slices.ContainsFunc(team.Roles, func(r api.Role) bool { return r.Name == req.role.Name }) {
+		delete(m.libraryChecks, req.team.Key()+"/"+req.role.Name)
+	}
 }
 
 // libraryVerdict is the passed check, or why the role is not started.

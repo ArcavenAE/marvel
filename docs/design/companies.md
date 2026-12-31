@@ -146,7 +146,8 @@ companies:
 - The prompt and the MCP servers go in files only the daemon's user reads, removed with the session.
 - With `spawn_log` set, each start appends one line in wardrobe's form; a line that cannot be written refuses the start. Unset, the role starts, the record is kept on the session, and `marvel describe team` says no spawn log is set.
 - Refused, never left out: `[preflight]`, `notes`, a container placement, a runtime `backend`, any adapter but `claude`, a wrapper or shell-text command, and a role or recipe that passes a flag marvel writes (`--append-system-prompt`, `--system-prompt`, `--settings`, `--mcp-config`, `--strict-mcp-config`).
-- An apply waits for a launch that is past its last check; the seat it then meets is a running one, and stays.
+- An apply waits for a launch that is past its last check; the seat it then meets is a running one, and stays. A slow launch therefore delays an apply, and a waiting apply delays every other launch; a launch can make four tmux calls of up to 10 s each.
+- A health restart, and a scheduled run whose role says `replace`, end a live seat only when a successor could start. Until then the seat stays, unhealthy, no restart is counted, and the refusal is reported once. A shift and a replacement start the new seat first, so a refused one leaves the old seat.
 - Not checked: that a library's files are read-only, and, for a recipes library the role does not use, anything beyond its hash and its place on the accepted list.
 - A team with no `company` is refused: the builtin company is not built.
 

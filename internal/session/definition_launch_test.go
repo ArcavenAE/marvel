@@ -388,3 +388,26 @@ func TestARoleWithNoDefinitionGetsNoneOfTheLaunch(t *testing.T) {
 		t.Errorf("a plain role got recipe environment or a library record")
 	}
 }
+
+func TestACheckThatEndsAfterItsRoleIsGoneLeavesNothing(t *testing.T) {
+	mgr, host, _ := launchFixture(t)
+	host.block = make(chan struct{})
+	wantRefused(t, mgr.Create(builderSession()), checking)
+	if err := mgr.store.UpdateTeam("acme/squad", func(team *api.Team) error { team.Roles = team.Roles[1:]; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	close(host.block)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		mgr.libraryMu.Lock()
+		n := len(mgr.libraryChecks)
+		mgr.libraryMu.Unlock()
+		if n == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("checks kept = %d, want none", n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
