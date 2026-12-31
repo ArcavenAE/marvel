@@ -416,3 +416,70 @@ func TestCheckThatDoesNotEndIsReported(t *testing.T) {
 	}
 	wantRefused(t, err, notYet)
 }
+
+// A role that is removed or scaled to zero keeps no library refusal.
+func TestClearingARolesRefusalDropsTheLibraryOne(t *testing.T) {
+	host, _ := newHost(t, "ratified")
+	mgr := libManager(t, host, libName)
+	wantRefused(t, settled(t, mgr), notYet)
+	if got := mgr.PlacementRefusals(); len(got) != 1 {
+		t.Fatalf("setup: %d standing refusals, want 1", len(got))
+	}
+	mgr.ClearPlacementRefusal("acme", "squad", "builder")
+	if got := mgr.PlacementRefusals(); len(got) != 0 {
+		t.Errorf("refusals after the clear = %+v, want none", got)
+	}
+}
+
+// Everything the verdict reads starts a new check when it changes.
+func TestAChangedRoleIsCheckedAgain(t *testing.T) {
+	for name, c := range map[string]struct{ before, after func(*api.Role) }{
+		"environment": {func(*api.Role) {}, func(r *api.Role) { r.Runtime.Env = map[string]string{"A": "1"} }},
+		"global role": {func(*api.Role) {}, func(r *api.Role) { r.GlobalRole = api.GlobalRoleSupervisor }},
+		"param type": {
+			func(r *api.Role) { r.Params = map[string]any{"cue": "true"} },
+			func(r *api.Role) { r.Params = map[string]any{"cue": true} },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			host, _ := newHost(t, "ratified")
+			mgr := libManager(t, host, libName)
+			edit := func(f func(*api.Role)) {
+				if err := mgr.store.UpdateTeam("acme/squad", func(team *api.Team) error { f(&team.Roles[0]); return nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			edit(c.before)
+			wantRefused(t, settled(t, mgr), notYet)
+			edit(c.after)
+			wantRefused(t, start(mgr, "builder"), checking)
+		})
+	}
+}
+
+type panicHost struct{ *libHost }
+
+func (panicHost) Accepted() ([]config.AcceptedLibrary, error) { panic("the list reader broke") }
+
+// The check runs on its own goroutine, where a panic would end the daemon.
+func TestAPanicInTheCheckIsARefusal(t *testing.T) {
+	host, _ := newHost(t, "ratified")
+	mgr := libManager(t, host, libName)
+	mgr.Libraries = panicHost{host}
+	team, err := mgr.store.GetTeam("acme/squad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &libraryCheck{running: true}
+	func() {
+		defer func() {
+			if p := recover(); p != nil {
+				t.Fatalf("a panic in the check reached its caller: %v", p)
+			}
+		}()
+		mgr.runLibraryCheck(c, libraryRequest{team: team, role: team.Roles[0]})
+	}()
+	if c.running || !strings.Contains(c.verdict, "library check failed") {
+		t.Errorf("after a panic: running %v verdict %q, want a finished check that says it failed", c.running, c.verdict)
+	}
+}
