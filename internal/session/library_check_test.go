@@ -532,6 +532,28 @@ func TestAnApplyDuringALaunchStartsNoSessionWithoutTheText(t *testing.T) {
 		edit(t, mgr, removeBuilder)
 		wantRefused(t, mgr.Create(sess("builder", "role/builder")))
 	})
+	t.Run("the definition removed before the check", func(t *testing.T) {
+		host, _ := newHost(t, "ratified")
+		mgr := libManager(t, host, libName)
+		edit(t, mgr, func(team *api.Team) { team.Roles[0].Definition = "" })
+		wantRefused(t, mgr.Create(sess("builder", "role/builder")))
+		if err := mgr.Create(sess("builder", "")); err != nil {
+			t.Fatalf("the plain role did not start on the next pass: %v", err)
+		}
+	})
+	// No definition role passes the first check yet, so the hook gives the
+	// session the definition a passing check would have left on it.
+	t.Run("the definition removed before the spawn", func(t *testing.T) {
+		host, _ := newHost(t, "ratified")
+		mgr := libManager(t, host, libName)
+		edit(t, mgr, func(team *api.Team) { team.Roles[0].Definition = "" })
+		s := sess("builder", "")
+		mgr.adapters.Register(&applyDuringPrepare{apply: func() { s.Definition = "role/builder" }})
+		wantRefused(t, mgr.Create(s))
+		if _, got := mgr.store.GetSession("acme/squad-builder-g1-0"); got == nil {
+			t.Error("the refused session is still stored")
+		}
+	})
 	t.Run("an ad-hoc run with no role", func(t *testing.T) {
 		host, _ := newHost(t, "ratified")
 		mgr := libManager(t, host, libName)
@@ -539,4 +561,29 @@ func TestAnApplyDuringALaunchStartsNoSessionWithoutTheText(t *testing.T) {
 			t.Fatalf("an ad-hoc run did not start: %v", err)
 		}
 	})
+}
+
+// A scale to zero and back clears a role's refusals. A check that has not
+// answered must stay the role's one check, or each cycle leaves another behind.
+func TestClearingARefusalKeepsTheCheckThatIsStillRunning(t *testing.T) {
+	base, _ := newHost(t, "ratified")
+	base.block = make(chan struct{})
+	host := &countingHost{libHost: base}
+	t.Cleanup(func() { close(base.block) })
+	mgr := libManager(t, base, libName)
+	mgr.Libraries = host
+	wantRefused(t, start(mgr, "builder"))
+	deadline := time.Now().Add(time.Second)
+	for host.reads.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	mgr.ClearPlacementRefusal("acme", "squad", "builder")
+	wantRefused(t, start(mgr, "builder"))
+	deadline = time.Now().Add(200 * time.Millisecond)
+	for host.reads.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := host.reads.Load(); got != 1 {
+		t.Fatalf("checks in flight after a clear = %d, want 1", got)
+	}
 }

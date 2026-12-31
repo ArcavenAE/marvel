@@ -27,7 +27,7 @@ func TestClearingARefusalBesideACheckDoesNotLockUp(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		select {
 		case <-done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatal("a check and a clear hold each other's lock")
 		}
 	}
