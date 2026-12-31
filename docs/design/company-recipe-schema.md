@@ -191,7 +191,7 @@ A string value may carry a closed set of placeholders, and nothing else is expan
 - `{role}`, `{team}`, `{workspace}`, `{session}`: the launch's own names.
 - `{param:<name>}`: a declared parameter, from the role's `params`.
 - `{var:<name>}`: a host value, set with `marvel config vars set` (new, not built).
-- `tool:<name>`: valid only as a whole `command` value or the first element of a command list. It resolves from marvel's config (`marvel config tools set <name> <path>`, new, not built), so a recipe holds no host path. Every configured tool path joins the write-deny set a seat runs under (companies.md, E1).
+- `tool:<name>`: valid only as a whole `command` value or the first element of a command list. It resolves from marvel's config (`marvel config tools set <name> <path>`, new, not built), so a recipe holds no host path. A placeholder after `tool:` is refused when the recipe is read, and a parameter name may not begin with `global.`. Every configured tool path joins the write-deny set a seat runs under (companies.md, E1).
 
 An unknown placeholder is refused when the recipe is read, naming the key. A parameter used but not declared is refused the same way. Declared parameters with a `pattern` are checked at launch, and a value that fails is refused naming the field, never echoing the value.
 
@@ -215,7 +215,7 @@ The command runs under the session's environment before the harness starts, in i
 
 marvel writes these names itself, and a recipe may still set or remove them; each launch logs which, never a value: `MARVEL_WORKDIR`, `MARVEL_PREDECESSOR`, `MARVEL_HANDOFF_PATH`, `MARVEL_HANDOFF_REQUESTED_AT`, any `MARVEL_VIEW_` name, `MARVEL_FIRST_PROMPT` and `OTEL_RESOURCE_ATTRIBUTES`.
 
-- With no `prompt` list the system prompt is the definition alone. A list, an empty one too, must name `definition`, and names each part once. An MCP server must have a `command`. The parts are joined with a newline.
+- With no `prompt` list the system prompt is the definition alone. A list, an empty one too, must name `definition`, and names each part once. An MCP server must have a `command`, and a command that expands to nothing is refused. The parts are joined with a newline.
 - The definition goes in byte for byte. Placeholders in it stay as written.
 - Templates and recipe values expand the placeholders of "Values", once: a value that holds braces is not expanded again.
 - A parameter the recipe does not declare, a `bool` parameter other than `true` or `false`, and a placeholder naming a parameter the role did not set are refused.
