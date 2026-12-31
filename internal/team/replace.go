@@ -474,7 +474,11 @@ func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Repla
 		}
 		msg := fmt.Sprintf("cause=%s: the replacement of %s by %s stood past %s; the successor was deleted and %s keeps running",
 			e.Cause, e.Predecessor, e.Successor, c.shiftTimeout(), e.Predecessor)
-		if !predAlive {
+		switch {
+		case perr == nil && keptFailed(role, pred):
+			msg = fmt.Sprintf("cause=%s: the replacement of %s by %s stood past %s; the successor was deleted, and %s reads failed with its pane kept",
+				e.Cause, e.Predecessor, e.Successor, c.shiftTimeout(), e.Predecessor)
+		case !predAlive:
 			c.keepGonePredecessor(t, role, e)
 			msg = fmt.Sprintf("cause=%s: the replacement of %s by %s stood past %s with no ready successor, and %s is gone; the role's slot is the plain reconcile's again",
 				e.Cause, e.Predecessor, e.Successor, c.shiftTimeout(), e.Predecessor)
@@ -484,7 +488,10 @@ func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Repla
 		return
 	}
 
-	if !predAlive {
+	// Marked failed with its pane still running is not a failed kill: such a
+	// seat is treated as live here until the new one is ready or the deadline.
+	waiting := perr == nil && keptFailed(role, pred) && !ready
+	if !predAlive && !waiting {
 		switch {
 		case perr == nil:
 			// A row that is not alive but is still there: a kill that failed
@@ -525,6 +532,11 @@ func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Repla
 			// A dead row holds the name (F10). Delete it; if that fails, choose
 			// the next free index and store it.
 			if err := c.removeSeat(e.Successor); err != nil {
+				// No new seat is made at the limit, so the pair keeps the one
+				// whose kill failed and tries again.
+				if e.Cause == replaceCauseHealth && c.atRestartLimit(t, role) {
+					return
+				}
 				e = c.renameSuccessor(t, role, e, pred)
 			}
 		}
@@ -571,6 +583,12 @@ func (c *Controller) noteHealthRestart(t *api.Team, role *api.Role, e api.Replac
 	})
 }
 
+// keptFailed says whether a seat of a definition role was marked failed while
+// its pane still runs: a row not alive for another reason than a failed kill.
+func keptFailed(role *api.Role, s api.Session) bool {
+	return role.Definition != "" && s.State == api.SessionFailed && s.KillError == ""
+}
+
 // atRestartLimit says whether the role has used up its max_restarts.
 func (c *Controller) atRestartLimit(t *api.Team, role *api.Role) bool {
 	return role.MaxRestarts > 0 && c.getRoleHealth(t.Key()+"/"+role.Name).RestartCount >= role.MaxRestarts
@@ -599,6 +617,7 @@ func (c *Controller) leaveToHealthPair(sess *api.Session, team *api.Team) bool {
 	if err == nil {
 		if rerr := c.removeSeat(e.Successor); rerr != nil {
 			log.Printf("replace: %s: delete successor %s at the restart limit: %v", t.Key(), e.Successor, rerr)
+			return true
 		}
 	}
 	events.Emit(c.Events, events.Event{
