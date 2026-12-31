@@ -3775,15 +3775,17 @@ func (m *Manager) PlacementRefusals() []PlacementRefusal {
 // running) and when the role or its team is gone, so the condition does not
 // outlive the want behind it.
 func (m *Manager) ClearPlacementRefusal(workspace, team, role string) {
-	m.refusedMu.Lock()
-	defer m.refusedMu.Unlock()
 	key := workspace + "/" + team + "/" + role
+	// Lock order: libraryMu before refusedMu, as checkLibraries takes them, so
+	// this releases refusedMu before it takes libraryMu.
+	m.refusedMu.Lock()
 	delete(m.refused, key)
 	delete(m.refused, key+containerRefusalSuffix)
 	delete(m.refused, key+sandboxRefusalSuffix)
 	delete(m.refused, key+harnessHomeRefusalSuffix)
 	delete(m.refused, key+privateDirRefusalSuffix)
 	delete(m.refused, key+libraryRefusalSuffix)
+	m.refusedMu.Unlock()
 	// A check still running writes into the state dropped here, which nothing
 	// reads again.
 	m.libraryMu.Lock()
