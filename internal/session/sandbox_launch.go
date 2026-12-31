@@ -685,8 +685,8 @@ func (m *Manager) wrapInSandbox(sess *api.Session, plan *launchPlan) *sandboxFai
 }
 
 // sandboxSessionDir is the directory the profile's SESSION_DIR names: the seat's
-// private harness home when marvel made one (codex, goose and opencode), and
-// otherwise the config directory claude keeps its state in. A claude seat has
+// private harness home when marvel made one (codex, goose, opencode, and a
+// plain command under a profile), and otherwise the config directory claude keeps its state in. A claude seat has
 // no private home; that directory is CLAUDE_CONFIG_DIR when the role sets it,
 // and ~/.claude of the user marvel runs as when it does not. Stating the write
 // rule for it, and not refusing the launch for want of a home, is what lets a
