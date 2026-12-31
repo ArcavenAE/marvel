@@ -114,6 +114,11 @@ func TestRenderRefusesWhatItCannotApply(t *testing.T) {
 		{"an unset parameter in a value", withRecipe(Recipe{Adapter: "claude", Env: map[string]string{"X": "{param:other}"}, Params: map[string]Param{"scope": {Type: "string"}, "other": {Type: "string"}}}), []string{"other", "not set"}},
 		{"parameters with no recipe", renderInput(), []string{"no recipe"}},
 	} {
+		// Each recipe declares the parameter the role sets, except in the case
+		// about one that nobody declares.
+		if r := tc.in.Recipe; r != nil && r.Params == nil && tc.name != "a parameter nobody declares" {
+			r.Params = map[string]Param{"scope": {Type: "string"}}
+		}
 		tc.in.Params = map[string]string{"scope": secret}
 		got, err := Render(tc.in)
 		if err == nil {

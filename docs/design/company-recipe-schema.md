@@ -209,6 +209,16 @@ The command runs under the session's environment before the harness starts, in i
 
 `timeout` is optional. marvel holds a default for when it is absent and a ceiling that a recipe may not exceed (a larger value is refused at read). The two numbers are not set here: they are fields the build fills from a measurement of the real pre-flight on each host, so none is guessed in a design.
 
+## Rendering a launch
+
+`internal/company` turns a checked role into its launch and applies all of it or refuses. Nothing launches from it yet.
+
+- With no `prompt` list the system prompt is the definition alone. A list must name `definition`. The parts are joined with a newline.
+- The definition goes in byte for byte. Placeholders in it stay as written.
+- Templates and recipe values expand the placeholders of "Values", once: a value that holds braces is not expanded again.
+- A parameter the recipe does not declare, a `bool` parameter other than `true` or `false`, and a placeholder naming a parameter the role did not set are refused.
+- `notes`, `[preflight]` and any adapter but `claude` are refused, because this marvel does not apply them.
+
 ## Refusal messages
 
 Fixed text, so the tests and the admin guide quote one wording. Angle brackets are filled in; nothing here echoes a parameter value.
@@ -258,6 +268,13 @@ Fixed text, so the tests and the admin guide quote one wording. Angle brackets a
 | a recipe lists a template the library lacks (draft) | `recipe <name>: prompt lists template:<template>, but company <name>@<version> has no template <template>` |
 | a recipe names a var that is not set (draft) | `recipe <name>: <key>: var "<var>" is not set; run marvel config vars set <var> <value>` |
 | a definition file differs from its index entry | `company <name>@<version>: <file>: sha256 does not match the index entry <id>` |
+| a recipe lists notes (draft) | `recipe <name>: prompt lists notes, which this marvel does not apply yet` |
+| a prompt leaves out the definition (draft) | `recipe <name>: prompt does not list definition, and a role does not start without the text it names` |
+| identity listed and none carried (draft) | `recipe <name>: prompt lists identity, but definition <id> carries no identity` |
+| a recipe sets a pre-flight (draft) | `recipe <name>: preflight is set, and this marvel does not run a pre-flight yet` |
+| an adapter marvel does not apply (draft) | `recipe <name>: adapter "<adapter>" is not applied by this marvel (applies <list>)` |
+| params and no recipe (draft) | `team <team> role <role>: params are set but the role names no recipe` |
+| a bool parameter that is neither (draft) | `team <team> role <role>: parameter <name> must be true or false` |
 
 In the `roots read` suffix `<roots>` is each configured root in configuration order, joined with `, `, or `none` when no root is configured. The two rows marked draft (the template and var rows) carry wording that is open for review.
 
