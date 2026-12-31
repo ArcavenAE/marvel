@@ -64,6 +64,15 @@ func (c *Controller) stepScheduleClock(t *api.Team, role *api.Role, now time.Tim
 		}
 	}
 	withheld := c.roleWithheld(t, role.Name)
+	// A run that would be replaced stays until its successor could start; the
+	// firing is not advanced, so it is asked again on the next tick.
+	if role.Definition != "" && role.Schedule.Concurrency == api.ScheduleConcurrencyReplace {
+		for _, k := range live {
+			if s, err := c.store.GetSession(k); err == nil && c.noSuccessor(s, role) {
+				return
+			}
+		}
+	}
 
 	var step clockStep
 	if _, err := c.store.UpdateScheduleStatus(key, func(st *api.ScheduleStatus) bool {

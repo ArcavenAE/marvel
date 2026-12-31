@@ -635,11 +635,7 @@ workspace manifest.
 
 ### Libraries a role may use
 
-A role may name a `definition` from a library the team pins with `company` (and optionally `recipes`). marvel checks the library against the accepted list under `companies` in the client config and then **does not start the role**: applying a definition is not built yet. The refusal shows in `marvel describe` and `marvel events`. A refusal for a library that is not on the accepted list names its name, version and hash.
-
-**Do not add a `definition` to a running role with this version.** The running seat stays, but marvel will not restart it on a failed health check, and refuses to hibernate, shift or replace the role, so none of those asks for a handoff; a scale-down, and a retirement you ask for, still do. A whole-team hibernate is refused if any role names a definition, even one with no seat. A scheduled role starts no run. A wake does not wait for the role.
-
-If a replacement or a hibernate was under way when the definition arrived, it stands still. Scale the role to zero to end its seats, or take the definition out again and apply to let it carry on. A hibernate request that has already reported a missing handoff keeps waiting for you either way, until the role is scaled to zero or the seat is ended by name.
+A role may name a `definition` from a library the team pins with `company` (and optionally `recipes`). marvel checks the library against the accepted list under `companies` in the client config and starts the role from the checked text and recipe, on the claude adapter. A refusal shows in `marvel describe` and `marvel events`. A refusal for a library that is not on the accepted list names its name, version and hash.
 
 The keys and the check are in [companies.md](design/companies.md#checking-a-roles-libraries).
 

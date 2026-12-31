@@ -211,7 +211,9 @@ The command runs under the session's environment before the harness starts, in i
 
 ## Rendering a launch
 
-`internal/company` turns a checked role into its launch and applies all of it or refuses. Nothing launches from it yet.
+`internal/company` turns a checked role into its launch and applies all of it or refuses. The claude adapter starts that launch.
+
+marvel writes these names itself, and a recipe may still set or remove them; each launch logs which, never a value: `MARVEL_WORKDIR`, `MARVEL_PREDECESSOR`, `MARVEL_HANDOFF_PATH`, `MARVEL_HANDOFF_REQUESTED_AT`, any `MARVEL_VIEW_` name, `MARVEL_FIRST_PROMPT` and `OTEL_RESOURCE_ATTRIBUTES`.
 
 - With no `prompt` list the system prompt is the definition alone. A list, an empty one too, must name `definition`, and names each part once. An MCP server must have a `command`. The parts are joined with a newline.
 - The definition goes in byte for byte. Placeholders in it stay as written.

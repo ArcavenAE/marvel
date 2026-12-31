@@ -390,8 +390,8 @@ func TestRefusalIsReportedOnceUntilItChanges(t *testing.T) {
 	}
 	host.accepted = listed
 	mustStart(t, settled(t, mgr))
-	if got := count(); got != 2 {
-		t.Fatalf("events after the refusal changed = %d, want 2", got)
+	if got := count(); got != 1 {
+		t.Fatalf("refusal events after the role started = %d, want still 1", got)
 	}
 }
 
@@ -469,7 +469,10 @@ func TestAChangedRoleIsCheckedAgain(t *testing.T) {
 				}
 			}
 			edit(c.before)
-			mustStart(t, settled(t, mgr))
+			// Params with no recipe pass the check and are refused at the launch.
+			if err := settled(t, mgr); err != nil && !strings.Contains(err.Error(), "names no recipe") {
+				t.Fatalf("the role was not started: %v", err)
+			}
 			edit(c.after)
 			wantRefused(t, start(mgr, "builder"), checking)
 		})
@@ -496,7 +499,7 @@ func TestAPanicInTheCheckIsARefusal(t *testing.T) {
 				t.Fatalf("a panic in the check reached its caller: %v", p)
 			}
 		}()
-		mgr.runLibraryCheck(c, libraryRequest{team: team, role: team.Roles[0]})
+		mgr.runLibraryCheck(c, libraryRequest{team: team, role: team.Roles[0]}, "")
 	}()
 	if c.running || !strings.Contains(c.verdict, "library check failed") {
 		t.Errorf("after a panic: running %v verdict %q, want a finished check that says it failed", c.running, c.verdict)

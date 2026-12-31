@@ -4,9 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io/fs"
 	"maps"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -56,6 +55,9 @@ type Result struct {
 	Definition     Definition
 	Recipe         *Recipe
 	RequiresMarvel string
+	// DefinitionText and Templates are the bytes the tree hashes cover.
+	DefinitionText []byte
+	Templates      map[string][]byte
 }
 
 // Check runs the checks a launch makes after Resolve, steps 3 to 10 of
@@ -70,12 +72,23 @@ func Check(env Env, req Request) (*Result, error) {
 
 	// 3. E0: the tree hash of each version.
 	var err error
-	if res.CompanyHash, err = TreeHash(req.Company.Dir); err != nil {
+	var companyFiles, recipeFiles map[string][]byte
+	if res.CompanyHash, companyFiles, err = snapshot(req.Company.Dir); err != nil {
 		return nil, fmt.Errorf("hash %s@%s: %w", req.Company.Name, req.Company.Version, err)
 	}
 	if hasRecipes {
-		if res.RecipesHash, err = TreeHash(req.Recipes.Dir); err != nil {
+		if res.RecipesHash, recipeFiles, err = snapshot(req.Recipes.Dir); err != nil {
 			return nil, fmt.Errorf("hash %s@%s: %w", req.Recipes.Name, req.Recipes.Version, err)
+		}
+	}
+
+	// Everything read below comes out of the hashed bytes.
+	if req.Company.Data, err = snapshotFile(companyFiles, req.Company.Ident, "company.toml"); err != nil {
+		return nil, err
+	}
+	if hasRecipes {
+		if req.Recipes.Data, err = snapshotFile(recipeFiles, req.Recipes.Ident, "company.toml"); err != nil {
+			return nil, err
 		}
 	}
 
@@ -124,9 +137,9 @@ func Check(env Env, req Request) (*Result, error) {
 		if !slices.Contains(readRecipeSchemas, res.Recipes.RecipeSchema) {
 			return nil, refuse("3", res.Recipes.Name, res.Recipes.Version, "recipe_schema", strconv.Itoa(res.Recipes.RecipeSchema), joinInts(readRecipeSchemas))
 		}
-		data, err := os.ReadFile(filepath.Join(req.Recipes.Dir, "recipes", req.Recipe+".toml"))
+		data, err := snapshotFile(recipeFiles, req.Recipes.Ident, "recipes/"+req.Recipe+".toml")
 		if err != nil {
-			return nil, fmt.Errorf("read recipe %s of %s@%s: %w", req.Recipe, req.Recipes.Name, req.Recipes.Version, err)
+			return nil, fmt.Errorf("read recipe %s: %w", req.Recipe, err)
 		}
 		rctx := RecipeContext{Library: req.Recipes.Ident, Name: req.Recipe, RecipeSchema: res.Recipes.RecipeSchema, Pred: req.Pred}
 		if res.Recipe, err = DecodeRecipe(rctx, data); err != nil {
@@ -141,7 +154,7 @@ func Check(env Env, req Request) (*Result, error) {
 	}
 
 	// 9. Read the definition and the recipe.
-	if err := checkDefinition(env, req, res); err != nil {
+	if err := checkDefinition(env, req, res, companyFiles); err != nil {
 		return nil, err
 	}
 
@@ -179,7 +192,15 @@ func checkKind(team, key string, lib Library, want string) error {
 
 // checkDefinition is step 9: the definition's file against its index entry, its
 // status, and what the recipe says about it.
-func checkDefinition(env Env, req Request, res *Result) error {
+func snapshotFile(files map[string][]byte, lib Ident, rel string) ([]byte, error) {
+	data, ok := files[rel]
+	if !ok {
+		return nil, fmt.Errorf("%s of %s@%s: %w", rel, lib.Name, lib.Version, fs.ErrNotExist)
+	}
+	return data, nil
+}
+
+func checkDefinition(env Env, req Request, res *Result, files map[string][]byte) error {
 	var entry *Definition
 	for i := range res.Company.Definitions {
 		if res.Company.Definitions[i].ID == req.Definition {
@@ -192,13 +213,14 @@ func checkDefinition(env Env, req Request, res *Result) error {
 	res.Definition = *entry
 
 	rel := "roles/" + strings.TrimPrefix(entry.ID, "role/") + ".md"
-	data, err := os.ReadFile(filepath.Join(req.Company.Dir, filepath.FromSlash(rel)))
+	data, err := snapshotFile(files, req.Company.Ident, rel)
 	if err != nil {
-		return fmt.Errorf("read %s of %s@%s: %w", rel, res.Company.Name, res.Company.Version, err)
+		return fmt.Errorf("read %w", err)
 	}
 	if sum := sha256.Sum256(data); hex.EncodeToString(sum[:]) != entry.SHA256 {
 		return refuse("N16", res.Company.Name, res.Company.Version, rel, entry.ID)
 	}
+	res.DefinitionText = data
 	switch {
 	case entry.Status == "retired":
 		return refuse("10", req.Team, req.Role, entry.ID)
@@ -221,9 +243,14 @@ func checkDefinition(env Env, req Request, res *Result) error {
 		if !ok {
 			continue
 		}
-		if fi, err := os.Lstat(filepath.Join(req.Company.Dir, "templates", t+".txt")); err != nil || !fi.Mode().IsRegular() {
+		text, ok := files["templates/"+t+".txt"]
+		if !ok {
 			return refuse("N6", req.Recipe, t, res.Company.Name, res.Company.Version, t)
 		}
+		if res.Templates == nil {
+			res.Templates = map[string][]byte{}
+		}
+		res.Templates[t] = text
 	}
 	names := slices.Sorted(maps.Keys(rec.Params))
 	for _, name := range names {

@@ -199,6 +199,10 @@ func cloneSession(s *Session) Session {
 		l := *s.Limit
 		out.Limit = &l
 	}
+	if s.Library != nil {
+		lib := *s.Library
+		out.Library = &lib
+	}
 	out.SpendOut = copyInt(s.SpendOut)
 	if s.SpendTail != nil {
 		t := *s.SpendTail

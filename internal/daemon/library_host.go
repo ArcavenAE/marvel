@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 
 	"github.com/arcavenae/marvel/internal/buildversion"
 	"github.com/arcavenae/marvel/internal/config"
@@ -38,7 +39,24 @@ func (h libraryHost) Accepted() ([]config.AcceptedLibrary, error) {
 }
 
 // Tool and Var report nothing: no command sets either yet.
-func (libraryHost) Tool(string) (string, bool) { return "", false }
-func (libraryHost) Var(string) (string, bool)  { return "", false }
+func (h libraryHost) Tool(name string) (string, bool) {
+	c, err := h.companies()
+	path := c.Tools[name]
+	return path, err == nil && filepath.IsAbs(path)
+}
+
+func (h libraryHost) Var(name string) (string, bool) {
+	c, err := h.companies()
+	v, ok := c.Vars[name]
+	return v, err == nil && ok
+}
+
+func (h libraryHost) SpawnLog() (string, error) {
+	c, err := h.companies()
+	if err != nil {
+		return "", err
+	}
+	return c.SpawnLog, nil
+}
 
 func (libraryHost) MarvelVersion() string { return buildversion.Version() }

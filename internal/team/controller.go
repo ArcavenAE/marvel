@@ -2217,7 +2217,11 @@ func (c *Controller) applyRestartPolicy(sess *api.Session, t *api.Team, role *ap
 	case api.RestartOnFailure:
 		if sess.State == api.SessionFailed {
 			c.restartSession(sess, t, role)
-		} else if role.Definition == "" {
+		} else if role.Definition != "" {
+			// Marked failed it would lose its health checks while it may still
+			// wait for a successor, so it is restarted from here.
+			c.restartSession(sess, t, role)
+		} else {
 			// Marking it failed would end its health checks, and it gets no
 			// restart.
 			_ = c.store.UpdateSession(sess.Key(), func(live *api.Session) error {
@@ -2247,6 +2251,11 @@ func (c *Controller) applyRestartPolicy(sess *api.Session, t *api.Team, role *ap
 func (c *Controller) restartSession(sess *api.Session, t *api.Team, role *api.Role) {
 	// A restart removes the session first, and such a role gets no new one.
 	if cannotStartAgain(role) {
+		return
+	}
+	// Asked before anything changes: a role waiting on its library uses up no
+	// restart, and the seat stays, unhealthy, until one could follow it.
+	if c.noSuccessor(*sess, role) {
 		return
 	}
 	roleKey := t.Workspace + "/" + t.Name + "/" + role.Name
@@ -3289,18 +3298,12 @@ func (c *Controller) recordRefusedFiring(t *api.Team, role *api.Role, sess *api.
 func heldForKeys(r *api.Role) bool { return r != nil && len(r.UnknownKeys) > 0 }
 
 // cannotStartAgain says whether a seat of the role, once ended, could not be
-// started again: the role is held for unknown keys, or it names a definition,
-// which marvel checks and does not yet apply. 2.2 drops the second.
-func cannotStartAgain(r *api.Role) bool {
-	return heldForKeys(r) || (r != nil && r.Definition != "")
-}
+// started again: the role is held for unknown keys.
+func cannotStartAgain(r *api.Role) bool { return heldForKeys(r) }
 
 // whyNotStarted is the words for a role cannotStartAgain refuses.
 func whyNotStarted(r api.Role) string {
-	if len(r.UnknownKeys) > 0 {
-		return "is held for keys this release does not know (" + strings.Join(r.UnknownKeys, ", ") + ")"
-	}
-	return "names a definition, which marvel checks and does not yet apply"
+	return "is held for keys this release does not know (" + strings.Join(r.UnknownKeys, ", ") + ")"
 }
 
 // noteHeldRoles reports each held role once per hold. Caller holds c.mu.

@@ -592,7 +592,7 @@ func aliveSeats(t *api.Team, role string, rows []api.Session) int {
 // advanceWake clears the mark once every covered role has its replicas alive,
 // and says what the wake did. Caller holds c.mu.
 func (c *Controller) advanceWake(t *api.Team) {
-	var notUp, held, unapplied []string
+	var notUp, held []string
 	for i := range t.Roles {
 		role := &t.Roles[i]
 		if !t.Hibernate.Covers(role.Name) {
@@ -601,10 +601,6 @@ func (c *Controller) advanceWake(t *api.Team) {
 		// A held role starts nothing, so the wake cannot wait for its seats.
 		if heldForKeys(role) {
 			held = append(held, role.Name)
-			continue
-		}
-		if role.Definition != "" {
-			unapplied = append(unapplied, role.Name)
 			continue
 		}
 		if aliveSeats(t, role.Name, c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role.Name)) < t.DesiredReplicas(role) {
@@ -638,10 +634,6 @@ func (c *Controller) advanceWake(t *api.Team) {
 	}
 	if len(held) > 0 {
 		msg += "; held for unknown keys and not started: " + strings.Join(held, ", ")
-		sev = events.SeverityWarning
-	}
-	if len(unapplied) > 0 {
-		msg += "; names a definition marvel does not yet apply and not started: " + strings.Join(unapplied, ", ")
 		sev = events.SeverityWarning
 	}
 	delete(c.hibernateSaid, t.Key())

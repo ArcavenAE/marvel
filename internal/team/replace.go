@@ -46,6 +46,8 @@ type seatOps struct {
 	create func(*api.Session) error
 	remove func(key string) error
 	spawn  func(*api.Session) error
+	// successor answers whether a live seat could be replaced now.
+	successor func(*api.Session) error
 }
 
 func (c *Controller) spawnSeat(sess *api.Session) error {
@@ -53,6 +55,19 @@ func (c *Controller) spawnSeat(sess *api.Session) error {
 		return c.seats.spawn(sess)
 	}
 	return c.sessMgr.Create(sess)
+}
+
+// noSuccessor says whether ending the live seat now would leave no seat in its
+// place: its role names a definition and marvel could not start it again yet.
+// The paths that start the new seat first need no such question.
+func (c *Controller) noSuccessor(live api.Session, role *api.Role) bool {
+	if role == nil || role.Definition == "" {
+		return false
+	}
+	if c.seats.successor != nil {
+		return c.seats.successor(&live) != nil
+	}
+	return c.sessMgr != nil && c.sessMgr.SuccessorRefusal(&live) != nil
 }
 
 func (c *Controller) createSeat(sess *api.Session) error {
