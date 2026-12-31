@@ -191,7 +191,7 @@ A string value may carry a closed set of placeholders, and nothing else is expan
 - `{role}`, `{team}`, `{workspace}`, `{session}`: the launch's own names.
 - `{param:<name>}`: a declared parameter, from the role's `params`.
 - `{var:<name>}`: a host value, set with `marvel config vars set` (new, not built).
-- `tool:<name>`: valid only as a whole `command` value or the first element of a command list. It resolves from marvel's config (`marvel config tools set <name> <path>`, new, not built), so a recipe holds no host path. Every configured tool path joins the write-deny set a seat runs under (companies.md, E1).
+- `tool:<name>`: valid only as a whole `command` value or the first element of a command list. It resolves from marvel's config (`marvel config tools set <name> <path>`, new, not built), so a recipe holds no host path. A placeholder after `tool:` is refused when the recipe is read, and a parameter name may not begin with `global.`. Every configured tool path joins the write-deny set a seat runs under (companies.md, E1).
 
 An unknown placeholder is refused when the recipe is read, naming the key. A parameter used but not declared is refused the same way. Declared parameters with a `pattern` are checked at launch, and a value that fails is refused naming the field, never echoing the value.
 
@@ -208,6 +208,16 @@ A recipe and a role never compete for a key. If a recipe's `env` or `unset` (a b
 The command runs under the session's environment before the harness starts, in its own process group. A nonzero exit fails the launch, and the failure carries the command's output. On timeout marvel kills the process group and fails the launch, naming the command and the elapsed time.
 
 `timeout` is optional. marvel holds a default for when it is absent and a ceiling that a recipe may not exceed (a larger value is refused at read). The two numbers are not set here: they are fields the build fills from a measurement of the real pre-flight on each host, so none is guessed in a design.
+
+## Rendering a launch
+
+`internal/company` turns a checked role into its launch and applies all of it or refuses. Nothing launches from it yet.
+
+- With no `prompt` list the system prompt is the definition alone. A list, an empty one too, must name `definition`, and names each part once. An MCP server must have a `command`, and a command that expands to nothing is refused. The parts are joined with a newline.
+- The definition goes in byte for byte. Placeholders in it stay as written.
+- Templates and recipe values expand the placeholders of "Values", once: a value that holds braces is not expanded again.
+- A parameter the recipe does not declare, a `bool` parameter other than `true` or `false`, and a placeholder naming a parameter the role did not set are refused.
+- `notes`, `[preflight]` and any adapter but `claude` are refused, because this marvel does not apply them.
 
 ## Refusal messages
 
@@ -258,8 +268,15 @@ Fixed text, so the tests and the admin guide quote one wording. Angle brackets a
 | a recipe lists a template the library lacks (draft) | `recipe <name>: prompt lists template:<template>, but company <name>@<version> has no template <template>` |
 | a recipe names a var that is not set (draft) | `recipe <name>: <key>: var "<var>" is not set; run marvel config vars set <var> <value>` |
 | a definition file differs from its index entry | `company <name>@<version>: <file>: sha256 does not match the index entry <id>` |
+| a recipe lists notes (draft) | `recipe <name>: prompt lists notes, which this marvel does not apply yet` |
+| a prompt leaves out the definition (draft) | `recipe <name>: prompt does not list definition, and a role does not start without the text it names` |
+| identity listed and none carried (draft) | `recipe <name>: prompt lists identity, but definition <id> carries no identity` |
+| a recipe sets a pre-flight (draft) | `recipe <name>: preflight is set, and this marvel does not run a pre-flight yet` |
+| an adapter marvel does not apply (draft) | `recipe <name>: adapter "<adapter>" is not applied by this marvel (applies <list>)` |
+| params and no recipe (draft) | `team <team> role <role>: params are set but the role names no recipe` |
+| a bool parameter that is neither (draft) | `team <team> role <role>: parameter <name> must be true or false` |
 
-In the `roots read` suffix `<roots>` is each configured root in configuration order, joined with `, `, or `none` when no root is configured. The two rows marked draft (the template and var rows) carry wording that is open for review.
+In the `roots read` suffix `<roots>` is each configured root in configuration order, joined with `, `, or `none` when no root is configured. The rows marked draft carry wording that is open for review.
 
 A pin to a version sideshow removed fails the next restart with the second message and names the team key and, where marvel read the pin from a manifest file, that file and line. It never starts the seat on `current` in its place. Rolling back one team means pinning the previous exact version and shifting.
 
