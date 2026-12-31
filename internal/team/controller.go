@@ -3396,8 +3396,7 @@ func (c *Controller) noteHeldRoles(t *api.Team) {
 	for i := range t.Roles {
 		role := &t.Roles[i]
 		key := t.Key() + "/" + role.Name
-		unapplied := role.Definition != "" && role.Schedule != nil
-		if !heldForKeys(role) && !unapplied {
+		if !heldForKeys(role) {
 			delete(c.heldNoted, key)
 			continue
 		}
@@ -3408,17 +3407,13 @@ func (c *Controller) noteHeldRoles(t *api.Team) {
 			c.heldNoted = map[string]bool{}
 		}
 		c.heldNoted[key] = true
-		why := role.Held
-		if !heldForKeys(role) {
-			why = "the role " + whyNotStarted(*role) + "; its schedule starts no run"
-		}
 		events.Emit(c.Events, events.Event{
 			Kind:      events.KindRoleHeld,
 			Severity:  events.SeverityWarning,
 			Workspace: t.Workspace,
 			Team:      t.Name,
 			Role:      role.Name,
-			Message:   why,
+			Message:   role.Held,
 		})
 	}
 }
