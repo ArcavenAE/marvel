@@ -1700,9 +1700,19 @@ func (c *Controller) applyRolePlan(t *api.Team, role *api.Role, plan RolePlan) {
 			}
 		}
 		for i := 0; i < plan.Spawn; i++ {
-			sess := c.newSeat(t, role, plan.Generation)
-			sess.Firing = plan.Firing
-			name := sess.Name
+			name := fmt.Sprintf("%s-%s-g%d-%d", t.Name, plan.Role, plan.Generation, c.nextIndex(t, role, plan.Generation))
+			sess := &api.Session{
+				Name:       name,
+				Workspace:  t.Workspace,
+				Team:       t.Name,
+				Role:       plan.Role,
+				Generation: plan.Generation,
+				Runtime:    role.Runtime,
+				Definition: role.Definition,
+				WorkDir:    c.placement(t, role),
+				Task:       role.Task,
+				Firing:     plan.Firing,
+			}
 			if i < len(preds) {
 				sess.Predecessor = preds[i]
 			}
@@ -2211,7 +2221,7 @@ func (c *Controller) applyRestartPolicy(sess *api.Session, t *api.Team, role *ap
 	case api.RestartOnFailure:
 		if sess.State == api.SessionFailed {
 			c.restartSession(sess, t, role)
-		} else if role.Definition != "" {
+		} else if restartsByReplacement(role) {
 			// Marked failed it would lose its health checks while its new seat
 			// may still not start, so it is restarted from here.
 			c.restartSession(sess, t, role)
@@ -2259,7 +2269,7 @@ func (c *Controller) restartSession(sess *api.Session, t *api.Team, role *api.Ro
 	if now.Before(rh.BackoffUntil) {
 		// A definition seat stays running, so it is checked again and
 		// restarted once the window has passed.
-		if role.Definition != "" {
+		if restartsByReplacement(role) {
 			return
 		}
 		if sess.State != api.SessionCrashLoopBackOff {
@@ -2282,8 +2292,8 @@ func (c *Controller) restartSession(sess *api.Session, t *api.Team, role *api.Ro
 	}
 
 	saturated := role.MaxRestarts > 0 && rh.RestartCount >= role.MaxRestarts
-	if role.Definition != "" && !saturated {
-		c.startThenEnd(sess, t, role)
+	if restartsByReplacement(role) && !saturated {
+		c.replaceUnhealthy(sess, t, role)
 		return
 	}
 
@@ -2352,22 +2362,6 @@ func (c *Controller) restartSession(sess *api.Session, t *api.Team, role *api.Ro
 	// above).
 }
 
-// newSeat is a role's next session at a generation, as the reconciler asks for
-// it. Caller holds c.mu.
-func (c *Controller) newSeat(t *api.Team, role *api.Role, generation int64) *api.Session {
-	return &api.Session{
-		Name:       fmt.Sprintf("%s-%s-g%d-%d", t.Name, role.Name, generation, c.nextIndex(t, role, generation)),
-		Workspace:  t.Workspace,
-		Team:       t.Name,
-		Role:       role.Name,
-		Generation: generation,
-		Runtime:    role.Runtime,
-		Definition: role.Definition,
-		WorkDir:    c.placement(t, role),
-		Task:       role.Task,
-	}
-}
-
 // awaitsRestart says whether a definition role has a live seat that failed its
 // health check and has not been replaced yet.
 func (c *Controller) awaitsRestart(t *api.Team, role *api.Role) bool {
@@ -2379,30 +2373,38 @@ func (c *Controller) awaitsRestart(t *api.Team, role *api.Role) bool {
 	})
 }
 
-// startThenEnd restarts an unhealthy seat of a definition role by starting the
-// new seat first: a start that fails, for any reason, leaves the old seat
-// running and counts no restart. What holds a spawn holds this too, and a seat
-// that a shift or a standing replacement covers is left to it. Admission is not
-// asked: the seat count ends where it began. Caller holds c.mu.
-func (c *Controller) startThenEnd(sess *api.Session, t *api.Team, role *api.Role) {
-	if t.Posture() == api.PostureHold || t.Pruning != nil {
+// restartsByReplacement says whether a health restart of the role starts the new
+// seat beside the old one: an interactive definition role. A headless or
+// scheduled seat is a run, and restarts as a role with no definition does.
+func restartsByReplacement(role *api.Role) bool {
+	return role.Definition != "" && role.Schedule == nil && role.Runtime.Mode != api.RuntimeModeHeadless
+}
+
+// replaceUnhealthy restarts an unhealthy seat through a standing replacement,
+// so the old seat stays until a new one is ready. What holds a spawn holds
+// this too. One replacement stands per role, so a second unhealthy seat waits,
+// and a seat already in a pair is left to it. Caller holds c.mu.
+func (c *Controller) replaceUnhealthy(sess *api.Session, team *api.Team, role *api.Role) {
+	// Read again: the health pass hands each seat its own copy of the team, and
+	// an earlier seat of this pass may have started a replacement.
+	t, err := c.store.GetTeam(team.Key())
+	if err != nil {
 		return
 	}
-	if t.Shift.Phase != api.ShiftNone && slices.Contains(t.Shift.Roles, role.Name) {
+	if t.Posture() == api.PostureHold || t.Pruning != nil || t.Shift.Phase != api.ShiftNone {
 		return
 	}
-	if _, ok := replacementOf(t, sess.Key()); ok {
+	if _, ok := replacementOf(&t, sess.Key()); ok || len(replacementsOfRole(&t, role.Name)) > 0 {
 		return
 	}
-	// A surplus seat, scaled away or left by a failed delete, is shed, not
-	// replaced.
+	// A surplus seat, scaled away, is shed, not replaced.
 	if api.CountReplicaSlots(c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role.Name)) > t.DesiredReplicas(role) {
 		return
 	}
-	if blocked, _ := c.hibernateBlocks(t, role); blocked {
+	if blocked, _ := c.hibernateBlocks(&t, role); blocked {
 		return
 	}
-	if held, _ := c.exposureVerdict(t, role); held {
+	if held, _ := c.exposureVerdict(&t, role); held {
 		return
 	}
 	if c.BusGate != nil {
@@ -2410,30 +2412,8 @@ func (c *Controller) startThenEnd(sess *api.Session, t *api.Team, role *api.Role
 			return
 		}
 	}
-	next := c.newSeat(t, role, t.Generation)
-	next.Predecessor = sess.Key()
-	if c.sessMgr == nil || !c.sessMgr.PrepareViews(next, role) {
-		return
-	}
-	if err := c.spawnSeat(next); err != nil {
-		if !errors.Is(err, session.ErrPlacementRefused) && !errors.Is(err, session.ErrExposureRefused) && !errors.Is(err, session.ErrSettingsFileRefused) {
-			log.Printf("health: restart of %s: create session %s: %v", sess.Key(), next.Name, err)
-		}
-		return
-	}
-	c.noteCrashAndBackoff(t.Workspace, t.Name, role.Name, role.MaxRestarts)
-	log.Printf("health: restarted session %s as %s", sess.Key(), next.Key())
-	events.Emit(c.Events, events.Event{
-		Kind:      events.KindSessionRestarted,
-		Severity:  events.SeverityWarning,
-		Workspace: t.Workspace,
-		Team:      t.Name,
-		Role:      role.Name,
-		Session:   sess.Key(),
-		Message:   fmt.Sprintf("restarted as %s", next.Key()),
-	})
-	if err := c.removeSeat(sess.Key()); err != nil {
-		log.Printf("health: delete session %s after its restart: %v", sess.Key(), err)
+	if err := c.startReplacement(&t, role, *sess, replaceCauseHealth, replaceReasonUnhealthy, nil); err != nil {
+		log.Printf("health: restart of %s: %v", sess.Key(), err)
 	}
 }
 

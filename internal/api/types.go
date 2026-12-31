@@ -1369,8 +1369,8 @@ type Replacement struct {
 	// Predecessor and Successor are session keys.
 	Predecessor string
 	Successor   string
-	// Cause is max-age, context-pressure or operator; Reason is marker or
-	// operator.
+	// Cause is max-age, context-pressure, operator or health-restart; Reason is
+	// marker, operator or unhealthy.
 	Cause  string
 	Reason string
 	// Role is the role both seats belong to.

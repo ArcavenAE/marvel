@@ -29,6 +29,10 @@ const (
 	replaceReasonMarker   = "marker"
 	replaceReasonOperator = "operator"
 	replaceReasonSeatGone = "seat-gone"
+	// A health restart of an interactive definition role is a replacement too:
+	// the old seat is ended only for a new one that is ready.
+	replaceCauseHealth     = "health-restart"
+	replaceReasonUnhealthy = "unhealthy"
 )
 
 // How many replacements one role may have standing (D7). A context-pressure
@@ -177,7 +181,8 @@ func (c *Controller) startReplacement(t *api.Team, role *api.Role, pred api.Sess
 		return fmt.Errorf("team %s: role %s already has the replacement of %s by %s standing; the request for %s waits",
 			t.Key(), role.Name, standing[0].Predecessor, standing[0].Successor, pred.Key())
 	}
-	if t.Budget.Declared() {
+	// A health restart ends the seat it adds to, so admission is not asked.
+	if t.Budget.Declared() && cause != replaceCauseHealth {
 		if v := c.admitSeat(t); v.Refused() {
 			reasonText := v.Reason(admission.TriggerShift)
 			log.Printf("admission: %s replacement refused: %s", t.Key(), reasonText)
@@ -365,6 +370,12 @@ func (c *Controller) makeSuccessor(t *api.Team, role *api.Role, e api.Replacemen
 	if blocked, _ := c.hibernateBlocks(t, role); blocked {
 		return
 	}
+	// A health restart also waits while the team holds, and out the role's
+	// backoff window, so a new seat that crashes is not made again every tick.
+	if e.Cause == replaceCauseHealth && (t.Posture() == api.PostureHold ||
+		c.nowUTC().Before(c.getRoleHealth(t.Key()+"/"+role.Name).BackoffUntil)) {
+		return
+	}
 	if held, reason := c.exposureVerdict(t, role); held {
 		c.latchExposureHold(t, role.Name, reason)
 		return
@@ -489,12 +500,14 @@ func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Repla
 			}
 			if ready {
 				// The retried kill worked: this is the entry's own drain.
+				c.noteHealthRestart(t, role, e, pred)
 				c.emitSeatDrained(t, role, e, pred, e.Reason, fmt.Sprintf("handoff_present_at_drain=%t", c.markerPresent(role, pred)))
 				c.clearReplacement(t, e)
 			}
 		case ready:
 			// D4: the predecessor went (a health restart, a crash) with a ready
 			// successor. The replacement is complete and nothing is recreated.
+			c.noteHealthRestart(t, role, e, pred)
 			c.emitSeatDrained(t, role, e, pred, replaceReasonSeatGone, "")
 			c.clearReplacement(t, e)
 		case succAlive:
@@ -534,8 +547,29 @@ func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Repla
 		c.noteReplaceStuck(t, e, pred, overdue) // the row is still there; the entry stands and the delete is retried
 		return
 	}
+	c.noteHealthRestart(t, role, e, pred)
 	c.emitSeatDrained(t, role, e, pred, e.Reason, fmt.Sprintf("handoff_present_at_drain=%t", present))
 	c.clearReplacement(t, e)
+}
+
+// noteHealthRestart counts a health restart, and opens its window, once the old
+// seat has been ended for a ready new one. A pair given up counts nothing, and a
+// crashed old seat was charged by the reap that found it.
+func (c *Controller) noteHealthRestart(t *api.Team, role *api.Role, e api.Replacement, pred api.Session) {
+	if e.Cause != replaceCauseHealth || pred.State == api.SessionCrashed {
+		return
+	}
+	c.noteCrashAndBackoff(t.Workspace, t.Name, role.Name, role.MaxRestarts)
+	log.Printf("health: restarted session %s as %s", e.Predecessor, e.Successor)
+	events.Emit(c.Events, events.Event{
+		Kind:      events.KindSessionRestarted,
+		Severity:  events.SeverityWarning,
+		Workspace: t.Workspace,
+		Team:      t.Name,
+		Role:      role.Name,
+		Session:   e.Predecessor,
+		Message:   fmt.Sprintf("restarted as %s", e.Successor),
+	})
 }
 
 // keepGonePredecessor has the next spawn name the seat that went, as a crash

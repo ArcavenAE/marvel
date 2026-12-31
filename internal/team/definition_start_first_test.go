@@ -333,13 +333,16 @@ func TestAGoodStartLeavesOnlyTheNewSeatAndTheWindowSpacesTheNext(t *testing.T) {
 }
 
 // leftAlone asks for a restart of the seat and wants nothing started or ended.
+// The hold is stored, as a real one is.
 func (f *restartFixture) leftAlone(sess api.Session, mutate func(*api.Team)) {
 	f.t.Helper()
+	if err := f.store.UpdateTeam(restartTeam, func(tm *api.Team) error { mutate(tm); return nil }); err != nil {
+		f.t.Fatal(err)
+	}
 	tm, err := f.store.GetTeam(restartTeam)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	mutate(&tm)
 	f.ctrl.mu.Lock()
 	f.ctrl.restartSession(&sess, &tm, &tm.Roles[0])
 	f.ctrl.mu.Unlock()

@@ -242,14 +242,14 @@ func (m *Manager) runLibraryCheck(c *libraryCheck, req libraryRequest, inputs st
 }
 
 // holdVerdict keeps why a start from a passed check failed as the check's
-// answer for the same inputs.
+// answer for the same inputs, unless a newer check has started or ended.
 func (m *Manager) holdVerdict(sess *api.Session, pass *passedCheck, failed error) {
 	why := strings.TrimPrefix(failed.Error(), "refuse to start session "+sess.Key()+": ")
 	why = strings.TrimSuffix(why, ": "+ErrPlacementRefused.Error())
 	m.libraryMu.Lock()
 	defer m.libraryMu.Unlock()
 	c := m.libraryChecks[sess.Workspace+"/"+sess.Team+"/"+sess.Role]
-	if c == nil || c.running || c.inputs != pass.inputs {
+	if c == nil || c.running || c.inputs != pass.inputs || !c.at.Equal(pass.at) {
 		return
 	}
 	c.passed, c.verdict, c.at = nil, why, m.now()
