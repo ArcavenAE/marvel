@@ -1300,7 +1300,11 @@ that is missing refuses every call for that workspace.
 A call with no policy is refused as A2. A served call writes its audit lines,
 and each refusal writes one line to
 `~/.marvel/log/cp-audit.jsonl`, including a key whose scope does not allow the
-method and a request whose parameters do not parse. Three kinds write none,
+method and a request whose parameters do not parse. A line that cannot be
+written is the exception. A put whose intent line cannot be written places no
+file at its target. A get whose line cannot be written sends no bytes. A put
+whose folder cannot be synced after the file is placed has only its first line.
+Three kinds write none,
 because the daemon is not serving the call: one made while it is adopting at
 start or held by a suspend, and a request too large to be read. If the daemon
 cannot open the audit file it says so in its log and refuses every call, also

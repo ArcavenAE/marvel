@@ -261,7 +261,7 @@ func (g *cpGuard) noteResult(r *cpRefusal) {
 }
 
 // OpenJail opens the jail an admitted call names (C4, C5, C12, C13). A refusal
-// writes its audit line and event like any other. The guard refuses when no
+// goes through refuse, like any other. The guard refuses when no
 // list of marvel's own roots is wired, since a jail checked against nothing
 // would pass C12 by silence.
 func (g *cpGuard) OpenJail(call cpCall, adm *cpAdmission) (*cpJail, error) {

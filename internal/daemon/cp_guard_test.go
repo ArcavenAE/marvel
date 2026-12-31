@@ -146,8 +146,8 @@ func TestCPGuardRunsTheStringRulesAndK1(t *testing.T) {
 	}
 }
 
-// U1, U4: every call writes its line, and a refusal's rule is on the wire and
-// in the file alike.
+// U1, U4: a refusal writes its line, and its rule is on the wire and in the
+// file alike.
 func TestCPGuardEveryRefusalWritesItsLine(t *testing.T) {
 	f := newCPFixture(t)
 	type step struct {
@@ -247,8 +247,8 @@ func TestCPGuardEventCarriesNoPathText(t *testing.T) {
 	}
 }
 
-// The audit fails closed: a call whose line cannot be written is refused. With
-// no audit file at all, nothing in the jail changes.
+// The audit fails closed. With no audit file, a call is refused as U1 and
+// nothing in the jail changes.
 func TestCPGuardWithoutAnAuditFileRefusesAndTouchesNothing(t *testing.T) {
 	f := newCPFixture(t)
 	f.audit = nil
