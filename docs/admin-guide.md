@@ -106,6 +106,59 @@ permitted"); such a role carries the same deny rules in its own profile. A role
 that names `sandbox_profile` gets the deny rules appended after its profile.
 Linux hosts are unchanged. The design is in `docs/design/seat-tcc-deny.md`.
 
+### A plain command under `sandbox_profile`
+
+A role whose image has no adapter runs a plain command. Under `sandbox_profile`
+marvel makes a private directory for the seat, passes it to the profile as
+`SESSION_DIR`, and sets `MARVEL_SEAT_HOME` to it for the command. A
+`MARVEL_SEAT_HOME` in the role's own env is replaced by marvel's. Without a
+profile no directory is made and marvel does not set the variable.
+
+Do not assume the directory is empty. It is derived from the session name, so a
+seat restarted under the same name finds the files of the run before, and
+successive firings of a scheduled role normally share it. A script clears what it
+does not want. A profile that names `DIRECTOR_MCP_BIN` also has a director state
+folder made in it.
+
+Removing a session for good removes the directory only in some cases. A shift
+stops the old seat without removing its directory, which stays until
+`marvel reap --homes --confirm`. A directory with a non-empty `sessions` folder,
+or with a daemon marvel cannot account for, is kept.
+
+If the command changes the directory's mode from 0700, later launches under that
+name are refused until the mode is put back.
+
+A `MARVEL_SEAT_HOME` in an account's env is applied after marvel's and wins, so
+the variable can then name a different directory from the profile's
+`SESSION_DIR`. A cluster's `seat_env.unset` that names the variable still
+removes it from the pane.
+
+`HOME` is unchanged. A command that writes under `$HOME` is still refused unless
+the profile allows it, so point its state at `$MARVEL_SEAT_HOME` or grant the
+path in the profile.
+
+### The path to a private harness home
+
+This applies to every harness that gets a private home, a plain command under a
+profile included. marvel does not start a seat in a private harness home when
+another account could change the path to it. Every directory on that path, links
+followed, must belong to the daemon's user or to root, and must not be writable
+by its group or by others unless it is sticky. marvel reads owners and modes;
+access control lists are not read.
+
+The setups this usually stops are a home under a folder that is group-writable
+and not sticky (mode 0775 included, also when the group is the user's own), and
+a home under a folder owned by another account that is not root (some mapped
+mounts, or a daemon running as root over another user's folder).
+
+The check applies at the next launch of an existing seat. That seat is held,
+with the directory named, and tried again on a later pass. Running seats are
+left alone, and files stay where they are.
+
+The refusal names the directory; correct its owner or mode, or move marvel's
+home. A codex seat relaunched under the same name keeps the home its record
+names, which is checked again.
+
 ## Starting the daemon
 
 ### Local only (default)
@@ -1411,6 +1464,10 @@ A CI job runs agents for automated code review or testing.
 runs the team, and stops. No persistent state needed.
 
 ## Upgrading
+
+A private harness home is now refused when another account could change the path
+to it, at a seat's next launch. See
+[The path to a private harness home](#the-path-to-a-private-harness-home).
 
 If this host has a cp policy with `enabled = true`, cp calls start being served
 when the daemon is upgraded to a version with no reader check. See

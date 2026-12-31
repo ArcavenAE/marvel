@@ -3,6 +3,8 @@ package runtime
 import (
 	"fmt"
 	"strings"
+
+	"github.com/arcavenae/marvel/internal/seatenv"
 )
 
 // Generic is the fallback adapter for any CLI that accepts a prompt on
@@ -10,6 +12,26 @@ import (
 // observes the session with a capture-pane history scrape — see
 // GenericScraper.
 type Generic struct{}
+
+// seatHomeEnv names the private directory marvel made for a plain command
+// under a sandbox profile. The command needs no variable to run; this is how it
+// finds the directory the profile's SESSION_DIR names.
+const seatHomeEnv = seatenv.SeatHome
+
+// SessionHome gives a plain command under a sandbox profile a private
+// directory, because the profile's write rule is stated for SESSION_DIR and a
+// command with no harness has no home of its own to state (marvel#1741). With
+// no profile there is nothing to state and no directory is made. The directory
+// is derived from the session name and is not cleared, so a later launch under
+// that name finds what an earlier one left. A profile that names
+// DIRECTOR_MCP_BIN has a director state folder made in it. HOME is left as it
+// is.
+func (g *Generic) SessionHome(ctx *LaunchContext) (SessionHomeSpec, bool) {
+	if ctx.SandboxProfile == "" {
+		return SessionHomeSpec{}, false
+	}
+	return SessionHomeSpec{EnvVar: seatHomeEnv}, true
+}
 
 // PaneRangeCapturer is the slice of the tmux driver GenericScraper needs.
 // Declaring it here keeps package runtime free of a hard tmux dependency
@@ -111,6 +133,9 @@ func (g *Generic) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 	copy(args, ctx.Session.Runtime.Args)
 
 	env := baseEnv(ctx)
+	if ctx.HarnessHomePath != "" {
+		env[seatHomeEnv] = ctx.HarnessHomePath
+	}
 
 	return &LaunchResult{
 		Command: buildCommand(binary, args),
@@ -120,4 +145,5 @@ func (g *Generic) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 
 func init() {
 	var _ Adapter = (*Generic)(nil)
+	var _ SessionHomeAssigner = (*Generic)(nil)
 }

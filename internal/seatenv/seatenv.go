@@ -9,6 +9,9 @@ import (
 	"strings"
 )
 
+// SeatHome names the private directory marvel made for a plain command.
+const SeatHome = "MARVEL_SEAT_HOME"
+
 // InheritedSessionEnv lists the variables a Claude Code session exports to
 // its children that no seat may inherit (aae-orc-31mlk, marvel#381). A
 // daemon started from such a session carries them, and a tmux server started
@@ -56,6 +59,9 @@ var InheritedSessionEnv = []string{
 	"CLAUDE_CODE_EXECPATH",
 	"CLAUDECODE",
 	"CLAUDE_PID",
+	// marvel sets it for one seat (a plain command under a sandbox profile);
+	// the pane prefix keeps the one a launch sets (tmux.NewPaneAt).
+	SeatHome,
 }
 
 // IsInheritedSessionEnv reports whether name is on the denylist.

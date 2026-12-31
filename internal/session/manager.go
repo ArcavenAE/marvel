@@ -1030,6 +1030,11 @@ func (m *Manager) homeUnderVerifiedBase(key, dir, leaf string) (home string, ok 
 		if m.beingRemoved(home) {
 			return "", false, removalRefusal(home)
 		}
+		// Before anything is made, so a refused launch leaves nothing, however
+		// many names are tried.
+		if why := homePathRefusal(use, os.Geteuid()); why != "" {
+			return "", false, fmt.Sprintf("harness home base %s is not usable: %s%s", use, why, homePathEnding)
+		}
 		why, validation, vanished := privateLeafRefusal(home, m.mine)
 		switch {
 		case why == "":
@@ -2082,13 +2087,20 @@ func (m *Manager) refuseHarnessHome(sess *api.Session, why string) error {
 	return m.refuseHome(sess, why, events.KindSessionPlacementRefused)
 }
 
+// homePathEnding ends a hold made by homePathRefusal. refuseHome reads it.
+const homePathEnding = "; another account could change where it leads"
+
 // refuseHome is refuseHarnessHome reported under the event kind of the step
 // that failed.
 func (m *Manager) refuseHome(sess *api.Session, why string, kind events.Kind) error {
 	key := sess.Workspace + "/" + sess.Team + "/" + sess.Role + harnessHomeRefusalSuffix
 	next := "remove or fix the directory, then it starts on the next pass"
-	if strings.HasSuffix(why, beingRemovedEnding) {
+	switch {
+	case strings.HasSuffix(why, beingRemovedEnding):
 		next = "it starts on a later pass"
+	case strings.HasSuffix(why, homePathEnding):
+		// The directory named may be a parent, which is not to be removed.
+		next = "correct its owner or mode, then it starts on a later pass"
 	}
 	msg := fmt.Sprintf("not started: %s/%s has no usable harness home: %s; the seat is not started and does not share the operator's home (%s)", sess.Team, sess.Role, why, next)
 	m.refusedMu.Lock()
@@ -2293,6 +2305,11 @@ func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtim
 		} else if err := os.MkdirAll(dir, 0o700); err != nil {
 			return held("private %s is unavailable and the seat would share the operator's home: %v", spec.EnvVar, err)
 		}
+	}
+	// Whichever branch chose the directory, the seat is launched by its path,
+	// so no other account may be able to change where that path leads.
+	if why := homePathRefusal(dir, os.Geteuid()); why != "" {
+		return held("the private %s at %s is not usable: %s%s", spec.EnvVar, dir, why, homePathEnding)
 	}
 	if spec.Seed != nil {
 		// Seeded files are marvel's own, rewritten at every launch. Where
