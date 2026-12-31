@@ -228,6 +228,9 @@ const (
 	KindFailoverProposed      Kind = "failover.proposed"
 	KindFailbackProposed      Kind = "failback.proposed"
 	KindFailoverProposalEnded Kind = "failover.proposal-ended"
+	// KindFailoverNoTargetStuck says, once per stretch, that a policy has held
+	// as no-target for half an hour with a metered target it cannot read.
+	KindFailoverNoTargetStuck Kind = "failover.no-target-stuck"
 	// KindTeamWoken records that a woken team's last seat started and the
 	// hibernate mark cleared (section 6, step 4). Message names the seats
 	// started fresh, and the supervisors not up by their health timeout.
@@ -695,6 +698,7 @@ var allKinds = []Kind{
 	KindFailoverProposed,
 	KindFailbackProposed,
 	KindFailoverProposalEnded,
+	KindFailoverNoTargetStuck,
 	KindTeamWoken,
 	KindTeamResumedOnBoot,
 	KindShiftHandoffUndelivered,

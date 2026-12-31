@@ -1277,13 +1277,19 @@ accounts arrives. A disabled policy is not evaluated.
 ```sh
 marvel get failovers                  # ON, DECISION, READING and PROPOSED per policy
 marvel describe failover demo/nights  # the policy and its last 20 changes
-marvel events                         # failover.proposed, failback.proposed, failover.proposal-ended
+marvel events                         # failover.proposed, failback.proposed, failover.proposal-ended, failover.no-target-stuck
 ```
 
 A decision is `hold: <reason>` or `propose: failover` / `propose: failback`;
 section 4 of the design lists the reasons. A proposal is put on the event ring
 when it starts, again once per `cooldown` while it lasts, and
 `failover.proposal-ended` follows when it stops.
+
+`failover.no-target-stuck` is a warning for a policy that has held as
+`no-target` for 30 minutes while a metered target has no reading, or only a
+stale one. It is sent once, and again only after the hold has ended and
+started over. Any other decision ends it. A daemon restart starts the 30
+minutes again. A primary with no reading holds as `no-reading` and sends none.
 
 Two files per policy under `~/.marvel/failover/<workspace>/<policy>/` survive a
 restart. `decisions.jsonl` gets a line when the decision, its reason, its
