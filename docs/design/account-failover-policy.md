@@ -222,7 +222,7 @@ Both teams must be served by the daemon that runs the policy; `apply` refuses a 
 
 ### 5.3 What every move emits
 
-Events in the daemon's ring, so `marvel events` and anything that follows it see them: `failover.proposed`, `failover.proposal-ended`, `failover.started`, `failover.role-moved`, `failover.completed`, `failover.stopped` (with the reason and the record path), `failover.fault`, `failover.held`, `failover.released`, and the same for `failback.*` where they apply. A record file is written once and never edited after the move.
+Events in the daemon's ring, so `marvel events` and anything that follows it see them: `failover.proposed`, `failover.proposal-ended`, `failover.no-target-stuck` (a warning, once per stretch, when a `no-target` hold with a metered target that has no usable reading lasts 30 minutes), `failover.started`, `failover.role-moved`, `failover.completed`, `failover.stopped` (with the reason and the record path), `failover.fault`, `failover.held`, `failover.released`, and the same for `failback.*` where they apply. A record file is written once and never edited after the move.
 
 ## 6. Failback
 
