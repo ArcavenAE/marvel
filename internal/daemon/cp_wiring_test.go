@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -59,10 +61,16 @@ func startCPDaemon(t *testing.T, edit func(*CPWiring)) *cpLive {
 }
 
 // ownerHeld fakes a policy installed by another user: the daemon is uid 4242,
-// every file is uid 0 and nothing is writable.
+// every file is uid 0 but the reserved directory, which the daemon makes itself
+// (C13), and nothing is writable.
 func ownerHeld(w *CPWiring) {
 	w.env.UID = func() int { return cpTestDaemonUID }
-	w.env.OwnerOf = func(os.FileInfo) int { return 0 }
+	w.env.OwnerOf = func(fi os.FileInfo) int {
+		if fi.Name() == cpReservedDir {
+			return cpTestDaemonUID
+		}
+		return 0
+	}
 	w.env.Writable = func(string) (bool, error) { return false, nil }
 }
 
@@ -135,13 +143,50 @@ func TestCPWiredDaemonWithNoPolicyRefusesA2AndAudits(t *testing.T) {
 	}
 }
 
-func TestCPWiredDaemonWithAPolicyRefusesA8UntilItIsRemoved(t *testing.T) {
+// cpPutParams is a whole put of content to path in workspace ws.
+func cpPutParams(path string, content []byte) api.FilePutRequest {
+	sum := sha256.Sum256(content)
+	return api.FilePutRequest{
+		Workspace: "ws", Path: path, Size: int64(len(content)),
+		SHA256: hex.EncodeToString(sum[:]), Content: content,
+	}
+}
+
+// With an owner's policy a put lands in the jail and a get reads it back
+// (operator ruling: any seat may read the jail, so no reader check stops it).
+func TestCPWiredDaemonWithAPolicyServesAPutAndAGet(t *testing.T) {
 	l := startCPDaemon(t, ownerHeld)
 	l.writePolicy(t, 0o644)
-	for _, m := range []string{daemonrpc.MethodFilePut, daemonrpc.MethodFileGet} {
-		if got := l.call(t, m); !strings.HasPrefix(got, "refused: A8 ") {
-			t.Errorf("%s with a policy: error = %q, want an A8 refusal", m, got)
+	content := []byte("over the socket\n")
+
+	ask := func(method string, params any) daemonrpc.Response {
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
 		}
+		resp, err := daemonrpc.SendRequest(l.sock, daemonrpc.Request{Method: method, Params: raw})
+		if err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+		return *resp
+	}
+	if resp := ask(daemonrpc.MethodFilePut, cpPutParams("a.txt", content)); resp.Error != "" {
+		t.Fatalf("file.put with a policy: error = %q, want it served", resp.Error)
+	}
+	landed, err := os.ReadFile(filepath.Join(l.jail, "a.txt"))
+	if err != nil || string(landed) != string(content) {
+		t.Fatalf("the jail holds %q (%v), want %q", landed, err, content)
+	}
+	resp := ask(daemonrpc.MethodFileGet, api.FileGetRequest{Workspace: "ws", Path: "a.txt"})
+	if resp.Error != "" {
+		t.Fatalf("file.get of the file just put: error = %q, want it served", resp.Error)
+	}
+	var got api.FileGetResult
+	if err := json.Unmarshal(resp.Result, &got); err != nil {
+		t.Fatal(err)
+	}
+	if string(got.Content) != string(content) {
+		t.Errorf("file.get returned %q, want %q", got.Content, content)
 	}
 	if err := os.Remove(l.w.PolicyPath); err != nil {
 		t.Fatal(err)
@@ -149,7 +194,7 @@ func TestCPWiredDaemonWithAPolicyRefusesA8UntilItIsRemoved(t *testing.T) {
 	if got := l.call(t, daemonrpc.MethodFilePut); !strings.HasPrefix(got, "refused: A2 ") {
 		t.Errorf("file.put after the policy was removed: error = %q, want A2 with no restart (A6)", got)
 	}
-	want := []string{"put refused A8", "get refused A8", "put refused A2"}
+	want := []string{"put intent ", "put written ", "get read ", "put refused A2"}
 	if got := l.auditRules(t); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("audit lines = %q, want %q", got, want)
 	}

@@ -19,7 +19,7 @@ Not in scope: a Host resource, a new default column, and choosing which computer
 
 **One field, on the reply envelope.** `daemonrpc.Response` gains `DaemonHost` (`daemon_host,omitempty`), set in `Daemon.stamp()` beside `DaemonHome` and `DaemonBuild`. Every view reads that field, so no view makes an extra call and no two copies can disagree. `DaemonStatus` and the vitals `Snapshot` do not carry the name.
 
-**Read live, on each reply.** A daemon outlives a rename, and a macOS host name can change with the network. A name frozen at start would become false with nothing to show it. `os.Hostname` is one sysctl on macOS and one `uname` on Linux in the normal case, with no exec.
+**Read live, on each reply.** A daemon outlives a rename, and a macOS host name can change with the network. A name frozen at start would become false with nothing to show it. `os.Hostname` is three `sysctl` calls on macOS (name to number, size, value) and one `uname` on Linux in the normal case, with no exec.
 
 **Shown short.** The name is cut at the first dot and lowercased, by a new helper, `daemonrpc.ShortHost`. `sourceOf`, which builds a manifest's `host:path` source for `marvel work`, makes the same cut today and calls the helper instead, keeping its own error for an empty name. The daemon cuts the name before it sends it. The cut keeps an employer's or home network's domain out of pasted output. Two computers can share a short name, so the name is for reading and never for grouping.
 

@@ -48,7 +48,6 @@ type cpFixture struct {
 	logMu      sync.Mutex
 	logs       []string
 	bound      int64
-	e1         bool
 	// daemonOwned and writable name base names the fake host treats as owned by
 	// the daemon's user and as writable by it.
 	clock       time.Time
@@ -70,7 +69,7 @@ func newCPFixture(t *testing.T) *cpFixture {
 		t.Fatal(err)
 	}
 	f := &cpFixture{
-		t: t, root: root, bound: 24 << 20, e1: true, clock: time.Date(2026, 12, 18, 3, 0, 0, 0, time.UTC),
+		t: t, root: root, bound: 24 << 20, clock: time.Date(2026, 12, 18, 3, 0, 0, 0, time.UTC),
 		daemonOwned: map[string]bool{}, writable: map[string]bool{}, accessErr: map[string]error{}, events: &cpEventLog{},
 	}
 	f.policyPath = filepath.Join(root, "policy", "policy.toml")
@@ -96,7 +95,6 @@ func newCPFixture(t *testing.T) *cpFixture {
 			}
 			return f.writable[filepath.Base(p)], nil
 		},
-		E1:    func() bool { return f.e1 },
 		Bound: func() int64 { return f.bound },
 		Now:   func() time.Time { return f.clock },
 		Roots: func() []cpRoot { return nil },

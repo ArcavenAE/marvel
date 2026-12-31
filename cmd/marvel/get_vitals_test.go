@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -464,8 +465,8 @@ func TestGetVitalsNamesTheHost(t *testing.T) {
 			args  []string
 			wants []string
 		}{
-			{[]string{"get", "vitals", "--all-clusters"}, []string{"host vitals on box-one,", "host vitals on box-two,"}},
-			{[]string{"get", "vitals", "--all-clusters", "-o", "json"}, []string{`"hostname": "box-one"`, `"hostname": "box-two"`}},
+			{[]string{"get", "vitals", "--all-clusters"}, []string{"cluster a:\nhost vitals on box-one,", "cluster b:\nhost vitals on box-two,"}},
+			{[]string{"get", "vitals", "--all-clusters", "-o", "json"}, nil},
 		} {
 			code, out, errOut := runFanGet(t, tt.args...)
 			if code != 0 {
@@ -475,6 +476,20 @@ func TestGetVitalsNamesTheHost(t *testing.T) {
 				if !strings.Contains(out, want) {
 					t.Errorf("%v lacks %q:\n%s", tt.args, want, out)
 				}
+			}
+			if tt.wants != nil {
+				continue
+			}
+			var doc vitalsFanOutDocument
+			if err := json.Unmarshal([]byte(out), &doc); err != nil {
+				t.Fatalf("decode %v: %v\n%s", tt.args, err, out)
+			}
+			got := map[string]string{}
+			for _, v := range doc.Vitals {
+				got[v.Cluster] = v.Snapshot.Hostname
+			}
+			if want := map[string]string{"a": "box-one", "b": "box-two"}; !maps.Equal(got, want) {
+				t.Errorf("%v names by cluster = %v, want %v", tt.args, got, want)
 			}
 		}
 	})

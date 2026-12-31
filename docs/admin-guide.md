@@ -432,8 +432,7 @@ nothing is written. To hand someone a key that can only push, list and
 delete credentials, add `--scope credential-push`; the command prints
 `authorized <fingerprint> scope=<scope>` when it succeeds. `--scope file`
 makes a key that may only call `marvel cp`, and only where the daemon owner's
-cp policy also allows it (see [The cp policy](#the-cp-policy)). Today every cp
-call is refused.
+cp policy also allows it (see [The cp policy](#the-cp-policy)).
 
 ```bash
 marvel keys authorize --scope credential-push /path/to/client.pub
@@ -1236,7 +1235,16 @@ The routes were measured in `us-east-1` only. Each launch starts in a new home. 
 
 ## The cp policy
 
-`marvel cp` is off until the host's owner installs a policy file. The daemon
+`marvel cp` is off until the host's owner installs a policy file.
+
+**Any seat on the host can read what lands.** Every seat runs as the daemon's
+user and marvel cannot tell one from another, so a jail is not private: put
+nothing private or secret in it. Treat a landed file as untrusted input. A
+policy that lets `local` put also lets any seat leave a file for every other.
+Jail files are writable by any process running as the daemon's user, so
+leaving out `local` does not keep files out.
+
+The daemon
 looks for one file per host, and no flag or variable moves it:
 
 | Host | Path |
@@ -1249,9 +1257,15 @@ daemon's and must not be writable by the daemon's user, so create it with
 administrator rights. It is read on every call: removing it, or setting
 `enabled = false`, takes effect on the next one.
 
-**Do not install a policy with `enabled = true` yet.** It changes nothing
-today. When the reader check is built, a policy already installed starts to
-let calls through with no further step.
+Before this version every cp call was refused, even with a valid policy. If
+this host already has a policy with `enabled = true`, it takes effect when the
+daemon is upgraded. To keep cp off, set `enabled = false` or remove the file
+first.
+
+A policy with `enabled = true` takes effect on the next call. Make the jail
+directory first: cp does not create it, the daemon's user must be able to
+write it, and it must sit outside marvel's home and every seat's working
+directory.
 
 ```bash
 sudo install -d -m 0755 -o root /etc/marvel
@@ -1277,12 +1291,20 @@ from another (A5). Name `local` for nothing unless that is what you mean.
 The schema and each refusal are in [`design/marvel-cp.md`](design/marvel-cp.md)
 (A1 to A8). Daemons on one host share the file, and it names workspaces, so two
 daemons with a workspace of the same name get the same rule. A daemon protects
-its own home only, so list a second daemon's home in `refuse_roots`.
+its own home only, so list a second daemon's home in `refuse_roots`. It also
+does not yet know where libraries are installed, so list each installed library
+folder there, including sideshow's store (`~/.local/share/sideshow`, written
+as an absolute path). List only folders that exist: a listed folder
+that is missing refuses every call for that workspace.
 
-Every call is still refused: with no policy as A2, with a valid one as A8,
-until the reader check is built. Each refusal writes one line to
+A call with no policy is refused as A2. A served call writes its audit lines,
+and each refusal writes one line to
 `~/.marvel/log/cp-audit.jsonl`, including a key whose scope does not allow the
-method and a request whose parameters do not parse. Three kinds write none,
+method and a request whose parameters do not parse. A line that cannot be
+written is the exception. A put whose intent line cannot be written places no
+file at its target. A get whose line cannot be written sends no bytes. A put
+whose folder cannot be synced after the file is placed has only its first line.
+Three kinds write none,
 because the daemon is not serving the call: one made while it is adopting at
 start or held by a suspend, and a request too large to be read. If the daemon
 cannot open the audit file it says so in its log and refuses every call, also
@@ -1383,6 +1405,10 @@ A CI job runs agents for automated code review or testing.
 runs the team, and stops. No persistent state needed.
 
 ## Upgrading
+
+If this host has a cp policy with `enabled = true`, cp calls start being served
+when the daemon is upgraded to a version with no reader check. See
+[The cp policy](#the-cp-policy) first.
 
 ```bash
 marvel upgrade
@@ -1616,8 +1642,11 @@ key. When no name arrives, as from an older daemon, the text says
 
 In `get sessions`, the `hostname` column shows the same name on each row, and
 `-` when none arrived. The `cluster` column names the cluster on a read of one
-cluster too, except through `--socket` or `MARVEL_SOCKET`, which name none.
-Both are opt-in: name them in `--columns` or `display.session_columns`.
+cluster too. It shows `-` by design where the address is no cluster's own:
+through `--socket` or `MARVEL_SOCKET`, and for a named cluster with no socket or
+server in the client config, which is read on the default socket. The `-` there
+does not mean the read failed. Both columns are opt-in: name them in `--columns`
+or `display.session_columns`.
 
 `get vitals` across clusters groups the ones whose daemons run on one computer,
 told by a hash of the boot id that is never printed. It prints the computer's

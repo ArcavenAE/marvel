@@ -17,8 +17,9 @@ import (
 
 // cpAuditLine is one line of the cp audit file (docs/design/marvel-cp.md, U1).
 // A placement writes an intent line before the link or rename and an outcome
-// line after it; a refusal writes one line. A refused line never carries a
-// digest: a K1 refusal's digest would fingerprint a secret.
+// line after it, once the parent directory is synced; a refusal writes one
+// line. A refused line never carries a digest: a K1 refusal's digest would
+// fingerprint a secret.
 type cpAuditLine struct {
 	Time      string `json:"time"`
 	Daemon    string `json:"daemon"`
@@ -121,7 +122,9 @@ func cpEndsMidLine(path string) bool {
 
 // Append stamps the line with the time and the daemon and writes it as one
 // write, so a line is never split by a rotation. An error means the line may
-// not be on disk, and the caller refuses the call (U1: the audit fails closed).
+// not be on disk. Before a placement, and before a get's bytes are sent, the
+// caller refuses the call (U1: the audit fails closed); after a placement it
+// notes the error in the daemon log.
 func (a *cpAudit) Append(l cpAuditLine) error {
 	l.Time = a.now().UTC().Format(time.RFC3339)
 	l.Daemon = a.id

@@ -137,14 +137,23 @@ func measureRoundTrip(call func() error) (time.Duration, error) {
 // so the cells that follow judge a daemon stamp against the client's clock plus
 // that trip. It is for one-shot reads only; watch mode never calls it.
 func sendTimed(req daemonrpc.Request) (*daemonrpc.Response, error) {
-	var resp *daemonrpc.Response
+	resp, _, err := sendTimedNamed(req)
+	return resp, err
+}
+
+// sendTimedNamed is sendTimed, returning too what sendNamed returns.
+func sendTimedNamed(req daemonrpc.Request) (*daemonrpc.Response, string, error) {
+	var (
+		resp    *daemonrpc.Response
+		cluster string
+	)
 	rtt, err := measureRoundTrip(func() error {
 		var e error
-		resp, e = send(req)
+		resp, cluster, e = sendNamed(req)
 		return e
 	})
 	if err == nil {
 		clockTolerance = rtt
 	}
-	return resp, err
+	return resp, cluster, err
 }

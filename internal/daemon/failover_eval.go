@@ -39,6 +39,10 @@ const (
 	// back. Two overlapping evaluations take their times before the lock, so a
 	// smaller step is only their order.
 	failoverClockStep = time.Minute
+	// failoverStuckAfter is how long a no-target hold with an unread metered
+	// target lasts before it is said. Twice ReadingMaxAge, so one late
+	// reading does not raise it.
+	failoverStuckAfter = 30 * time.Minute
 	// The proposal log's two events.
 	failoverProposalEntered = "entered"
 	failoverProposalLeft    = "left"
@@ -63,6 +67,11 @@ type failoverPolicyState struct {
 	proposal *api.FailoverRecord
 	// saidAt is when the open proposal was last put on the event ring.
 	saidAt time.Time
+	// stuckSince is when the current stretch of no-target with an unread
+	// target began, zero outside one; stuckSaid is that it has been said.
+	// Neither is kept across a restart.
+	stuckSince time.Time
+	stuckSaid  bool
 	// owed is each log's lines not yet written, oldest first.
 	owed map[string][]api.FailoverRecord
 	// dropped counts each log's owed lines given up since it last caught up.
@@ -126,6 +135,9 @@ func (e *failoverEvaluator) state(p api.Failover) *failoverPolicyState {
 	if !ok {
 		st = &failoverPolicyState{owed: map[string][]api.FailoverRecord{}, dropped: map[string]int{}, unread: true}
 		e.policies[p.Key()] = st
+	} else if !slices.Equal(st.policy.Accounts, p.Accounts) {
+		// A stretch is measured on one account list.
+		st.stuckSince, st.stuckSaid = time.Time{}, false
 	}
 	st.policy = p
 	if st.unread {
@@ -435,6 +447,8 @@ func (e *failoverEvaluator) observe(em events.Emitter, p api.Failover, on string
 		}
 	}
 
+	e.stuck(em, p, st, rec, dec, now)
+
 	ev := &api.FailoverEvaluation{
 		At: now, Decision: rec.Decision, Detail: rec.Detail, On: on, From: rec.From, To: rec.To,
 		Percent: rec.Percent, ReadAt: rec.ReadAt, ResetsAt: rec.ResetsAt,
@@ -445,11 +459,39 @@ func (e *failoverEvaluator) observe(em events.Emitter, p api.Failover, on string
 	st.evaluation = ev
 }
 
+// stuck says once per stretch that a policy has wanted to move for
+// failoverStuckAfter and could not read a target. A stale or missing reading
+// of the current account says nothing about the targets, so it leaves the
+// stretch as it was; any other evaluation without an unread target ends it.
+func (e *failoverEvaluator) stuck(em events.Emitter, p api.Failover, st *failoverPolicyState, r api.FailoverRecord, dec api.FailoverDecision, now time.Time) {
+	if dec.Kind == api.DecisionHold && (dec.Reason == "stale" || dec.Reason == "no-reading") {
+		return
+	}
+	if len(dec.Unread) == 0 {
+		st.stuckSince, st.stuckSaid = time.Time{}, false
+		return
+	}
+	if st.stuckSince.IsZero() || now.Before(st.stuckSince) {
+		st.stuckSince = now
+	}
+	if st.stuckSaid || now.Sub(st.stuckSince) < failoverStuckAfter {
+		return
+	}
+	st.stuckSaid = true
+	em.Emit(events.Event{
+		Kind: events.KindFailoverNoTargetStuck, Severity: events.SeverityWarning,
+		Workspace: p.Workspace, Team: p.Team, Reason: r.Decision,
+		Message: fmt.Sprintf("failover policy %s: no target from %s since %s (%s); nothing has moved",
+			p.Key(), r.On, st.stuckSince.UTC().Format(time.RFC3339), r.Detail),
+	})
+}
+
 // disabled drops a disabled policy's evaluation, records once that it was
 // disabled and ends its open proposal. A disabled policy is not evaluated.
 func (e *failoverEvaluator) disabled(em events.Emitter, p api.Failover, now time.Time) {
 	st := e.state(p)
 	st.evaluation = nil
+	st.stuckSince, st.stuckSaid = time.Time{}, false
 	rec := api.FailoverRecord{At: now, Decision: api.DecisionDisabled, Mode: p.Mode}
 	st.decidedUnread(rec, false)
 	if n := len(st.recent); n > 0 && st.recent[n-1].Decision != api.DecisionDisabled {
