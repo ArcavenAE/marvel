@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/events"
 )
 
@@ -88,19 +89,38 @@ func TestAStretchThatClearsAndStartsAgainAlertsOnceMore(t *testing.T) {
 	}
 }
 
+// Each way out of the hold ends the stretch, not only a proposal.
 func TestShortStretchesDoNotAddUp(t *testing.T) {
-	d := evalDaemon(t, nil, t.TempDir())
-	foPolicy(t, d, nil)
-	foHot(t, d, 0, 10, 20)
-	foRead(t, d, "ultra-b", 10, foT0.Add(25*time.Minute))
-	foHot(t, d, 25)
-	foHot(t, d, 45, 55, 70)
-	if n := foStuckCount(d); n != 0 {
-		t.Errorf("alerts after two stretches under 30 minutes = %d, want 0", n)
-	}
-	foHot(t, d, 75)
-	if n := foStuckCount(d); n != 1 {
-		t.Errorf("alerts 30 minutes into the second stretch = %d, want 1", n)
+	for _, c := range []struct {
+		name, want string
+		account    string
+		pct        float64
+	}{
+		{"cleared by a proposal", "propose: failover", "ultra-b", 10},
+		{"cleared by the primary dropping below the bar", "hold: below", "ultra-a", 40},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := evalDaemon(t, nil, t.TempDir())
+			foPolicy(t, d, nil)
+			foHot(t, d, 0, 10, 20)
+			at := foT0.Add(25 * time.Minute)
+			foRead(t, d, c.account, c.pct, at)
+			if c.account != "ultra-a" {
+				foRead(t, d, "ultra-a", 95, at)
+			}
+			d.evaluateFailovers(at)
+			if v := foView(t, d); v.Decision != c.want {
+				t.Fatalf("setup: evaluation = %q, want %q", v.Decision, c.want)
+			}
+			foHot(t, d, 45, 55, 70)
+			if n := foStuckCount(d); n != 0 {
+				t.Errorf("alerts after two stretches under 30 minutes = %d, want 0", n)
+			}
+			foHot(t, d, 75)
+			if n := foStuckCount(d); n != 1 {
+				t.Errorf("alerts 30 minutes into the second stretch = %d, want 1", n)
+			}
+		})
 	}
 }
 
@@ -125,6 +145,18 @@ func TestHoldsThatDoNotAlert(t *testing.T) {
 		}
 		if v := foView(t, d); v.Detail != "ultra-b: too full" || foStuckCount(d) != 0 {
 			t.Errorf("detail %q, alerts %d; want ultra-b: too full and 0", v.Detail, foStuckCount(d))
+		}
+	})
+	t.Run("the target is held", func(t *testing.T) {
+		d := evalDaemon(t, nil, t.TempDir())
+		foPolicy(t, d, nil)
+		hold := api.FailoverHold{Kind: api.FailoverHoldAccount, Name: "ultra-b", By: "mike", At: foT0}
+		if _, err := d.store.HoldFailover(hold); err != nil {
+			t.Fatal(err)
+		}
+		foHot(t, d, 0, 30, 90)
+		if v := foView(t, d); v.Detail != "ultra-b: held" || foStuckCount(d) != 0 {
+			t.Errorf("detail %q, alerts %d; want ultra-b: held and 0", v.Detail, foStuckCount(d))
 		}
 	})
 }
