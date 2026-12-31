@@ -170,7 +170,9 @@ func (e *failoverEvaluator) flush(p api.Failover, st *failoverPolicyState) {
 }
 
 // append adds one line to a log. A log that does not end in a newline (a write
-// cut short) gets one first, so the record keeps a line of its own.
+// cut short) gets one first, so the record keeps a line of its own. A close that
+// fails after a whole write is only said: the line is in the file, and writing it
+// again would repeat it.
 func (e *failoverEvaluator) append(p api.Failover, file string, r api.FailoverRecord) error {
 	path := e.path(p, file)
 	if path == "" {
@@ -204,7 +206,14 @@ func (e *failoverEvaluator) append(p api.Failover, file string, r api.FailoverRe
 		_, err = f.Write(append(line, '\n'))
 		return err
 	}()
-	return errors.Join(werr, e.closeLog(f))
+	cerr := e.closeLog(f)
+	if werr != nil {
+		return errors.Join(werr, cerr)
+	}
+	if cerr != nil {
+		log.Printf("warning: failover %s: close %s after writing it: %v", p.Key(), file, cerr)
+	}
+	return nil
 }
 
 // failoverMessage is a proposal event's sentence.
