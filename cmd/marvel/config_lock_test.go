@@ -257,3 +257,57 @@ func TestRemoveClusterStillTakesABadNameOut(t *testing.T) {
 		t.Errorf("after remove-cluster: %v", err)
 	}
 }
+
+// pointLink makes the link at path name target, replacing what it named.
+func pointLink(t *testing.T, path, target string) {
+	t.Helper()
+	next := path + ".next"
+	if err := os.Symlink(target, next); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The lock is beside the file the link named; writing another under it would
+// leave that other file unguarded.
+func TestALinkMovedWhileACommandWaitsIsRefused(t *testing.T) {
+	for name, args := range map[string][]string{
+		"a new command":     {"vars", "set", "a", "b"},
+		"a cluster command": {"add-cluster", "c", "/run/c.sock"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, path := configHome(t, plainConfig)
+			first, second := filepath.Join(home, "first.yaml"), filepath.Join(home, "second.yaml")
+			for _, f := range []string{first, second} {
+				if err := os.WriteFile(f, []byte(plainConfig), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			pointLink(t, path, first)
+			release := holdConfigLock(t, first)
+			done, waited := startWaiting(t, func() error { _, err := runConfigCmd(args...); return err })
+			if !waited {
+				t.Fatal("the command did not wait")
+			}
+			pointLink(t, path, second)
+			release()
+			if err := <-done; err == nil {
+				t.Error("the command wrote after the link moved")
+			}
+			for _, f := range []string{first, second} {
+				if got := fileText(t, f); got != plainConfig {
+					t.Errorf("%s was written:\n%s", filepath.Base(f), got)
+				}
+			}
+		})
+	}
+}
+
+func TestANonTextKeyIsNamedInTheRefusal(t *testing.T) {
+	_, path := configHome(t, plainConfig+"companies:\n    vars: {8080: x}\n")
+	mustRefuse(t, path, "companies.vars holds a key that is not text", "vars", "set", "a", "b")
+	_, path = configHome(t, plainConfig+"companies:\n    true: x\n")
+	mustRefuse(t, path, "companies holds a key that is not text", "vars", "set", "a", "b")
+}
