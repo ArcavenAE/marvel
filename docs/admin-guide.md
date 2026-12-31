@@ -114,11 +114,23 @@ marvel makes a private directory for the seat, passes it to the profile as
 `MARVEL_SEAT_HOME` in the role's own env is replaced by marvel's. Without a
 profile no directory is made and marvel does not set the variable.
 
-marvel puts nothing in the directory, but do not assume it is empty. It is
-derived from the session name, so a seat restarted under the same name finds the
-files of the run before, and so does a later run given that name, a scheduled
-role's next firing included. Removing the earlier session for good removes the
-directory.
+Do not assume the directory is empty. It is derived from the session name, so a
+seat restarted under the same name finds the files of the run before, and
+successive firings of a scheduled role normally share it. A script clears what it
+does not want. A profile that names `DIRECTOR_MCP_BIN` also has a director state
+folder made in it.
+
+Removing a session for good removes the directory only in some cases. A shift
+stops the old seat without removing its directory, which stays until
+`marvel reap --homes --confirm`. A directory with a non-empty `sessions` folder,
+or with a daemon marvel cannot account for, is kept.
+
+If the command changes the directory's mode from 0700, later launches under that
+name are refused until the mode is put back.
+
+A `MARVEL_SEAT_HOME` in an account's env is applied after marvel's and wins, so
+the variable can then name a different directory from the profile's
+`SESSION_DIR`.
 
 `HOME` is unchanged. A command that writes under `$HOME` is still refused unless
 the profile allows it, so point its state at `$MARVEL_SEAT_HOME` or grant the
