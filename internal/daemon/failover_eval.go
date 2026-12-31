@@ -76,10 +76,13 @@ type failoverEvaluator struct {
 	mu       sync.Mutex
 	dir      string
 	policies map[string]*failoverPolicyState
+	// closeLog closes a log after a write. Tests replace it to stand in for a
+	// slow disk or a close that fails.
+	closeLog func(*os.File) error
 }
 
 func newFailoverEvaluator(dir string) *failoverEvaluator {
-	return &failoverEvaluator{dir: dir, policies: map[string]*failoverPolicyState{}}
+	return &failoverEvaluator{dir: dir, policies: map[string]*failoverPolicyState{}, closeLog: (*os.File).Close}
 }
 
 // state returns a policy's state, reading its logs back on first sight so a
@@ -201,7 +204,7 @@ func (e *failoverEvaluator) append(p api.Failover, file string, r api.FailoverRe
 		_, err = f.Write(append(line, '\n'))
 		return err
 	}()
-	return errors.Join(werr, f.Close())
+	return errors.Join(werr, e.closeLog(f))
 }
 
 // failoverMessage is a proposal event's sentence.
