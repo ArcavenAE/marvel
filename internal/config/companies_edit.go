@@ -34,13 +34,13 @@ func EditCompanies(edit func(*CompaniesEdit) error) error {
 	if err != nil {
 		return err
 	}
-	unlock, err := lockConfig(path)
+	target, unlock, err := lockConfig(path)
 	if err != nil {
 		return err
 	}
 	defer unlock()
 
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(target)
 	if errors.Is(err, fs.ErrNotExist) {
 		data, err = yaml.Marshal(defaultConfig())
 	}
@@ -75,7 +75,7 @@ func EditCompanies(edit func(*CompaniesEdit) error) error {
 	if err := onlyAsked(data, out.Bytes(), e.asked); err != nil {
 		return fmt.Errorf("%s is left as it was: %w", path, err)
 	}
-	return writeWhole(path, out.Bytes())
+	return writeTarget(target, out.Bytes())
 }
 
 // onlyAsked reports an error unless after decodes to what before decodes to
@@ -252,7 +252,26 @@ func mappingAt(m *yaml.Node, key string) (*yaml.Node, error) {
 	if m.Kind != yaml.MappingNode {
 		return nil, errors.New("the config is not a mapping")
 	}
-	return nodeAt(m, key, yaml.MappingNode)
+	block, err := nodeAt(m, key, yaml.MappingNode)
+	if err != nil {
+		return nil, err
+	}
+	return block, textKeys(block, key)
+}
+
+// textKeys refuses a mapping with a key that is not text: the edit could not be
+// compared with what was asked.
+func textKeys(m *yaml.Node, name string) error {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		k := m.Content[i]
+		for k.Kind == yaml.AliasNode {
+			k = k.Alias
+		}
+		if tag := k.ShortTag(); tag != "!!str" && tag != "!!merge" {
+			return fmt.Errorf("%s holds a key that is not text, so it is not changed; quote the key %q", name, k.Value)
+		}
+	}
+	return nil
 }
 
 func text(s string) *yaml.Node {
@@ -286,6 +305,9 @@ func (e *CompaniesEdit) SetVar(name, value string) error { return e.setIn("vars"
 func (e *CompaniesEdit) setIn(key, name, value string) error {
 	m, err := nodeAt(e.block, key, yaml.MappingNode)
 	if err != nil {
+		return err
+	}
+	if err := textKeys(m, "companies."+key); err != nil {
 		return err
 	}
 	if err := put(m, name, value); err != nil {

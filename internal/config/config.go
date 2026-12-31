@@ -1222,7 +1222,11 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return loadFile(path)
+}
 
+// loadFile is Load for the config at path.
+func loadFile(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -1312,12 +1316,19 @@ func Save(cfg *Config) error {
 		return fmt.Errorf("create config directory: %w", err)
 	}
 
+	data, err := marshal(cfg)
+	if err != nil {
+		return err
+	}
+	return writeWhole(path, data)
+}
+
+func marshal(cfg *Config) ([]byte, error) {
 	data, err := yaml.Marshal(cfg)
 	if err != nil {
-		return fmt.Errorf("marshal config: %w", err)
+		return nil, fmt.Errorf("marshal config: %w", err)
 	}
-
-	return writeWhole(path, data)
+	return data, nil
 }
 
 // defaultConfig returns the config for a fresh install — just the local

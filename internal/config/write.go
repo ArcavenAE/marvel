@@ -15,7 +15,9 @@ var renameFile = os.Rename
 // bytes go to a new file beside it, which is then renamed over it, so the
 // folder must be writable. A config that is a symbolic link keeps its link,
 // since the file the link names is the one replaced. A hard link is broken by
-// the rename: the other name keeps the old bytes. An
+// the rename: the other name keeps the old bytes. The folder is not synced
+// after the rename: after a power loss an existing config is the old one or the
+// new one, whole, and a config made for the first time can be absent. An
 // existing file keeps its mode, a read-only one is refused, and a new one is
 // the user's alone.
 func writeWhole(path string, data []byte) error {
@@ -23,6 +25,12 @@ func writeWhole(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
+	return writeTarget(target, data)
+}
+
+// writeTarget is writeWhole for a path whose links are already followed, as
+// under the lock, where the file read is the file written.
+func writeTarget(target string, data []byte) error {
 	if err := ownedByCaller(target); err != nil {
 		return err
 	}
@@ -39,6 +47,9 @@ func writeWhole(path string, data []byte) error {
 		return err
 	}
 	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".*")
+	if errors.Is(err, fs.ErrPermission) {
+		return fmt.Errorf("the folder %s must be writable to replace %s: %w", filepath.Dir(target), filepath.Base(target), err)
+	}
 	if err != nil {
 		return err
 	}
@@ -53,18 +64,19 @@ func writeWhole(path string, data []byte) error {
 }
 
 // linkTarget follows path while it is a symbolic link, also to a target that
-// does not exist yet.
+// does not exist yet, and resolves the links of the folder it ends in, so two
+// ways to one file give one path.
 func linkTarget(path string) (string, error) {
 	for range 40 {
 		fi, err := os.Lstat(path)
 		if errors.Is(err, fs.ErrNotExist) {
-			return path, nil
+			return realFolder(path)
 		}
 		if err != nil {
 			return "", err
 		}
 		if fi.Mode()&fs.ModeSymlink == 0 {
-			return path, nil
+			return realFolder(path)
 		}
 		next, err := os.Readlink(path)
 		if err != nil {
@@ -82,18 +94,31 @@ func linkTarget(path string) (string, error) {
 	return "", fmt.Errorf("%s: too many levels of symbolic links", path)
 }
 
+// realFolder is path with the links of its folder resolved. A folder that does
+// not exist yet leaves the path as it is.
+func realFolder(path string) (string, error) {
+	parent, base := filepath.Split(path)
+	switch resolved, err := filepath.EvalSymlinks(parent); {
+	case err == nil:
+		return filepath.Join(resolved, base), nil
+	case errors.Is(err, fs.ErrNotExist):
+		return path, nil
+	default:
+		return "", err
+	}
+}
+
 // inFolder is the path rel names from the folder dir, with the links of both
-// folders resolved before any ".." is applied.
+// folders resolved before any ".." is applied. A folder on the way that does
+// not exist is an error, as it is to the system.
 func inFolder(dir, rel string) (string, error) {
 	folder, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return "", err
 	}
 	parent, base := filepath.Split(folder + string(filepath.Separator) + rel)
-	switch resolved, err := filepath.EvalSymlinks(parent); {
-	case err == nil:
-		parent = resolved
-	case !errors.Is(err, fs.ErrNotExist):
+	parent, err = filepath.EvalSymlinks(parent)
+	if err != nil {
 		return "", err
 	}
 	return filepath.Join(parent, base), nil

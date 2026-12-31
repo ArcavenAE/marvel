@@ -27,20 +27,23 @@ var (
 // that share one file share the lock. The lock file stays: removing it would
 // let two writers lock two files. It waits lockWait and no longer, and refuses
 // a config another user owns before it makes anything beside it.
-func lockConfig(path string) (unlock func(), err error) {
+func lockConfig(path string) (target string, unlock func(), err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("create config directory: %w", err)
+		return "", nil, fmt.Errorf("create config directory: %w", err)
 	}
-	target, err := linkTarget(path)
+	target, err = linkTarget(path)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	if err := ownedByCaller(target); err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	f, err := os.OpenFile(target+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if errors.Is(err, fs.ErrPermission) {
+		return "", nil, fmt.Errorf("the folder %s must be writable, and its lock file yours: %w", filepath.Dir(target), err)
+	}
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	start := time.Now()
 	for waiting := false; ; {
@@ -56,9 +59,19 @@ func lockConfig(path string) (unlock func(), err error) {
 	}
 	if err != nil {
 		_ = f.Close()
-		return nil, fmt.Errorf("lock %s, which another command may hold: %w", f.Name(), err)
+		return "", nil, fmt.Errorf("lock %s, which another command may hold: %w", f.Name(), err)
 	}
-	return func() { _ = f.Close() }, nil
+	// The link may have been pointed elsewhere while this waited: that file
+	// has its own lock.
+	now, err := linkTarget(path)
+	if err == nil && now != target {
+		err = fmt.Errorf("%s was pointed from %s to %s while this command waited; nothing was written", path, target, now)
+	}
+	if err != nil {
+		_ = f.Close()
+		return "", nil, err
+	}
+	return target, func() { _ = f.Close() }, nil
 }
 
 // Update loads the config, runs change on it and saves it, holding the config
@@ -70,19 +83,23 @@ func Update(change func(cfg *Config, loadErr error) error) error {
 	if err != nil {
 		return err
 	}
-	unlock, err := lockConfig(path)
+	target, unlock, err := lockConfig(path)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	cfg, loadErr := Load()
+	cfg, loadErr := loadFile(target)
 	if cfg == nil {
 		return loadErr
 	}
 	if err := change(cfg, loadErr); err != nil {
 		return err
 	}
-	return Save(cfg)
+	data, err := marshal(cfg)
+	if err != nil {
+		return err
+	}
+	return writeTarget(target, data)
 }
 
 // ownedByCaller refuses a file another user owns: the rename would hand it to
