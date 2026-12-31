@@ -132,6 +132,9 @@ func Render(in RenderInput) (*Launch, error) {
 	slices.Sort(out.Unset)
 	for _, name := range slices.Sorted(maps.Keys(rec.MCP)) {
 		server := rec.MCP[name]
+		if server.Command == "" && fail == nil {
+			fail = refuse("N24", in.RecipeName, "mcp."+name+".command", "a command")
+		}
 		s := NamedMCPServer{Name: name, Command: command("mcp."+name+".command", server.Command)}
 		for _, a := range server.Args {
 			s.Args = append(s.Args, expand("mcp."+name+".args", a))
@@ -152,14 +155,19 @@ const appliedAdapter = "claude"
 // between them. No list is the definition alone.
 func renderPrompt(in RenderInput) ([]byte, error) {
 	order := in.Recipe.Prompt
-	if len(order) == 0 {
+	if order == nil {
 		return slices.Clone(in.Definition), nil
 	}
 	if !slices.Contains(order, "definition") {
 		return nil, refuse("N29", in.RecipeName)
 	}
 	var parts [][]byte
+	listed := map[string]bool{}
 	for _, part := range order {
+		if listed[part] {
+			return nil, refuse("N24", in.RecipeName, "prompt", "a list that names each part once")
+		}
+		listed[part] = true
 		template, isTemplate := strings.CutPrefix(part, "template:")
 		switch {
 		case part == "definition":

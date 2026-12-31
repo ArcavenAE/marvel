@@ -213,7 +213,7 @@ The command runs under the session's environment before the harness starts, in i
 
 `internal/company` turns a checked role into its launch and applies all of it or refuses. Nothing launches from it yet.
 
-- With no `prompt` list the system prompt is the definition alone. A list must name `definition`. The parts are joined with a newline.
+- With no `prompt` list the system prompt is the definition alone. A list, an empty one too, must name `definition`, and names each part once. An MCP server must have a `command`. The parts are joined with a newline.
 - The definition goes in byte for byte. Placeholders in it stay as written.
 - Templates and recipe values expand the placeholders of "Values", once: a value that holds braces is not expanded again.
 - A parameter the recipe does not declare, a `bool` parameter other than `true` or `false`, and a placeholder naming a parameter the role did not set are refused.
@@ -276,7 +276,7 @@ Fixed text, so the tests and the admin guide quote one wording. Angle brackets a
 | params and no recipe (draft) | `team <team> role <role>: params are set but the role names no recipe` |
 | a bool parameter that is neither (draft) | `team <team> role <role>: parameter <name> must be true or false` |
 
-In the `roots read` suffix `<roots>` is each configured root in configuration order, joined with `, `, or `none` when no root is configured. The two rows marked draft (the template and var rows) carry wording that is open for review.
+In the `roots read` suffix `<roots>` is each configured root in configuration order, joined with `, `, or `none` when no root is configured. The rows marked draft carry wording that is open for review.
 
 A pin to a version sideshow removed fails the next restart with the second message and names the team key and, where marvel read the pin from a manifest file, that file and line. It never starts the seat on `current` in its place. Rolling back one team means pinning the previous exact version and shifting.
 
