@@ -37,3 +37,21 @@ func TestSaveReplacesTheFileWhole(t *testing.T) {
 		t.Errorf("Save wrote over the file a reader held:\n%s", got)
 	}
 }
+
+// A file the user made read-only stays: the rename needs only a writable
+// folder, so Save asks the file.
+func TestSaveRefusesAReadOnlyFile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MARVEL_HOME", "")
+	path := filepath.Join(home, ".marvel", "config.yaml")
+	if err := Save(&Config{CurrentCluster: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(&Config{CurrentCluster: "other"}); err == nil {
+		t.Error("Save replaced a read-only config")
+	}
+}

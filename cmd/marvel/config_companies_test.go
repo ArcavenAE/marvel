@@ -439,3 +439,32 @@ func TestNamesAndAbsentEntriesAreRefused(t *testing.T) {
 	mustRefuse(t, path, "/opt/x", "tools", "set", "", "/opt/x")
 	mustRefuse(t, path, "not on the accepted list", "companies", "drop", "acme-roles", "v1", h)
 }
+
+func TestAnAnchoredValueIsNotChangedUnderItsAlias(t *testing.T) {
+	_, path := configHome(t, plainConfig+"companies:\n    vars: {a: &x one, b: *x}\n")
+	mustRefuse(t, path, "a carries", "vars", "set", "a", "two")
+	_, path = configHome(t, plainConfig+"companies:\n    tools: &t\n        a: /opt/a\nlater: *t\n")
+	mustRefuse(t, path, "tools carries", "tools", "set", "b", "/opt/b")
+}
+
+func TestAReadOnlyConfigIsNotReplaced(t *testing.T) {
+	_, path := configHome(t, plainConfig)
+	if err := os.Chmod(path, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	mustRefuse(t, path, "read-only", "vars", "set", "a", "b")
+}
+
+func TestAcceptFindsTheExactEntryAmongTwoForAVersion(t *testing.T) {
+	first, second := strings.Repeat("f6", 32), strings.Repeat("a7", 32)
+	_, path := configHome(t, plainConfig+`companies:
+    accepted:
+        - {name: l, version: v1, hash: `+first+`}
+        - {name: l, version: v1, hash: `+second+`}
+`)
+	before := fileText(t, path)
+	mustRun(t, "companies", "accept", "l", "v1", second)
+	if fileText(t, path) != before {
+		t.Errorf("accepting a listed entry changed the file:\n%s", fileText(t, path))
+	}
+}
