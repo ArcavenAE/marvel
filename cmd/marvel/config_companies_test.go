@@ -427,6 +427,14 @@ func TestNamesAndAbsentEntriesAreRefused(t *testing.T) {
 	h := strings.Repeat("e5", 32)
 	mustRefuse(t, path, "a/b", "companies", "accept", "a/b", "v1", h)
 	mustRefuse(t, path, "current", "companies", "accept", "acme-roles", "current", h)
+	mustRefuse(t, path, "tree hash", "companies", "accept", "not-installed", "v1", "abc123")
+	// A folder that exists from here, which the daemon would not find.
+	home := os.Getenv("HOME")
+	if err := os.Mkdir(filepath.Join(home, "rel-libs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(home)
+	mustRefuse(t, path, "not an absolute path", "companies", "add", "rel-libs")
 	mustRefuse(t, path, "needs a name", "vars", "set", "", "x")
 	mustRefuse(t, path, "/opt/x", "tools", "set", "", "/opt/x")
 	mustRefuse(t, path, "not on the accepted list", "companies", "drop", "acme-roles", "v1", h)
