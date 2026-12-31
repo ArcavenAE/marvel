@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/events"
 )
 
 // What the failover logs do on a disk that is slow, fails or cannot be read
@@ -201,6 +202,13 @@ func TestFailoverAnUnreadableLogIsReadAgain(t *testing.T) {
 
 	second := evalDaemon(t, first.store, dir)
 	over(t, second, foT0.Add(2*time.Minute))
+	// The evaluator still decides and proposes; only the logs wait.
+	if v := foView(t, second); v.Decision != "propose: failover" {
+		t.Errorf("decision while the logs cannot be read = %q, want a proposal", v.Decision)
+	}
+	if n := len(failoverEvents(second, events.KindFailoverProposed)); n != 1 {
+		t.Errorf("failover.proposed events while the logs cannot be read = %d, want 1", n)
+	}
 	mode(0o600)
 	over(t, second, foT0.Add(3*time.Minute))
 

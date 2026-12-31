@@ -53,6 +53,9 @@ type failoverPolicyState struct {
 	saidAt time.Time
 	// owed is each log's lines not yet written, oldest first.
 	owed map[string][]api.FailoverRecord
+	// unread says the logs have not been read back yet. Nothing is written to
+	// them until they are.
+	unread bool
 }
 
 // owedLines is how many lines the policy's logs are behind.
@@ -86,27 +89,65 @@ func newFailoverEvaluator(dir string) *failoverEvaluator {
 }
 
 // state returns a policy's state, reading its logs back on first sight so a
-// restart repeats neither a line nor an event. The caller holds e.mu.
+// restart repeats neither a line nor an event, and again at each later call
+// until both have been read. The caller holds e.mu.
 func (e *failoverEvaluator) state(p api.Failover) *failoverPolicyState {
-	if st, ok := e.policies[p.Key()]; ok {
-		return st
+	st, ok := e.policies[p.Key()]
+	if !ok {
+		st = &failoverPolicyState{owed: map[string][]api.FailoverRecord{}, unread: true}
+		e.policies[p.Key()] = st
 	}
-	st := &failoverPolicyState{owed: map[string][]api.FailoverRecord{}}
-	logged := e.read(p, failoverDecisionsFile)
-	for i, r := range logged {
-		if i == 0 || !sameFailoverDecision(logged[i-1], r) {
-			st.recent = append(st.recent, r)
-		}
-		st.lastAt = r.At
+	if st.unread {
+		e.load(p, st)
 	}
-	st.recent = st.recent[max(0, len(st.recent)-failoverRecentKept):]
-	if lines := e.read(p, failoverProposalsFile); len(lines) > 0 {
-		if last := lines[len(lines)-1]; last.Event == failoverProposalEntered {
-			st.proposal, st.saidAt = &last, last.At
-		}
-	}
-	e.policies[p.Key()] = st
 	return st
+}
+
+// load puts what the logs hold ahead of what has been decided while they could
+// not be read. A log that cannot be opened leaves the state as it was.
+func (e *failoverEvaluator) load(p api.Failover, st *failoverPolicyState) {
+	logged, err := e.read(p, failoverDecisionsFile)
+	if err != nil {
+		return
+	}
+	proposals, err := e.read(p, failoverProposalsFile)
+	if err != nil {
+		return
+	}
+	var recent []api.FailoverRecord
+	for _, r := range slices.Concat(logged, st.recent) {
+		if n := len(recent); n == 0 || !sameFailoverDecision(recent[n-1], r) {
+			recent = append(recent, r)
+		}
+	}
+	st.recent = recent[max(0, len(recent)-failoverRecentKept):]
+	if n := len(logged); n > 0 && st.lastAt.IsZero() {
+		st.lastAt = logged[n-1].At
+	}
+	if n := len(proposals); n > 0 && proposals[n-1].Event == failoverProposalEntered {
+		st.adoptProposal(proposals[n-1])
+	}
+	st.unread = false
+}
+
+// adoptProposal takes up the proposal the log holds open. What is owed since was
+// decided without knowing of it: the same proposal entered again is dropped, and
+// any other one gets the line that ends the logged one first.
+func (st *failoverPolicyState) adoptProposal(open api.FailoverRecord) {
+	owed := st.owed[failoverProposalsFile]
+	switch {
+	case len(owed) == 0:
+		st.proposal, st.saidAt = &open, open.At
+	case owed[0].From == open.From && owed[0].To == open.To:
+		st.owed[failoverProposalsFile] = owed[1:]
+		if len(owed) == 1 {
+			st.proposal = &open
+		}
+	default:
+		left := owed[0]
+		left.Event = failoverProposalLeft
+		st.owed[failoverProposalsFile] = append([]api.FailoverRecord{left}, owed...)
+	}
 }
 
 // path is a policy's log file, or "" with no directory. Workspace and policy
@@ -120,18 +161,19 @@ func (e *failoverEvaluator) path(p api.Failover, file string) string {
 }
 
 // read gives a log's records, oldest first. A line that does not parse (a torn
-// last write) is skipped.
-func (e *failoverEvaluator) read(p api.Failover, file string) []api.FailoverRecord {
+// last write) is skipped. The error is a log that is there and cannot be opened.
+func (e *failoverEvaluator) read(p api.Failover, file string) ([]api.FailoverRecord, error) {
 	path := e.path(p, file)
 	if path == "" {
-		return nil
+		return nil, nil
 	}
 	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) {
-			log.Printf("warning: failover %s: read %s: %v", p.Key(), file, err)
-		}
-		return nil
+		log.Printf("warning: failover %s: read %s: %v", p.Key(), file, err)
+		return nil, err
 	}
 	defer func() { _ = f.Close() }()
 	var out []api.FailoverRecord
@@ -145,7 +187,7 @@ func (e *failoverEvaluator) read(p api.Failover, file string) []api.FailoverReco
 	if err := sc.Err(); err != nil {
 		log.Printf("warning: failover %s: read %s: %v", p.Key(), file, err)
 	}
-	return out
+	return out, nil
 }
 
 // record puts a line behind any its log still owes and writes what it can.
@@ -158,6 +200,9 @@ func (e *failoverEvaluator) record(p api.Failover, st *failoverPolicyState, file
 // the daemon log; that line and those after it in the same log wait for the
 // next evaluation.
 func (e *failoverEvaluator) flush(p api.Failover, st *failoverPolicyState) {
+	if st.unread {
+		return
+	}
 	for _, file := range []string{failoverDecisionsFile, failoverProposalsFile} {
 		for len(st.owed[file]) > 0 {
 			if err := e.append(p, file, st.owed[file][0]); err != nil {
