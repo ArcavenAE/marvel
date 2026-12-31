@@ -19,10 +19,11 @@ import (
 // policy (A1, A2, A6), the request bound (I5), the workspace,
 // the key's scope and the caller the policy names (A3, A4), then the string
 // rules (C1 to C3, C11, K1). There is no reader check: what lands in a jail can
-// be read by any seat on the host (design revision 7; P9 and P10 are deferred). Every refusal writes its audit line and emits an
-// event. file.put calls it through cpService (P4); P5 adds file.get. Until P6
-// only an admin key or the local socket can reach them, and only where a policy
-// enables them.
+// be read by any seat on the host (design revision 7; P9 and P10 are deferred).
+// A refusal writes its audit line and emits an event; if the line cannot be
+// written, the call is refused as U1 with no event. file.put calls it through
+// cpService (P4); P5 adds file.get. Until P6 only an admin key or the local
+// socket can reach them, and only where a policy enables them.
 
 // cpCall is what the guard needs to know about one file.put or file.get call.
 type cpCall struct {
@@ -213,8 +214,7 @@ func cpCallerRow(ws cpWorkspacePolicy, c caller, dir string) (cpCallerPolicy, bo
 }
 
 // refuse writes the refusal's audit line, emits its event and returns the
-// refusal. If the line cannot be written the call is refused as U1 instead, so
-// nothing enters the jail on a call the audit did not see.
+// refusal. If the line cannot be written the call is refused as U1 instead.
 func (g *cpGuard) refuse(call cpCall, dir string, r *cpRefusal) error {
 	line := cpAuditLine{
 		Caller: cpCallerID(call.Caller), Scope: string(call.Caller.scope), Direction: dir,

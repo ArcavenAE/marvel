@@ -247,8 +247,8 @@ func TestCPGuardEventCarriesNoPathText(t *testing.T) {
 	}
 }
 
-// The audit fails closed: a call whose line cannot be written is refused before
-// anything enters the jail.
+// The audit fails closed: a call whose line cannot be written is refused. With
+// no audit file at all, nothing in the jail changes.
 func TestCPGuardWithoutAnAuditFileRefusesAndTouchesNothing(t *testing.T) {
 	f := newCPFixture(t)
 	f.audit = nil

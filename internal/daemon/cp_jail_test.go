@@ -11,10 +11,11 @@ import (
 )
 
 // The jail (docs/design/marvel-cp.md, section 3): every file operation of a cp
-// call goes through one os.Root opened on the jail, links are refused by a walk
-// and an identity check, and the jail itself is refused when it is, holds or
-// sits inside a directory marvel owns. The tests build real directories and
-// swap files in the hook the code calls between a check and its use.
+// call goes through one os.Root opened on the jail, links are refused where a
+// walk finds them, an identity check holds the file that was looked at, and the
+// jail itself is refused when it is, holds or sits inside a directory marvel
+// owns. The tests build real directories and swap files in the hook the code
+// calls between a check and its use.
 
 type jailFixture struct {
 	t       *testing.T
@@ -277,7 +278,7 @@ func TestCPJailMarvelRootsAreBuiltFromTheLayout(t *testing.T) {
 	wantRule(t, err, "C12")
 }
 
-// C7: parents must exist, and C6: a link anywhere on the path is refused.
+// C7: parents must exist, and C6: a link the walk finds on the path is refused.
 func TestCPJailParentsMustExistAndBeDirectories(t *testing.T) {
 	f := newJailFixture(t)
 	f.write(filepath.Join(f.jail, "file"), "x")
