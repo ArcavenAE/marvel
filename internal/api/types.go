@@ -286,6 +286,21 @@ func (r Runtime) SuccessorPromptOn() bool {
 // today: statusline-hook forwarding for interactive claude sessions.
 const ContextFeedStatusline = "statusline"
 
+// LaunchedLibrary is the library record of one launch.
+type LaunchedLibrary struct {
+	// Company and Recipes are name@version; each hash is the tree the accepted
+	// list named.
+	Company      string `json:"company" toml:"company"`
+	CompanyHash  string `json:"company_hash" toml:"company_hash"`
+	Recipes      string `json:"recipes,omitempty" toml:"recipes,omitempty"`
+	RecipesHash  string `json:"recipes_hash,omitempty" toml:"recipes_hash,omitempty"`
+	Recipe       string `json:"recipe,omitempty" toml:"recipe,omitempty"`
+	Definition   string `json:"definition" toml:"definition"`
+	PromptSha256 string `json:"prompt_sha256" toml:"prompt_sha256"`
+	// SpawnLogged is false when the host sets no spawn log.
+	SpawnLogged bool `json:"spawn_logged" toml:"spawn_logged"`
+}
+
 // Session is the atomic unit: a tmux pane running one process (pod equivalent).
 //
 // PID is tmux's pane_pid: the shell tmux started, not the agent binary
@@ -295,6 +310,9 @@ type Session struct {
 	// Definition is the definition the role had when this launch was asked
 	// for. It is carried to the spawn and never stored.
 	Definition string `toml:"-" json:"-"`
+	// Library is what a session started from a definition was started with,
+	// nil for any other session.
+	Library *LaunchedLibrary `json:"library,omitempty" toml:"library,omitempty"`
 	// SettingSources is the value marvel appended as --setting-sources at
 	// launch, kept for describe. Empty when marvel passed none (a wrapper owns
 	// its command line). Nothing reads it back for a restart: a new launch
