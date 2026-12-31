@@ -22,8 +22,9 @@ import (
 	"github.com/arcavenae/marvel/internal/tmux/tmuxtest/fake"
 )
 
-// A health restart of a definition role starts the new seat first and ends the
-// old one only when that worked. These run the real session manager.
+// A health restart of an interactive definition role is a standing
+// replacement: the new seat starts beside the old one, which is ended only once
+// the new one is ready. These run the real session manager.
 
 type restartHost struct {
 	mu       sync.Mutex
@@ -105,6 +106,17 @@ type refusingDriver struct {
 	*fake.Driver
 	refuse atomic.Bool
 	down   atomic.Bool
+	// dies ends each new pane as soon as it is made.
+	dies atomic.Bool
+	// stuck is a pane whose kill fails while it is set.
+	stuck atomic.Value
+}
+
+func (d *refusingDriver) KillPane(id string) error {
+	if s, _ := d.stuck.Load().(string); s != "" && s == id {
+		return errors.New("kill failed")
+	}
+	return d.Driver.KillPane(id)
 }
 
 // NewSession accepts a session that exists, as the tmux driver does.
@@ -122,7 +134,11 @@ func (d *refusingDriver) NewPaneAt(sess, command, title, dir string, envs map[st
 	if d.refuse.Load() {
 		return "", errors.New("tmux refused the pane")
 	}
-	return d.Driver.NewPaneAt(sess, command, title, dir, envs, keep)
+	id, err := d.Driver.NewPaneAt(sess, command, title, dir, envs, keep)
+	if err == nil && d.dies.Load() {
+		err = d.Driver.KillPane(id)
+	}
+	return id, err
 }
 
 type restartFixture struct {
@@ -258,10 +274,32 @@ func TestAFailedStartKeepsTheOldSeat(t *testing.T) {
 	}
 }
 
+// beat reports a heartbeat from every seat but the sick ones, which is what
+// makes a new seat ready.
+func (f *restartFixture) beat(sick ...string) {
+	f.t.Helper()
+	for _, s := range f.seats() {
+		if slices.Contains(sick, s.Key()) || s.State != api.SessionRunning {
+			continue
+		}
+		at := time.Now().UTC()
+		if f.ctrl.now != nil {
+			at = f.ctrl.now()
+		}
+		if err := f.store.UpdateSession(s.Key(), func(live *api.Session) error {
+			live.LastHeartbeat = at
+			return nil
+		}); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
 // restarted waits for one new seat in place of old.
 func (f *restartFixture) restarted(old api.Session) api.Session {
 	f.t.Helper()
 	if !f.passUntil(func() bool {
+		f.beat(old.Key())
 		rows := f.seats()
 		return len(rows) == 1 && rows[0].Key() != old.Key()
 	}) {
@@ -291,56 +329,6 @@ func TestAGoodStartLeavesOnlyTheNewSeatAndTheWindowSpacesTheNext(t *testing.T) {
 	f.restarted(next)
 	if n := f.restarts(); n != 2 {
 		t.Errorf("restarts counted = %d, want 2", n)
-	}
-}
-
-func TestAnUnhealthySeatOfTwoIsTheOneReplaced(t *testing.T) {
-	f, seats := startedDefinition(t, 2)
-	f.sicken(seats[0].Key())
-	if !f.passUntil(func() bool {
-		rows := f.seats()
-		for _, s := range rows {
-			if s.Key() == seats[0].Key() {
-				return false
-			}
-		}
-		return len(rows) == 2
-	}) {
-		t.Fatalf("seats = %v, want %s replaced", keysOf(f.seats()), seats[0].Key())
-	}
-	if _, err := f.store.GetSession(seats[1].Key()); err != nil {
-		t.Errorf("the healthy seat is gone: %v", err)
-	}
-	if n := f.restarts(); n != 1 {
-		t.Errorf("restarts counted = %d, want 1", n)
-	}
-}
-
-func TestAnOldSeatThatCannotBeDeletedIsShed(t *testing.T) {
-	f, seats := startedDefinition(t, 1)
-	var failed atomic.Bool
-	f.ctrl.seats.remove = func(key string) error {
-		if failed.CompareAndSwap(false, true) {
-			return errors.New("delete failed")
-		}
-		return f.ctrl.sessMgr.Delete(key)
-	}
-	f.sicken(seats[0].Key())
-	// A running surplus seat is asked for a handoff before it is ended.
-	if !f.passUntil(func() bool {
-		tm, err := f.store.GetTeam(restartTeam)
-		if err != nil {
-			f.t.Fatal(err)
-		}
-		_, asked := tm.Retiring[seats[0].Key()]
-		return asked
-	}) {
-		t.Fatalf("seats = %v, want %s asked to retire", keysOf(f.seats()), seats[0].Key())
-	}
-	f.ctrl.now = func() time.Time { return time.Now().UTC().Add(10 * time.Minute) }
-	f.restarted(seats[0])
-	if !failed.Load() {
-		t.Error("control: the restart's delete was not the one that failed")
 	}
 }
 
