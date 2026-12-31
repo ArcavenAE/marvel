@@ -1500,7 +1500,7 @@ esac
 home="$home/h"
 real="$home"
 while [ ! -e "$real" ] && [ ! -L "$real" ] && [ "$real" != / ] && [ "$real" != . ]; do
-  real=$(dirname "$real")
+  real=$(dirname "$real") && [ -n "$real" ] || { echo "not checked: dirname failed"; exit; }
 done
 failed=0
 if to=$(cd -P "$real" && pwd -P && echo x); then
@@ -1516,16 +1516,21 @@ fi
 case $real in
   *"$nl"*) echo "not checked: the path has a newline in it"; exit ;;
 esac
-for d in "$home" "$real"; do
+{ for d in "$home" "$real"; do
   while :; do
     printf '%s\n' "$d"
     case $d in /|.) break ;; esac
-    d=$(dirname "$d")
+    d=$(dirname "$d") && [ -n "$d" ] || { echo failed; break; }
   done
-done | sort -u | {
+done | sort -u && echo end; } | {
   found=$failed
   count=0
+  complete=0
   while IFS= read -r d; do
+    case $d in
+      end) complete=1; continue ;;
+      failed) found=1; continue ;;
+    esac
     [ -e "$d" ] || [ -L "$d" ] || continue
     count=$((count + 1))
     if ! owner=$(find "$d" -prune ! -user "$me" ! -user root) ||
@@ -1536,8 +1541,8 @@ done | sort -u | {
       printf 'marvel would refuse: %s\n' "$d"; found=1
     fi
   done
-  if [ "$count" = 0 ]; then
-    printf 'not checked: no folder of %s was read\n' "$home"
+  if [ "$count" = 0 ] || [ "$complete" = 0 ]; then
+    printf 'not checked: the folders of %s were not all read\n' "$home"
   elif [ "$found" = 0 ]; then
     printf 'checked %s: no folder on its path would be refused\n' "$home"
   else
