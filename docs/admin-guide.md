@@ -1710,10 +1710,20 @@ key. When no name arrives, as from an older daemon, the text says
 In `get sessions`, the `hostname` column shows the same name on each row, and
 `-` when none arrived. The `cluster` column names the cluster on a read of one
 cluster too. It shows `-` by design where the address is no cluster's own:
-through `--socket` or `MARVEL_SOCKET`, and for a named cluster with no socket or
-server in the client config, which is read on the default socket. The `-` there
-does not mean the read failed. Both columns are opt-in: name them in `--columns`
-or `display.session_columns`.
+through `--socket` or `MARVEL_SOCKET`, when no cluster is named and
+`current_cluster` is unset, and for a named cluster with no socket or server in
+the client config, which is read on the default socket. The `-` there does not
+mean the read failed. Both columns are opt-in: name them in `--columns` or
+`display.session_columns`.
+
+`get vitals` across clusters groups the ones whose daemons run on one computer,
+told by a hash of the boot id that is never printed. It prints the computer's
+figures once, from the newest sample, keeps process rows, top processes and
+orphans per cluster, and adds up seat memory. The sum reads `at least` when a
+cluster sent no figure, or its sample is more than 3 minutes behind the newest on
+that computer (its rows then say how old it is), and `unknown` when two entries
+may be one daemon or no current figure is left. A cluster whose daemon sends no
+boot id is not grouped, so its computer may be listed twice.
 
 A process of the user's own that started under a seat and lost its parent shows
 up as an orphan, since marvel cannot tell a wanted app from a leftover. To keep

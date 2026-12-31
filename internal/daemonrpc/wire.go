@@ -9,6 +9,7 @@ package daemonrpc
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/events"
 )
@@ -66,6 +67,20 @@ type Response struct {
 	// adopting tmux state, so a client reading get or describe knows the rows
 	// may be incomplete. Absent once the daemon has finished starting.
 	Starting bool `json:"starting,omitempty"`
+}
+
+// HostIdentity is what host.vitals sends beside the snapshot so a client can
+// tell which clusters share a computer: the hashed boot id, and the pid and
+// start time version reports. A client groups by it and prints none of it.
+type HostIdentity struct {
+	BootIDHash string    `json:"boot_id_hash"`
+	PID        int       `json:"pid"`
+	StartedAt  time.Time `json:"started_at"`
+}
+
+// Usable reports whether every part is present.
+func (h HostIdentity) Usable() bool {
+	return h.BootIDHash != "" && h.PID != 0 && !h.StartedAt.IsZero()
 }
 
 // ShortHost cuts a host name at the first dot and lowercases it, so an

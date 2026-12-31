@@ -538,6 +538,9 @@ func TestColumnsClusterIsADashOnTheDefaultSocket(t *testing.T) {
 	clusterName = ""
 	useCluster(t, "bare")
 	check("current_cluster")
+	// With no cluster named and none current, the default socket is read too.
+	useCluster(t, "")
+	check("no cluster")
 }
 
 // One read warns once about another cluster's bad name.

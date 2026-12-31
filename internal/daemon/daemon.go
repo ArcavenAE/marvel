@@ -25,6 +25,7 @@ import (
 
 	"github.com/arcavenae/marvel/internal/admission"
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/bootid"
 	"github.com/arcavenae/marvel/internal/broker"
 	"github.com/arcavenae/marvel/internal/bus"
 	"github.com/arcavenae/marvel/internal/composer"
@@ -171,6 +172,12 @@ type Daemon struct {
 	// readHostName reads the computer's name for the reply envelope. It is a
 	// field so a test does not depend on the machine it runs on.
 	readHostName func() (string, error)
+
+	// readBootID reads the hashed boot id that host.vitals sends, "" for none.
+	// bootID keeps the first good read; bootMu guards it.
+	readBootID func() string
+	bootMu     sync.Mutex
+	bootID     string
 
 	// composerClient reports whether a workspace is a client one, whose
 	// panes the COMPOSER column never reads, or an error when its manifest
@@ -630,6 +637,7 @@ func NewWithOptions(opts Options) (*Daemon, error) {
 	d := &Daemon{
 		build:         opts.Build,
 		readHostName:  os.Hostname,
+		readBootID:    func() string { return bootid.Hash(bootid.Host()) },
 		cpWiring:      opts.CP,
 		startedAt:     time.Now().UTC(),
 		store:         store,

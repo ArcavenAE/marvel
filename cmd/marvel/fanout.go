@@ -178,6 +178,13 @@ func finishRecord(rec *clusterRecord) {
 // host key the dial verified, empty when it verified none (a unix socket, or a
 // dial that failed first).
 func callClusterGet(t clusterTarget, params json.RawMessage, timer time.Duration) (clusterRecord, *daemonrpc.Response, time.Duration, string) {
+	return callCluster(t, daemonrpc.Request{Method: "get", Params: params}, timer)
+}
+
+// callCluster makes one read call to a cluster under the timer. The response
+// is nil unless the daemon answered without an error; the last result is the
+// fingerprint of the host key the dial verified.
+func callCluster(t clusterTarget, req daemonrpc.Request, timer time.Duration) (clusterRecord, *daemonrpc.Response, time.Duration, string) {
 	rec := clusterRecord{Cluster: t.Name}
 	// The host key callback runs on the dial's goroutine, which can outlive the
 	// timer, so the fingerprint is guarded.
@@ -194,7 +201,7 @@ func callClusterGet(t clusterTarget, params json.RawMessage, timer time.Duration
 	var resp *daemonrpc.Response
 	rtt, err := measureRoundTrip(func() error {
 		var e error
-		resp, e = daemonrpc.SendRequestWith(t.Addr, daemonrpc.Request{Method: "get", Params: params}, opts)
+		resp, e = daemonrpc.SendRequestWith(t.Addr, req, opts)
 		return e
 	})
 	if err != nil {

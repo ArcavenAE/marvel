@@ -372,7 +372,7 @@ func TestGetVitalsShowsTheUnattributedOrphansArgsCwdAndAge(t *testing.T) {
 		{PID: 101, Name: "tmux", Reason: hostvitals.ReasonSeatTree, Session: "aae/seat-1", MarkedAt: time.Date(2026, 11, 20, 20, 0, 0, 0, time.UTC), CPUSecondsSinceMarked: 10, Share: &share},
 	}
 	var out bytes.Buffer
-	if err := printOrphans(&out, orphans); err != nil {
+	if err := printOrphans(&out, "orphans:", orphans); err != nil {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")

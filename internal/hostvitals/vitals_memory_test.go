@@ -1,6 +1,7 @@
 package hostvitals
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -197,5 +198,32 @@ func TestSwapInsSayPlainlyWhenTheHostHasNoCounter(t *testing.T) {
 	got := swapThreshold(swapReading(gibB, 4*gibB))
 	if !strings.Contains(got.Detail, "swap-ins not available on this host") {
 		t.Errorf("swap detail = %q, want it to say swap-ins are not available", got.Detail)
+	}
+}
+
+// The seat figures travel as fields, present only when the table was read, so
+// zero seats and no figure stay different.
+func TestSnapshotCarriesSeatCountAndBytes(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		read        bool
+		count, size any
+	}{
+		{"table read", true, float64(2), float64(14 * gibB)},
+		{"table not read", false, nil, nil},
+	} {
+		s := seatSampler(func() Reading { return Reading{MemTotal: 48 * gibB} })
+		s.SampleProcs(seatTable(), tt.read)
+		data, err := json.Marshal(s.Snapshot())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got["seat_count"] != tt.count || got["seat_rss_bytes"] != tt.size {
+			t.Errorf("%s: seat_count = %v, seat_rss_bytes = %v, want %v and %v", tt.name, got["seat_count"], got["seat_rss_bytes"], tt.count, tt.size)
+		}
 	}
 }
