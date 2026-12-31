@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"path/filepath"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -77,12 +78,11 @@ func placeholderCell(v string) string {
 	return v
 }
 
-// clusterCell is the cluster a row was read from, or a dash on a plain read.
+// clusterCell is the cluster a row was read from, else the one cluster whose
+// address this read used, else a dash. It leaves Session.Cluster alone, which
+// KEY reads.
 func clusterCell(s api.Session) string {
-	if s.Cluster == "" {
-		return "-"
-	}
-	return s.Cluster
+	return dash(cmp.Or(s.Cluster, s.AskedCluster))
 }
 
 // serviceBackend is the backend as resolved, with the intent only where it

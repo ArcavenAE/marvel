@@ -68,10 +68,15 @@ func resolveDaemon() (string, daemonrpc.DialOptions, error) {
 	if err != nil {
 		return "", daemonrpc.DialOptions{}, err
 	}
+	warnLegacySocket(addr)
+	return addr, opts, nil
+}
+
+// warnLegacySocket says so when addr is the legacy socket.
+func warnLegacySocket(addr string) {
 	if w := config.LegacySocketWarning(addr); w != "" {
 		fmt.Fprintln(os.Stderr, w)
 	}
-	return addr, opts, nil
 }
 
 // resolveRung names the step of the resolution order that chose the daemon
@@ -95,25 +100,33 @@ func resolveDaemonAddr() (string, daemonrpc.DialOptions, error) {
 // resolveDaemonRung resolves the daemon address and reports the rung that
 // chose it: flag, env, cluster or default.
 func resolveDaemonRung() (string, daemonrpc.DialOptions, resolveRung, error) {
+	t, err := resolveDaemonTarget()
+	return t.Addr, t.Opts, t.Rung, err
+}
+
+// resolveDaemonTarget is resolveDaemonRung with the cluster's name, taken from
+// the same config read that chose the address. Name is set only when the
+// cluster rung chose it, so it is empty on the default socket.
+func resolveDaemonTarget() (clusterTarget, error) {
 	// A list of clusters is a read across clusters, which only get sessions
 	// does. Every other command names one cluster.
 	if strings.Contains(clusterName, ",") {
-		return "", daemonrpc.DialOptions{}, rungDefault, errors.New("--cluster takes one cluster here; a comma list works only for get sessions")
+		return clusterTarget{Rung: rungDefault}, errors.New("--cluster takes one cluster here; a comma list works only for get sessions")
 	}
 	if socketPath != "" {
-		return socketPath, daemonrpc.DialOptions{Identity: identityPath}, rungFlag, nil
+		return clusterTarget{Addr: socketPath, Opts: daemonrpc.DialOptions{Identity: identityPath}, Rung: rungFlag}, nil
 	}
 	// --cluster "" names no cluster, and reading it as absent would dial the
 	// daemon MARVEL_SOCKET names without a word, so it is refused (#586).
 	if clusterFlagGiven && clusterName == "" {
-		return "", daemonrpc.DialOptions{}, rungDefault, errors.New("--cluster needs a cluster name; leave the flag off to use the default")
+		return clusterTarget{Rung: rungDefault}, errors.New("--cluster needs a cluster name; leave the flag off to use the default")
 	}
 	// An explicit --cluster outranks MARVEL_SOCKET: every marvel seat has the
 	// variable set, so a command aimed at another cluster would otherwise
 	// run on the seat's own daemon without a word (#586). A cluster that is
 	// only the config's current_cluster does not count as explicit.
 	if env := os.Getenv(config.SocketEnv); env != "" && clusterName == "" {
-		return env, daemonrpc.DialOptions{Identity: identityPath}, rungEnv, nil
+		return clusterTarget{Addr: env, Opts: daemonrpc.DialOptions{Identity: identityPath}, Rung: rungEnv}, nil
 	}
 	cfg, err := config.Load()
 	if err != nil && !errors.Is(err, config.ErrInvalidClusterName) {
@@ -121,9 +134,9 @@ func resolveDaemonRung() (string, daemonrpc.DialOptions, resolveRung, error) {
 		// does not parse, and the default socket is not what the operator
 		// asked for (#502). Without --cluster the fallback is unchanged.
 		if clusterName != "" {
-			return "", daemonrpc.DialOptions{}, rungDefault, fmt.Errorf("cluster %q: the client config is unreadable: %w", clusterName, err)
+			return clusterTarget{Rung: rungDefault}, fmt.Errorf("cluster %q: the client config is unreadable: %w", clusterName, err)
 		}
-		return config.ResolveSocket(), daemonrpc.DialOptions{Identity: identityPath}, rungDefault, nil
+		return clusterTarget{Addr: config.ResolveSocket(), Opts: daemonrpc.DialOptions{Identity: identityPath}, Rung: rungDefault}, nil
 	}
 	if err != nil {
 		// Another cluster's bad name does not stop this one from resolving.
@@ -141,16 +154,19 @@ func resolveDaemonRung() (string, daemonrpc.DialOptions, resolveRung, error) {
 		name = cfg.CurrentCluster
 	}
 	if name == "" {
-		return config.ResolveSocket(), daemonrpc.DialOptions{Identity: identityPath}, rungDefault, nil
+		return clusterTarget{Addr: config.ResolveSocket(), Opts: daemonrpc.DialOptions{Identity: identityPath}, Rung: rungDefault}, nil
 	}
 	target, err := resolveCluster(cfg, name)
 	if err != nil {
-		return "", daemonrpc.DialOptions{}, rungDefault, err
+		return clusterTarget{Rung: rungDefault}, err
 	}
 	if identityPath != "" {
 		target.Opts.Identity = identityPath
 	}
-	return target.Addr, target.Opts, target.Rung, nil
+	if target.Rung != rungCluster {
+		target.Name = ""
+	}
+	return target, nil
 }
 
 // clusterTarget is one cluster resolved from its own config entry.
@@ -199,6 +215,23 @@ func send(req daemonrpc.Request) (*daemonrpc.Response, error) {
 	if err != nil {
 		return nil, err
 	}
+	return sendTo(addr, opts, req)
+}
+
+// sendNamed is send, returning too the name of the cluster whose address it
+// used ("" when none chose it), so a row can say which cluster answered.
+func sendNamed(req daemonrpc.Request) (*daemonrpc.Response, string, error) {
+	t, err := resolveDaemonTarget()
+	if err != nil {
+		return nil, "", err
+	}
+	warnLegacySocket(t.Addr)
+	resp, err := sendTo(t.Addr, t.Opts, req)
+	return resp, t.Name, err
+}
+
+// sendTo is send's second half, for an address already resolved.
+func sendTo(addr string, opts daemonrpc.DialOptions, req daemonrpc.Request) (*daemonrpc.Response, error) {
 	resp, err := daemonrpc.SendRequestWith(addr, req, opts)
 	if err != nil {
 		return nil, err
@@ -1353,6 +1386,10 @@ The label is declared, never checked against the login. Every one of these cells
 is diagnostic only: nothing gates or acts on it. They are the first columns cut on a narrow terminal when
 they came from rest. KEY and CLUSTER are columns too: on a cluster-set read KEY leads
 the table when no column list is given, and a list decides whether it prints.
+HOSTNAME is the computer the answering daemon says it runs on, - when it sends none.
+CLUSTER on a one-cluster read is - by design where the address is no cluster's own: through
+--socket or MARVEL_SOCKET, and for a named cluster with no socket or server in the client
+config, which is read on the default socket. The - there does not mean the read failed.
 On a terminal the default table leaves out a column that is blank in every row; in -w a column
 the watch has shown stays shown while it runs. A column list is never thinned.
 For a session on the operator's own login the source reads ambient:api-key+oauth-token
@@ -1686,7 +1723,7 @@ func (o *optionalString) Type() string            { return "seconds" }
 
 func getResources(resourceType string, cols []sessionColumn, header string, fit fitOptions) error {
 	params, _ := json.Marshal(getRequest(resourceType, wantsComposer(cols)))
-	resp, err := sendTimed(daemonrpc.Request{
+	resp, cluster, err := sendTimedNamed(daemonrpc.Request{
 		Method: "get",
 		Params: params,
 	})
@@ -1699,7 +1736,7 @@ func getResources(resourceType string, cols []sessionColumn, header string, fit 
 
 	switch resourceType {
 	case "sessions", "session":
-		return printSessions(resp.Result, cols, header, fit)
+		return printSessions(resp.Result, resp.DaemonHost, cluster, cols, header, fit)
 	case "teams", "team":
 		return printTeams(resp.Result)
 	case "workspaces", "workspace":
@@ -3765,7 +3802,7 @@ func getRequest(resourceType string, composer bool) map[string]any {
 // fetchSessionsWith reads the sessions, with the COMPOSER verdicts when asked.
 func fetchSessionsWith(composer bool) ([]api.Session, error) {
 	params, _ := json.Marshal(getRequest("sessions", composer))
-	resp, err := send(daemonrpc.Request{
+	resp, cluster, err := sendNamed(daemonrpc.Request{
 		Method: "get",
 		Params: params,
 	})
@@ -3779,7 +3816,16 @@ func fetchSessionsWith(composer bool) ([]api.Session, error) {
 	if err := json.Unmarshal(resp.Result, &sessions); err != nil {
 		return nil, err
 	}
+	stampRead(sessions, resp.DaemonHost, cluster)
 	return sessions, nil
+}
+
+// stampRead gives each row what is known of the read that brought it: the
+// computer name its reply carried and the cluster whose address was used.
+func stampRead(sessions []api.Session, host, cluster string) {
+	for i := range sessions {
+		sessions[i].Host, sessions[i].AskedCluster = host, cluster
+	}
 }
 
 // formatBytes renders a byte count in the units an operator scanning a
@@ -3817,6 +3863,7 @@ type sessionRow struct {
 	tin, cr, cw, hit string
 	composer         string
 	pane             string
+	hostname         string
 }
 
 // newSessionRow derives a session's cells. The absence rules live here, in
@@ -4015,6 +4062,7 @@ func newSessionRow(s api.Session, homes serviceHomes) sessionRow {
 		home:       serviceHome(s, homes),
 		login:      loginCell(s),
 		cluster:    clusterCell(s),
+		hostname:   dash(s.Host),
 		composer:   composerCell(s),
 		pane:       paneCell(s),
 		workspace:  s.Workspace, team: s.Team, role: s.Role, generation: gen,
@@ -4262,11 +4310,12 @@ func watchSessionsLoop(interval time.Duration, cols []sessionColumn, explicit, n
 
 // --- Table printers (non-watch) ---
 
-func printSessions(data json.RawMessage, cols []sessionColumn, header string, fit fitOptions) error {
+func printSessions(data json.RawMessage, host, cluster string, cols []sessionColumn, header string, fit fitOptions) error {
 	var sessions []api.Session
 	if err := json.Unmarshal(data, &sessions); err != nil {
 		return err
 	}
+	stampRead(sessions, host, cluster)
 	// Default sort: workspace, name, then the full tiebreak.
 	sort.SliceStable(sessions, func(i, j int) bool {
 		return sessionTieLess(sessions[i], sessions[j])

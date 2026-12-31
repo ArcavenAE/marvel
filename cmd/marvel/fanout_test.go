@@ -865,3 +865,67 @@ func TestNoIdentityHintSaysNoDialWasMade(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// Each row shows the name its own daemon sent, a dash when none came, and a
+// read of one cluster shows it too, in the one-shot and the watch form.
+func TestHostnameColumnAcrossClusters(t *testing.T) {
+	sockA, _ := hostReplySocket(t, "get", []api.Session{splitSession("on-a")}, "box-one")
+	sockB, _ := hostReplySocket(t, "get", []api.Session{splitSession("on-b")}, "box-two")
+	sockC, _ := hostReplySocket(t, "get", []api.Session{splitSession("on-c")}, "")
+	clusterConfig(t, config.Cluster{Name: "a", Socket: sockA}, config.Cluster{Name: "b", Socket: sockB}, config.Cluster{Name: "c", Socket: sockC})
+
+	code, out, errOut := runFanGet(t, "get", "sessions", "--all-clusters", "--columns", "name,hostname")
+	if code != 0 {
+		t.Fatalf("exit %d, want 0; stderr %q", code, errOut)
+	}
+	got := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if cells := splitColumns(line); len(cells) == 2 {
+			got[cells[0]] = cells[1]
+		}
+	}
+	for name, want := range map[string]string{"on-a": "box-one", "on-b": "box-two", "on-c": "-"} {
+		if got[name] != want {
+			t.Errorf("HOSTNAME of %s = %q, want %q:\n%s", name, got[name], want, out)
+		}
+	}
+
+	code, out, errOut = runFanGet(t, "get", "sessions", "--cluster", "a", "--columns", "name,hostname")
+	if code != 0 {
+		t.Fatalf("one cluster: exit %d; stderr %q", code, errOut)
+	}
+	if got := firstRow(t, out)["HOSTNAME"]; got != "box-one" {
+		t.Errorf("one cluster: HOSTNAME = %q, want box-one:\n%s", got, out)
+	}
+
+	clusterName = "b"
+	d := fetchWatchData(false, false)
+	if d.err != nil {
+		t.Fatalf("watch read: %v", d.err)
+	}
+	cols, err := selectSessionColumns("name,hostname", nil)
+	if err != nil {
+		t.Fatalf("watch read: %v", err)
+	}
+	table := renderSessionTableCols(d.sessions, cols)
+	if got := firstRow(t, table)["HOSTNAME"]; got != "box-two" {
+		t.Errorf("watch read: HOSTNAME = %q, want box-two:\n%s", got, table)
+	}
+}
+
+// The name rides the reply that was already asked for.
+func TestHostnameColumnMakesNoExtraCall(t *testing.T) {
+	sockA, methodsA := hostReplySocket(t, "get", []api.Session{splitSession("on-a")}, "box-one")
+	sockB, methodsB := hostReplySocket(t, "get", []api.Session{splitSession("on-b")}, "box-two")
+	clusterConfig(t, config.Cluster{Name: "a", Socket: sockA}, config.Cluster{Name: "b", Socket: sockB})
+
+	code, _, errOut := runFanGet(t, "get", "sessions", "--all-clusters", "--columns", "name,hostname")
+	if code != 0 {
+		t.Fatalf("exit %d, want 0; stderr %q", code, errOut)
+	}
+	for name, got := range map[string][]string{"a": methodsA(), "b": methodsB()} {
+		if len(got) != 1 || got[0] != "get" {
+			t.Errorf("cluster %s saw methods %v, want exactly [get]", name, got)
+		}
+	}
+}

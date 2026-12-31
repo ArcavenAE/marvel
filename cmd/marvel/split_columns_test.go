@@ -2,12 +2,18 @@ package main
 
 import (
 	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/config"
+	"github.com/arcavenae/marvel/internal/paths"
+	"github.com/arcavenae/marvel/internal/shorttmp"
 )
 
 // The I-450 account split (docs/design/get-sessions-output.md section 4.1 and
@@ -416,5 +422,169 @@ func TestFiveHourColumnsByNameStillPrintAndShowDashes(t *testing.T) {
 	}
 	if got := cellsOf(t, "5h", splitSession("s"))["s"]; !slices.Equal(got, []string{"44%"}) {
 		t.Errorf("a row with a five-hour window = %v, want 44%%", got)
+	}
+}
+
+// firstRow is the cells of the first data row of a printed table, by header.
+func firstRow(t *testing.T, out string) map[string]string {
+	t.Helper()
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(lines) < 2 {
+		t.Fatalf("no table:\n%s", out)
+	}
+	cells := splitColumns(lines[1])
+	row := map[string]string{}
+	for i, h := range splitColumns(lines[0]) {
+		if i < len(cells) {
+			row[h] = cells[i]
+		}
+	}
+	return row
+}
+
+// A read of one cluster names it in CLUSTER when the cluster rung chose the
+// address. A socket names no cluster, and KEY does not change.
+func TestColumnsClusterNamesASingleCluster(t *testing.T) {
+	socket, _ := hostReplySocket(t, "get", []api.Session{splitSession("agent-0")}, "")
+	clusterConfig(t, config.Cluster{Name: "alpha", Socket: socket})
+	args := []string{"get", "sessions", "--columns", "cluster,key,name"}
+
+	code, out, errOut := runFanGet(t, append(args, "--cluster", "alpha")...)
+	if code != 0 {
+		t.Fatalf("exit %d, want 0; stderr %q", code, errOut)
+	}
+	if row := firstRow(t, out); row["CLUSTER"] != "alpha" || row["KEY"] != "-" {
+		t.Errorf("CLUSTER = %q and KEY = %q, want alpha and -:\n%s", row["CLUSTER"], row["KEY"], out)
+	}
+
+	clusterName = ""
+	t.Setenv(config.SocketEnv, socket)
+	code, out, errOut = runFanGet(t, args...)
+	if code != 0 {
+		t.Fatalf("exit %d with %s set; stderr %q", code, config.SocketEnv, errOut)
+	}
+	if got := firstRow(t, out)["CLUSTER"]; got != "-" {
+		t.Errorf("CLUSTER = %q with %s set, want -:\n%s", got, config.SocketEnv, out)
+	}
+}
+
+// CLUSTER is the cluster each fetch of a watch read from, so it follows
+// current_cluster, and a failed fetch keeps the last good name.
+func TestWatchClusterNameFollowsEachFetch(t *testing.T) {
+	a, _ := hostReplySocket(t, "get", []api.Session{splitSession("on-a")}, "")
+	b, _ := hostReplySocket(t, "get", []api.Session{splitSession("on-b")}, "")
+	clusterConfig(t,
+		config.Cluster{Name: "alpha", Socket: a},
+		config.Cluster{Name: "beta", Socket: b},
+		config.Cluster{Name: "gone", Socket: a + ".none"})
+	ws := &watchSort{}
+	for _, step := range []struct{ current, want string }{
+		{"alpha", "alpha"}, {"beta", "beta"}, {"gone", "beta"},
+	} {
+		useCluster(t, step.current)
+		ws.apply(fetchWatchData(false, false))
+		if len(ws.lastSessions) != 1 {
+			t.Fatalf("current %s: %d rows, want 1", step.current, len(ws.lastSessions))
+		}
+		if got := clusterCell(ws.lastSessions[0]); got != step.want {
+			t.Errorf("current %s: CLUSTER = %q, want %q", step.current, got, step.want)
+		}
+	}
+}
+
+// useCluster sets current_cluster in the fixture's client config.
+func useCluster(t *testing.T, name string) {
+	t.Helper()
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.CurrentCluster = name
+	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A named cluster whose entry has no socket and no server resolves and is read
+// on the default socket. That socket belongs to no cluster, so CLUSTER is - by
+// design; it is not a failed read.
+func TestColumnsClusterIsADashOnTheDefaultSocket(t *testing.T) {
+	socket, _ := hostReplySocket(t, "get", []api.Session{splitSession("agent-0")}, "")
+	home := shorttmp.Dir(t) // short enough for a unix socket under it
+	t.Setenv(paths.HomeEnv, home)
+	clusterConfig(t, config.Cluster{Name: "bare"})
+	link := config.DefaultSocket()
+	if !strings.HasPrefix(link, home) {
+		t.Fatalf("default socket %s is outside the test home %s", link, home)
+	}
+	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(socket, link); err != nil {
+		t.Fatal(err)
+	}
+	check := func(label string, extra ...string) {
+		t.Helper()
+		args := append([]string{"get", "sessions", "--columns", "cluster,name"}, extra...)
+		code, out, errOut := runFanGet(t, args...)
+		if code != 0 {
+			t.Fatalf("%s: exit %d; stderr %q", label, code, errOut)
+		}
+		if got := firstRow(t, out)["CLUSTER"]; got != "-" {
+			t.Errorf("%s: CLUSTER = %q, want -:\n%s", label, got, out)
+		}
+	}
+	check("--cluster", "--cluster", "bare")
+	clusterName = ""
+	useCluster(t, "bare")
+	check("current_cluster")
+}
+
+// One read warns once about another cluster's bad name.
+func TestGetSessionsWarnsOnceOnABadClusterName(t *testing.T) {
+	socket, _ := hostReplySocket(t, "get", []api.Session{splitSession("agent-0")}, "")
+	clusterConfig(t,
+		config.Cluster{Name: "alpha", Socket: socket},
+		config.Cluster{Name: "bad.name", Socket: socket})
+	warnings := func() []string {
+		old := os.Stderr
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.Stderr = w
+		defer func() { os.Stderr = old }()
+		code, _, errOut := runFanGet(t, "get", "sessions", "--cluster", "alpha")
+		_ = w.Close()
+		read, _ := io.ReadAll(r)
+		if code != 0 {
+			t.Fatalf("exit %d; stderr %q", code, errOut)
+		}
+		var found []string
+		for _, line := range strings.Split(string(read), "\n") {
+			if strings.Contains(line, "invalid cluster name") {
+				found = append(found, line)
+			}
+		}
+		return found
+	}
+	if got := warnings(); len(got) != 1 {
+		t.Errorf("%d warnings, want 1: %q", len(got), got)
+	}
+}
+
+// hostname is asked for by name: it is in neither the default table nor wide.
+func TestHostnameColumnIsOptIn(t *testing.T) {
+	c, ok := lookupSessionColumn("hostname")
+	if !ok || c.header != "HOSTNAME" {
+		t.Fatalf("hostname column = %q, registered %v; want HOSTNAME", c.header, ok)
+	}
+	for label, cols := range map[string][]sessionColumn{
+		"default": defaultSessionColumns(),
+		"wide":    columnsOrFatal(t, "wide", nil),
+	} {
+		if slices.Contains(headersOf(cols), "HOSTNAME") {
+			t.Errorf("the %s set holds HOSTNAME", label)
+		}
 	}
 }
