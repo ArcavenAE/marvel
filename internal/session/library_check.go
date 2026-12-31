@@ -60,8 +60,17 @@ type libraryRequest struct {
 	role api.Role
 }
 
-// WithApplyLock runs an apply's store writes.
-func (m *Manager) WithApplyLock(apply func() error) error { return apply() }
+// WithApplyLock runs an apply's store writes. It waits for every launch that is
+// past its last library check, so the seat an apply then meets is a running one.
+//
+// Lock order: the caller of a launch may hold the controller's lock, so apply
+// must not take it, and nothing between Create's read lock and its release may
+// apply or take that lock again.
+func (m *Manager) WithApplyLock(apply func() error) error {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
+	return apply()
+}
 
 // checkLibraries refuses the spawn of a role that names a definition. It never
 // reads a library itself: the caller holds the controller's lock, so the read

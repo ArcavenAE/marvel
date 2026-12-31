@@ -85,6 +85,9 @@ type Manager struct {
 	// Libraries is what the library check reads: the roots, this marvel's
 	// version and the accepted list. The daemon supplies it.
 	Libraries LibraryHost
+	// applyMu holds an apply back while a launch is between its last library
+	// check and its pane. See WithApplyLock.
+	applyMu sync.RWMutex
 	// libraryMu guards libraryChecks, one check state per role.
 	libraryMu     sync.Mutex
 	libraryChecks map[string]*libraryCheck
@@ -1748,7 +1751,11 @@ func (m *Manager) Create(sess *api.Session) error {
 	log.Printf("session %s exec: %s", sess.Key(), plan.command)
 
 	// An apply can change the role between the first check and here, so it
-	// is made again, and a refusal is undone as a failed spawn is.
+	// is made again, and a refusal is undone as a failed spawn is. No apply
+	// lands from here until the pane exists.
+	m.applyMu.RLock()
+	applyAllowed := sync.OnceFunc(m.applyMu.RUnlock)
+	defer applyAllowed()
 	if err := m.checkLibraries(sess); err != nil {
 		if plan.stream != nil {
 			discardSink(plan.stream.FIFO)
@@ -1772,7 +1779,9 @@ func (m *Manager) Create(sess *api.Session) error {
 		// windows keep closing on exit, as before.
 		KeepOnExit: sess.Runtime.Mode == api.RuntimeModeHeadless,
 	})
-	if err := inst.Spawn(context.Background()); err != nil {
+	err = inst.Spawn(context.Background())
+	applyAllowed()
+	if err != nil {
 		// Clean up store on failure. The overlay goes with it: this path never
 		// reaches Delete, so without this the file outlives the failed spawn at
 		// the same per-key path, and a later session with that key but a

@@ -143,7 +143,8 @@ companies:
 - Not checked: that a library's files are read-only, and, for a recipes library the role does not use, anything beyond its hash and its place on the accepted list.
 - A team with no `company` is refused: the builtin company is not built.
 - No tool or host value can be configured, so a recipe that names `tool:` or `{var:}` is refused.
-- Hibernate, shift and replacement of such a role are refused, and no seat of it is asked for a handoff. A wake does not wait for it.
+- Hibernate, shift and replacement of such a role are refused, so none of them asks its seats for a handoff. A scale-down, and a retirement someone asks for, still ask. A wake does not wait for it.
+- The check runs before the launch and again before the spawn. An apply waits for a launch that is past that last check; the seat it then meets is a running one, and stays.
 - A running session of such a role gets no health restart and no scheduled replacement.
 - A scheduled role with a `definition` never runs: its clock stands, one `role.held` event says why, and `marvel describe team` shows a `Definition` condition.
 

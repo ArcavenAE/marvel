@@ -1852,7 +1852,9 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 	gooseAdvisories := m.GooseAdvisories()
 	openCodeAdvisories := m.OpenCodeAdvisories()
 
-	if err := m.ApplyFrom(d.store, p.ManifestSource); err != nil {
+	// No launch is between its last library check and its pane while the apply
+	// writes (session.Manager.WithApplyLock).
+	if err := d.sessMgr.WithApplyLock(func() error { return m.ApplyFrom(d.store, p.ManifestSource) }); err != nil {
 		return daemonrpc.Response{Error: fmt.Sprintf("apply manifest: %v", err)}
 	}
 	// The prune runs on the store the apply left, before the posture loop and
