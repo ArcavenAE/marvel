@@ -69,10 +69,10 @@ func (m *Manager) checkLibraries(sess *api.Session) error {
 	if err == nil {
 		i = slices.IndexFunc(team.Roles, func(r api.Role) bool { return r.Name == sess.Role })
 	}
-	// A launch asked for a definition that an apply has since removed with
-	// its role must not go on without the text.
-	if i < 0 && sess.Definition != "" {
-		return m.refuseLibrary(sess, "the role was removed while its launch was checked")
+	// A launch asked for a definition must not go on without the text when an
+	// apply has since removed it, or its role.
+	if sess.Definition != "" && (i < 0 || team.Roles[i].Definition == "") {
+		return m.refuseLibrary(sess, "the role or its definition was removed after this launch was asked for")
 	}
 	if i < 0 || team.Roles[i].Definition == "" {
 		m.clearLibraryRefusal(roleKey)

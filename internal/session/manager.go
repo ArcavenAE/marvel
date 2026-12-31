@@ -3786,11 +3786,13 @@ func (m *Manager) ClearPlacementRefusal(workspace, team, role string) {
 	delete(m.refused, key+privateDirRefusalSuffix)
 	delete(m.refused, key+libraryRefusalSuffix)
 	m.refusedMu.Unlock()
-	// A check still running writes into the state dropped here, which nothing
-	// reads again.
+	// A check still running keeps its entry, so a role has one check at a
+	// time however often its refusals are cleared.
 	m.libraryMu.Lock()
 	defer m.libraryMu.Unlock()
-	delete(m.libraryChecks, key)
+	if c := m.libraryChecks[key]; c != nil && !c.running {
+		delete(m.libraryChecks, key)
+	}
 }
 
 func (m *Manager) now() time.Time {
