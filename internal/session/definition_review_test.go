@@ -28,6 +28,11 @@ func TestSpawnLineIsWardrobesForm(t *testing.T) {
 			t.Errorf("line %q does not hold %q", line, want)
 		}
 	}
+	// A version outside the dated form names no tree.
+	pass.company.Version = "1.4.0"
+	if line := mgr.spawnLine(builderSession(), pass); !strings.Contains(line, " tree=none ") {
+		t.Errorf("line %q does not hold %q", line, " tree=none ")
+	}
 }
 
 // definitionSeat is a running seat of the definition role, and the answer to whether
