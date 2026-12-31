@@ -468,3 +468,86 @@ func TestAcceptFindsTheExactEntryAmongTwoForAVersion(t *testing.T) {
 		t.Errorf("accepting a listed entry changed the file:\n%s", fileText(t, path))
 	}
 }
+
+// A key that a YAML merge supplies would be replaced, not added to, by writing
+// it beside the merge.
+func TestAKeySuppliedByAMergeIsNotChanged(t *testing.T) {
+	block := plainConfig + "defaults: &d {roots: [/a], tools: {old: /old}, spawn_log: /var/old.log}\ncompanies:\n    <<: *d\n"
+	top := plainConfig + "defaults: &d {companies: {roots: [/a], tools: {old: /old}}}\n<<: *d\n"
+	for name, tc := range map[string]struct {
+		text, key string
+		args      []string
+	}{
+		"block add":       {block, "roots", []string{"companies", "add", "HOME"}},
+		"block set":       {block, "tools", []string{"tools", "set", "new", "/new"}},
+		"block spawn log": {block, "spawn_log", []string{"companies", "spawn-log", "/var/new.log"}},
+		"top add":         {top, "companies", []string{"companies", "add", "HOME"}},
+		"top set":         {top, "companies", []string{"tools", "set", "new", "/new"}},
+		"a merged tool": {
+			plainConfig + "defaults: &d {old: /old}\ncompanies:\n    tools:\n        <<: *d\n",
+			"old",
+			[]string{"tools", "set", "old", "/new"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, path := configHome(t, tc.text)
+			args := slices.Clone(tc.args)
+			if i := slices.Index(args, "HOME"); i >= 0 {
+				args[i] = home
+			}
+			mustRefuse(t, path, tc.key+" comes from a YAML merge", args...)
+		})
+	}
+}
+
+func TestANewToolBesideAMergeInsideToolsIsSet(t *testing.T) {
+	configHome(t, plainConfig+"defaults: &d {old: /old}\ncompanies:\n    tools:\n        <<: *d\n")
+	mustRun(t, "tools", "set", "new", "/new")
+	if got := companiesNow(t).Tools; got["old"] != "/old" || got["new"] != "/new" {
+		t.Errorf("tools = %v, want old and new", got)
+	}
+}
+
+// library writes one version folder under root.
+func library(t *testing.T, root, name, version string) string {
+	t.Helper()
+	dir := filepath.Join(root, name, version)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "company.toml"), []byte("name = \""+name+"\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestAcceptRefusesANameHeldInTwoFolders(t *testing.T) {
+	home, path := configHome(t, plainConfig)
+	a, b := filepath.Join(home, "libs-a"), filepath.Join(home, "libs-b")
+	hash, err := company.TreeHash(library(t, a, "acme", "v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	library(t, b, "acme", "v2")
+	mustRun(t, "companies", "add", a)
+	mustRun(t, "companies", "add", b)
+	mustRefuse(t, path, a+" and "+b, "companies", "accept", "acme", "v1", hash)
+}
+
+func TestAcceptDoesNotTakeALinkedCompanyFile(t *testing.T) {
+	home, _ := configHome(t, plainConfig)
+	root := filepath.Join(home, "libs")
+	toml := filepath.Join(library(t, root, "acme", "v1"), "company.toml")
+	real := filepath.Join(home, "elsewhere.toml")
+	if err := os.Rename(toml, real); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, toml); err != nil {
+		t.Fatal(err)
+	}
+	mustRun(t, "companies", "add", root)
+	out := mustRun(t, "companies", "accept", "acme", "v1", strings.Repeat("9", 64))
+	if !strings.Contains(out, "was not checked") {
+		t.Errorf("a version a start would not read was compared: %q", out)
+	}
+}
