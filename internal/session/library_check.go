@@ -139,19 +139,37 @@ func (m *Manager) SuccessorRefusal(live *api.Session) error {
 	if live.PaneID == "" {
 		return nil
 	}
-	if st, err := m.driver.PaneStatus(live.PaneID); err != nil || !st.Exists || st.Dead {
+	// An error is a tmux that did not answer, not an ended program: the seat
+	// then counts as alive.
+	if st, err := m.driver.PaneStatus(live.PaneID); err == nil && (!st.Exists || st.Dead) {
 		return nil
 	}
 	next := *live
 	next.Definition = ""
-	pass, err := m.libraryPass(&next, false)
-	if err != nil || pass == nil {
-		return err
+	// The successor takes the role's runtime as it is now, not the one the
+	// live seat started with.
+	if team, err := m.store.GetTeam(live.Workspace + "/" + live.Team); err == nil {
+		for _, r := range team.Roles {
+			if r.Name == live.Role {
+				next.Runtime = r.Runtime
+			}
+		}
+	}
+	if next.Runtime.Command == "" {
+		next.Runtime.Command = "claude"
 	}
 	if next.Runtime.Name == "" {
 		next.Runtime.Name = "claude"
 	}
-	p, err := m.planDefinition(&next, pass, false)
+	pass, err := m.libraryPass(&next, false)
+	if err != nil || pass == nil {
+		return err
+	}
+	_, inContainer, err := m.containerPlacement(&next)
+	if err != nil {
+		return err
+	}
+	p, err := m.planDefinition(&next, pass, inContainer)
 	if err == nil {
 		err = runtime.DefinitionRefusal(p.launch(), pass.role.Runtime.Command, pass.role.Runtime.Args)
 	}

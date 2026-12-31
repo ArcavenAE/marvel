@@ -190,8 +190,7 @@ func checkKind(team, key string, lib Library, want string) error {
 	return refuse("14", team, key, lib.Name, lib.Version, kind, key, want)
 }
 
-// checkDefinition is step 9: the definition's file against its index entry, its
-// status, and what the recipe says about it.
+// snapshotFile is one file of a hashed tree, from the hashed bytes.
 func snapshotFile(files map[string][]byte, lib Ident, rel string) ([]byte, error) {
 	data, ok := files[rel]
 	if !ok {
@@ -200,6 +199,8 @@ func snapshotFile(files map[string][]byte, lib Ident, rel string) ([]byte, error
 	return data, nil
 }
 
+// checkDefinition is step 9: the definition's file against its index entry, its
+// status, and what the recipe says about it.
 func checkDefinition(env Env, req Request, res *Result, files map[string][]byte) error {
 	var entry *Definition
 	for i := range res.Company.Definitions {

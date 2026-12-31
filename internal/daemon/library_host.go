@@ -38,7 +38,8 @@ func (h libraryHost) Accepted() ([]config.AcceptedLibrary, error) {
 	return c.Accepted, nil
 }
 
-// Tool and Var report nothing: no command sets either yet.
+// Tool and Var read the client config; no command sets either yet. A tool
+// counts only as an absolute path.
 func (h libraryHost) Tool(name string) (string, bool) {
 	c, err := h.companies()
 	path := c.Tools[name]

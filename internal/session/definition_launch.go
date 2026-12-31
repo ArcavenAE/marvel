@@ -62,13 +62,19 @@ func (m *Manager) planDefinition(sess *api.Session, pass *passedCheck, inContain
 	if err != nil {
 		return nil, err
 	}
+	if len(rendered.Prompt) == 0 {
+		return nil, errors.New("the definition and recipe make an empty prompt")
+	}
 	sum := sha256.Sum256(rendered.Prompt)
 	return &definitionPlan{rendered: rendered, promptSha: hex.EncodeToString(sum[:])}, nil
 }
 
 // launchDir holds one session's launch files.
 func (m *Manager) launchDir(sessionKey string) string {
-	return filepath.Join(m.ProjectionDir, "launch", strings.ReplaceAll(sessionKey, "/", "-"))
+	// One folder per workspace: joined into one name, workspace a seat b-c and
+	// workspace a-b seat c would share it.
+	workspace, name, _ := strings.Cut(sessionKey, "/")
+	return filepath.Join(m.ProjectionDir, "launch", workspace, name)
 }
 
 // writeLaunchFiles puts the prompt and the MCP servers in files only this user
@@ -171,17 +177,21 @@ func (m *Manager) recordLaunch(sess *api.Session, pass *passedCheck, p *definiti
 func (m *Manager) spawnLine(sess *api.Session, pass *passedCheck) string {
 	res := pass.result
 	entry := res.Definition
+	// A paired entry is <role>--<identity>; the identity has its own field.
+	id, _, _ := strings.Cut(entry.ID, "--")
 	identity := entry.Identity
 	if identity == "" {
 		identity = "none"
 	}
-	tree := res.Company.Source.Commit
-	if len(tree) > 7 {
-		tree = tree[:7]
+	// The part of the version after its date; source.commit is optional.
+	version := pass.company.Version
+	tree := ""
+	if parts := strings.SplitN(version, "-", 4); len(parts) == 4 {
+		tree = parts[3]
 	}
 	role := sha256.Sum256(res.DefinitionText)
 	return fmt.Sprintf("seat=%s %s %s@%s status=%s identity=%s tree=%s slice=%s border=%s prompt=sha256:%s\n",
-		sess.Name, m.now().UTC().Format("2006-01-02T15:04:05Z"), entry.ID, entry.Version, entry.Status,
+		sess.Name, m.now().UTC().Format("2006-01-02T15:04:05Z"), id, entry.Version, entry.Status,
 		identity, tree, entry.Slice, entry.Border, hex.EncodeToString(role[:]))
 }
 
