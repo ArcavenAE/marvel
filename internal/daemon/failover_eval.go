@@ -135,6 +135,9 @@ func (e *failoverEvaluator) state(p api.Failover) *failoverPolicyState {
 	if !ok {
 		st = &failoverPolicyState{owed: map[string][]api.FailoverRecord{}, dropped: map[string]int{}, unread: true}
 		e.policies[p.Key()] = st
+	} else if !slices.Equal(st.policy.Accounts, p.Accounts) {
+		// A stretch is measured on one account list.
+		st.stuckSince, st.stuckSaid = time.Time{}, false
 	}
 	st.policy = p
 	if st.unread {

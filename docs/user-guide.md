@@ -1292,8 +1292,10 @@ started over. The stretch ends when no metered target is refused for want of a r
 even if the hold stays `no-target`, and when the decision becomes anything else
 except `stale` or `no-reading`. Those two are about the current account's
 reading: they neither end the stretch nor send the warning, and the time they
-take counts toward the 30 minutes. A daemon restart starts the 30 minutes
-again. A primary that was never read sends none.
+take counts toward the 30 minutes. A change to the policy's account list, or
+disabling it, ends the stretch. A daemon restart starts the 30 minutes again.
+A primary that was never read sends none, and when all readings stop there is
+no warning either, because the policy no longer wants to move.
 
 Two files per policy under `~/.marvel/failover/<workspace>/<policy>/` survive a
 restart. `decisions.jsonl` gets a line when the decision, its reason, its
