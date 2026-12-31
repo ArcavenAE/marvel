@@ -179,6 +179,97 @@ func TestAGapInThePrimaryReadingKeepsTheStretch(t *testing.T) {
 	}
 }
 
+// foThree adds a third metered account and lists all three.
+func foThree(t *testing.T, d *Daemon) {
+	t.Helper()
+	a := &api.Account{Name: "ultra-c", Harness: "claude", Metered: true, Env: map[string]string{"CLAUDE_CONFIG_DIR": "/logins/c"}}
+	if err := d.store.PutAccount(a); err != nil {
+		t.Fatal(err)
+	}
+	foPolicy(t, d, func(p *api.Failover) { p.Accounts = []string{"ultra-a", "ultra-b", "ultra-c"} })
+}
+
+// A stretch belongs to the accounts it was measured on.
+func TestAChangedAccountListStartsANewStretch(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		before []int
+		said   int
+	}{
+		{"after the warning", []int{0, 15, 30}, 1},
+		{"before the warning", []int{0, 10, 20}, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			d := evalDaemon(t, nil, t.TempDir())
+			foPolicy(t, d, nil)
+			foHot(t, d, c.before...)
+			foThree(t, d)
+			foHot(t, d, 35, 50, 64)
+			if n := foStuckCount(d); n != c.said {
+				t.Errorf("alerts before the new stretch is due = %d, want %d", n, c.said)
+			}
+			foHot(t, d, 65)
+			if n := foStuckCount(d); n != c.said+1 {
+				t.Errorf("alerts 30 minutes into the new stretch = %d, want %d", n, c.said+1)
+			}
+		})
+	}
+}
+
+func TestAStretchOnAnOddClockOrPolicy(t *testing.T) {
+	t.Run("the clock steps back", func(t *testing.T) {
+		d := evalDaemon(t, nil, t.TempDir())
+		foPolicy(t, d, nil)
+		foHot(t, d, 100)
+		for _, m := range []int{90, 115} {
+			d.evaluateFailovers(foT0.Add(time.Duration(m) * time.Minute))
+		}
+		if v := foView(t, d); v.Decision != "hold: no-target" || foStuckCount(d) != 0 {
+			t.Fatalf("decision %q, alerts %d; want hold: no-target and 0", v.Decision, foStuckCount(d))
+		}
+		// Counted from the earlier time the clock went back to.
+		foHot(t, d, 120)
+		if n := foStuckCount(d); n != 1 {
+			t.Errorf("alerts 30 minutes after the step back = %d, want 1", n)
+		}
+	})
+	t.Run("the clock steps forward", func(t *testing.T) {
+		d := evalDaemon(t, nil, t.TempDir())
+		foPolicy(t, d, nil)
+		foHot(t, d, 0, 500, 501)
+		if n := foStuckCount(d); n != 1 {
+			t.Errorf("alerts = %d, want 1: the skipped time counts, once", n)
+		}
+	})
+	t.Run("an unread target beside a full one", func(t *testing.T) {
+		d := evalDaemon(t, nil, t.TempDir())
+		foThree(t, d)
+		for _, m := range []int{0, 15, 30} {
+			foRead(t, d, "ultra-b", 99, foT0.Add(time.Duration(m)*time.Minute))
+			foHot(t, d, m)
+		}
+		if v := foView(t, d); v.Detail != "ultra-b: too full; ultra-c: no reading" || foStuckCount(d) != 1 {
+			t.Errorf("detail %q, alerts %d; want one full, one unread and 1", v.Detail, foStuckCount(d))
+		}
+	})
+	t.Run("disabled in the middle", func(t *testing.T) {
+		d := evalDaemon(t, nil, t.TempDir())
+		foPolicy(t, d, nil)
+		foHot(t, d, 0, 20)
+		foPolicy(t, d, func(p *api.Failover) { p.Enabled = false })
+		foHot(t, d, 25)
+		foPolicy(t, d, nil)
+		foHot(t, d, 35, 64)
+		if n := foStuckCount(d); n != 0 {
+			t.Errorf("alerts before 30 minutes enabled again = %d, want 0", n)
+		}
+		foHot(t, d, 65)
+		if n := foStuckCount(d); n != 1 {
+			t.Errorf("alerts 30 minutes after enabling = %d, want 1", n)
+		}
+	})
+}
+
 // Controls: these pass without the alert and must still pass with it.
 func TestHoldsThatDoNotAlert(t *testing.T) {
 	t.Run("the primary has no reading", func(t *testing.T) {
