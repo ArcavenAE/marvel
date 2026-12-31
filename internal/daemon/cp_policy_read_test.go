@@ -243,7 +243,7 @@ func TestCPPolicyRefusalsNameNoAbsolutePath(t *testing.T) {
 
 func TestCPDefaultAccessCheckAsksTheKernel(t *testing.T) {
 	env := defaultCPEnv()
-	if env.Writable == nil || env.UID == nil || env.OwnerOf == nil || env.Bound == nil || env.E1 == nil {
+	if env.Writable == nil || env.UID == nil || env.OwnerOf == nil || env.Bound == nil {
 		t.Fatalf("defaultCPEnv left a seam nil: %+v", env)
 	}
 	dir := t.TempDir()
@@ -262,9 +262,6 @@ func TestCPDefaultAccessCheckAsksTheKernel(t *testing.T) {
 	}
 	if env.Bound() != maxRequestBytes {
 		t.Errorf("bound %d, want the daemon's request bound %d", env.Bound(), maxRequestBytes)
-	}
-	if env.E1() {
-		t.Error("the default says an E1 profile covers cp jails; none exists yet")
 	}
 }
 

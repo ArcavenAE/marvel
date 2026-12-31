@@ -53,7 +53,7 @@ func printedPanes(t *testing.T, rows []api.Session) []string {
 	}
 	old := os.Stdout
 	os.Stdout = w
-	perr := printSessions(data, []sessionColumn{mustColumn(t, "desk")}, "", fitOptions{})
+	perr := printSessions(data, "", "", []sessionColumn{mustColumn(t, "desk")}, "", fitOptions{})
 	os.Stdout = old
 	_ = w.Close()
 	out, _ := io.ReadAll(r)

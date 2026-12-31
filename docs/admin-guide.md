@@ -485,8 +485,7 @@ nothing is written. To hand someone a key that can only push, list and
 delete credentials, add `--scope credential-push`; the command prints
 `authorized <fingerprint> scope=<scope>` when it succeeds. `--scope file`
 makes a key that may only call `marvel cp`, and only where the daemon owner's
-cp policy also allows it (see [The cp policy](#the-cp-policy)). Today every cp
-call is refused.
+cp policy also allows it (see [The cp policy](#the-cp-policy)).
 
 ```bash
 marvel keys authorize --scope credential-push /path/to/client.pub
@@ -686,6 +685,16 @@ clusters:
 
 It is host policy, so it lives in the daemon's own cluster entry and never in a
 workspace manifest.
+
+### Libraries a role may use
+
+A role may name a `definition` from a library the team pins with `company` (and optionally `recipes`). marvel checks the library against the accepted list under `companies` in the client config and then **does not start the role**: applying a definition is not built yet. The refusal shows in `marvel describe` and `marvel events`. A refusal for a library that is not on the accepted list names its name, version and hash.
+
+**Do not add a `definition` to a running role with this version.** The running seat stays, but marvel will not restart it on a failed health check, and refuses to hibernate, shift or replace the role, so none of those asks for a handoff; a scale-down, and a retirement you ask for, still do. A whole-team hibernate is refused if any role names a definition, even one with no seat. A scheduled role starts no run. A wake does not wait for the role.
+
+If a replacement or a hibernate was under way when the definition arrived, it stands still. Scale the role to zero to end its seats, or take the definition out again and apply to let it carry on. A hibernate request that has already reported a missing handoff keeps waiting for you either way, until the role is scaled to zero or the seat is ended by name.
+
+The keys and the check are in [companies.md](design/companies.md#checking-a-roles-libraries).
 
 ## The message bus
 
@@ -1289,7 +1298,16 @@ The routes were measured in `us-east-1` only. Each launch starts in a new home. 
 
 ## The cp policy
 
-`marvel cp` is off until the host's owner installs a policy file. The daemon
+`marvel cp` is off until the host's owner installs a policy file.
+
+**Any seat on the host can read what lands.** Every seat runs as the daemon's
+user and marvel cannot tell one from another, so a jail is not private: put
+nothing private or secret in it. Treat a landed file as untrusted input. A
+policy that lets `local` put also lets any seat leave a file for every other.
+Jail files are writable by any process running as the daemon's user, so
+leaving out `local` does not keep files out.
+
+The daemon
 looks for one file per host, and no flag or variable moves it:
 
 | Host | Path |
@@ -1302,9 +1320,15 @@ daemon's and must not be writable by the daemon's user, so create it with
 administrator rights. It is read on every call: removing it, or setting
 `enabled = false`, takes effect on the next one.
 
-**Do not install a policy with `enabled = true` yet.** It changes nothing
-today. When the reader check is built, a policy already installed starts to
-let calls through with no further step.
+Before this version every cp call was refused, even with a valid policy. If
+this host already has a policy with `enabled = true`, it takes effect when the
+daemon is upgraded. To keep cp off, set `enabled = false` or remove the file
+first.
+
+A policy with `enabled = true` takes effect on the next call. Make the jail
+directory first: cp does not create it, the daemon's user must be able to
+write it, and it must sit outside marvel's home and every seat's working
+directory.
 
 ```bash
 sudo install -d -m 0755 -o root /etc/marvel
@@ -1330,12 +1354,20 @@ from another (A5). Name `local` for nothing unless that is what you mean.
 The schema and each refusal are in [`design/marvel-cp.md`](design/marvel-cp.md)
 (A1 to A8). Daemons on one host share the file, and it names workspaces, so two
 daemons with a workspace of the same name get the same rule. A daemon protects
-its own home only, so list a second daemon's home in `refuse_roots`.
+its own home only, so list a second daemon's home in `refuse_roots`. It also
+does not yet know where libraries are installed, so list each installed library
+folder there, including sideshow's store (`~/.local/share/sideshow`, written
+as an absolute path). List only folders that exist: a listed folder
+that is missing refuses every call for that workspace.
 
-Every call is still refused: with no policy as A2, with a valid one as A8,
-until the reader check is built. Each refusal writes one line to
+A call with no policy is refused as A2. A served call writes its audit lines,
+and each refusal writes one line to
 `~/.marvel/log/cp-audit.jsonl`, including a key whose scope does not allow the
-method and a request whose parameters do not parse. Three kinds write none,
+method and a request whose parameters do not parse. A line that cannot be
+written is the exception. A put whose intent line cannot be written places no
+file at its target. A get whose line cannot be written sends no bytes. A put
+whose folder cannot be synced after the file is placed has only its first line.
+Three kinds write none,
 because the daemon is not serving the call: one made while it is adopting at
 start or held by a suspend, and a request too large to be read. If the daemon
 cannot open the audit file it says so in its log and refuses every call, also
@@ -1440,6 +1472,10 @@ runs the team, and stops. No persistent state needed.
 A private harness home is now refused when another account could change the path
 to it, at a seat's next launch. See
 [The path to a private harness home](#the-path-to-a-private-harness-home).
+
+If this host has a cp policy with `enabled = true`, cp calls start being served
+when the daemon is upgraded to a version with no reader check. See
+[The cp policy](#the-cp-policy) first.
 
 ```bash
 marvel upgrade
@@ -1670,6 +1706,14 @@ reply. `get vitals` puts it in its heading, the `get sessions` header has a
 `host` line, and `describe daemon` and `get vitals -o json` have a `hostname`
 key. When no name arrives, as from an older daemon, the text says
 `not reported` and the key is left out. Two computers can share a short name.
+
+In `get sessions`, the `hostname` column shows the same name on each row, and
+`-` when none arrived. The `cluster` column names the cluster on a read of one
+cluster too. It shows `-` by design where the address is no cluster's own:
+through `--socket` or `MARVEL_SOCKET`, and for a named cluster with no socket or
+server in the client config, which is read on the default socket. The `-` there
+does not mean the read failed. Both columns are opt-in: name them in `--columns`
+or `display.session_columns`.
 
 A process of the user's own that started under a seat and lost its parent shows
 up as an orphan, since marvel cannot tell a wanted app from a leftover. To keep

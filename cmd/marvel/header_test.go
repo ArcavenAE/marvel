@@ -469,3 +469,17 @@ func TestTheHeaderPrintsTheHost(t *testing.T) {
 		})
 	}
 }
+
+// A daemon that refuses daemon.status still stamps its name on the refusal,
+// and the header keeps it beside the reason there is no status.
+func TestTheHeaderNamesTheHostWhenStatusIsRefused(t *testing.T) {
+	resolveFixture(t, false)
+	socket, _ := hostReplySocket(t, "some.other.method", nil, "box-one")
+	t.Setenv(config.SocketEnv, socket)
+	got := renderHeader(collectHeader(), time.Now())
+	for _, want := range []string{"host     box-one\n", "no status (unexpected method daemon.status)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("header lacks %q:\n%q", want, got)
+		}
+	}
+}

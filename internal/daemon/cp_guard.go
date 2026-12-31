@@ -16,12 +16,14 @@ import (
 
 // The cp guard decides, before anything touches a jail, whether one file.put or
 // file.get call may go on. It holds the order of the design's checks: the owner's
-// policy (A1, A2, A6), the E1 gate (A8), the request bound (I5), the workspace,
+// policy (A1, A2, A6), the request bound (I5), the workspace,
 // the key's scope and the caller the policy names (A3, A4), then the string
-// rules (C1 to C3, C11, K1). Every refusal writes its audit line and emits an
-// event. file.put calls it through cpService (P4); P5 adds file.get. Until P6
-// only an admin key or the local socket can reach them, and only where a policy
-// enables them.
+// rules (C1 to C3, C11, K1). There is no reader check: what lands in a jail can
+// be read by any seat on the host (design revision 7; P9 and P10 are deferred).
+// A refusal writes its audit line and emits an event; if the line cannot be
+// written, the call is refused as U1 with no event. file.put calls it through
+// cpService (P4); P5 adds file.get. Until P6 only an admin key or the local
+// socket can reach them, and only where a policy enables them.
 
 // cpCall is what the guard needs to know about one file.put or file.get call.
 type cpCall struct {
@@ -49,8 +51,7 @@ type cpAdmission struct {
 }
 
 // cpEnv holds the guard's seams to the host, so a test can say who owns a file,
-// what the kernel lets the daemon write, and whether an E1 profile exists,
-// without privileges.
+// and what the kernel lets the daemon write, without privileges.
 type cpEnv struct {
 	// UID is the daemon's effective user id.
 	UID func() int
@@ -60,9 +61,6 @@ type cpEnv struct {
 	// faccessat with W_OK and AT_EACCESS, which counts every group the daemon
 	// is in and any ACL; mode bits alone do not.
 	Writable func(path string) (bool, error)
-	// E1 reports whether sessions run under an E1 profile that denies reads of
-	// every cp jail (A8). E1 is not built, so the default is false.
-	E1 func() bool
 	// Bound is the daemon's request bound (I5).
 	Bound func() int64
 	Now   func() time.Time
@@ -86,7 +84,6 @@ func defaultCPEnv() cpEnv {
 		Writable: func(path string) (bool, error) {
 			return cpWriteAccess(unix.Faccessat(unix.AT_FDCWD, path, unix.W_OK, unix.AT_EACCESS))
 		},
-		E1:    func() bool { return false },
 		Bound: func() int64 { return maxRequestBytes },
 		Now:   time.Now,
 	}
@@ -115,9 +112,6 @@ func newCPGuard(policyPath string, env cpEnv, audit *cpAudit, logf func(format s
 	}
 	if env.Writable == nil {
 		env.Writable = d.Writable
-	}
-	if env.E1 == nil {
-		env.E1 = d.E1
 	}
 	if env.Bound == nil {
 		env.Bound = d.Bound
@@ -160,9 +154,6 @@ func (g *cpGuard) Admit(call cpCall) (*cpAdmission, error) {
 		return nil, g.refuse(call, dir, perr)
 	}
 	_, call.wsNamed = pol.Workspaces[call.Workspace]
-	if !g.env.E1() {
-		return nil, g.refuse(call, dir, cpRefuseCheck("A8", "e1", "no E1 profile denies reads of the cp jails"))
-	}
 	if g.env.Bound() <= 0 {
 		return nil, g.refuse(call, dir, cpRefuseCheck("I5", "bound", "the request bound is not positive"))
 	}
@@ -223,8 +214,7 @@ func cpCallerRow(ws cpWorkspacePolicy, c caller, dir string) (cpCallerPolicy, bo
 }
 
 // refuse writes the refusal's audit line, emits its event and returns the
-// refusal. If the line cannot be written the call is refused as U1 instead, so
-// nothing enters the jail on a call the audit did not see.
+// refusal. If the line cannot be written the call is refused as U1 instead.
 func (g *cpGuard) refuse(call cpCall, dir string, r *cpRefusal) error {
 	line := cpAuditLine{
 		Caller: cpCallerID(call.Caller), Scope: string(call.Caller.scope), Direction: dir,
@@ -271,7 +261,7 @@ func (g *cpGuard) noteResult(r *cpRefusal) {
 }
 
 // OpenJail opens the jail an admitted call names (C4, C5, C12, C13). A refusal
-// writes its audit line and event like any other. The guard refuses when no
+// goes through refuse, like any other. The guard refuses when no
 // list of marvel's own roots is wired, since a jail checked against nothing
 // would pass C12 by silence.
 func (g *cpGuard) OpenJail(call cpCall, adm *cpAdmission) (*cpJail, error) {

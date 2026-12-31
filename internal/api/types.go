@@ -292,6 +292,9 @@ const ContextFeedStatusline = "statusline"
 // it exec'd. Resource readings are therefore a rollup over the pid's
 // subtree, not a read of the pid itself. See internal/procstat.
 type Session struct {
+	// Definition is the definition the role had when this launch was asked
+	// for. It is carried to the spawn and never stored.
+	Definition string `toml:"-" json:"-"`
 	// SettingSources is the value marvel appended as --setting-sources at
 	// launch, kept for describe. Empty when marvel passed none (a wrapper owns
 	// its command line). Nothing reads it back for a restart: a new launch
@@ -339,7 +342,13 @@ type Session struct {
 	// Cluster names the cluster a row was read from. The client sets it when
 	// one view reads several clusters; it is not on the wire, so a daemon
 	// cannot name its own cluster or another's.
-	Cluster       string       `json:"-" toml:"-"`
+	Cluster string `json:"-" toml:"-"`
+	// Host is the computer the answering daemon said it runs on. The client
+	// sets it from the reply envelope; like Cluster it is not on the wire.
+	Host string `json:"-" toml:"-"`
+	// AskedCluster is the cluster whose address a one-cluster read used,
+	// empty when none chose it. Set by the client; not on the wire.
+	AskedCluster  string       `json:"-" toml:"-"`
 	Team          string       `toml:"team"`
 	Role          string       `toml:"role"`
 	Generation    int64        `toml:"-"`
@@ -1068,6 +1077,11 @@ type Role struct {
 	// Cadence is the periodic prompts this interactive role declares
 	// (docs/design/declared-cadence.md V1). Set only by applying a manifest.
 	Cadence []Cadence `toml:"-"`
+	// The library keys, empty on anything that names no definition.
+	Definition    string         `toml:"definition,omitempty" json:",omitempty"`
+	Recipe        string         `toml:"recipe,omitempty" json:",omitempty"`
+	Params        map[string]any `toml:"params,omitempty" json:",omitempty"`
+	AllowProposal bool           `toml:"allow_proposal,omitempty" json:",omitempty"`
 }
 
 // ShiftTriggerContextPressure shifts a role before its context occupancy
@@ -1513,6 +1527,9 @@ type Team struct {
 	// ShiftRequests, so a restart inside the window resumes each one.
 	HibernateRequests map[string]ShiftRequest `toml:"-"`
 	CreatedAt         time.Time
+	// The library keys, empty on anything that names no definition.
+	Company string `toml:"company,omitempty" json:",omitempty"`
+	Recipes string `toml:"recipes,omitempty" json:",omitempty"`
 }
 
 // RetireRequest is one seat's pending retirement: when it was asked, for how

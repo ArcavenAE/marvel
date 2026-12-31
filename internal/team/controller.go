@@ -1704,6 +1704,7 @@ func (c *Controller) applyRolePlan(t *api.Team, role *api.Role, plan RolePlan) {
 				Role:       plan.Role,
 				Generation: plan.Generation,
 				Runtime:    role.Runtime,
+				Definition: role.Definition,
 				WorkDir:    c.placement(t, role),
 				Task:       role.Task,
 				Firing:     plan.Firing,
@@ -1723,7 +1724,7 @@ func (c *Controller) applyRolePlan(t *api.Team, role *api.Role, plan RolePlan) {
 				break
 			}
 			// A refused placement is reported, at a low rate, by the manager.
-			err := c.sessMgr.Create(sess)
+			err := c.spawnSeat(sess)
 			if err == nil && sess.Predecessor != "" {
 				c.crashPredecessorTaken(t, plan.Role, plan.Generation, sess.Predecessor)
 			}
@@ -2216,7 +2217,9 @@ func (c *Controller) applyRestartPolicy(sess *api.Session, t *api.Team, role *ap
 	case api.RestartOnFailure:
 		if sess.State == api.SessionFailed {
 			c.restartSession(sess, t, role)
-		} else {
+		} else if role.Definition == "" {
+			// Marking it failed would end its health checks, and it gets no
+			// restart.
 			_ = c.store.UpdateSession(sess.Key(), func(live *api.Session) error {
 				live.State = api.SessionFailed
 				return nil
@@ -2242,8 +2245,8 @@ func (c *Controller) applyRestartPolicy(sess *api.Session, t *api.Team, role *ap
 //
 // Ref: ArcavenAE/marvel#11, aae-orc-xhk.
 func (c *Controller) restartSession(sess *api.Session, t *api.Team, role *api.Role) {
-	// A restart removes the session first, and a held role gets no new one.
-	if len(role.UnknownKeys) > 0 {
+	// A restart removes the session first, and such a role gets no new one.
+	if cannotStartAgain(role) {
 		return
 	}
 	roleKey := t.Workspace + "/" + t.Name + "/" + role.Name
@@ -2369,8 +2372,8 @@ func (c *Controller) initiateShiftLocked(teamKey, role string) error {
 	}
 	// A shift ends running seats and starts none for a held role.
 	for _, r := range t.Roles {
-		if (role == "" || r.Name == role) && len(r.UnknownKeys) > 0 {
-			return fmt.Errorf("team %s: role %s is held for keys this release does not know (%s); it starts no shift", teamKey, r.Name, strings.Join(r.UnknownKeys, ", "))
+		if (role == "" || r.Name == role) && cannotStartAgain(&r) {
+			return fmt.Errorf("team %s: role %s %s; it starts no shift", teamKey, r.Name, whyNotStarted(r))
 		}
 	}
 	// A pruning team starts no shift, from marvel shift or a trigger, so no
@@ -2539,7 +2542,7 @@ roles:
 			continue
 		}
 		// A held role starts nothing, so it is asked for no handoff either.
-		if len(role.UnknownKeys) > 0 {
+		if cannotStartAgain(role) {
 			continue
 		}
 		conds := role.Shift.Conditions()
@@ -2692,7 +2695,7 @@ func (c *Controller) reconcileShift(t *api.Team) {
 	// A held role is passed over first, keeping all its seats, so neither the
 	// drain nor the timeout's rollback ends one.
 	skipped := false
-	for t.Shift.RoleIndex < len(t.Shift.Roles) && heldForKeys(roleOf(t, t.Shift.Roles[t.Shift.RoleIndex])) {
+	for t.Shift.RoleIndex < len(t.Shift.Roles) && cannotStartAgain(roleOf(t, t.Shift.Roles[t.Shift.RoleIndex])) {
 		_ = c.store.UpdateTeam(t.Key(), func(live *api.Team) error {
 			live.Shift.RoleIndex++
 			live.Shift.Phase = api.ShiftLaunching
@@ -2884,6 +2887,7 @@ func (c *Controller) shiftLaunch(t *api.Team, role *api.Role) {
 				Role:       role.Name,
 				Generation: t.Generation,
 				Runtime:    role.Runtime,
+				Definition: role.Definition,
 				WorkDir:    c.placement(t, role),
 				Task:       role.Task,
 			}
@@ -3284,12 +3288,28 @@ func (c *Controller) recordRefusedFiring(t *api.Team, role *api.Role, sess *api.
 // apart from a scheduled run's own deadline and an end already asked for.
 func heldForKeys(r *api.Role) bool { return r != nil && len(r.UnknownKeys) > 0 }
 
+// cannotStartAgain says whether a seat of the role, once ended, could not be
+// started again: the role is held for unknown keys, or it names a definition,
+// which marvel checks and does not yet apply. 2.2 drops the second.
+func cannotStartAgain(r *api.Role) bool {
+	return heldForKeys(r) || (r != nil && r.Definition != "")
+}
+
+// whyNotStarted is the words for a role cannotStartAgain refuses.
+func whyNotStarted(r api.Role) string {
+	if len(r.UnknownKeys) > 0 {
+		return "is held for keys this release does not know (" + strings.Join(r.UnknownKeys, ", ") + ")"
+	}
+	return "names a definition, which marvel checks and does not yet apply"
+}
+
 // noteHeldRoles reports each held role once per hold. Caller holds c.mu.
 func (c *Controller) noteHeldRoles(t *api.Team) {
 	for i := range t.Roles {
 		role := &t.Roles[i]
 		key := t.Key() + "/" + role.Name
-		if !heldForKeys(role) {
+		unapplied := role.Definition != "" && role.Schedule != nil
+		if !heldForKeys(role) && !unapplied {
 			delete(c.heldNoted, key)
 			continue
 		}
@@ -3300,13 +3320,17 @@ func (c *Controller) noteHeldRoles(t *api.Team) {
 			c.heldNoted = map[string]bool{}
 		}
 		c.heldNoted[key] = true
+		why := role.Held
+		if !heldForKeys(role) {
+			why = "the role " + whyNotStarted(*role) + "; its schedule starts no run"
+		}
 		events.Emit(c.Events, events.Event{
 			Kind:      events.KindRoleHeld,
 			Severity:  events.SeverityWarning,
 			Workspace: t.Workspace,
 			Team:      t.Name,
 			Role:      role.Name,
-			Message:   role.Held,
+			Message:   why,
 		})
 	}
 }

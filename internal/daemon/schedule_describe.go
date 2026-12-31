@@ -238,6 +238,13 @@ func scheduleRefusedConditions(t api.Team) []roleCondition {
 			})
 			continue
 		}
+		if t.Roles[i].Definition != "" && t.Roles[i].Schedule != nil {
+			out = append(out, roleCondition{
+				Role: t.Roles[i].Name, Type: "Definition", Status: "True",
+				Message: "the role names a definition, which marvel checks and does not yet apply; its schedule starts no run",
+			})
+			continue
+		}
 		if why := t.Roles[i].Held; why != "" {
 			out = append(out, roleCondition{
 				Role: t.Roles[i].Name, Type: "ScheduleRefused", Status: "True",

@@ -30,6 +30,9 @@ type FailoverDecision struct {
 	Percent  *float64
 	ReadAt   time.Time
 	ResetsAt time.Time
+	// Unread names the metered targets a no-target hold refused for having
+	// no reading, or only a stale one.
+	Unread []string
 }
 
 // String is the decision as `get failovers` shows it: "hold: stale",
@@ -203,9 +206,11 @@ func failoverDecision(p Failover, accounts map[string]Account, readings ReadingS
 	case inCooldown(p, st, true, now):
 		return tr.hold("cooldown", "")
 	}
-	to, refused := firstEligibleTarget(p, accounts, readings, st, current, now)
+	to, refused, unread := firstEligibleTarget(p, accounts, readings, st, current, now)
 	if to == "" {
-		return tr.hold("no-target", refused)
+		d := tr.hold("no-target", refused)
+		d.Unread = unread
+		return d
 	}
 	switch {
 	case st.Fault != "":
@@ -232,8 +237,9 @@ func inCooldown(p Failover, st FailoverState, counts bool, now time.Time) bool {
 // the policy lists them, that may take the scope: not held, its last move not
 // ended in a fault, and, when metered, a fresh reading below the bar. With
 // none it says why each was refused, with no figure in the text: a new text is
-// a new line in the decision log.
-func firstEligibleTarget(p Failover, accounts map[string]Account, readings ReadingSource, st FailoverState, current string, now time.Time) (to, refused string) {
+// a new line in the decision log. unread names those refused for want of a
+// usable reading.
+func firstEligibleTarget(p Failover, accounts map[string]Account, readings ReadingSource, st FailoverState, current string, now time.Time) (to, refused string, unread []string) {
 	bar := float64(failoverTargetBar)
 	if p.FailbackWhen == FailbackWhenBelow {
 		bar = p.FailbackBelow
@@ -254,18 +260,20 @@ func firstEligibleTarget(p Failover, accounts map[string]Account, readings Readi
 			switch {
 			case bad != nil && bad.Reason == "stale":
 				reason = "stale"
+				unread = append(unread, name)
 			case bad != nil:
 				reason = "no reading"
+				unread = append(unread, name)
 			case tr.percent >= bar:
 				reason = "too full"
 			}
 		}
 		if reason == "" {
-			return name, ""
+			return name, "", nil
 		}
 		why = append(why, name+": "+reason)
 	}
-	return "", strings.Join(why, "; ")
+	return "", strings.Join(why, "; "), unread
 }
 
 // failbackDue reports whether the way back to the primary may be proposed:

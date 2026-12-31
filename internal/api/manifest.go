@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -105,7 +106,10 @@ type ManifestWorkspace struct {
 
 // ManifestTeam is a team section of a manifest.
 type ManifestTeam struct {
-	Name string `toml:"name" yaml:"name"`
+	// Company and Recipes name the libraries the team draws its roles from.
+	Company string `toml:"company,omitempty" yaml:"company,omitempty"`
+	Recipes string `toml:"recipes,omitempty" yaml:"recipes,omitempty"`
+	Name    string `toml:"name" yaml:"name"`
 	// WorkDir is where the team's sessions run unless a role declares its
 	// own. Relative values resolve against workspace.root only.
 	WorkDir string          `toml:"workdir,omitempty" yaml:"workdir,omitempty"`
@@ -157,6 +161,11 @@ func (b *ManifestBudget) Budget() Budget {
 // ManifestRole is a role section within a team.
 // Name is the job function. Persona and Identity are the costume and lens.
 type ManifestRole struct {
+	// Definition, Recipe, Params and AllowProposal are the role's library keys.
+	Definition    string         `toml:"definition,omitempty" yaml:"definition,omitempty"`
+	Recipe        string         `toml:"recipe,omitempty" yaml:"recipe,omitempty"`
+	Params        map[string]any `toml:"params,omitempty" yaml:"params,omitempty"`
+	AllowProposal bool           `toml:"allow_proposal,omitempty" yaml:"allow_proposal,omitempty"`
 	// SettingsSources declares which settings sources a bare claude seat
 	// loads, from user, project and local. Omitted, every source loads, as
 	// before this key existed.
@@ -567,8 +576,19 @@ func validateManifest(m *Manifest) (*Manifest, error) {
 			if err := ValidateReplicas(t.Name, r.Name, r.Replicas); err != nil {
 				return nil, fmt.Errorf("parse manifest: %w", err)
 			}
-			if r.Runtime.Image == "" && r.Runtime.Command == "" {
+			// A role with a definition takes its launch from the definition.
+			if r.Definition == "" && r.Runtime.Image == "" && r.Runtime.Command == "" {
 				return nil, fmt.Errorf("parse manifest: team[%d].role[%d].runtime needs image or command", i, j)
+			}
+			if k := libraryKeyWithoutDefinition(r); k != "" {
+				return nil, fmt.Errorf("parse manifest: team %s role %s: %s needs a definition", t.Name, r.Name, k)
+			}
+			for _, k := range slices.Sorted(maps.Keys(r.Params)) {
+				switch r.Params[k].(type) {
+				case string, bool:
+				default:
+					return nil, fmt.Errorf("parse manifest: team %s role %s: params.%s must be a string or a boolean", t.Name, r.Name, k)
+				}
 			}
 			// A literal secret in codex args would be stored and logged on every
 			// spawn, so it is refused before anything is stored.
@@ -1080,6 +1100,9 @@ func (m *Manifest) ValidateRuntimes() ([]string, error) {
 		for ri, r := range t.Roles {
 			ctx := fmt.Sprintf("team[%d=%s].role[%d=%s]", ti, t.Name, ri, r.Name)
 			dir := ResolveWorkDir("", teamAnchor(m.Workspace.Root, t.WorkDir), joinWorkDir(m.Workspace.Root, r.WorkDir))
+			if r.Definition != "" && r.Runtime.Command == "" {
+				continue
+			}
 			advisory, err := validateCommand(r.Runtime.Command, dir)
 			if err != nil {
 				missing = append(missing, fmt.Sprintf("  %s: command %q: %v", ctx, r.Runtime.Command, err))
@@ -1406,6 +1429,10 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 				Task:                 mr.Task,
 				SettingsSources:      mr.SettingsSources,
 				Writes:               normalizeWrites(mr.Writes),
+				Definition:           mr.Definition,
+				Recipe:               mr.Recipe,
+				Params:               mr.Params,
+				AllowProposal:        mr.AllowProposal,
 				ResumeOnBoot:         cloneBoolPtr(mr.ResumeOnBoot),
 			}
 			if mr.RestartPolicy != "" {
@@ -1475,6 +1502,8 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 			Workspace:    m.Workspace.Name,
 			Roles:        roles,
 			Budget:       budget,
+			Company:      mt.Company,
+			Recipes:      mt.Recipes,
 			ResumeOnBoot: cloneBoolPtr(mt.ResumeOnBoot),
 			WorkDir:      teamAnchor(m.Workspace.Root, mt.WorkDir),
 			Generation:   1,
@@ -1494,6 +1523,8 @@ func (m *Manifest) ApplyFrom(store *Store, source string) error {
 				}
 				live.Roles = m.keepHolds(team, live.Roles, roles)
 				live.Budget = budget
+				live.Company = mt.Company
+				live.Recipes = mt.Recipes
 				live.ResumeOnBoot = cloneBoolPtr(mt.ResumeOnBoot)
 				live.Claims = claim(live.Claims, source, now)
 				// A team the file names again stops pruning, in the same hold
@@ -1693,4 +1724,20 @@ func cloneBoolPtr(b *bool) *bool {
 	}
 	v := *b
 	return &v
+}
+
+// libraryKeyWithoutDefinition names a role key that only a definition gives a
+// meaning, set on a role that names none, or "" when there is none.
+func libraryKeyWithoutDefinition(r ManifestRole) string {
+	switch {
+	case r.Definition != "":
+		return ""
+	case r.Recipe != "":
+		return "recipe"
+	case r.Params != nil:
+		return "params"
+	case r.AllowProposal:
+		return "allow_proposal"
+	}
+	return ""
 }

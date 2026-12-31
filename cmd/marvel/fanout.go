@@ -233,6 +233,7 @@ func readCluster(t clusterTarget, params json.RawMessage, timer time.Duration) (
 	}
 	for i := range rows {
 		rows[i].Cluster = t.Name
+		rows[i].Host = resp.DaemonHost
 		rows[i].ClockTolerance = rtt
 	}
 	rec.Outcome = outcomeAnswered

@@ -66,7 +66,7 @@ func teamWithUnknownKey(t *testing.T, d *Daemon) {
 		t.Fatal(err)
 	}
 	var tm api.Team
-	row := `{"Name":"crew","Workspace":"ws","Company":"c","Roles":[{"Name":"worker","Library":"l","Replicas":0}]}`
+	row := `{"Name":"crew","Workspace":"ws","TeamLibrary":"c","Roles":[{"Name":"worker","Library":"l","Replicas":0}]}`
 	if err := json.Unmarshal([]byte(row), &tm); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestGetTeamsCarriesUnknownKeys(t *testing.T) {
 	if err := json.Unmarshal(resp.Result, &teams); err != nil || len(teams) != 1 {
 		t.Fatalf("get teams = %s %s", resp.Result, resp.Error)
 	}
-	if !slices.Contains(teams[0].UnknownKeys, "Company") || !slices.Contains(teams[0].Roles[0].UnknownKeys, "Library") || teams[0].Roles[0].Held == "" {
+	if !slices.Contains(teams[0].UnknownKeys, "TeamLibrary") || !slices.Contains(teams[0].Roles[0].UnknownKeys, "Library") || teams[0].Roles[0].Held == "" {
 		t.Errorf("team = %v, role = %v held %q, want both keys and the hold", teams[0].UnknownKeys, teams[0].Roles[0].UnknownKeys, teams[0].Roles[0].Held)
 	}
 }
@@ -97,7 +97,7 @@ func TestApplyPrintsTheTeamKeysItRemoved(t *testing.T) {
 	if resp.Error != "" {
 		t.Fatal(resp.Error)
 	}
-	if !strings.Contains(string(resp.Result), "Company") {
+	if !strings.Contains(string(resp.Result), "TeamLibrary") {
 		t.Errorf("apply result = %s, want the removed team key named", resp.Result)
 	}
 }

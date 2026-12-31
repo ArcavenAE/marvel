@@ -39,11 +39,20 @@ const (
 	maxPressureReplacementsPerRole = 2
 )
 
-// seatOps are the two session-manager calls a replacement makes. A test
-// replaces them; production leaves both nil and the controller uses sessMgr.
+// seatOps are the session-manager calls a test can stand in for: a
+// replacement's create and delete, and the reconciler's spawn. Production
+// leaves them nil and the controller uses sessMgr.
 type seatOps struct {
 	create func(*api.Session) error
 	remove func(key string) error
+	spawn  func(*api.Session) error
+}
+
+func (c *Controller) spawnSeat(sess *api.Session) error {
+	if c.seats.spawn != nil {
+		return c.seats.spawn(sess)
+	}
+	return c.sessMgr.Create(sess)
 }
 
 func (c *Controller) createSeat(sess *api.Session) error {
@@ -114,7 +123,13 @@ func collapseReplacements(t *api.Team, role string, rows []api.Session) ([]api.S
 	entries := replacementsOfRole(t, role)
 	// A prune that was asked for takes a held role's pair too, or it could
 	// never finish.
-	if len(entries) == 0 || (t.Pruning != nil && heldForKeys(roleOf(t, role))) {
+	r := roleOf(t, role)
+	// A role with a definition hides no more pairs than it asks seats for, so
+	// a scale down ends both seats of the others and their records go.
+	if r != nil && r.Definition != "" {
+		entries = entries[:min(len(entries), max(0, t.DesiredReplicas(r)))]
+	}
+	if len(entries) == 0 || (t.Pruning != nil && cannotStartAgain(r)) {
 		return rows, 0
 	}
 	paired := make(map[string]bool, 2*len(entries))
@@ -137,8 +152,8 @@ func collapseReplacements(t *api.Team, role string, rows []api.Session) ([]api.S
 // replacement with none. Caller holds c.mu.
 func (c *Controller) startReplacement(t *api.Team, role *api.Role, pred api.Session, cause, reason string, req *api.ShiftRequest) error {
 	switch {
-	case len(role.UnknownKeys) > 0:
-		return fmt.Errorf("team %s: role %s is held for keys this release does not know (%s); it starts no replacement", t.Key(), role.Name, strings.Join(role.UnknownKeys, ", "))
+	case cannotStartAgain(role):
+		return fmt.Errorf("team %s: role %s %s; it starts no replacement", t.Key(), role.Name, whyNotStarted(*role))
 	case t.Shift.Phase != api.ShiftNone:
 		return fmt.Errorf("team %s: shift already in progress (phase: %s)", t.Key(), t.Shift.Phase)
 	case t.Pruning != nil:
@@ -279,8 +294,8 @@ func (c *Controller) ReplaceSession(teamKey, sessionKey string, opts ShiftOpts) 
 	if role == nil {
 		return fmt.Errorf("team %s: role %s of session %s is not declared", teamKey, sess.Role, sessionKey)
 	}
-	if len(role.UnknownKeys) > 0 {
-		return fmt.Errorf("team %s: role %s is held for keys this release does not know (%s); its sessions are not replaced", teamKey, role.Name, strings.Join(role.UnknownKeys, ", "))
+	if cannotStartAgain(role) {
+		return fmt.Errorf("team %s: role %s %s; its sessions are not replaced", teamKey, role.Name, whyNotStarted(*role))
 	}
 	if e, ok := replacementOf(&t, sessionKey); ok {
 		return fmt.Errorf("team %s: session %s is already in the replacement of %s by %s", teamKey, sessionKey, e.Predecessor, e.Successor)
@@ -326,6 +341,9 @@ func (c *Controller) ReplaceSession(teamKey, sessionKey string, opts ShiftOpts) 
 // writes anything, without starting. A manual ask made while a replacement of
 // the role stands would only wait behind it, so it is refused at once.
 func (c *Controller) checkReplaceable(t *api.Team, role *api.Role, pred api.Session, cause string) error {
+	if cannotStartAgain(role) {
+		return fmt.Errorf("team %s: role %s %s; its sessions are not replaced", t.Key(), role.Name, whyNotStarted(*role))
+	}
 	if len(replacementsOfRole(t, role.Name)) >= maxReplacementsPerRole && cause != api.ShiftTriggerContextPressure {
 		e := replacementsOfRole(t, role.Name)[0]
 		return fmt.Errorf("team %s: role %s already has the replacement of %s by %s standing", t.Key(), role.Name, e.Predecessor, e.Successor)
@@ -370,6 +388,7 @@ func (c *Controller) makeSuccessor(t *api.Team, role *api.Role, e api.Replacemen
 		Role:               role.Name,
 		Generation:         pred.Generation,
 		Runtime:            role.Runtime,
+		Definition:         role.Definition,
 		WorkDir:            c.placement(t, role),
 		Task:               role.Task,
 		Predecessor:        e.Predecessor,
@@ -415,7 +434,7 @@ func (c *Controller) advanceReplacements(t *api.Team) {
 func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Replacement) {
 	// A held role's pair stands still, neither seat ended, until the hold
 	// ends. Its record goes only once both seats are gone.
-	if heldForKeys(role) {
+	if cannotStartAgain(role) {
 		_, perr := c.store.GetSession(e.Predecessor)
 		_, serr := c.store.GetSession(e.Successor)
 		if perr != nil && serr != nil {
@@ -616,7 +635,7 @@ func ReplacementRefusal(t *api.Team) (string, bool) {
 	for _, k := range slices.Sorted(maps.Keys(t.Replacements)) {
 		r := t.Replacements[k]
 		// A held role's record waits with its hold and blocks no one else.
-		if heldForKeys(roleOf(t, r.Role)) {
+		if cannotStartAgain(roleOf(t, r.Role)) {
 			continue
 		}
 		parts = append(parts, fmt.Sprintf("%s by %s since %s", r.Predecessor, r.Successor, r.StartedAt.Format(time.RFC3339)))
