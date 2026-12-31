@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/events"
 	"github.com/arcavenae/marvel/internal/session"
 )
 
@@ -134,4 +135,55 @@ func TestAScheduledRunOfADefinitionRoleStartsAndWaitsToBeReplaced(t *testing.T) 
 	if _, err := f.store.GetSession(run.Key()); err == nil {
 		t.Error("with a successor possible the replacing schedule ended nothing")
 	}
+}
+
+// The successor question belongs to a due firing that would replace the run,
+// and to nothing else the clock does.
+func TestTheScheduleClockStillRunsWhileASuccessorIsRefused(t *testing.T) {
+	role := scheduledRole(1)
+	role.Schedule.Concurrency = api.ScheduleConcurrencyReplace
+	role.Definition = testDefinition
+	f := newListFixture(t, "def-tick", role)
+	asked := 0
+	f.ctrl.seats.successor = func(*api.Session) error { asked++; return session.ErrPlacementRefused }
+	step := func() api.ScheduleStatus {
+		tm := f.held()
+		f.ctrl.mu.Lock()
+		defer f.ctrl.mu.Unlock()
+		f.ctrl.stepScheduleClock(&tm, &tm.Roles[0], f.clock.Now())
+		st, _ := f.store.GetScheduleStatus("def-tick/squad/" + role.Name)
+		return st
+	}
+	step()
+	run := api.Session{
+		Name: "squad-old-run", Workspace: "def-tick", Team: "squad", Role: role.Name,
+		Generation: 1, State: api.SessionRunning, CreatedAt: f.clock.Now(), Firing: "old",
+	}
+	seedSession(t, f.store, run)
+	step()
+	if asked != 0 {
+		t.Errorf("asked %d times with no firing due", asked)
+	}
+	f.update(func(tm *api.Team) { tm.Roles[0].Schedule.Suspend = true })
+	if st := step(); !st.Suspended {
+		t.Error("a suspend went unnoticed while a run was live")
+	}
+	f.update(func(tm *api.Team) { tm.Roles[0].Schedule.Suspend = false })
+	due := step().NextDueAt
+	f.clock.Advance(due.Sub(f.clock.Now()) + time.Second)
+	if st := step(); !st.NextDueAt.Equal(due) || asked == 0 {
+		t.Errorf("a due firing with no successor: next due %s (was %s), asked %d, want it held", st.NextDueAt, due, asked)
+	}
+	f.clock.Advance(2 * time.Hour)
+	if st := step(); st.NextDueAt.Equal(due) {
+		t.Error("the firing past its starting deadline was not taken")
+	}
+	missed := false
+	for _, e := range f.ring.Snapshot(events.Filter{}, 100) {
+		missed = missed || e.Kind == events.KindScheduleMissed
+	}
+	if !missed {
+		t.Error("a firing that waited past its deadline was not reported as missed")
+	}
+	f.wantSeats([]api.Session{run})
 }
