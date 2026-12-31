@@ -281,3 +281,29 @@ func TestASessionTheReconcilerAsksForCarriesItsRolesDefinition(t *testing.T) {
 		t.Errorf("definitions asked for = %q, want one %q", asked, testDefinition)
 	}
 }
+
+// Two pairs hold two slots. Scaled to one, one pair has to go, both seats and
+// its record.
+func TestScalingARoleWithADefinitionDownShedsTheExtraPair(t *testing.T) {
+	f, seats := definitionFixture(t, "def-pair-one", maxAgeRole(""), 4)
+	pair := func(a, b int) api.Replacement {
+		return api.Replacement{
+			Predecessor: seats[a].Key(), Successor: seats[b].Key(), Role: testShiftRole,
+			Cause: api.ShiftTriggerContextPressure, StartedAt: f.clock.Now().Add(-time.Minute),
+		}
+	}
+	f.update(func(tm *api.Team) {
+		tm.Replacements = map[string]api.Replacement{seats[0].Key(): pair(0, 1), seats[2].Key(): pair(2, 3)}
+		tm.Roles[0].Replicas = 1
+	})
+	for i := 0; i < 6; i++ {
+		f.ctrl.ReconcileOnce()
+		f.clock.Advance(time.Minute)
+	}
+	if rows := f.store.ListSessionsByTeamRole("def-pair-one", "squad", testShiftRole); len(rows) != 2 {
+		t.Errorf("scaled to 1: %d seats left, want the two of one pair", len(rows))
+	}
+	if got := f.held().Replacements; len(got) != 1 {
+		t.Errorf("replacements = %v, want one record", got)
+	}
+}
