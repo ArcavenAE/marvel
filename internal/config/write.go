@@ -23,6 +23,9 @@ func writeWhole(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
+	if err := ownedByCaller(target); err != nil {
+		return err
+	}
 	mode := fs.FileMode(0o600)
 	switch fi, err := os.Stat(target); {
 	case err == nil:
@@ -68,9 +71,30 @@ func linkTarget(path string) (string, error) {
 			return "", err
 		}
 		if !filepath.IsAbs(next) {
-			next = filepath.Join(filepath.Dir(path), next)
+			// A relative link is read from the folder the link is really in,
+			// which is not the one in its path when that folder is a link.
+			if next, err = inFolder(filepath.Dir(path), next); err != nil {
+				return "", err
+			}
 		}
 		path = next
 	}
 	return "", fmt.Errorf("%s: too many levels of symbolic links", path)
+}
+
+// inFolder is the path rel names from the folder dir, with the links of both
+// folders resolved before any ".." is applied.
+func inFolder(dir, rel string) (string, error) {
+	folder, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	parent, base := filepath.Split(folder + string(filepath.Separator) + rel)
+	switch resolved, err := filepath.EvalSymlinks(parent); {
+	case err == nil:
+		parent = resolved
+	case !errors.Is(err, fs.ErrNotExist):
+		return "", err
+	}
+	return filepath.Join(parent, base), nil
 }

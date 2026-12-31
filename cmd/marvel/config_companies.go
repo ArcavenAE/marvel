@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -189,6 +191,18 @@ func installedHash(roots []string, name, version string) (string, error) {
 	return hash, nil
 }
 
+// unreadCopy is the first library folder where name@version has something a
+// start did not list: a company.toml it will not take, or one that cannot be
+// looked at. It is "" when no folder holds any.
+func unreadCopy(roots []string, name, version string) string {
+	for _, root := range roots {
+		if _, err := os.Lstat(filepath.Join(root, name, version, "company.toml")); !errors.Is(err, fs.ErrNotExist) {
+			return root
+		}
+	}
+	return ""
+}
+
 func companiesAcceptCmd() *cobra.Command {
 	return writeVerb("accept <name> <version> <hash>", "Accept a library by name, version and tree hash", 3,
 		func(cmd *cobra.Command, e *config.CompaniesEdit, args []string) error {
@@ -220,7 +234,11 @@ func companiesAcceptCmd() *cobra.Command {
 				return fmt.Errorf("the installed %s@%s has hash %s, not %s", name, version, have, hash)
 			}
 			if have == "" {
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s@%s is in no library folder, so the hash was not checked\n", name, version)
+				where := "is in no library folder"
+				if root := unreadCopy(e.Now.Roots, name, version); root != "" {
+					where = "in " + root + " could not be read as a start reads it"
+				}
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s@%s %s, so the hash was not checked\n", name, version, where)
 			}
 			return e.Accept(config.AcceptedLibrary{Name: name, Version: version, Hash: hash})
 		})

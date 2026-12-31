@@ -92,10 +92,43 @@ func onlyAsked(before, after []byte, asked []func(map[string]any)) error {
 	for _, change := range asked {
 		change(companies)
 	}
+	dropEmptyLists(companies)
+	dropEmptyLists(childMap(got, "companies"))
 	if !reflect.DeepEqual(want, got) {
 		return errors.New("the edit would change more than was asked")
 	}
 	return nil
+}
+
+// dropEmptyLists makes an empty list and an absent one the same.
+func dropEmptyLists(m map[string]any) {
+	for k, v := range m {
+		if list, ok := v.([]any); ok && len(list) == 0 {
+			delete(m, k)
+		}
+	}
+}
+
+// entryAt is the position of the i-th entry of a list, or -1. An empty line is
+// an item of the file's list and not of the decoded one, so it is not counted.
+func entryAt(n, i int, empty func(int) bool) int {
+	for at := range n {
+		if empty(at) {
+			continue
+		}
+		if i == 0 {
+			return at
+		}
+		i--
+	}
+	return -1
+}
+
+func emptyItem(n *yaml.Node) bool {
+	for n.Kind == yaml.AliasNode {
+		n = n.Alias
+	}
+	return n.Kind == yaml.ScalarNode && n.Tag == "!!null"
 }
 
 // childMap returns the mapping at key in m, adding one when there is none.
@@ -157,6 +190,9 @@ func parseForEdit(data []byte) (*Config, *yaml.Node, error) {
 	}
 	if err := dec.Decode(&yaml.Node{}); !errors.Is(err, io.EOF) {
 		return nil, nil, errors.New("the file holds more than one YAML document")
+	}
+	if len(doc.Content) == 0 && len(bytes.TrimSpace(data)) > 0 {
+		return nil, nil, errors.New("the file holds comments and no settings, and a rewrite would drop them")
 	}
 	if len(doc.Content) == 0 {
 		doc = &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode}}}
@@ -309,13 +345,18 @@ func (e *CompaniesEdit) removeFrom(key string, i int) error {
 	if err != nil {
 		return err
 	}
-	if i < 0 || i >= len(seq.Content) {
+	at := -1
+	if i >= 0 {
+		at = entryAt(len(seq.Content), i, func(j int) bool { return emptyItem(seq.Content[j]) })
+	}
+	if at < 0 {
 		return fmt.Errorf("%s has no entry %d", key, i)
 	}
-	seq.Content = append(seq.Content[:i], seq.Content[i+1:]...)
+	seq.Content = append(seq.Content[:at], seq.Content[at+1:]...)
 	e.asked = append(e.asked, func(c map[string]any) {
-		if list, _ := c[key].([]any); i < len(list) {
-			c[key] = slices.Delete(slices.Clone(list), i, i+1)
+		list, _ := c[key].([]any)
+		if at := entryAt(len(list), i, func(j int) bool { return list[j] == nil }); at >= 0 {
+			c[key] = slices.Delete(slices.Clone(list), at, at+1)
 		}
 	})
 	return nil
