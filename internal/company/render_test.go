@@ -150,3 +150,45 @@ func TestRenderRefusesABadPlaceholderInATemplate(t *testing.T) {
 		}
 	}
 }
+
+// The holder's block applies to a holder, and blocks apply in name order.
+func TestRenderAppliesTheHolderBlockInNameOrder(t *testing.T) {
+	in := withRecipe(Recipe{
+		Adapter: "claude", Args: []string{"--base"},
+		Params: map[string]Param{"cue": {Type: "bool"}, "aux": {Type: "bool"}},
+		When: map[string]When{
+			"cue": {Args: []string{"--cue"}},
+			"aux": {Args: []string{"--aux"}},
+		},
+		Holder:    &When{Env: map[string]string{"HUB": "{var:bus.domain}"}, Args: []string{"--holder"}},
+		NonHolder: &When{Unset: []string{"HUB"}},
+	})
+	in.Params = map[string]string{"cue": "true", "aux": "true"}
+	in.GlobalHolder = true
+	got, err := Render(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"--base", "--aux", "--cue", "--holder"}; !reflect.DeepEqual(got.Args, want) {
+		t.Errorf("args = %q, want %q", got.Args, want)
+	}
+	if got.Env["HUB"] != "hub-{role}" || len(got.Unset) != 0 {
+		t.Errorf("env = %v unset = %v, want the holder's block and nothing unset", got.Env, got.Unset)
+	}
+}
+
+func TestRenderRefusesAServerWithNoCommandAndAnOddPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name, part string
+		recipe     Recipe
+	}{
+		{"a server with no command", "mcp.bus.command", Recipe{Adapter: "claude", MCP: map[string]MCPServer{"bus": {}}}},
+		{"a part listed twice", "prompt", Recipe{Adapter: "claude", Prompt: []string{"definition", "definition"}}},
+		{"an empty list", "does not list definition", Recipe{Adapter: "claude", Prompt: []string{}}},
+	} {
+		got, err := Render(withRecipe(tc.recipe))
+		if err == nil || !strings.Contains(err.Error(), tc.part) {
+			t.Errorf("%s: got %+v, %v, want a refusal holding %q", tc.name, got, err, tc.part)
+		}
+	}
+}
