@@ -214,6 +214,9 @@ marvel config list                                   # list configured clusters
 marvel config current                                # show the current cluster
 marvel config use-cluster <name>                     # switch the current cluster
 marvel config remove-cluster <name>                  # remove a cluster
+marvel config companies add <path>                   # a library folder (also remove, accept, drop, spawn-log, list)
+marvel config tools set <name> <path>                # a program a recipe may ask for
+marvel config vars set <var> <value>                 # a host value a recipe reads
 
 # SSH keys (client auth to a daemon)
 marvel keys generate                                 # generate a client keypair

@@ -126,7 +126,7 @@ scope = "marvel"                                  # a parameter, not a role
 
 What this version does, ahead of the rest of this page. A role with a `definition` has its team's libraries resolved, hashed and compared with the host's accepted list, then checked as [company-recipe-schema.md](company-recipe-schema.md) lists. A role that passes is started from the checked bytes. A role that fails is not started: it must never start without the text it names. A role with no `definition` starts as before, also when its team's pin is broken.
 
-The client config holds these. No command writes them yet.
+The client config holds these. `marvel config companies add|remove|accept|drop|spawn-log|list`, `marvel config tools set|list` and `marvel config vars set|list` write and show them. A change keeps the file's other settings and comments (blank lines may move) and replaces the file whole. `add-cluster`, `repoint`, `use-cluster` and `remove-cluster` do not take these commands' lock, so one of them run at the same moment can lose one of the two writes. `accept` compares the hash with an installed copy and says when there is none to compare; it refuses a second hash for a version already listed. Neither `add` nor anything else here refuses a root that overlaps a `marvel cp` jail yet. There is no command to unset a tool or a var.
 
 ```yaml
 companies:
@@ -165,6 +165,8 @@ companies:
 | `marvel work` / `apply` | refuses a missing pin, an ambiguous name, a hash mismatch, a writable version or a retired definition |
 | `marvel doctor` | reports root and working-copy problems, read-only |
 | `marvel config companies add|remove <path>` | sets the roots by command |
+| `marvel config companies accept|drop <name> <version> <hash>` | sets the accepted list |
+| `marvel config companies spawn-log [<path>]`, `marvel config tools set <name> <path>`, `marvel config vars set <var> <value>` | the other host settings a start reads; each group has `list` |
 | `marvel company export builtin <dir>` | writes the builtin out to a path the user names, for forking into a new master |
 
 marvel writes reference copies only in its own store, and only the builtin. It has no `install`, `fetch` or `activate` for outside content: another library comes from an installer that owns its own store (sideshow `docs/marvel-company-target.md`). Unpacking a tree into a root by hand is not a supported install; such a tree has no owning tool, and on a host using E2 the owner cannot write the store anyway.

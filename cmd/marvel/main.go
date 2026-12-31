@@ -2816,6 +2816,8 @@ func configCmd() *cobra.Command {
 		Short: "Manage marvel cluster configuration",
 	}
 
+	cmd.AddCommand(configCompaniesCmds()...)
+
 	cmd.AddCommand(&cobra.Command{
 		Use:   "tmux-server",
 		Short: "Print the tmux server name this HOME's daemon uses",

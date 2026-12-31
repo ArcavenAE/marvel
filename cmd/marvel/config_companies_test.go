@@ -421,3 +421,13 @@ func TestAWrongVerbIsAnError(t *testing.T) {
 	mustRefuse(t, path, "sett", "tools", "sett", "a", "/b")
 	mustRefuse(t, path, "sett", "vars", "sett", "a", "b")
 }
+
+func TestNamesAndAbsentEntriesAreRefused(t *testing.T) {
+	_, path := configHome(t, plainConfig)
+	h := strings.Repeat("e5", 32)
+	mustRefuse(t, path, "a/b", "companies", "accept", "a/b", "v1", h)
+	mustRefuse(t, path, "current", "companies", "accept", "acme-roles", "current", h)
+	mustRefuse(t, path, "needs a name", "vars", "set", "", "x")
+	mustRefuse(t, path, "/opt/x", "tools", "set", "", "/opt/x")
+	mustRefuse(t, path, "not on the accepted list", "companies", "drop", "acme-roles", "v1", h)
+}

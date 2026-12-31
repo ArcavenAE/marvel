@@ -596,6 +596,7 @@ marvel exposure add|end <workspace/team> <role> <fn>    # record that a slot rea
 marvel exposure void <workspace/team> <role> <fn> --reason W   # local socket only: stop counting a wrong record, delete nothing
 marvel inject <session-key> [text] [--key <key>]     # send keystrokes to a pane (--key presses a key, text is literal)
 marvel config <add-cluster|repoint|list|current|use-cluster|remove-cluster>   # named-cluster config (repoint moves a cluster to a new address when its host key matches the recorded one)
+marvel config <companies|tools|vars> <verb>           # host settings a library start reads
 marvel keys <generate|show|list|trust|authorize|authorized|revoke|doctor>  # SSH client keys
 marvel version                                       # print version and channel
 marvel upgrade                                        # self-upgrade

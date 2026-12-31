@@ -1299,7 +1299,8 @@ func (c *Config) Validate() error {
 	return errors.Join(errs...)
 }
 
-// Save writes the config to config.yaml in the layout root.
+// Save writes the config to config.yaml in the layout root, whole or not at
+// all.
 func Save(cfg *Config) error {
 	path, err := configPath()
 	if err != nil {
@@ -1316,7 +1317,7 @@ func Save(cfg *Config) error {
 		return fmt.Errorf("marshal config: %w", err)
 	}
 
-	return os.WriteFile(path, data, 0o600)
+	return writeWhole(path, data)
 }
 
 // defaultConfig returns the config for a fresh install — just the local

@@ -190,8 +190,8 @@ A string value may carry a closed set of placeholders, and nothing else is expan
 
 - `{role}`, `{team}`, `{workspace}`, `{session}`: the launch's own names.
 - `{param:<name>}`: a declared parameter, from the role's `params`.
-- `{var:<name>}`: a host value, set with `marvel config vars set` (new, not built).
-- `tool:<name>`: valid only as a whole `command` value or the first element of a command list. It resolves from marvel's config (`marvel config tools set <name> <path>`, new, not built), so a recipe holds no host path. A placeholder after `tool:` is refused when the recipe is read, and a parameter name may not begin with `global.`. Every configured tool path joins the write-deny set a seat runs under (companies.md, E1).
+- `{var:<name>}`: a host value, set with `marvel config vars set`.
+- `tool:<name>`: valid only as a whole `command` value or the first element of a command list. It resolves from marvel's config (`marvel config tools set <name> <path>`), so a recipe holds no host path. A placeholder after `tool:` is refused when the recipe is read, and a parameter name may not begin with `global.`. Every configured tool path joins the write-deny set a seat runs under (companies.md, E1).
 
 An unknown placeholder is refused when the recipe is read, naming the key. A parameter used but not declared is refused the same way. Declared parameters with a `pattern` are checked at launch, and a value that fails is refused naming the field, never echoing the value.
 
