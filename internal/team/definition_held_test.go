@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/events"
 )
 
 // marvel checks a role's definition and does not yet apply it, so a running
@@ -182,4 +183,82 @@ func TestAWakeDoesNotWaitForARoleWithADefinition(t *testing.T) {
 	if got := f.held().Hibernate; got != nil {
 		t.Errorf("hibernate mark = %+v, want it cleared", got)
 	}
+	for _, e := range f.ring.Snapshot(events.Filter{}, 100) {
+		if strings.Contains(e.Message, "unknown keys") {
+			t.Errorf("the wake reports %q, want no word of unknown keys", e.Message)
+		}
+	}
+}
+
+// A scheduled role with a definition starts no run, so it never reaches the
+// library check. One event says why.
+func TestAScheduledRoleWithADefinitionIsReportedOnce(t *testing.T) {
+	f, _ := definitionFixture(t, "def-sched-event", scheduledRole(1), 0)
+	for i := 0; i < 3; i++ {
+		f.ctrl.ReconcileOnce()
+	}
+	var said []string
+	for _, e := range f.ring.Snapshot(events.Filter{}, 100) {
+		if e.Kind == events.KindRoleHeld {
+			said = append(said, e.Message)
+		}
+	}
+	if len(said) != 1 || !strings.Contains(said[0], "definition") {
+		t.Errorf("%s events = %q over 3 ticks, want one that names the definition", events.KindRoleHeld, said)
+	}
+}
+
+// A standing pair is counted as one seat, so scaling to zero has to end both
+// and drop the record.
+func TestScalingARoleWithADefinitionToZeroEndsAStandingPair(t *testing.T) {
+	f, seats := definitionFixture(t, "def-pair-zero", maxAgeRole(""), 2)
+	pair := api.Replacement{
+		Predecessor: seats[0].Key(), Successor: seats[1].Key(), Role: testShiftRole,
+		Cause: api.ShiftTriggerMaxAge, StartedAt: f.clock.Now().Add(-time.Minute),
+	}
+	f.update(func(tm *api.Team) {
+		tm.Replacements = map[string]api.Replacement{pair.Predecessor: pair}
+		tm.Roles[0].Replicas = 0
+	})
+	for i := 0; i < 4; i++ {
+		f.ctrl.ReconcileOnce()
+		f.clock.Advance(time.Minute)
+	}
+	if rows := f.store.ListSessionsByTeamRole("def-pair-zero", "squad", testShiftRole); len(rows) != 0 {
+		t.Errorf("scaled to 0: %d seats left, want none", len(rows))
+	}
+	if got := f.held().Replacements; len(got) != 0 {
+		t.Errorf("replacements = %v, want the record gone", got)
+	}
+}
+
+// The smaller paths that treat a role with a definition as a held one.
+func TestOtherHeldPathsCoverARoleWithADefinition(t *testing.T) {
+	f, seats := definitionFixture(t, "def-others", maxAgeRole(""), 2)
+	f.update(func(tm *api.Team) {
+		tm.Replacements = map[string]api.Replacement{seats[0].Key(): {
+			Predecessor: seats[0].Key(), Successor: seats[1].Key(), Role: testShiftRole,
+			Cause: api.ShiftTriggerMaxAge, StartedAt: f.clock.Now(),
+		}}
+		tm.Hibernate = &api.HibernateMark{State: api.HibernateWaking, Since: listEpoch, Mode: api.HibernateModeHandoff}
+	})
+	tm := f.held()
+	t.Run("a standing pair blocks no other role", func(t *testing.T) {
+		if why, blocked := ReplacementRefusal(&tm); blocked {
+			t.Errorf("replacement refusal = %q, want none", why)
+		}
+	})
+	t.Run("a prune takes the pair", func(t *testing.T) {
+		pruning := f.held()
+		pruning.Pruning = &api.TeamPruning{}
+		if got, _ := collapseReplacements(&pruning, testShiftRole, seats); len(got) != 2 {
+			t.Errorf("rows = %d, want both seats of the pair", len(got))
+		}
+	})
+	t.Run("a hibernate ends none of its seats", func(t *testing.T) {
+		workers, supervisors := f.ctrl.coveredRoles(&tm)
+		if len(workers)+len(supervisors) != 0 {
+			t.Errorf("covered roles = %d, want none", len(workers)+len(supervisors))
+		}
+	})
 }
