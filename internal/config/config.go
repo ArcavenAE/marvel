@@ -243,6 +243,7 @@ func isLocalSocket(addr string) bool {
 
 // Config is the top-level marvel client configuration.
 type Config struct {
+	Companies      Companies `yaml:"-"`
 	Clusters       []Cluster `yaml:"clusters"`
 	CurrentCluster string    `yaml:"current_cluster"`
 	// Watchdog tunes the harness-state watchdog
@@ -1578,4 +1579,19 @@ func (c *Cluster) ResumeOnBootWindow() (time.Duration, error) {
 		return 0, fmt.Errorf("resume_on_boot_within %q is not a positive duration", raw)
 	}
 	return d, nil
+}
+
+// Companies is the companies section of the client config: where installed
+// libraries are read from, and which of them a role may use.
+type Companies struct {
+	Roots    []string          `yaml:"roots,omitempty"`
+	Accepted []AcceptedLibrary `yaml:"accepted,omitempty"`
+	Extra    map[string]any    `yaml:",inline"`
+}
+
+// AcceptedLibrary is one entry of the accepted list.
+type AcceptedLibrary struct {
+	Name    string `yaml:"name"`
+	Version string `yaml:"version"`
+	Hash    string `yaml:"hash"`
 }

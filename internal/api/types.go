@@ -1068,6 +1068,11 @@ type Role struct {
 	// Cadence is the periodic prompts this interactive role declares
 	// (docs/design/declared-cadence.md V1). Set only by applying a manifest.
 	Cadence []Cadence `toml:"-"`
+	// The library keys, empty on anything that names no definition.
+	Definition    string         `toml:"definition,omitempty"`
+	Recipe        string         `toml:"recipe,omitempty"`
+	Params        map[string]any `toml:"params,omitempty"`
+	AllowProposal bool           `toml:"allow_proposal,omitempty"`
 }
 
 // ShiftTriggerContextPressure shifts a role before its context occupancy
@@ -1513,6 +1518,9 @@ type Team struct {
 	// ShiftRequests, so a restart inside the window resumes each one.
 	HibernateRequests map[string]ShiftRequest `toml:"-"`
 	CreatedAt         time.Time
+	// The library keys, empty on anything that names no definition.
+	Company string `toml:"company,omitempty"`
+	Recipes string `toml:"recipes,omitempty"`
 }
 
 // RetireRequest is one seat's pending retirement: when it was asked, for how

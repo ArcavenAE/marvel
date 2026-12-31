@@ -105,7 +105,10 @@ type ManifestWorkspace struct {
 
 // ManifestTeam is a team section of a manifest.
 type ManifestTeam struct {
-	Name string `toml:"name" yaml:"name"`
+	// Company and Recipes name the libraries the team draws its roles from.
+	Company string `toml:"company,omitempty" yaml:"company,omitempty"`
+	Recipes string `toml:"recipes,omitempty" yaml:"recipes,omitempty"`
+	Name    string `toml:"name" yaml:"name"`
 	// WorkDir is where the team's sessions run unless a role declares its
 	// own. Relative values resolve against workspace.root only.
 	WorkDir string          `toml:"workdir,omitempty" yaml:"workdir,omitempty"`
@@ -157,6 +160,11 @@ func (b *ManifestBudget) Budget() Budget {
 // ManifestRole is a role section within a team.
 // Name is the job function. Persona and Identity are the costume and lens.
 type ManifestRole struct {
+	// Definition, Recipe, Params and AllowProposal are the role's library keys.
+	Definition    string         `toml:"definition,omitempty" yaml:"definition,omitempty"`
+	Recipe        string         `toml:"recipe,omitempty" yaml:"recipe,omitempty"`
+	Params        map[string]any `toml:"params,omitempty" yaml:"params,omitempty"`
+	AllowProposal bool           `toml:"allow_proposal,omitempty" yaml:"allow_proposal,omitempty"`
 	// SettingsSources declares which settings sources a bare claude seat
 	// loads, from user, project and local. Omitted, every source loads, as
 	// before this key existed.

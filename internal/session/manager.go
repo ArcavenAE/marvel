@@ -82,6 +82,9 @@ type Manager struct {
 	// SecretNote. A nil gate waits for nothing.
 	SpawnGate func() string
 	NetMounts func() []string
+	// Libraries is what the library check reads: the roots, this marvel's
+	// version and the accepted list. The daemon supplies it.
+	Libraries LibraryHost
 
 	// roleReader replaces the store read that answers which role a session is
 	// and whether it names a sandbox profile; nil means the store. A seam for
