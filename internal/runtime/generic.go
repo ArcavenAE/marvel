@@ -3,6 +3,8 @@ package runtime
 import (
 	"fmt"
 	"strings"
+
+	"github.com/arcavenae/marvel/internal/seatenv"
 )
 
 // Generic is the fallback adapter for any CLI that accepts a prompt on
@@ -14,15 +16,16 @@ type Generic struct{}
 // seatHomeEnv names the private directory marvel made for a plain command
 // under a sandbox profile. The command needs no variable to run; this is how it
 // finds the directory the profile's SESSION_DIR names.
-const seatHomeEnv = "MARVEL_SEAT_HOME"
+const seatHomeEnv = seatenv.SeatHome
 
 // SessionHome gives a plain command under a sandbox profile a private
 // directory, because the profile's write rule is stated for SESSION_DIR and a
 // command with no harness has no home of its own to state (marvel#1741). With
-// no profile there is nothing to state and no directory is made. marvel puts
-// nothing in it, but it is derived from the session name, so a later launch
-// under that name finds what an earlier one left unless the earlier session was
-// removed for good. HOME is left as it is.
+// no profile there is nothing to state and no directory is made. The directory
+// is derived from the session name and is not cleared, so a later launch under
+// that name finds what an earlier one left. A profile that names
+// DIRECTOR_MCP_BIN has a director state folder made in it. HOME is left as it
+// is.
 func (g *Generic) SessionHome(ctx *LaunchContext) (SessionHomeSpec, bool) {
 	if ctx.SandboxProfile == "" {
 		return SessionHomeSpec{}, false

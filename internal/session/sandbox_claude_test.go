@@ -32,6 +32,9 @@ func TestAClaudeSeatUnderARoleProfileStartsAndKeepsItsSession(t *testing.T) {
 	if !r.waitRan(t) {
 		t.Fatal("the claude seat never ran behind sandbox-exec")
 	}
+	if sess.HarnessHome != "" {
+		t.Errorf("a claude seat was given a private home: %s", sess.HarnessHome)
+	}
 	if _, err := r.store.GetSession(sess.Key()); err != nil {
 		t.Fatalf("the session was deleted: %v", err)
 	}

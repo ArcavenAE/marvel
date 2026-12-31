@@ -687,6 +687,11 @@ func (d *Driver) NewPaneAt(session, command, title, dir string, envs map[string]
 	if len(d.unset) > 0 || len(d.secretNames) > 0 {
 		prefix = seatEnvPrefixFor(append(append([]string(nil), d.unset...), d.secretNames...))
 	}
+	// The seat home is on the built-in list. The one this launch sets above
+	// stays; a seat_env.unset of the name still applies.
+	if _, own := envs[seatenv.SeatHome]; own {
+		prefix = strings.Replace(prefix, " -u "+seatenv.SeatHome+" ", " ", 1)
+	}
 	args = append(args, prefix+command)
 
 	out, err := d.cmd(args...).CombinedOutput()
