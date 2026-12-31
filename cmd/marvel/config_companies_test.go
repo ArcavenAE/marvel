@@ -542,7 +542,7 @@ func TestAcceptRefusesANameHeldInTwoFolders(t *testing.T) {
 func TestAcceptDoesNotTakeALinkedCompanyFile(t *testing.T) {
 	home, _ := configHome(t, plainConfig)
 	root := filepath.Join(home, "libs")
-	toml := filepath.Join(library(t, root, "acme", "v1"), "company.toml")
+	toml := filepath.Join(library(t, root, "beta", "v1"), "company.toml")
 	real := filepath.Join(home, "elsewhere.toml")
 	if err := os.Rename(toml, real); err != nil {
 		t.Fatal(err)
@@ -550,8 +550,10 @@ func TestAcceptDoesNotTakeALinkedCompanyFile(t *testing.T) {
 	if err := os.Symlink(real, toml); err != nil {
 		t.Fatal(err)
 	}
+	// A second version keeps the name held, so only v1's link decides.
+	library(t, root, "beta", "v2")
 	mustRun(t, "companies", "add", root)
-	out := mustRun(t, "companies", "accept", "acme", "v1", strings.Repeat("9", 64))
+	out := mustRun(t, "companies", "accept", "beta", "v1", strings.Repeat("9", 64))
 	if !strings.Contains(out, "was not checked") {
 		t.Errorf("a version a start would not read was compared: %q", out)
 	}
