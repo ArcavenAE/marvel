@@ -125,6 +125,10 @@ func singleElement(s string) bool {
 	return s != "" && s != "." && s != ".." && !strings.ContainsRune(s, '/')
 }
 
+// Versions lists the versions of one library that a start reads in nameDir,
+// the folder a root holds under the library's name.
+func Versions(nameDir string) map[string]bool { return listVersions(nameDir) }
+
 // listVersions lists the version directories of one name under a root. The name
 // directory must itself be a real directory. A version is a real directory, not
 // a dot name and not current, that holds a regular file company.toml.

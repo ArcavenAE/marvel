@@ -7,6 +7,7 @@ import (
 
 	"github.com/arcavenae/marvel/internal/buildversion"
 	"github.com/arcavenae/marvel/internal/config"
+	"github.com/arcavenae/marvel/internal/session"
 )
 
 // libraryHost is what a library check reads on this host. It loads the client
@@ -38,8 +39,8 @@ func (h libraryHost) Accepted() ([]config.AcceptedLibrary, error) {
 	return c.Accepted, nil
 }
 
-// Tool and Var read the client config; no command sets either yet. A tool
-// counts only as an absolute path.
+// Tool and Var read the client config, which `marvel config tools set` and
+// `marvel config vars set` write. A tool counts only as an absolute path.
 func (h libraryHost) Tool(name string) (string, bool) {
 	c, err := h.companies()
 	path := c.Tools[name]
@@ -61,3 +62,7 @@ func (h libraryHost) SpawnLog() (string, error) {
 }
 
 func (libraryHost) MarvelVersion() string { return buildversion.Version() }
+
+// NewLibraryHost is what the daemon hands the session manager to read the
+// host settings a library start needs.
+func NewLibraryHost() session.LibraryHost { return libraryHost{} }

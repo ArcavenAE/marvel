@@ -44,10 +44,10 @@ A reference copy is installed from the master at a version. A working copy is de
 - marvel reads reference copies from **company roots**, each laid out `<root>/<name>/<version>/`.
 - **marvel's own store** is `~/.local/share/marvel/companies`. marvel writes only one thing there: the **builtin** company, which it embeds in the binary as it already embeds `marvel example`. At daemon start it materializes the builtin as `builtin/<marvel version>/` if that version is absent, by the same staged, read-only, no-replace steps an installer uses. That is not an install of outside content: the bytes come from marvel's own binary. The name `builtin` is reserved in every other root.
 - **Other roots** come from the config key `companies.roots`, set with `marvel config companies add|remove <path>` (never by hand-editing `~/.marvel`). A root belongs to the tool that writes it. The sideshow store is the expected one.
-- Roots are read from config, never from the environment, so a daemon started by launchd or systemd resolves the same paths as a shell. marvel reads the key **at each apply and each launch**, so an added or removed root applies to the next one, with no restart. A running session is not affected.
+- Roots are read from config, never from the environment, so a daemon started by launchd or systemd resolves the same paths as a shell. marvel reads the key **each time it checks or starts a team from a library**, so an added or removed root applies to the next one, with no restart. A running session is not affected.
 - **What marvel skips:** any entry whose name starts with `.` (an installer's staging and lock files), any `<version>` without a `company.toml`, and any `<name>` with no such version. A root can therefore be a general package store holding other content.
 - **Ambiguity:** a name held in two roots is refused, for an exact pin and for a name-only pin alike, naming both roots. marvel never picks one.
-- marvel refuses a root that is inside, or contains, a `marvel cp` jail (`docs/design/marvel-cp.md`), so the file channel can never write a reference copy. The same set of paths, read the same way, is the one `marvel cp` refuses.
+- Planned, not built: marvel is to refuse a root that is inside, or contains, a `marvel cp` jail (`docs/design/marvel-cp.md`), so that the file channel can never write a reference copy, reading the same set of paths, the same way, as `marvel cp` refuses.
 
 ### Layout of a version
 
@@ -126,7 +126,7 @@ scope = "marvel"                                  # a parameter, not a role
 
 What this version does, ahead of the rest of this page. A role with a `definition` has its team's libraries resolved, hashed and compared with the host's accepted list, then checked as [company-recipe-schema.md](company-recipe-schema.md) lists. A role that passes is started from the checked bytes. A role that fails is not started: it must never start without the text it names. A role with no `definition` starts as before, also when its team's pin is broken.
 
-The client config holds these. No command writes them yet.
+The client config holds these. `marvel config companies add|remove|accept|drop|spawn-log|list`, `marvel config tools set|list` and `marvel config vars set|list` write and show them. A change by these new commands keeps the file's other settings and comments (blank lines may move). They refuse a file that holds a second document or only comments, and they refuse to change a key a YAML merge supplies or an anchored value; `remove` and `drop` take out an anchored entry when nothing else uses its anchor. The older commands that write the file (`add-cluster`, `use-cluster`, `remove-cluster`, `repoint`) do none of that: they write the file anew, so comments and any second document are dropped, and merged keys and aliases are written out as plain values. Every command that writes the file replaces it whole, needs its folder writable, refuses a config that is read-only or belongs to another user, and takes one lock, so two run at once lose neither change; it waits five seconds for the lock and then refuses, naming the lock file. `accept` compares the hash with an installed copy and says when there is none to compare; it refuses a second hash for a version already listed. There is no command to unset a tool, a var or the spawn log.
 
 ```yaml
 companies:
@@ -165,6 +165,8 @@ companies:
 | `marvel work` / `apply` | refuses a missing pin, an ambiguous name, a hash mismatch, a writable version or a retired definition |
 | `marvel doctor` | reports root and working-copy problems, read-only |
 | `marvel config companies add|remove <path>` | sets the roots by command |
+| `marvel config companies accept|drop <name> <version> <hash>` | sets the accepted list |
+| `marvel config companies spawn-log [<path>]`, `marvel config tools set <name> <path>`, `marvel config vars set <var> <value>` | the other host settings a start reads; each group has `list` |
 | `marvel company export builtin <dir>` | writes the builtin out to a path the user names, for forking into a new master |
 
 marvel writes reference copies only in its own store, and only the builtin. It has no `install`, `fetch` or `activate` for outside content: another library comes from an installer that owns its own store (sideshow `docs/marvel-company-target.md`). Unpacking a tree into a root by hand is not a supported install; such a tree has no owning tool, and on a host using E2 the owner cannot write the store anyway.
