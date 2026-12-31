@@ -104,10 +104,14 @@ border = "sha256:%s"
 type refusingDriver struct {
 	*fake.Driver
 	refuse atomic.Bool
+	down   atomic.Bool
 }
 
 // NewSession accepts a session that exists, as the tmux driver does.
 func (d *refusingDriver) NewSession(name string) error {
+	if d.down.Load() {
+		return errors.New("tmux did not answer")
+	}
 	if names, err := d.ListSessions(); err == nil && slices.Contains(names, name) {
 		return nil
 	}
@@ -236,7 +240,8 @@ func TestAFailedStartKeepsTheOldSeat(t *testing.T) {
 			dir := t.TempDir()
 			f.host.set(func() { f.host.spawnLog = dir })
 		},
-		"tmux": func(_ *testing.T, f *restartFixture) { f.driver.refuse.Store(true) },
+		"tmux":         func(_ *testing.T, f *restartFixture) { f.driver.refuse.Store(true) },
+		"tmux session": func(_ *testing.T, f *restartFixture) { f.driver.down.Store(true) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, seats := startedDefinition(t, 1)
