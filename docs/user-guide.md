@@ -1287,9 +1287,13 @@ when it starts, again once per `cooldown` while it lasts, and
 
 `failover.no-target-stuck` is a warning for a policy that has held as
 `no-target` for 30 minutes while a metered target has no reading, or only a
-stale one. It is sent once, and again only after the hold has ended and
-started over. Any other decision ends it. A daemon restart starts the 30
-minutes again. A primary with no reading holds as `no-reading` and sends none.
+stale one. It is sent once, and again only after the stretch has ended and
+started over. The stretch ends when no metered target is refused for want of a reading,
+even if the hold stays `no-target`, and when the decision becomes anything else
+except `stale` or `no-reading`. Those two are about the current account's
+reading: they neither end the stretch nor send the warning, and the time they
+take counts toward the 30 minutes. A daemon restart starts the 30 minutes
+again. A primary that was never read sends none.
 
 Two files per policy under `~/.marvel/failover/<workspace>/<policy>/` survive a
 restart. `decisions.jsonl` gets a line when the decision, its reason, its

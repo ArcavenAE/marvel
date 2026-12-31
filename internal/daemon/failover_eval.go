@@ -444,7 +444,7 @@ func (e *failoverEvaluator) observe(em events.Emitter, p api.Failover, on string
 		}
 	}
 
-	e.stuck(em, p, st, rec, len(dec.Unread) > 0, now)
+	e.stuck(em, p, st, rec, dec, now)
 
 	ev := &api.FailoverEvaluation{
 		At: now, Decision: rec.Decision, Detail: rec.Detail, On: on, From: rec.From, To: rec.To,
@@ -457,10 +457,14 @@ func (e *failoverEvaluator) observe(em events.Emitter, p api.Failover, on string
 }
 
 // stuck says once per stretch that a policy has wanted to move for
-// failoverStuckAfter and could not read a target. Any evaluation without that
-// hold ends the stretch.
-func (e *failoverEvaluator) stuck(em events.Emitter, p api.Failover, st *failoverPolicyState, r api.FailoverRecord, unread bool, now time.Time) {
-	if !unread {
+// failoverStuckAfter and could not read a target. A stale or missing reading
+// of the current account says nothing about the targets, so it leaves the
+// stretch as it was; any other evaluation without an unread target ends it.
+func (e *failoverEvaluator) stuck(em events.Emitter, p api.Failover, st *failoverPolicyState, r api.FailoverRecord, dec api.FailoverDecision, now time.Time) {
+	if dec.Kind == api.DecisionHold && (dec.Reason == "stale" || dec.Reason == "no-reading") {
+		return
+	}
+	if len(dec.Unread) == 0 {
 		st.stuckSince, st.stuckSaid = time.Time{}, false
 		return
 	}
