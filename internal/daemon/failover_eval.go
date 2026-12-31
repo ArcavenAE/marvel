@@ -249,7 +249,7 @@ func (e *failoverEvaluator) keep(p api.Failover, st *failoverPolicyState, r api.
 }
 
 // observe takes one decision of an enabled policy: it keeps it, logs a change
-// or an hour without a line, and says a proposal once on entering it and again once per cooldown.
+// or an hour without a line (or a clock set back past the last line), and says a proposal once on entering it and again once per cooldown.
 func (e *failoverEvaluator) observe(em events.Emitter, p api.Failover, on string, dec api.FailoverDecision, now time.Time) {
 	st := e.state(p)
 	e.flush(p, st)
@@ -257,7 +257,7 @@ func (e *failoverEvaluator) observe(em events.Emitter, p api.Failover, on string
 		At: now, Decision: dec.String(), Detail: dec.Detail, Mode: p.Mode, On: on,
 		From: dec.From, To: dec.To, Percent: dec.Percent, ReadAt: dec.ReadAt, ResetsAt: dec.ResetsAt,
 	}
-	if n := len(st.recent); n == 0 || !sameFailoverDecision(st.recent[n-1], rec) || now.Sub(st.lastAt) > failoverRepeatAfter {
+	if n := len(st.recent); n == 0 || !sameFailoverDecision(st.recent[n-1], rec) || now.Sub(st.lastAt) > failoverRepeatAfter || now.Before(st.lastAt) {
 		e.keep(p, st, rec)
 	}
 
