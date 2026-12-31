@@ -1747,6 +1747,15 @@ func (m *Manager) Create(sess *api.Session) error {
 	// See ArcavenAE/marvel#9.
 	log.Printf("session %s exec: %s", sess.Key(), plan.command)
 
+	// An apply can change the role between the first check and here, so it
+	// is made again, and a refusal is undone as a failed spawn is.
+	if err := m.checkLibraries(sess); err != nil {
+		_ = m.store.DeleteSession(sess.Key())
+		m.sweepBackendOverlay(*sess)
+		m.teardownViews(sess.Key())
+		return err
+	}
+
 	inst := runtime.NewTmuxInstance(runtime.TmuxConfig{
 		Panes:       m.driver,
 		TmuxSession: tmuxSess,
@@ -3774,6 +3783,12 @@ func (m *Manager) ClearPlacementRefusal(workspace, team, role string) {
 	delete(m.refused, key+sandboxRefusalSuffix)
 	delete(m.refused, key+harnessHomeRefusalSuffix)
 	delete(m.refused, key+privateDirRefusalSuffix)
+	delete(m.refused, key+libraryRefusalSuffix)
+	// A check still running writes into the state dropped here, which nothing
+	// reads again.
+	m.libraryMu.Lock()
+	defer m.libraryMu.Unlock()
+	delete(m.libraryChecks, key)
 }
 
 func (m *Manager) now() time.Time {

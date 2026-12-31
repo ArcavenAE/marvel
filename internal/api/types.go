@@ -1072,10 +1072,10 @@ type Role struct {
 	// (docs/design/declared-cadence.md V1). Set only by applying a manifest.
 	Cadence []Cadence `toml:"-"`
 	// The library keys, empty on anything that names no definition.
-	Definition    string         `toml:"definition,omitempty"`
-	Recipe        string         `toml:"recipe,omitempty"`
-	Params        map[string]any `toml:"params,omitempty"`
-	AllowProposal bool           `toml:"allow_proposal,omitempty"`
+	Definition    string         `toml:"definition,omitempty" json:",omitempty"`
+	Recipe        string         `toml:"recipe,omitempty" json:",omitempty"`
+	Params        map[string]any `toml:"params,omitempty" json:",omitempty"`
+	AllowProposal bool           `toml:"allow_proposal,omitempty" json:",omitempty"`
 }
 
 // ShiftTriggerContextPressure shifts a role before its context occupancy
@@ -1522,8 +1522,8 @@ type Team struct {
 	HibernateRequests map[string]ShiftRequest `toml:"-"`
 	CreatedAt         time.Time
 	// The library keys, empty on anything that names no definition.
-	Company string `toml:"company,omitempty"`
-	Recipes string `toml:"recipes,omitempty"`
+	Company string `toml:"company,omitempty" json:",omitempty"`
+	Recipes string `toml:"recipes,omitempty" json:",omitempty"`
 }
 
 // RetireRequest is one seat's pending retirement: when it was asked, for how

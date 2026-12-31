@@ -53,7 +53,7 @@ func (c *Controller) stepScheduleClock(t *api.Team, role *api.Role, now time.Tim
 		return
 	}
 	// A held role's clock starts nothing and replaces no run.
-	if heldForKeys(role) {
+	if cannotStartAgain(role) {
 		return
 	}
 	key := t.Workspace + "/" + t.Name + "/" + role.Name

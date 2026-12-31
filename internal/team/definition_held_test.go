@@ -220,7 +220,8 @@ func TestScalingARoleWithADefinitionToZeroEndsAStandingPair(t *testing.T) {
 		tm.Replacements = map[string]api.Replacement{pair.Predecessor: pair}
 		tm.Roles[0].Replicas = 0
 	})
-	for i := 0; i < 4; i++ {
+	// Scaling down asks each seat for a handoff, so the ticks run past the window.
+	for i := 0; i < 6; i++ {
 		f.ctrl.ReconcileOnce()
 		f.clock.Advance(time.Minute)
 	}
@@ -261,4 +262,22 @@ func TestOtherHeldPathsCoverARoleWithADefinition(t *testing.T) {
 			t.Errorf("covered roles = %d, want none", len(workers)+len(supervisors))
 		}
 	})
+}
+
+// The manager refuses a launch whose role was removed while it was checked, and
+// it knows the launch wanted a definition only if the session says so.
+func TestASessionTheReconcilerAsksForCarriesItsRolesDefinition(t *testing.T) {
+	role := maxAgeRole("")
+	role.Shift = nil
+	role.Definition = testDefinition
+	f := newListFixture(t, "def-carry", role)
+	var asked []string
+	f.ctrl.seats.spawn = func(s *api.Session) error {
+		asked = append(asked, s.Definition)
+		return nil
+	}
+	f.ctrl.ReconcileOnce()
+	if len(asked) != 1 || asked[0] != testDefinition {
+		t.Errorf("definitions asked for = %q, want one %q", asked, testDefinition)
+	}
 }

@@ -2,6 +2,7 @@ package session
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strconv"
@@ -68,13 +69,23 @@ func (m *Manager) checkLibraries(sess *api.Session) error {
 	if err == nil {
 		i = slices.IndexFunc(team.Roles, func(r api.Role) bool { return r.Name == sess.Role })
 	}
+	// A launch asked for a definition that an apply has since removed with
+	// its role must not go on without the text.
+	if i < 0 && sess.Definition != "" {
+		return m.refuseLibrary(sess, "the role was removed while its launch was checked")
+	}
 	if i < 0 || team.Roles[i].Definition == "" {
 		m.clearLibraryRefusal(roleKey)
 		return nil
 	}
 	req := libraryRequest{team: team, role: team.Roles[i]}
-	inputs := fmt.Sprintf("%q %q %q %q %v %v", team.Company, team.Recipes, req.role.Definition,
-		req.role.Recipe, req.role.AllowProposal, req.role.Params)
+	// The check runs beside the store, so it gets maps of its own.
+	req.role.Params = maps.Clone(req.role.Params)
+	req.role.Runtime.Env = maps.Clone(req.role.Runtime.Env)
+	// %#v tells the string "true" from the boolean, and prints maps in key
+	// order.
+	inputs := fmt.Sprintf("%q %q %q %q %v %#v %#v %q", team.Company, team.Recipes, req.role.Definition,
+		req.role.Recipe, req.role.AllowProposal, req.role.Params, req.role.Runtime.Env, req.role.GlobalRole)
 
 	m.libraryMu.Lock()
 	defer m.libraryMu.Unlock()
@@ -103,7 +114,16 @@ func (m *Manager) checkLibraries(sess *api.Session) error {
 }
 
 func (m *Manager) runLibraryCheck(c *libraryCheck, req libraryRequest) {
-	verdict := m.libraryVerdict(req)
+	var verdict string
+	func() {
+		// This goroutine has no caller, so a panic here would end the daemon.
+		defer func() {
+			if p := recover(); p != nil {
+				verdict = fmt.Sprintf("the library check failed: %v", p)
+			}
+		}()
+		verdict = m.libraryVerdict(req)
+	}()
 	m.libraryMu.Lock()
 	defer m.libraryMu.Unlock()
 	c.running, c.verdict, c.at = false, verdict, m.now()
