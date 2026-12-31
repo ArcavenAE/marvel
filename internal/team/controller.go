@@ -2292,9 +2292,14 @@ func (c *Controller) restartSession(sess *api.Session, t *api.Team, role *api.Ro
 	}
 
 	saturated := role.MaxRestarts > 0 && rh.RestartCount >= role.MaxRestarts
-	if restartsByReplacement(role) && !saturated {
-		c.replaceUnhealthy(sess, t, role)
-		return
+	if restartsByReplacement(role) {
+		if !saturated {
+			c.replaceUnhealthy(sess, t, role)
+			return
+		}
+		if c.leaveToHealthPair(sess, t) {
+			return
+		}
 	}
 
 	// Saturation check: noteCrashAndBackoff refuses to record a crash

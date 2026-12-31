@@ -373,7 +373,7 @@ func (c *Controller) makeSuccessor(t *api.Team, role *api.Role, e api.Replacemen
 	// A health restart also waits while the team holds, and out the role's
 	// backoff window, so a new seat that crashes is not made again every tick.
 	if e.Cause == replaceCauseHealth && (t.Posture() == api.PostureHold ||
-		c.nowUTC().Before(c.getRoleHealth(t.Key()+"/"+role.Name).BackoffUntil)) {
+		c.nowUTC().Before(c.getRoleHealth(t.Key()+"/"+role.Name).BackoffUntil) || c.atRestartLimit(t, role)) {
 		return
 	}
 	if held, reason := c.exposureVerdict(t, role); held {
@@ -507,7 +507,6 @@ func (c *Controller) advanceReplacement(t *api.Team, role *api.Role, e api.Repla
 		case ready:
 			// D4: the predecessor went (a health restart, a crash) with a ready
 			// successor. The replacement is complete and nothing is recreated.
-			c.noteHealthRestart(t, role, e, pred)
 			c.emitSeatDrained(t, role, e, pred, replaceReasonSeatGone, "")
 			c.clearReplacement(t, e)
 		case succAlive:
@@ -570,6 +569,52 @@ func (c *Controller) noteHealthRestart(t *api.Team, role *api.Role, e api.Replac
 		Session:   e.Predecessor,
 		Message:   fmt.Sprintf("restarted as %s", e.Successor),
 	})
+}
+
+// atRestartLimit says whether the role has used up its max_restarts.
+func (c *Controller) atRestartLimit(t *api.Team, role *api.Role) bool {
+	return role.MaxRestarts > 0 && c.getRoleHealth(t.Key()+"/"+role.Name).RestartCount >= role.MaxRestarts
+}
+
+// leaveToHealthPair is asked for an unhealthy seat of a role at its restart
+// limit. It reports true while a health restart that holds the seat can still
+// finish. One with no live successor is cleared, so that marking the old seat
+// failed is not read as a failed kill, which would end it.
+func (c *Controller) leaveToHealthPair(sess *api.Session, team *api.Team) bool {
+	t, err := c.store.GetTeam(team.Key())
+	if err != nil {
+		return false
+	}
+	e, ok := replacementOf(&t, sess.Key())
+	if !ok || e.Cause != replaceCauseHealth {
+		return false
+	}
+	if e.Successor == sess.Key() {
+		return true
+	}
+	succ, err := c.store.GetSession(e.Successor)
+	if err == nil && succ.State.CountsAsAlive() {
+		return true
+	}
+	if err == nil {
+		if rerr := c.removeSeat(e.Successor); rerr != nil {
+			log.Printf("replace: %s: delete successor %s at the restart limit: %v", t.Key(), e.Successor, rerr)
+		}
+	}
+	events.Emit(c.Events, events.Event{
+		Kind:       events.KindShiftReplaceAborted,
+		Severity:   events.SeverityWarning,
+		Workspace:  t.Workspace,
+		Team:       t.Name,
+		Role:       e.Role,
+		Session:    e.Predecessor,
+		Peer:       e.Successor,
+		Generation: sess.Generation,
+		Cause:      e.Cause,
+		Message:    fmt.Sprintf("cause=%s: the role is at max_restarts; no new seat is made for %s", e.Cause, e.Predecessor),
+	})
+	c.clearReplacement(&t, e)
+	return false
 }
 
 // keepGonePredecessor has the next spawn name the seat that went, as a crash
