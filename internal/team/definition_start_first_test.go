@@ -281,6 +281,12 @@ func TestAGoodStartLeavesOnlyTheNewSeatAndTheWindowSpacesTheNext(t *testing.T) {
 	if len(rows) != 1 || rows[0].Key() != next.Key() || f.restarts() != 1 {
 		t.Errorf("seats = %v, restarts = %d, want the new seat held for its window", keysOf(rows), f.restarts())
 	}
+	// Once the window has passed the seat is restarted: it is still checked.
+	f.ctrl.now = func() time.Time { return time.Now().UTC().Add(time.Hour) }
+	f.restarted(next)
+	if n := f.restarts(); n != 2 {
+		t.Errorf("restarts counted = %d, want 2", n)
+	}
 }
 
 func TestAnUnhealthySeatOfTwoIsTheOneReplaced(t *testing.T) {
@@ -340,6 +346,9 @@ func TestNoRestartStartsOverAHold(t *testing.T) {
 		"bus gate": func(f *restartFixture, _ api.Session) func(*api.Team) {
 			f.ctrl.BusGate = func() (bool, string) { return false, "broker down" }
 			return func(*api.Team) {}
+		},
+		"held posture": func(_ *restartFixture, _ api.Session) func(*api.Team) {
+			return func(tm *api.Team) { tm.ConvergencePosture = api.PostureHold }
 		},
 		"standing replacement": func(_ *restartFixture, s api.Session) func(*api.Team) {
 			return func(tm *api.Team) {
