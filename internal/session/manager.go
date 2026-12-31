@@ -1564,7 +1564,7 @@ func (m *Manager) PrepareViews(sess *api.Session, role *api.Role) bool {
 
 // Create creates a new session: registers it in the store, ensures the tmux
 // session exists, and spawns a pane running the runtime command.
-func (m *Manager) Create(sess *api.Session) error {
+func (m *Manager) Create(sess *api.Session) (err error) {
 	if err := m.checkExposure(sess); err != nil {
 		return err
 	}
@@ -1580,8 +1580,24 @@ func (m *Manager) Create(sess *api.Session) error {
 	if err := m.checkSecretArgs(sess); err != nil {
 		return err
 	}
-	if err := m.checkLibraries(sess); err != nil {
+	pass, err := m.checkLibraries(sess)
+	if err != nil {
 		return err
+	}
+	if pass != nil {
+		// Whatever fails from here on stands for a while, so a start that
+		// cannot work is not checked and tried again on every pass.
+		defer func() {
+			if err != nil {
+				m.holdVerdict(sess, pass, err)
+			}
+		}()
+		if sess.Runtime.Command == "" {
+			sess.Runtime.Command = "claude"
+		}
+		if sess.Runtime.Name == "" {
+			sess.Runtime.Name = "claude"
+		}
 	}
 	image, inContainer, err := m.containerPlacement(sess)
 	if err != nil {
@@ -1595,6 +1611,12 @@ func (m *Manager) Create(sess *api.Session) error {
 	}
 	if err := dropBearerEnv(sess); err != nil {
 		return err
+	}
+	var definition *definitionPlan
+	if pass != nil {
+		if definition, err = m.planDefinition(sess, pass, inContainer); err != nil {
+			return m.refuseLibrary(sess, err.Error())
+		}
 	}
 	sess.State = api.SessionPending
 	sess.CreatedAt = m.now()
@@ -1619,13 +1641,29 @@ func (m *Manager) Create(sess *api.Session) error {
 
 	tmuxSess := tmuxSessionName(sess.Workspace)
 	if err := m.driver.NewSession(tmuxSess); err != nil {
+		// No pane can follow, so a kept row would count as a seat.
+		_ = m.store.DeleteSession(sess.Key())
+		m.teardownViews(sess.Key())
 		return fmt.Errorf("ensure tmux session %s: %w", tmuxSess, err)
 	}
 
 	// The home the launch is given is kept from the sweep until this returns,
 	// by which time the session record names it.
 	defer m.doneStarting(sess.Key())
-	plan := m.planLaunch(sess)
+	if definition != nil {
+		// Whatever refuses below, no file of a launch that did not happen stays.
+		defer func() {
+			if sess.State != api.SessionRunning {
+				m.sweepLaunchFiles(sess.Key())
+			}
+		}()
+		if err := m.writeLaunchFiles(sess, definition); err != nil {
+			_ = m.store.DeleteSession(sess.Key())
+			m.teardownViews(sess.Key())
+			return m.refuseLibrary(sess, err.Error())
+		}
+	}
+	plan := m.planLaunch(sess, definition.launch())
 	if plan.sandboxFail != nil {
 		_ = m.store.DeleteSession(sess.Key())
 		m.teardownViews(sess.Key())
@@ -1648,6 +1686,16 @@ func (m *Manager) Create(sess *api.Session) error {
 		return m.refuseSeatDir(sess, plan.dirRefusal)
 	}
 	m.clearSeatDirRefusal(sess)
+
+	if definition != nil && !plan.definitionApplied {
+		_ = m.store.DeleteSession(sess.Key())
+		m.teardownViews(sess.Key())
+		why := plan.definitionFail
+		if why == "" {
+			why = "the launch could not be prepared from the definition"
+		}
+		return m.refuseLibrary(sess, why)
+	}
 
 	// Layer A: write the per-session backend overlay for a role that declared a
 	// non-default backend, and stamp its path so cast-launch.sh passes it as
@@ -1753,7 +1801,13 @@ func (m *Manager) Create(sess *api.Session) error {
 	// debugging has the argv — operators otherwise had to guess what
 	// tmux new-window was actually running when a pane died quickly.
 	// See ArcavenAE/marvel#9.
-	log.Printf("session %s exec: %s", sess.Key(), plan.command)
+	// A definition launch carries recipe and parameter values, which are never
+	// logged.
+	if definition == nil {
+		log.Printf("session %s exec: %s", sess.Key(), plan.command)
+	} else {
+		log.Printf("session %s exec: claude, from its definition", sess.Key())
+	}
 
 	// An apply can change the role between the first check and here, so it
 	// is made again, and a refusal is undone as a failed spawn is. No apply
@@ -1761,7 +1815,20 @@ func (m *Manager) Create(sess *api.Session) error {
 	m.applyMu.RLock()
 	applyAllowed := sync.OnceFunc(m.applyMu.RUnlock)
 	defer applyAllowed()
-	if err := m.checkLibraries(sess); err != nil {
+	lastErr := m.confirmLibraries(sess, pass)
+	if lastErr == nil && definition != nil {
+		if serr := m.recordLaunch(sess, pass, definition); serr != nil {
+			lastErr = m.refuseLibrary(sess, serr.Error())
+		}
+	}
+	// Looked at last, after the gate, the lock and the spawn log: the age
+	// counts from the end of the check.
+	if lastErr == nil && pass != nil && m.now().Sub(pass.at) >= libraryPassFresh {
+		lastErr = m.refuseLibrary(sess, "the library check was too old to start from by the time the pane was asked for")
+	}
+	if err := lastErr; err != nil {
+		// No pane follows, so an apply need not wait for the clean-up.
+		applyAllowed()
 		if plan.stream != nil {
 			discardSink(plan.stream.FIFO)
 		}
@@ -1822,6 +1889,9 @@ func (m *Manager) Create(sess *api.Session) error {
 	sess.State = api.SessionRunning
 	log.Printf("session %s running in pane %s", sess.Key(), paneID)
 	m.recordResume(sess)
+	if definition != nil {
+		m.clearLibraryRefusal(sess.Workspace + "/" + sess.Team + "/" + sess.Role)
+	}
 	m.announceSpawn(sess, paneID, plan.firstPrompt, plan.sandbox)
 	return nil
 }
@@ -1831,6 +1901,7 @@ func (m *Manager) Create(sess *api.Session) error {
 // needs after the launch is copied here and nowhere else.
 func commitLaunchRecord(live, sess *api.Session, paneID string, pid int) {
 	live.PaneID = paneID
+	live.Library = sess.Library
 	live.PID = pid
 	live.State = api.SessionRunning
 	live.BackendRedirection = sess.BackendRedirection
@@ -2151,9 +2222,13 @@ func (m *Manager) noteRefusal(sess *api.Session, key, reason string, kind events
 // its environment, and (when the adapter wired one) the stream marvel
 // reads its output from.
 type launchPlan struct {
-	command string
-	env     map[string]string
-	stream  *runtime.StreamSource
+	// definitionApplied is true only when an adapter prepared the launch with
+	// the role's definition; definitionFail says why one did not.
+	definitionApplied bool
+	definitionFail    string
+	command           string
+	env               map[string]string
+	stream            *runtime.StreamSource
 	// sandbox is the staged profile of a role that names one; wrapInSandbox puts
 	// it in front of the command. sandboxFail is set when it could not be staged
 	// or the adapter failed to prepare a profiled launch; the spawn is not made.
@@ -2440,9 +2515,15 @@ func joinSecretNotes(old, add string) string {
 // sessions. When the resolved adapter declares it can redirect its
 // harness's structured output, planLaunch creates the sink first and
 // hands the path down; the adapter reports back whether it used it.
-func (m *Manager) planLaunch(sess *api.Session) launchPlan {
-	plan := m.planLaunchBase(sess)
-	accountHome, fromAccount := m.applyAccountOverride(sess, &plan)
+func (m *Manager) planLaunch(sess *api.Session, from ...*runtime.DefinitionLaunch) launchPlan {
+	// At most one: the launch of a definition role.
+	var definition *runtime.DefinitionLaunch
+	if len(from) > 0 {
+		definition = from[0]
+	}
+	account := m.store.AccountEnvForSeat(sess.Workspace, sess.Team, sess.Role)
+	plan := m.planLaunchBase(sess, underAccount(definition, sess.Name, account))
+	accountHome, fromAccount := m.applyAccountOverride(sess, &plan, account)
 	m.recordHomeSource(sess, tmuxSessionName(sess.Workspace), accountHome, fromAccount)
 	return plan
 }
@@ -2456,8 +2537,7 @@ func (m *Manager) planLaunch(sess *api.Session) launchPlan {
 // identity credentials, a literal bearer, and where the seat reaches marvel.
 // It returns the config home the account env set, so the record of the launch
 // is taken from the same read as the launch.
-func (m *Manager) applyAccountOverride(sess *api.Session, plan *launchPlan) (configHome string, set bool) {
-	env := m.store.AccountEnvForSeat(sess.Workspace, sess.Team, sess.Role)
+func (m *Manager) applyAccountOverride(sess *api.Session, plan *launchPlan, env map[string]string) (configHome string, set bool) {
 	if len(env) == 0 {
 		return "", false
 	}
@@ -2474,7 +2554,7 @@ func (m *Manager) applyAccountOverride(sess *api.Session, plan *launchPlan) (con
 	return configHome, set
 }
 
-func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
+func (m *Manager) planLaunchBase(sess *api.Session, definition *runtime.DefinitionLaunch) launchPlan {
 	// What this launch passes the harness as --setting-sources is recorded
 	// below. A fallback to the direct command passes none, and a re-plan must
 	// not carry the previous launch's value forward.
@@ -2555,6 +2635,7 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 		Cluster:    m.SeatCluster,
 		TokenFile:  tokenFile,
 		Events:     m.Events,
+		Definition: definition,
 	}
 	if m.Views != nil {
 		lctx.ViewsDir = m.Views.ViewsDir
@@ -2661,6 +2742,11 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 
 	result, err := adapter.Prepare(lctx)
 	if err != nil {
+		if definition != nil {
+			// The direct command would start the seat without its text.
+			discardSink(fifo)
+			return launchPlan{definitionFail: err.Error()}
+		}
 		log.Printf("adapter %s prepare failed for %s, falling back: %v", adapter.Name(), sess.Key(), err)
 		discardSink(fifo)
 		if sbPlan != nil && sbPlan.tccOnly {
@@ -2679,7 +2765,7 @@ func (m *Manager) planLaunchBase(sess *api.Session) launchPlan {
 		return m.directPlan(sess)
 	}
 
-	plan := launchPlan{command: result.Command, env: result.Env, firstPrompt: result.FirstPrompt, sandbox: sbPlan}
+	plan := launchPlan{command: result.Command, env: result.Env, firstPrompt: result.FirstPrompt, sandbox: sbPlan, definitionApplied: definition != nil}
 	if byFile && tokenFile == "" {
 		delete(plan.env, api.HeartbeatTokenEnv)
 	}

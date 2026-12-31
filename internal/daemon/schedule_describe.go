@@ -141,6 +141,7 @@ func (d *Daemon) describeTeam(key string) (teamDescription, error) {
 	}
 	out.Conditions = append(out.Conditions, d.exposureConditions(t)...)
 	out.Conditions = append(out.Conditions, scheduleRefusedConditions(t)...)
+	out.Conditions = append(out.Conditions, d.spawnLogConditions(t)...)
 	now := time.Now()
 	for _, key := range slices.Sorted(maps.Keys(t.ShiftRequests)) {
 		req := t.ShiftRequests[key]
@@ -238,17 +239,31 @@ func scheduleRefusedConditions(t api.Team) []roleCondition {
 			})
 			continue
 		}
-		if t.Roles[i].Definition != "" && t.Roles[i].Schedule != nil {
-			out = append(out, roleCondition{
-				Role: t.Roles[i].Name, Type: "Definition", Status: "True",
-				Message: "the role names a definition, which marvel checks and does not yet apply; its schedule starts no run",
-			})
-			continue
-		}
 		if why := t.Roles[i].Held; why != "" {
 			out = append(out, roleCondition{
 				Role: t.Roles[i].Name, Type: "ScheduleRefused", Status: "True",
 				Message: why + "; it does not launch until a valid manifest is applied",
+			})
+		}
+	}
+	return out
+}
+
+// spawnLogConditions says, for each definition role, that no spawn line is
+// written on this host. The role still starts.
+func (d *Daemon) spawnLogConditions(t api.Team) []roleCondition {
+	if d.sessMgr.Libraries == nil {
+		return nil
+	}
+	if path, err := d.sessMgr.Libraries.SpawnLog(); err != nil || path != "" {
+		return nil
+	}
+	var out []roleCondition
+	for i := range t.Roles {
+		if t.Roles[i].Definition != "" {
+			out = append(out, roleCondition{
+				Role: t.Roles[i].Name, Type: "Definition", Status: "True",
+				Message: "no spawn log is set (companies.spawn_log); a launch is recorded on the session only",
 			})
 		}
 	}

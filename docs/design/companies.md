@@ -106,7 +106,7 @@ l\0top\0roles/x.md\0
 ```toml
 [[teams]]
 name = "core"
-company = "acme-roles@2026.11.01-ecc28ac"        # exact pin
+company = "acme-roles@2026-11-01-ecc28ac"        # exact pin
 # company = "acme-roles"                          # follows that name's current
 
 [[teams.roles]]
@@ -124,29 +124,35 @@ scope = "marvel"                                  # a parameter, not a role
 
 ## Checking a role's libraries
 
-What this version does, ahead of the rest of this page. A role with a `definition` has its team's libraries resolved, hashed and compared with the host's accepted list, then checked as [company-recipe-schema.md](company-recipe-schema.md) lists. **It is not started**, whether it passes or not: marvel does not yet apply a definition, and a role must never start without the text it names. A role with no `definition` starts as before, also when its team's pin is broken.
+What this version does, ahead of the rest of this page. A role with a `definition` has its team's libraries resolved, hashed and compared with the host's accepted list, then checked as [company-recipe-schema.md](company-recipe-schema.md) lists. A role that passes is started from the checked bytes. A role that fails is not started: it must never start without the text it names. A role with no `definition` starts as before, also when its team's pin is broken.
 
-The client config holds both lists. No command writes them yet.
+The client config holds these. No command writes them yet.
 
 ```yaml
 companies:
   roots: [/path/to/libraries]
   accepted:
     - {name: acme-roles, version: 2026-11-01-ecc28ac, hash: <the 64-character tree hash>}
+  tools: {director-mcp: /absolute/path/to/director-mcp}
+  vars: {bus.global_domain: hub}
+  spawn_log: ~/.local/state/wardrobe/spawn.log
 ```
 
 - `recipe`, `params` and `allow_proposal` on a role with no `definition` are refused at parse. `recipe = ""` and `allow_proposal = false` count as not set.
 - A check that has not finished after one minute is a refusal that says so, until it answers.
 - A library is accepted when its name, version and tree hash are one entry. No list refuses every library, and the refusal names the hash it read.
-- The check runs in the background. The first pass says the libraries are still being checked; a refusal stands for one minute, counted from when the check ended, then the libraries are read again. A change to a root or the list is therefore not seen at the very next launch. A check still running is not replaced, so no fixed time bounds when a change is seen.
-- One check runs per role at a time.
+- The check runs in the background, one per role at a time. The first pass says the libraries are still being checked. A refusal stands for one minute, counted from when the check ended. A check still running is not replaced, so no fixed time bounds when a change is seen.
+- A passing check starts one seat, and only if the pane is asked for within thirty seconds of the check's end. The accepted list is read again when it is used, and once more before the pane is made. What starts is the bytes that were hashed, whatever the files say by then.
+- Whatever fails after a pass (the adapter, the launch files, the spawn log, tmux) stands for one minute, unless a newer check has begun, so a start that cannot work is not tried on every pass.
+- A name the seat's failover account sets wins over the recipe, in set and in unset.
+- A recipe's args, env and params show on the command line or in the seat's environment, so they are no place for a secret.
+- The prompt and the MCP servers go in files only the daemon's user reads, removed with the session.
+- With `spawn_log` set, each start appends one line in wardrobe's form; a line that cannot be written, or a `spawn_log` that is not a regular file, refuses the start. The line means a start was asked for: tmux may still refuse it. Unset, the role starts, the record is kept on the session, and `marvel describe team` says no spawn log is set.
+- Refused, never left out: `[preflight]`, `notes`, a container placement, a runtime `backend`, any adapter but `claude`, a wrapper or shell-text command, and a role or recipe that passes a flag marvel writes (`--append-system-prompt`, `--system-prompt`, `--settings`, `--mcp-config`, `--strict-mcp-config`) or `--`, a recipe that sets `DIRECTOR_GLOBAL_DOMAIN` for a role that does not hold the global tier, a scheduled run that skips permission checks, and a schedule with `concurrency = "replace"`.
+- An apply waits for a launch that is past its last check; the seat it then meets is a running one, and stays. A slow launch therefore delays an apply, and a waiting apply delays every other launch; a launch can make four tmux calls of up to 10 s each.
+- A health restart of an interactive definition role is a standing replacement with the cause `health-restart`: the new seat starts beside the old one, which is ended only once the new one is ready. Admission is not asked, since the seat count ends where it began. A held posture, the bus gate, a hibernate, an exposure hold, a prune or a shift holds the start of the restart and the making of the new seat. Once the new seat is ready, the old one is ended whatever they say. One replacement stands per role, so a second unhealthy seat waits. A restart is counted when the old seat has been ended for a ready new one. A start that is refused, and a new seat still not ready at the shift timeout, count nothing: the old seat stays and is asked for again. A new seat that crashes is made again only after the role's backoff window, and `max_restarts` stops new tries with the old seat kept. A kill of the old seat that fails is tried again. For every cause of a definition role's replacement, an old seat marked failed, with no failed kill recorded on it, is kept until the new one is ready, and past the shift timeout it stays. One whose kill has already failed is still ended. A headless or scheduled definition role runs tasks, not a standing seat, and restarts as a role with no definition does: the run is ended first, and its successor waits out the backoff and needs a new library check, which may refuse it. A shift and a replacement also start the new seat first.
 - Not checked: that a library's files are read-only, and, for a recipes library the role does not use, anything beyond its hash and its place on the accepted list.
 - A team with no `company` is refused: the builtin company is not built.
-- No tool or host value can be configured, so a recipe that names `tool:` or `{var:}` is refused.
-- Hibernate, shift and replacement of such a role are refused, so none of them asks its seats for a handoff. A scale-down, and a retirement someone asks for, still ask. A wake does not wait for it.
-- The check runs before the launch and again before the spawn. An apply waits for a launch that is past that last check; the seat it then meets is a running one, and stays.
-- A running session of such a role gets no health restart and no scheduled replacement.
-- A scheduled role with a `definition` never runs: its clock stands, one `role.held` event says why, and `marvel describe team` shows a `Definition` condition.
 
 ## Verbs marvel owns
 

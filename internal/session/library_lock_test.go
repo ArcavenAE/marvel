@@ -14,7 +14,7 @@ import (
 func TestClearingARefusalBesideACheckDoesNotLockUp(t *testing.T) {
 	host, _ := newHost(t, "ratified")
 	mgr := libManager(t, host, libName)
-	wantRefused(t, settled(t, mgr), notYet)
+	mustStart(t, settled(t, mgr))
 	done := make(chan struct{}, 2)
 	go func() {
 		for i := 0; i < 20000; i++ {

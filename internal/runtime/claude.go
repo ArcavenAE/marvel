@@ -1,10 +1,12 @@
 package runtime
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -89,8 +91,11 @@ func claudeStatuslineFeed(command string) map[string]any {
 // mints nothing, so Session.HarnessSessionID stays empty rather than
 // recording an id the harness was never given.
 func (c *Claude) AssignsSessionID(ctx *LaunchContext) bool {
-	return !hasAnyFlag(ctx.Session.Runtime.Args,
-		"--session-id", "--resume", "-r", "--continue", "-c")
+	args := ctx.Session.Runtime.Args
+	if ctx.Definition != nil {
+		args = append(slices.Clone(args), ctx.Definition.Args...)
+	}
+	return !hasAnyFlag(args, "--session-id", "--resume", "-r", "--continue", "-c")
 }
 
 func (c *Claude) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
@@ -105,6 +110,14 @@ func (c *Claude) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 
 	args := make([]string, len(ctx.Session.Runtime.Args))
 	copy(args, ctx.Session.Runtime.Args)
+
+	def := ctx.Definition
+	if def != nil {
+		var err error
+		if binary, args, err = definitionArgs(def, binary, args); err != nil {
+			return nil, err
+		}
+	}
 
 	// Point claude at the projected policy settings file when marvel wrote
 	// one for this launch. A later re-projection rewrites the file live, but
@@ -152,7 +165,7 @@ func (c *Claude) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 	declared := len(ctx.Role.SettingsSources) > 0
 	// The system prompt marvel passed or can read, for its hash (S3).
 	systemPrompt := ""
-	if isBareClaude(binary) {
+	if isBareClaude(binary) && def == nil {
 		switch {
 		case !readable && declared:
 			logLaunch("role %s: command is shell text; marvel's system-prompt line not added", ctx.Role.Name)
@@ -247,13 +260,22 @@ func (c *Claude) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 	// exits 78 (aae-orc-iyun3 part a).
 	if ctx.Role != nil && ctx.Role.Schedule != nil {
 		if reason := api.ScheduledLaunchRefusal(binary, args); reason != "" {
+			// A definition launch is refused outright: a stub would be recorded
+			// as a start.
+			if def != nil {
+				return nil, errors.New(reason)
+			}
 			log.Printf("session %s: scheduled launch refused: %s", ctx.Session.Key(), reason)
 			return &LaunchResult{Command: scheduledRefusalStub(reason), Env: baseEnv(ctx)}, nil
 		}
 	}
 
+	command := buildCommand(binary, args)
+	if def != nil && len(def.Unset) > 0 {
+		command = "env -u " + strings.Join(def.Unset, " -u ") + " " + command
+	}
 	result := &LaunchResult{
-		Command:                buildCommand(binary, args),
+		Command:                command,
 		Env:                    baseEnv(ctx),
 		SettingSources:         settingSources,
 		SettingSourcesDelivery: delivery,
@@ -263,9 +285,20 @@ func (c *Claude) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 	if isBareClaude(binary) && readable && systemPrompt != "" {
 		result.SystemPromptSha256 = hashHex(systemPrompt)
 	}
+	if def != nil {
+		result.SystemPromptSha256 = def.PromptSha256
+	}
 	stampSeat(ctx, result.Env, result.SystemPromptSha256, record.Sha256)
 	if firstPrompt != "" {
 		result.Env[firstPromptEnv] = firstPrompt
+	}
+	if def != nil {
+		for k, v := range def.Env {
+			result.Env[k] = v
+		}
+		for _, k := range def.Unset {
+			delete(result.Env, k)
+		}
 	}
 	if headless && ctx.StreamPath != "" {
 		result.Command = redirectStdout(result.Command, ctx.StreamPath)
@@ -275,6 +308,63 @@ func (c *Claude) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 		}
 	}
 	return result, nil
+}
+
+// ownedByDefinition are the flags marvel writes for a definition launch. The
+// harness keeps one of each, so a second from the role or the recipe would
+// drop part of the launch.
+var ownedByDefinition = []string{
+	"--append-system-prompt", "--append-system-prompt-file", "--system-prompt", "--system-prompt-file",
+	"--settings", "--mcp-config", "--strict-mcp-config",
+}
+
+// definitionArgs is the program and arguments of a definition launch: the
+// prompt and server files first, then the role's own and the recipe's.
+func definitionArgs(def *DefinitionLaunch, binary string, own []string) (string, []string, error) {
+	if !isBareClaude(binary) || !api.CommandWordsReadable(binary) {
+		return "", nil, errors.New("a definition is applied to the bare claude command, not to a wrapper or shell text")
+	}
+	words := commandArgs(binary)
+	if def.Command != "" {
+		if !isBareClaude(def.Command) || len(strings.Fields(def.Command)) != 1 {
+			return "", nil, errors.New("a definition is applied to the bare claude command, and the recipe names another")
+		}
+		binary = shellQuote(def.Command)
+		for i := len(words) - 1; i >= 0; i-- {
+			own = append([]string{words[i]}, own...)
+		}
+		words = nil
+	}
+	rest := append(append([]string(nil), own...), def.Args...)
+	for _, arg := range append(append([]string(nil), words...), rest...) {
+		// marvel's own flags come after these, and "--" would make them text.
+		if arg == "--" {
+			return "", nil, errors.New("the role or its recipe passes --, which ends the flags of a definition launch")
+		}
+		name, _, _ := strings.Cut(arg, "=")
+		if slices.Contains(ownedByDefinition, name) {
+			return "", nil, fmt.Errorf("the role or its recipe passes %s, which marvel writes for a definition", name)
+		}
+	}
+	var args []string
+	if def.MCPFile != "" {
+		args = append(args, "--mcp-config", def.MCPFile)
+	}
+	args = append(args, "--append-system-prompt-file", def.PromptFile)
+	if def.StrictMCP {
+		args = append(args, "--strict-mcp-config")
+	}
+	return binary, append(args, rest...), nil
+}
+
+// DefinitionRefusal says why claude would not apply a definition launch to a
+// role with this command and these arguments, or nil.
+func DefinitionRefusal(def *DefinitionLaunch, command string, args []string) error {
+	if command == "" {
+		command = "claude"
+	}
+	_, _, err := definitionArgs(def, command, args)
+	return err
 }
 
 // scheduledRefusalStub is the launch of a refused scheduled run: it prints the

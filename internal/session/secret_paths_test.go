@@ -15,23 +15,30 @@ import (
 )
 
 // refusingDriver is a tmux that cannot start a session. Create has written the
-// session record by then and returns the error, so the record can be read
-// without a tmux server.
-type refusingDriver struct{ TmuxDriver }
+// session record by the time it asks, and drops it on the error, so the record
+// is read at the ask, without a tmux server.
+type refusingDriver struct {
+	TmuxDriver
+	read func()
+}
 
-func (refusingDriver) NewSession(string) error { return errors.New("no tmux in this test") }
+func (d refusingDriver) NewSession(string) error {
+	d.read()
+	return errors.New("no tmux in this test")
+}
 
 // createRecorded runs Create against a driver that refuses, and returns the
-// stored record Create wrote.
+// record Create had stored when it asked tmux.
 func createRecorded(t *testing.T, mgr *Manager) api.Session {
 	t.Helper()
-	mgr.driver = refusingDriver{}
 	sess := sessionFor("plain", "claude")
+	var got api.Session
+	var gerr error
+	mgr.driver = refusingDriver{read: func() { got, gerr = mgr.store.GetSession(sess.Key()) }}
 	err := mgr.Create(sess)
 	if err == nil || !strings.Contains(err.Error(), "ensure tmux session") {
 		t.Fatalf("Create = %v, want the tmux refusal that follows the record write", err)
 	}
-	got, gerr := mgr.store.GetSession(sess.Key())
 	if gerr != nil {
 		t.Fatalf("the session record was not written: %v", gerr)
 	}
@@ -85,10 +92,6 @@ func TestSecretPathsAreRecordedInTheCreateWrite(t *testing.T) {
 func TestTwoIncarnationsOfOneKeyNeverShareATokenPath(t *testing.T) {
 	mgr := busTokenManager(t)
 	first := createRecorded(t, mgr)
-	if err := mgr.store.DeleteSession(first.Key()); err != nil {
-		t.Fatal(err)
-	}
-
 	second := createRecorded(t, mgr)
 
 	if first.TokenPath == "" || second.TokenPath == "" {

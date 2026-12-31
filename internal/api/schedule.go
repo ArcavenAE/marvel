@@ -126,6 +126,16 @@ func ScheduledLaunchRefusal(command string, args []string) string {
 	return ""
 }
 
+// definitionReplaceRefusal is why a definition role may not replace a run. A
+// new seat of such a role is started before the old one is ended, so two runs
+// would overlap.
+func definitionReplaceRefusal(definition, concurrency string) string {
+	if definition == "" || concurrency != ScheduleConcurrencyReplace {
+		return ""
+	}
+	return "a definition role starts a new seat before it ends the old one, so concurrency = \"replace\" would overlap two runs; use forbid or allow"
+}
+
 // StoredScheduleRefusal is the reason a stored scheduled role is refused now, or
 // "" when it is not: the role would not pass apply today. It reads the role's own
 // fields with the rule the launch uses (ScheduledLaunchRefusal), so a role stored
@@ -137,6 +147,9 @@ func StoredScheduleRefusal(r Role) string {
 	}
 	if r.DangerousPermissions || r.Permissions == "bypassPermissions" {
 		return "a scheduled run has no human at a prompt, and this role skips permission checks"
+	}
+	if why := definitionReplaceRefusal(r.Definition, r.Schedule.Concurrency); why != "" {
+		return why
 	}
 	command := r.Runtime.Command
 	if command == "" {
@@ -164,6 +177,9 @@ func validateSchedulePolicy(team string, r ManifestRole, p ManifestPolicy) error
 func validateSchedule(team string, r ManifestRole, now time.Time) error {
 	s := r.Schedule
 	where := fmt.Sprintf("team %s role %s", team, r.Name)
+	if why := definitionReplaceRefusal(r.Definition, s.Concurrency); why != "" {
+		return fmt.Errorf("%s: %s", where, why)
+	}
 	if r.Runtime.Mode != RuntimeModeHeadless {
 		return fmt.Errorf("%s: schedule is only valid on a headless role (runtime.mode = %q); an interactive role has no run to start", where, RuntimeModeHeadless)
 	}

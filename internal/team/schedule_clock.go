@@ -52,8 +52,8 @@ func (c *Controller) stepScheduleClock(t *api.Team, role *api.Role, now time.Tim
 	if m := t.Hibernate; m != nil && m.State == api.HibernateHibernated && m.Covers(role.Name) {
 		return
 	}
-	// A held role's clock starts nothing and replaces no run.
-	if cannotStartAgain(role) {
+	// A held role's clock starts nothing and replaces no run, whatever holds it.
+	if role.Held != "" || cannotStartAgain(role) {
 		return
 	}
 	key := t.Workspace + "/" + t.Name + "/" + role.Name

@@ -1588,6 +1588,13 @@ func (c *Cluster) ResumeOnBootWindow() (time.Duration, error) {
 type Companies struct {
 	Roots    []string          `yaml:"roots,omitempty"`
 	Accepted []AcceptedLibrary `yaml:"accepted,omitempty"`
+	// Tools names the programs a recipe may ask for as tool:<name>, each an
+	// absolute path; Vars the values behind {var:<name>}. SpawnLog is the
+	// file a launch from a definition appends its line to; unset, none is
+	// written.
+	Tools    map[string]string `yaml:"tools,omitempty"`
+	Vars     map[string]string `yaml:"vars,omitempty"`
+	SpawnLog string            `yaml:"spawn_log,omitempty"`
 	Extra    map[string]any    `yaml:",inline"`
 }
 

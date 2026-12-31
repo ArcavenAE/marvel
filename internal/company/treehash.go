@@ -21,6 +21,15 @@ import (
 // not part of it. Anything under dir that is not a file, directory or link is
 // an error, since no record describes it.
 func TreeHash(dir string) (string, error) {
+	hash, _, err := snapshot(dir)
+	return hash, err
+}
+
+// snapshot reads every regular file of a tree once, and returns the tree hash
+// of those bytes with the bytes themselves, so that what is used after a hash
+// matched is what was hashed.
+func snapshot(dir string) (string, map[string][]byte, error) {
+	files := map[string][]byte{}
 	type record struct{ path, text string }
 	var recs []record
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -45,10 +54,13 @@ func TreeHash(dir string) (string, error) {
 		case typ.IsDir():
 			recs = append(recs, record{rel, "d\x00" + rel + "\x00\x00"})
 		case typ.IsRegular():
-			sum, err := fileSum(p)
+			data, err := os.ReadFile(p)
 			if err != nil {
 				return err
 			}
+			files[rel] = data
+			digest := sha256.Sum256(data)
+			sum := hex.EncodeToString(digest[:])
 			recs = append(recs, record{rel, "f\x00" + rel + "\x00" + sum + "\x00"})
 		default:
 			return fmt.Errorf("tree hash: %s is not a file, a directory or a link", quoteField(rel, false))
@@ -56,25 +68,12 @@ func TreeHash(dir string) (string, error) {
 		return nil
 	})
 	if err != nil {
-		return "", fmt.Errorf("tree hash: %w", err)
+		return "", nil, fmt.Errorf("tree hash: %w", err)
 	}
 	sort.Slice(recs, func(i, j int) bool { return recs[i].path < recs[j].path })
 	h := sha256.New()
 	for _, r := range recs {
 		_, _ = io.WriteString(h, r.text)
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-func fileSum(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil)), files, nil
 }

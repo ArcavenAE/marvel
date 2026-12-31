@@ -233,6 +233,8 @@ func readBackendOverlay(path string) (map[string]any, error) {
 // best-effort contract, and the real overlay survives the session permanently.
 // Read honoured the recorded path before delete did.
 func (m *Manager) sweepBackendOverlay(sess api.Session) {
+	// A definition launch's files go where the overlay goes.
+	m.sweepLaunchFiles(sess.Key())
 	path := sess.BackendOverlayPath
 	if path == "" {
 		if m.BackendOverlayDir == "" {

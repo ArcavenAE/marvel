@@ -51,9 +51,27 @@ import (
 	"github.com/arcavenae/marvel/internal/seaturi"
 )
 
+// DefinitionLaunch is what a definition and recipe add to a launch.
+type DefinitionLaunch struct {
+	// Command is empty for the role's own.
+	Command string
+	Args    []string
+	Env     map[string]string
+	Unset   []string
+	// PromptFile holds the one system prompt, MCPFile the servers; both are
+	// marvel's own files. MCPFile is empty when the recipe declares none.
+	PromptFile   string
+	PromptSha256 string
+	MCPFile      string
+	StrictMCP    bool
+}
+
 // LaunchContext holds the information an adapter needs to construct the
 // execution environment for a session.
 type LaunchContext struct {
+	// Definition is the launch a role's definition and recipe make, nil for
+	// any other role. An adapter applies all of it or returns an error.
+	Definition *DefinitionLaunch
 	Session    *api.Session
 	Role       *api.Role
 	Team       *api.Team

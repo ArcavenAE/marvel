@@ -23,7 +23,7 @@ func TestDescribeTeamSaysWhyAScheduledRoleWithADefinitionDoesNotRun(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasCondition(desc, "Definition", "job", "does not yet apply") {
-		t.Errorf("conditions = %+v, want a Definition condition for job saying why it does not run", desc.Conditions)
+	if !hasCondition(desc, "Definition", "job", "no spawn log is set") {
+		t.Errorf("conditions = %+v, want a Definition condition for job saying no spawn log is set", desc.Conditions)
 	}
 }

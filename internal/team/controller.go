@@ -1657,7 +1657,11 @@ func (c *Controller) applyRolePlan(t *api.Team, role *api.Role, plan RolePlan) {
 		// refused. A hold (bus gate, backoff, admission, schedule) spawns nothing
 		// this tick too, but the role still wants a replica; clearing there would
 		// let a flapping gate reset the refusal's start time and re-emit it.
-		c.sessMgr.ClearPlacementRefusal(t.Workspace, t.Name, plan.Role)
+		// A restart still waiting for its new seat keeps its refusal and its
+		// library verdict.
+		if !c.awaitsRestart(t, role) {
+			c.sessMgr.ClearPlacementRefusal(t.Workspace, t.Name, plan.Role)
+		}
 		c.dropCrashPending(t, plan.Role, plan.Generation)
 	}
 
@@ -2217,7 +2221,11 @@ func (c *Controller) applyRestartPolicy(sess *api.Session, t *api.Team, role *ap
 	case api.RestartOnFailure:
 		if sess.State == api.SessionFailed {
 			c.restartSession(sess, t, role)
-		} else if role.Definition == "" {
+		} else if restartsByReplacement(role) {
+			// Marked failed it would lose its health checks while its new seat
+			// may still not start, so it is restarted from here.
+			c.restartSession(sess, t, role)
+		} else {
 			// Marking it failed would end its health checks, and it gets no
 			// restart.
 			_ = c.store.UpdateSession(sess.Key(), func(live *api.Session) error {
@@ -2259,6 +2267,11 @@ func (c *Controller) restartSession(sess *api.Session, t *api.Team, role *api.Ro
 	// Checked before saturation so we don't clobber a CrashLoopBackOff
 	// marker with Failed on the tick that hits MaxRestarts.
 	if now.Before(rh.BackoffUntil) {
+		// A definition seat stays running, so it is checked again and
+		// restarted once the window has passed.
+		if restartsByReplacement(role) {
+			return
+		}
 		if sess.State != api.SessionCrashLoopBackOff {
 			events.Emit(c.Events, events.Event{
 				Kind:      events.KindCrashLoopBackoff,
@@ -2276,6 +2289,17 @@ func (c *Controller) restartSession(sess *api.Session, t *api.Team, role *api.Ro
 		})
 		sess.State = api.SessionCrashLoopBackOff
 		return
+	}
+
+	saturated := role.MaxRestarts > 0 && rh.RestartCount >= role.MaxRestarts
+	if restartsByReplacement(role) {
+		if !saturated {
+			c.replaceUnhealthy(sess, t, role)
+			return
+		}
+		if c.leaveToHealthPair(sess, t) {
+			return
+		}
 	}
 
 	// Saturation check: noteCrashAndBackoff refuses to record a crash
@@ -2341,6 +2365,61 @@ func (c *Controller) restartSession(sess *api.Session, t *api.Team, role *api.Ro
 	// Reconciler sees actual<desired on its next pass but holds off on
 	// recreating until BackoffUntil elapses (set by noteCrashAndBackoff
 	// above).
+}
+
+// awaitsRestart says whether a definition role has a live seat that failed its
+// health check and has not been replaced yet.
+func (c *Controller) awaitsRestart(t *api.Team, role *api.Role) bool {
+	if role.Definition == "" {
+		return false
+	}
+	return slices.ContainsFunc(c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role.Name), func(s api.Session) bool {
+		return s.State == api.SessionRunning && s.HealthState == api.HealthUnhealthy
+	})
+}
+
+// restartsByReplacement says whether a health restart of the role starts the new
+// seat beside the old one: an interactive definition role. A headless or
+// scheduled seat is a run, and restarts as a role with no definition does.
+func restartsByReplacement(role *api.Role) bool {
+	return role.Definition != "" && role.Schedule == nil && role.Runtime.Mode != api.RuntimeModeHeadless
+}
+
+// replaceUnhealthy restarts an unhealthy seat through a standing replacement,
+// so the old seat stays until a new one is ready. What holds a spawn holds
+// this too. One replacement stands per role, so a second unhealthy seat waits,
+// and a seat already in a pair is left to it. Caller holds c.mu.
+func (c *Controller) replaceUnhealthy(sess *api.Session, team *api.Team, role *api.Role) {
+	// Read again: the health pass hands each seat its own copy of the team, and
+	// an earlier seat of this pass may have started a replacement.
+	t, err := c.store.GetTeam(team.Key())
+	if err != nil {
+		return
+	}
+	if t.Posture() == api.PostureHold || t.Pruning != nil || t.Shift.Phase != api.ShiftNone {
+		return
+	}
+	if _, ok := replacementOf(&t, sess.Key()); ok || len(replacementsOfRole(&t, role.Name)) > 0 {
+		return
+	}
+	// A surplus seat, scaled away, is shed, not replaced.
+	if api.CountReplicaSlots(c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role.Name)) > t.DesiredReplicas(role) {
+		return
+	}
+	if blocked, _ := c.hibernateBlocks(&t, role); blocked {
+		return
+	}
+	if held, _ := c.exposureVerdict(&t, role); held {
+		return
+	}
+	if c.BusGate != nil {
+		if ready, _ := c.BusGate(); !ready {
+			return
+		}
+	}
+	if err := c.startReplacement(&t, role, *sess, replaceCauseHealth, replaceReasonUnhealthy, nil); err != nil {
+		log.Printf("health: restart of %s: %v", sess.Key(), err)
+	}
 }
 
 // InitiateShift starts a shift operation for a team.
@@ -3289,18 +3368,12 @@ func (c *Controller) recordRefusedFiring(t *api.Team, role *api.Role, sess *api.
 func heldForKeys(r *api.Role) bool { return r != nil && len(r.UnknownKeys) > 0 }
 
 // cannotStartAgain says whether a seat of the role, once ended, could not be
-// started again: the role is held for unknown keys, or it names a definition,
-// which marvel checks and does not yet apply. 2.2 drops the second.
-func cannotStartAgain(r *api.Role) bool {
-	return heldForKeys(r) || (r != nil && r.Definition != "")
-}
+// started again: the role is held for unknown keys.
+func cannotStartAgain(r *api.Role) bool { return heldForKeys(r) }
 
 // whyNotStarted is the words for a role cannotStartAgain refuses.
 func whyNotStarted(r api.Role) string {
-	if len(r.UnknownKeys) > 0 {
-		return "is held for keys this release does not know (" + strings.Join(r.UnknownKeys, ", ") + ")"
-	}
-	return "names a definition, which marvel checks and does not yet apply"
+	return "is held for keys this release does not know (" + strings.Join(r.UnknownKeys, ", ") + ")"
 }
 
 // noteHeldRoles reports each held role once per hold. Caller holds c.mu.
@@ -3308,8 +3381,7 @@ func (c *Controller) noteHeldRoles(t *api.Team) {
 	for i := range t.Roles {
 		role := &t.Roles[i]
 		key := t.Key() + "/" + role.Name
-		unapplied := role.Definition != "" && role.Schedule != nil
-		if !heldForKeys(role) && !unapplied {
+		if !heldForKeys(role) {
 			delete(c.heldNoted, key)
 			continue
 		}
@@ -3320,17 +3392,13 @@ func (c *Controller) noteHeldRoles(t *api.Team) {
 			c.heldNoted = map[string]bool{}
 		}
 		c.heldNoted[key] = true
-		why := role.Held
-		if !heldForKeys(role) {
-			why = "the role " + whyNotStarted(*role) + "; its schedule starts no run"
-		}
 		events.Emit(c.Events, events.Event{
 			Kind:      events.KindRoleHeld,
 			Severity:  events.SeverityWarning,
 			Workspace: t.Workspace,
 			Team:      t.Name,
 			Role:      role.Name,
-			Message:   why,
+			Message:   role.Held,
 		})
 	}
 }

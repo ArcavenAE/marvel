@@ -24,7 +24,6 @@ import (
 const (
 	libName   = "acme-roles"
 	libVer    = "2026-11-01-ecc28ac"
-	notYet    = "does not yet apply"
 	checking  = "still being checked"
 	roleText  = "Build what the item says.\n"
 	zeroHash  = "0000000000000000000000000000000000000000000000000000000000000000"
@@ -36,6 +35,8 @@ type libHost struct {
 	roots    []string
 	accepted []config.AcceptedLibrary
 	block    chan struct{} // when set, Roots waits for it
+	tools    map[string]string
+	spawnLog string
 }
 
 func (h *libHost) Roots() ([]string, error) {
@@ -44,7 +45,12 @@ func (h *libHost) Roots() ([]string, error) {
 	}
 	return h.roots, nil
 }
-func (*libHost) Tool(string) (string, bool)                    { return "", false }
+
+func (h *libHost) Tool(n string) (string, bool) {
+	p, ok := h.tools[n]
+	return p, ok
+}
+func (h *libHost) SpawnLog() (string, error)                   { return h.spawnLog, nil }
 func (*libHost) Var(string) (string, bool)                     { return "", false }
 func (*libHost) MarvelVersion() string                         { return "dev" }
 func (h *libHost) Accepted() ([]config.AcceptedLibrary, error) { return h.accepted, nil }
@@ -125,8 +131,8 @@ name = "squad"
   name = "builder"
   replicas = 1
     [team.role.runtime]
-    image = "placementspy"
-    command = "placementspy"
+    image = "claude"
+    command = "claude"
 
   [[team.role]]
   name = "plain"
@@ -153,9 +159,14 @@ name = "squad"
 }
 
 func start(mgr *Manager, role string) error {
+	run := api.Runtime{Name: "placementspy", Command: "placementspy"}
+	// A role that names a definition starts claude, the one adapter applied.
+	if team, err := mgr.store.GetTeam("acme/squad"); err == nil && role == "builder" && len(team.Roles) > 0 && team.Roles[0].Definition != "" {
+		run = api.Runtime{Name: "claude", Command: "claude"}
+	}
 	return mgr.Create(&api.Session{
 		Workspace: "acme", Team: "squad", Role: role, Name: "squad-" + role + "-g1-0",
-		Runtime: api.Runtime{Name: "placementspy", Command: "placementspy"},
+		Runtime: run,
 	})
 }
 
@@ -169,6 +180,13 @@ func settled(t *testing.T, mgr *Manager) error {
 			return err
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func mustStart(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("the role was not started: %v", err)
 	}
 }
 
@@ -187,11 +205,10 @@ func wantRefused(t *testing.T, err error, parts ...string) {
 	}
 }
 
-// A role whose libraries pass every check is still not started: this marvel
-// checks but does not yet apply.
-func TestDefinitionRoleThatPassesIsNotYetStarted(t *testing.T) {
+// A role whose libraries pass every check is started.
+func TestDefinitionRoleThatPassesIsStarted(t *testing.T) {
 	host, _ := newHost(t, "ratified")
-	wantRefused(t, settled(t, libManager(t, host, libName)), notYet)
+	mustStart(t, settled(t, libManager(t, host, libName)))
 }
 
 // A library that is not on the accepted list is refused, naming the library,
@@ -249,7 +266,7 @@ func TestFailedLibraryCheckRefuses(t *testing.T) {
 			host, _ := newHost(t, c.status)
 			err := settled(t, libManager(t, host, c.pin))
 			wantRefused(t, err, c.want)
-			if strings.Contains(err.Error(), notYet) {
+			if err == nil {
 				t.Fatalf("a failed check reads as passed: %v", err)
 			}
 		})
@@ -262,7 +279,7 @@ func TestAllowProposalPassesAListedProposal(t *testing.T) {
 	if err := mgr.store.UpdateTeam("acme/squad", func(team *api.Team) error { team.Roles[0].AllowProposal = true; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	wantRefused(t, settled(t, mgr), notYet)
+	mustStart(t, settled(t, mgr))
 }
 
 // A broken pin stops the role that names a definition and no other.
@@ -305,7 +322,7 @@ func TestRefusedRoleIsCheckedAgainAfterAMinute(t *testing.T) {
 	now = now.Add(30 * time.Second)
 	wantRefused(t, settled(t, mgr), "accepted list")
 	now = now.Add(31 * time.Second)
-	wantRefused(t, settled(t, mgr), notYet)
+	mustStart(t, settled(t, mgr))
 }
 
 type countingHost struct {
@@ -372,9 +389,9 @@ func TestRefusalIsReportedOnceUntilItChanges(t *testing.T) {
 		t.Fatalf("events for one standing refusal over an hour = %d, want 1", got)
 	}
 	host.accepted = listed
-	wantRefused(t, settled(t, mgr), notYet)
-	if got := count(); got != 2 {
-		t.Fatalf("events after the refusal changed = %d, want 2", got)
+	mustStart(t, settled(t, mgr))
+	if got := count(); got != 1 {
+		t.Fatalf("refusal events after the role started = %d, want still 1", got)
 	}
 }
 
@@ -411,18 +428,19 @@ func TestCheckThatDoesNotEndIsReported(t *testing.T) {
 	release()
 	deadline := time.Now().Add(5 * time.Second)
 	err := start(mgr, "builder")
-	for !strings.Contains(err.Error(), notYet) && time.Now().Before(deadline) {
+	for err != nil && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 		err = start(mgr, "builder")
 	}
-	wantRefused(t, err, notYet)
+	mustStart(t, err)
 }
 
 // A role that is removed or scaled to zero keeps no library refusal.
 func TestClearingARolesRefusalDropsTheLibraryOne(t *testing.T) {
 	host, _ := newHost(t, "ratified")
+	host.accepted = nil
 	mgr := libManager(t, host, libName)
-	wantRefused(t, settled(t, mgr), notYet)
+	wantRefused(t, settled(t, mgr), "accepted list")
 	if got := mgr.PlacementRefusals(); len(got) != 1 {
 		t.Fatalf("setup: %d standing refusals, want 1", len(got))
 	}
@@ -451,7 +469,10 @@ func TestAChangedRoleIsCheckedAgain(t *testing.T) {
 				}
 			}
 			edit(c.before)
-			wantRefused(t, settled(t, mgr), notYet)
+			// Params with no recipe pass the check and are refused at the launch.
+			if err := settled(t, mgr); err != nil && !strings.Contains(err.Error(), "names no recipe") {
+				t.Fatalf("the role was not started: %v", err)
+			}
 			edit(c.after)
 			wantRefused(t, start(mgr, "builder"), checking)
 		})
@@ -478,7 +499,7 @@ func TestAPanicInTheCheckIsARefusal(t *testing.T) {
 				t.Fatalf("a panic in the check reached its caller: %v", p)
 			}
 		}()
-		mgr.runLibraryCheck(c, libraryRequest{team: team, role: team.Roles[0]})
+		mgr.runLibraryCheck(c, libraryRequest{team: team, role: team.Roles[0]}, "")
 	}()
 	if c.running || !strings.Contains(c.verdict, "library check failed") {
 		t.Errorf("after a panic: running %v verdict %q, want a finished check that says it failed", c.running, c.verdict)

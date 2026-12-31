@@ -217,6 +217,22 @@ func (d *Driver) Exit(paneID, status string) {
 	}
 }
 
+// Launched is what the pane was started with: its command line and the
+// environment passed beside it.
+func (d *Driver) Launched(paneID string) (string, map[string]string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	p, ok := d.panes[paneID]
+	if !ok {
+		return "", nil
+	}
+	env := make(map[string]string, len(p.env))
+	for k, v := range p.env {
+		env[k] = v
+	}
+	return p.cmd, env
+}
+
 // PaneCount reports how many panes exist, for a test that checks what a call
 // started or stopped.
 func (d *Driver) PaneCount() int {

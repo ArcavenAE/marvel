@@ -121,7 +121,8 @@ func TestAnOverrideOntoAPlanWithNoEnvMakesTheMap(t *testing.T) {
 	mgr := overrideManager(t)
 	putOverride(t, mgr, "worker")
 	plan := launchPlan{}
-	mgr.applyAccountOverride(sessionFor("worker", "claude"), &plan)
+	s := sessionFor("worker", "claude")
+	mgr.applyAccountOverride(s, &plan, mgr.store.AccountEnvForSeat(s.Workspace, s.Team, s.Role))
 	if plan.env["CLAUDE_CONFIG_DIR"] != "/logins/b" {
 		t.Errorf("env = %v, want CLAUDE_CONFIG_DIR=/logins/b in a map made for the plan", plan.env)
 	}
