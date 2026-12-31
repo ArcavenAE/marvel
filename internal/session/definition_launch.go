@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -16,6 +17,9 @@ import (
 	"github.com/arcavenae/marvel/internal/company"
 	"github.com/arcavenae/marvel/internal/runtime"
 )
+
+// datedVersionRE is a library version that names its tree after the date.
+var datedVersionRE = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}-(.+)$`)
 
 // definitionPlan is a rendered definition launch and, once written, its files.
 type definitionPlan struct {
@@ -184,10 +188,9 @@ func (m *Manager) spawnLine(sess *api.Session, pass *passedCheck) string {
 		identity = "none"
 	}
 	// The part of the version after its date; source.commit is optional.
-	version := pass.company.Version
-	tree := ""
-	if parts := strings.SplitN(version, "-", 4); len(parts) == 4 {
-		tree = parts[3]
+	tree := "none"
+	if m := datedVersionRE.FindStringSubmatch(pass.company.Version); m != nil {
+		tree = m[1]
 	}
 	role := sha256.Sum256(res.DefinitionText)
 	return fmt.Sprintf("seat=%s %s %s@%s status=%s identity=%s tree=%s slice=%s border=%s prompt=sha256:%s\n",

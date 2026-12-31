@@ -106,7 +106,7 @@ l\0top\0roles/x.md\0
 ```toml
 [[teams]]
 name = "core"
-company = "acme-roles@2026.11.01-ecc28ac"        # exact pin
+company = "acme-roles@2026-11-01-ecc28ac"        # exact pin
 # company = "acme-roles"                          # follows that name's current
 
 [[teams.roles]]
