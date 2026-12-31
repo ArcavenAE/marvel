@@ -13,14 +13,13 @@ import (
 	"github.com/arcavenae/marvel/internal/company"
 	"github.com/arcavenae/marvel/internal/config"
 	"github.com/arcavenae/marvel/internal/events"
-	"github.com/arcavenae/marvel/internal/runtime"
 )
 
 // A role that names a definition must never start without the text it names.
-// This file checks the role's libraries against the host's accepted list and
-// refuses every such role: a failed check with its reason, a passing one
-// because marvel does not apply a definition yet
-// (docs/design/companies.md, "Checking a role's libraries").
+// This file checks the role's libraries against the host's accepted list: a
+// failed check refuses the role with its reason, and a passing one hands the
+// checked bytes to the launch (docs/design/companies.md, "Checking a role's
+// libraries").
 
 // LibraryHost is what the host says about libraries.
 type LibraryHost interface {
@@ -44,9 +43,9 @@ const (
 	// A check still running after libraryRecheckAfter is no longer a first
 	// step: it is reported, since a dead mount never answers.
 	libraryStuck = "the library check has not finished after 1m; a library folder may not be answering"
-	// libraryPassFresh is how long a passing check may wait to be used. One
-	// pass starts one seat.
-	libraryPassFresh = 10 * time.Second
+	// libraryPassFresh is how old a passing check may be when the pane is
+	// asked for, counted from its end. One pass starts one seat.
+	libraryPassFresh = 30 * time.Second
 )
 
 // libraryCheck is the state of one role's check. At most one runs at a time, so
@@ -78,6 +77,8 @@ type passedCheck struct {
 	recipes company.Library
 	params  map[string]string
 	result  *company.Result
+	// at is when the check ended.
+	at time.Time
 }
 
 // WithApplyLock runs an apply's store writes. It waits for every launch that is
@@ -128,60 +129,10 @@ func (m *Manager) libraryRequestFor(sess *api.Session) (req libraryRequest, inpu
 // controller's lock, so the read runs in the background and a later pass takes
 // its answer.
 func (m *Manager) checkLibraries(sess *api.Session) (*passedCheck, error) {
-	return m.libraryPass(sess, true)
+	return m.libraryPass(sess)
 }
 
-// SuccessorRefusal says why a new seat could not take a live one's place now,
-// for a caller that would end the live seat first. It is nil for a role with
-// no definition and for a seat whose program has already ended. It never
-// waits: while a check runs it answers with an error, so ask again later.
-func (m *Manager) SuccessorRefusal(live *api.Session) error {
-	if live.PaneID == "" {
-		return nil
-	}
-	// An error is a tmux that did not answer, not an ended program: the seat
-	// then counts as alive.
-	if st, err := m.driver.PaneStatus(live.PaneID); err == nil && (!st.Exists || st.Dead) {
-		return nil
-	}
-	next := *live
-	next.Definition = ""
-	// The successor takes the role's runtime as it is now, not the one the
-	// live seat started with.
-	if team, err := m.store.GetTeam(live.Workspace + "/" + live.Team); err == nil {
-		for _, r := range team.Roles {
-			if r.Name == live.Role {
-				next.Runtime = r.Runtime
-			}
-		}
-	}
-	if next.Runtime.Command == "" {
-		next.Runtime.Command = "claude"
-	}
-	if next.Runtime.Name == "" {
-		next.Runtime.Name = "claude"
-	}
-	pass, err := m.libraryPass(&next, false)
-	if err != nil || pass == nil {
-		return err
-	}
-	_, inContainer, err := m.containerPlacement(&next)
-	if err != nil {
-		return err
-	}
-	p, err := m.planDefinition(&next, pass, inContainer)
-	if err == nil {
-		err = runtime.DefinitionRefusal(p.launch(), pass.role.Runtime.Command, pass.role.Runtime.Args)
-	}
-	if err != nil {
-		return m.refuseLibrary(&next, err.Error())
-	}
-	return nil
-}
-
-// libraryPass is checkLibraries; a caller that only asks leaves the pass for
-// the launch to use.
-func (m *Manager) libraryPass(sess *api.Session, use bool) (*passedCheck, error) {
+func (m *Manager) libraryPass(sess *api.Session) (*passedCheck, error) {
 	roleKey := sess.Workspace + "/" + sess.Team + "/" + sess.Role
 	req, inputs, ok, err := m.libraryRequestFor(sess)
 	if err != nil {
@@ -205,11 +156,8 @@ func (m *Manager) libraryPass(sess *api.Session, use bool) (*passedCheck, error)
 	if !c.running && c.inputs == inputs {
 		age := m.now().Sub(c.at)
 		if pass := c.passed; pass != nil {
-			fresh := age < libraryPassFresh
-			if use || !fresh {
-				c.passed = nil
-			}
-			if fresh {
+			c.passed = nil
+			if m.now().Sub(pass.at) < libraryPassFresh {
 				if why := m.stillAccepted(pass); why != "" {
 					c.verdict, c.at = why, m.now()
 					return nil, m.refuseLibrary(sess, why)
@@ -283,11 +231,28 @@ func (m *Manager) runLibraryCheck(c *libraryCheck, req libraryRequest, inputs st
 	m.libraryMu.Lock()
 	defer m.libraryMu.Unlock()
 	c.running, c.verdict, c.passed, c.at = false, verdict, pass, m.now()
+	if pass != nil {
+		pass.at = c.at
+	}
 	// A check that ends after its role is gone leaves nothing behind.
 	team, err := m.store.GetTeam(req.team.Key())
 	if err != nil || !slices.ContainsFunc(team.Roles, func(r api.Role) bool { return r.Name == req.role.Name }) {
 		delete(m.libraryChecks, req.team.Key()+"/"+req.role.Name)
 	}
+}
+
+// holdVerdict keeps why a start from a passed check failed as the check's
+// answer for the same inputs.
+func (m *Manager) holdVerdict(sess *api.Session, pass *passedCheck, failed error) {
+	why := strings.TrimPrefix(failed.Error(), "refuse to start session "+sess.Key()+": ")
+	why = strings.TrimSuffix(why, ": "+ErrPlacementRefused.Error())
+	m.libraryMu.Lock()
+	defer m.libraryMu.Unlock()
+	c := m.libraryChecks[sess.Workspace+"/"+sess.Team+"/"+sess.Role]
+	if c == nil || c.running || c.inputs != pass.inputs {
+		return
+	}
+	c.passed, c.verdict, c.at = nil, why, m.now()
 }
 
 // libraryVerdict is the passed check, or why the role is not started.
@@ -390,7 +355,8 @@ func unlisted(accepted []config.AcceptedLibrary, lib company.Ident, hash string)
 func recipeMayChange(key string) bool {
 	switch key {
 	case "MARVEL_WORKDIR", "MARVEL_PREDECESSOR", "MARVEL_HANDOFF_PATH", "MARVEL_HANDOFF_REQUESTED_AT",
-		"MARVEL_FIRST_PROMPT", "OTEL_RESOURCE_ATTRIBUTES":
+		"MARVEL_FIRST_PROMPT", "OTEL_RESOURCE_ATTRIBUTES",
+		"DIRECTOR_CLUSTER", "DIRECTOR_GLOBAL_ROLE":
 		return true
 	}
 	return strings.HasPrefix(key, "MARVEL_VIEW_")

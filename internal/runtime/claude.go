@@ -91,8 +91,11 @@ func claudeStatuslineFeed(command string) map[string]any {
 // mints nothing, so Session.HarnessSessionID stays empty rather than
 // recording an id the harness was never given.
 func (c *Claude) AssignsSessionID(ctx *LaunchContext) bool {
-	return !hasAnyFlag(ctx.Session.Runtime.Args,
-		"--session-id", "--resume", "-r", "--continue", "-c")
+	args := ctx.Session.Runtime.Args
+	if ctx.Definition != nil {
+		args = append(slices.Clone(args), ctx.Definition.Args...)
+	}
+	return !hasAnyFlag(args, "--session-id", "--resume", "-r", "--continue", "-c")
 }
 
 func (c *Claude) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
@@ -257,6 +260,11 @@ func (c *Claude) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 	// exits 78 (aae-orc-iyun3 part a).
 	if ctx.Role != nil && ctx.Role.Schedule != nil {
 		if reason := api.ScheduledLaunchRefusal(binary, args); reason != "" {
+			// A definition launch is refused outright: a stub would be recorded
+			// as a start.
+			if def != nil {
+				return nil, errors.New(reason)
+			}
 			log.Printf("session %s: scheduled launch refused: %s", ctx.Session.Key(), reason)
 			return &LaunchResult{Command: scheduledRefusalStub(reason), Env: baseEnv(ctx)}, nil
 		}
@@ -329,6 +337,10 @@ func definitionArgs(def *DefinitionLaunch, binary string, own []string) (string,
 	}
 	rest := append(append([]string(nil), own...), def.Args...)
 	for _, arg := range append(append([]string(nil), words...), rest...) {
+		// marvel's own flags come after these, and "--" would make them text.
+		if arg == "--" {
+			return "", nil, errors.New("the role or its recipe passes --, which ends the flags of a definition launch")
+		}
 		name, _, _ := strings.Cut(arg, "=")
 		if slices.Contains(ownedByDefinition, name) {
 			return "", nil, fmt.Errorf("the role or its recipe passes %s, which marvel writes for a definition", name)

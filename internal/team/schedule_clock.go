@@ -64,15 +64,6 @@ func (c *Controller) stepScheduleClock(t *api.Team, role *api.Role, now time.Tim
 		}
 	}
 	withheld := c.roleWithheld(t, role.Name)
-	// A run that would be replaced stays until its successor could start; the
-	// firing is not advanced, so it is asked again on the next tick.
-	if role.Definition != "" && c.wouldReplace(role, key, now, live, withheld) {
-		for _, k := range live {
-			if s, err := c.store.GetSession(k); err == nil && c.noSuccessor(s, role) {
-				return
-			}
-		}
-	}
 
 	var step clockStep
 	if _, err := c.store.UpdateScheduleStatus(key, func(st *api.ScheduleStatus) bool {
@@ -90,33 +81,6 @@ func (c *Controller) stepScheduleClock(t *api.Team, role *api.Role, now time.Tim
 	for _, ev := range step.events {
 		events.Emit(c.Events, ev)
 	}
-}
-
-// wouldReplace says whether this step would end a live run to start another: a
-// firing is due, inside its starting deadline, and the schedule replaces. It
-// changes nothing, so the clock is otherwise read as always, and a firing that
-// waits past its deadline is reported as missed.
-func (c *Controller) wouldReplace(role *api.Role, key string, now time.Time, live []string, withheld bool) bool {
-	p := *role.Schedule
-	st, ok := c.store.GetScheduleStatus(key)
-	if !ok || len(live) == 0 || withheld || p.Suspend || st.Suspended || st.Frozen ||
-		p.Concurrency != api.ScheduleConcurrencyReplace ||
-		st.SpecKey != p.Cron+"|"+p.Timezone || st.NextDueAt.IsZero() || now.Before(st.NextFireAt) {
-		return false
-	}
-	newest, missed, err := p.CatchUp(st.NextDueAt, now)
-	if err != nil {
-		return false
-	}
-	fireAt := newest
-	if missed == 0 {
-		fireAt = st.NextFireAt
-	}
-	deadline := p.StartingDeadline
-	if deadline == 0 {
-		deadline = scheduleGrace
-	}
-	return now.Sub(fireAt) <= deadline
 }
 
 func (c *Controller) drawJitter(limit time.Duration) time.Duration {

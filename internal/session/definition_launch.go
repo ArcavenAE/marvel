@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -66,11 +67,30 @@ func (m *Manager) planDefinition(sess *api.Session, pass *passedCheck, inContain
 	if err != nil {
 		return nil, err
 	}
+	if _, set := rendered.Env["DIRECTOR_GLOBAL_DOMAIN"]; set && !pass.holder {
+		return nil, errors.New("the recipe sets DIRECTOR_GLOBAL_DOMAIN for a role that does not hold the global tier")
+	}
 	if len(rendered.Prompt) == 0 {
 		return nil, errors.New("the definition and recipe make an empty prompt")
 	}
 	sum := sha256.Sum256(rendered.Prompt)
 	return &definitionPlan{rendered: rendered, promptSha: hex.EncodeToString(sum[:])}, nil
+}
+
+// underAccount is the launch less the names the seat's failover account sets:
+// an account's value wins over the recipe, in set and in unset.
+func underAccount(def *runtime.DefinitionLaunch, session string, account map[string]string) *runtime.DefinitionLaunch {
+	if def == nil || len(account) == 0 {
+		return def
+	}
+	// Only what the account is allowed to set counts as set by it.
+	held := map[string]string{}
+	runtime.MergeDeclaredEnv(held, session, "account env", account)
+	out := *def
+	out.Env = maps.Clone(def.Env)
+	maps.DeleteFunc(out.Env, func(k, _ string) bool { _, ok := held[k]; return ok })
+	out.Unset = slices.DeleteFunc(slices.Clone(def.Unset), func(k string) bool { _, ok := held[k]; return ok })
+	return &out
 }
 
 // launchDir holds one session's launch files.
@@ -211,6 +231,10 @@ func appendSpawnLine(path, line string) error {
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
+	}
+	// Asked before the open, which would wait on a pipe no one reads.
+	if fi, err := os.Stat(path); err == nil && !fi.Mode().IsRegular() {
+		return errors.New("companies.spawn_log is not a regular file")
 	}
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {

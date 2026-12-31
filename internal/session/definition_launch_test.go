@@ -294,41 +294,6 @@ func TestADefinitionRoleIsRefusedRatherThanStartedShort(t *testing.T) {
 	}
 }
 
-func TestSuccessorRefusalOfALiveSeat(t *testing.T) {
-	mgr, host, _ := launchFixture(t)
-	_, _, s := launchedLine(t, mgr)
-	accepted := host.accepted
-	ask := func() error {
-		deadline := time.Now().Add(5 * time.Second)
-		for {
-			err := mgr.SuccessorRefusal(s)
-			if err == nil || !strings.Contains(err.Error(), checking) || time.Now().After(deadline) {
-				return err
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
-	if err := ask(); err != nil {
-		t.Fatalf("a successor that could start is refused: %v", err)
-	}
-	editBuilder(t, mgr, func(r *api.Role) { r.Runtime.Args = []string{"--settings=/x.json"} })
-	if err := ask(); err == nil || !strings.Contains(err.Error(), "--settings") {
-		t.Errorf("err = %v, want the flag refused", err)
-	}
-	editBuilder(t, mgr, func(r *api.Role) { r.Runtime.Args = nil })
-	host.accepted = nil
-	if err := ask(); err == nil || !strings.Contains(err.Error(), "accepted list") {
-		t.Errorf("err = %v, want the library refusal", err)
-	}
-	if err := mgr.driver.KillPane(s.PaneID); err != nil {
-		t.Fatal(err)
-	}
-	if err := mgr.SuccessorRefusal(s); err != nil {
-		t.Errorf("a seat that has ended is held back: %v", err)
-	}
-	host.accepted = accepted
-}
-
 // The harness keeps one of each of these, in either form and from either side.
 func TestDefinitionRefusalNamesEveryOwnedFlag(t *testing.T) {
 	for _, flag := range []string{

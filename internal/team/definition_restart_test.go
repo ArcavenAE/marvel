@@ -7,31 +7,23 @@ import (
 	"github.com/arcavenae/marvel/internal/api"
 )
 
-// A health restart deletes the running session and leaves the successor to the
-// reconciler. A role whose successor would be refused keeps its live session,
-// and no restart is counted against it.
-func TestHealthRestartKeepsASessionWhoseRoleGainedADefinition(t *testing.T) {
-	role := exposureWriter()
-	store, ctrl, team := exposureEnv(t, role)
-	sess := seedWriterRow(t, store, "writer-0", team.Generation, api.SessionRunning, "")
-	role.Definition = "role/builder"
+// A health restart of a definition role ends the old seat only after the start
+// call returned without error. The start is stood in for here; the tests over
+// the real session manager are in definition_start_first_test.go.
+func TestHealthRestartEndsTheOldSeatOnlyAfterAStart(t *testing.T) {
+	f, seats := startedDefinition(t, 1)
+	startErr := errors.New("start refused")
+	f.ctrl.seats.spawn = func(*api.Session) error { return startErr }
 
-	ctrl.seats.successor = func(*api.Session) error { return errors.New("not listed") }
+	f.sicken(seats[0].Key())
+	f.passes(3)
+	f.kept(seats[0])
 
-	ctrl.mu.Lock()
-	ctrl.restartSession(&sess, team, &role)
-	ctrl.mu.Unlock()
-	if rows := store.ListSessionsByTeamRole(exposureWS, "ops", "writer"); len(rows) != 1 {
-		t.Fatalf("the restart deleted the running session of a role whose successor is refused: %d rows left", len(rows))
+	startErr = nil
+	if !f.passUntil(func() bool { return len(f.seats()) == 0 }) {
+		t.Fatalf("seats = %v, want the old seat ended once a start worked", keysOf(f.seats()))
 	}
-	if got := ctrl.getRoleHealth(exposureWS + "/ops/writer").RestartCount; got != 0 {
-		t.Errorf("restarts counted while waiting = %d, want 0", got)
-	}
-	ctrl.seats.successor = func(*api.Session) error { return nil }
-	ctrl.mu.Lock()
-	ctrl.restartSession(&sess, team, &role)
-	ctrl.mu.Unlock()
-	if rows := store.ListSessionsByTeamRole(exposureWS, "ops", "writer"); len(rows) != 0 {
-		t.Errorf("with a successor possible, rows = %d, want the seat restarted", len(rows))
+	if n := f.restarts(); n != 1 {
+		t.Errorf("restarts counted = %d, want 1", n)
 	}
 }

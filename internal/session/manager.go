@@ -1564,7 +1564,7 @@ func (m *Manager) PrepareViews(sess *api.Session, role *api.Role) bool {
 
 // Create creates a new session: registers it in the store, ensures the tmux
 // session exists, and spawns a pane running the runtime command.
-func (m *Manager) Create(sess *api.Session) error {
+func (m *Manager) Create(sess *api.Session) (err error) {
 	if err := m.checkExposure(sess); err != nil {
 		return err
 	}
@@ -1585,6 +1585,13 @@ func (m *Manager) Create(sess *api.Session) error {
 		return err
 	}
 	if pass != nil {
+		// Whatever fails from here on stands for a while, so a start that
+		// cannot work is not checked and tried again on every pass.
+		defer func() {
+			if err != nil {
+				m.holdVerdict(sess, pass, err)
+			}
+		}()
 		if sess.Runtime.Command == "" {
 			sess.Runtime.Command = "claude"
 		}
@@ -1641,17 +1648,17 @@ func (m *Manager) Create(sess *api.Session) error {
 	// by which time the session record names it.
 	defer m.doneStarting(sess.Key())
 	if definition != nil {
-		if err := m.writeLaunchFiles(sess, definition); err != nil {
-			_ = m.store.DeleteSession(sess.Key())
-			m.teardownViews(sess.Key())
-			return m.refuseLibrary(sess, err.Error())
-		}
 		// Whatever refuses below, no file of a launch that did not happen stays.
 		defer func() {
 			if sess.State != api.SessionRunning {
 				m.sweepLaunchFiles(sess.Key())
 			}
 		}()
+		if err := m.writeLaunchFiles(sess, definition); err != nil {
+			_ = m.store.DeleteSession(sess.Key())
+			m.teardownViews(sess.Key())
+			return m.refuseLibrary(sess, err.Error())
+		}
 	}
 	plan := m.planLaunch(sess, definition.launch())
 	if plan.sandboxFail != nil {
@@ -1810,6 +1817,11 @@ func (m *Manager) Create(sess *api.Session) error {
 		if serr := m.recordLaunch(sess, pass, definition); serr != nil {
 			lastErr = m.refuseLibrary(sess, serr.Error())
 		}
+	}
+	// Looked at last, after the gate, the lock and the spawn log: the age
+	// counts from the end of the check.
+	if lastErr == nil && pass != nil && m.now().Sub(pass.at) >= libraryPassFresh {
+		lastErr = m.refuseLibrary(sess, "the library check was too old to start from by the time the pane was asked for")
 	}
 	if err := lastErr; err != nil {
 		// No pane follows, so an apply need not wait for the clean-up.
@@ -2506,8 +2518,9 @@ func (m *Manager) planLaunch(sess *api.Session, from ...*runtime.DefinitionLaunc
 	if len(from) > 0 {
 		definition = from[0]
 	}
-	plan := m.planLaunchBase(sess, definition)
-	accountHome, fromAccount := m.applyAccountOverride(sess, &plan)
+	account := m.store.AccountEnvForSeat(sess.Workspace, sess.Team, sess.Role)
+	plan := m.planLaunchBase(sess, underAccount(definition, sess.Name, account))
+	accountHome, fromAccount := m.applyAccountOverride(sess, &plan, account)
 	m.recordHomeSource(sess, tmuxSessionName(sess.Workspace), accountHome, fromAccount)
 	return plan
 }
@@ -2521,8 +2534,7 @@ func (m *Manager) planLaunch(sess *api.Session, from ...*runtime.DefinitionLaunc
 // identity credentials, a literal bearer, and where the seat reaches marvel.
 // It returns the config home the account env set, so the record of the launch
 // is taken from the same read as the launch.
-func (m *Manager) applyAccountOverride(sess *api.Session, plan *launchPlan) (configHome string, set bool) {
-	env := m.store.AccountEnvForSeat(sess.Workspace, sess.Team, sess.Role)
+func (m *Manager) applyAccountOverride(sess *api.Session, plan *launchPlan, env map[string]string) (configHome string, set bool) {
 	if len(env) == 0 {
 		return "", false
 	}
