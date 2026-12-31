@@ -1615,7 +1615,7 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	var definition *definitionPlan
 	if pass != nil {
 		if definition, err = m.planDefinition(sess, pass, inContainer); err != nil {
-			return m.refuseLibrary(sess, err.Error())
+			return m.refusePass(sess, pass, err.Error())
 		}
 	}
 	sess.State = api.SessionPending
@@ -1660,7 +1660,7 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		if err := m.writeLaunchFiles(sess, definition); err != nil {
 			_ = m.store.DeleteSession(sess.Key())
 			m.teardownViews(sess.Key())
-			return m.refuseLibrary(sess, err.Error())
+			return m.refusePass(sess, pass, err.Error())
 		}
 	}
 	plan := m.planLaunch(sess, definition.launch())
@@ -1694,7 +1694,7 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		if why == "" {
 			why = "the launch could not be prepared from the definition"
 		}
-		return m.refuseLibrary(sess, why)
+		return m.refusePass(sess, pass, why)
 	}
 
 	// Layer A: write the per-session backend overlay for a role that declared a
@@ -1818,7 +1818,7 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	lastErr := m.confirmLibraries(sess, pass)
 	if lastErr == nil && definition != nil {
 		if serr := m.recordLaunch(sess, pass, definition); serr != nil {
-			lastErr = m.refuseLibrary(sess, serr.Error())
+			lastErr = m.refusePass(sess, pass, serr.Error())
 		}
 	}
 	// Looked at last, after the gate, the lock and the spawn log: the age
@@ -3901,11 +3901,12 @@ func (m *Manager) ClearPlacementRefusal(workspace, team, role string) {
 	delete(m.refused, key+privateDirRefusalSuffix)
 	delete(m.refused, key+libraryRefusalSuffix)
 	m.refusedMu.Unlock()
-	// A check still running keeps its entry, so a role has one check at a
-	// time however often its refusals are cleared.
+	// A hold is not a refusal of this tick: ReleaseLibraryHold drops it. A check
+	// still running keeps its entry, so a role has one check at a time however
+	// often its refusals are cleared, and so does a run of timeouts.
 	m.libraryMu.Lock()
 	defer m.libraryMu.Unlock()
-	if c := m.libraryChecks[key]; c != nil && !c.running {
+	if c := m.libraryChecks[key]; c != nil && !c.running && c.firstTimeout.IsZero() {
 		delete(m.libraryChecks, key)
 	}
 }

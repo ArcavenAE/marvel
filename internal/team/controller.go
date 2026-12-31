@@ -716,6 +716,20 @@ func (c *Controller) dropStaleRefusals(teams []api.Team) {
 			c.sessMgr.ClearPlacementRefusal(r.Workspace, r.Team, r.Role)
 		}
 	}
+	// A hold outlives a restart, when no refusal is standing yet, so the holds
+	// of gone roles are found from the store.
+	for _, h := range c.sessMgr.LibraryHolds() {
+		parts := strings.Split(h.Key, "/")
+		if len(parts) != 3 {
+			continue
+		}
+		if !slices.ContainsFunc(teams, func(t api.Team) bool {
+			return t.Workspace == parts[0] && t.Name == parts[1] &&
+				slices.ContainsFunc(t.Roles, func(r api.Role) bool { return r.Name == parts[2] })
+		}) {
+			c.sessMgr.ReleaseLibraryHold(parts[0], parts[1], parts[2])
+		}
+	}
 }
 
 // maxAutoShiftsPerTick caps how many automatic shifts the controller initiates
@@ -1661,6 +1675,9 @@ func (c *Controller) applyRolePlan(t *api.Team, role *api.Role, plan RolePlan) {
 		// library verdict.
 		if !c.awaitsRestart(t, role) {
 			c.sessMgr.ClearPlacementRefusal(t.Workspace, t.Name, plan.Role)
+		}
+		if role.Replicas == 0 {
+			c.sessMgr.ReleaseLibraryHold(t.Workspace, t.Name, plan.Role)
 		}
 		c.dropCrashPending(t, plan.Role, plan.Generation)
 	}

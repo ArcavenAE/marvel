@@ -139,11 +139,12 @@ companies:
 ```
 
 - `recipe`, `params` and `allow_proposal` on a role with no `definition` are refused at parse. `recipe = ""` and `allow_proposal = false` count as not set.
-- A check that has not finished after one minute is a refusal that says so, until it answers.
+- A check that has not finished after one minute is a refusal that says so, until it answers. An answer that comes later than that is dropped.
 - A library is accepted when its name, version and tree hash are one entry. No list refuses every library, and the refusal names the hash it read.
-- The check runs in the background, one per role at a time. The first pass says the libraries are still being checked. A refusal stands for one minute, counted from when the check ended. A check still running is not replaced, so no fixed time bounds when a change is seen.
+- The check runs in the background, one per role at a time. The first pass says the libraries are still being checked. A check still running is not replaced.
+- A refused role is held: no check is made again until `marvel reset-health <workspace>/<team> --role <role>`, or an apply that changes what the check read. The hold and its reason are kept over a restart. A check that ran out of time is the exception: it is tried again after 30 seconds, then after twice as long each time up to five minutes, and held after an hour. A headless or scheduled role is never held; its refusal stands for one minute.
 - A passing check starts one seat, and only if the pane is asked for within thirty seconds of the check's end. The accepted list is read again when it is used, and once more before the pane is made. What starts is the bytes that were hashed, whatever the files say by then.
-- Whatever fails after a pass (the adapter, the launch files, the spawn log, tmux) stands for one minute, unless a newer check has begun, so a start that cannot work is not tried on every pass.
+- A refusal after a pass (the definition, the launch files, the spawn log, the accepted list) holds the role. Any other failure after a pass (the adapter, tmux) stands for one minute, unless a newer check has begun.
 - A name the seat's failover account sets wins over the recipe, in set and in unset.
 - A recipe's args, env and params show on the command line or in the seat's environment, so they are no place for a secret.
 - The prompt and the MCP servers go in files only the daemon's user reads, removed with the session.

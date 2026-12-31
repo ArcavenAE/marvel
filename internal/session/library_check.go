@@ -1,7 +1,10 @@
 package session
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"log"
 	"maps"
 	"slices"
 	"sort"
@@ -34,10 +37,19 @@ const RefusalLibrary = "library"
 
 const (
 	libraryRefusalSuffix = "#library"
-	// libraryRecheckAfter is how long a verdict stands before the libraries are
-	// read again. It is counted from when a check ended, and a running check is
-	// not replaced, so it does not bound when a change is seen.
+	// libraryRecheckAfter is how long a failed start that says nothing about
+	// the libraries, or a run's refusal, stands before the next check.
 	libraryRecheckAfter = time.Minute
+	// libraryCheckLimit is the longest a check may take and still count. A
+	// later answer is dropped.
+	libraryCheckLimit = time.Minute
+	// A check that runs out of time is retried after libraryRetryFirst, then
+	// after twice as long each time up to libraryRetryMax. After
+	// libraryHoldAfter of that the role is held.
+	libraryRetryFirst = 30 * time.Second
+	libraryRetryMax   = 5 * time.Minute
+	libraryHoldAfter  = time.Hour
+	libraryTooSlow    = "the library check did not finish within 1m"
 
 	libraryChecking = "libraries are still being checked"
 	// A check still running after libraryRecheckAfter is no longer a first
@@ -57,6 +69,19 @@ type libraryCheck struct {
 	passed  *passedCheck
 	at      time.Time
 	started time.Time
+	// pause is how long verdict stands before the next check.
+	pause time.Duration
+	// firstTimeout is when the current run of timeouts began, or zero.
+	firstTimeout time.Time
+}
+
+// refusePass refuses a start that had passed its check, holding the role first
+// so that the one report names the command that releases it.
+func (m *Manager) refusePass(sess *api.Session, pass *passedCheck, why string) error {
+	if !isRun(pass.role) {
+		why = m.holdLibrary(sess.Workspace+"/"+sess.Team+"/"+sess.Role, pass.role, pass.inputs, why)
+	}
+	return m.refuseLibrary(sess, why)
 }
 
 // libraryRequest is what one check reads, copied out of the store.
@@ -145,6 +170,13 @@ func (m *Manager) libraryPass(sess *api.Session) (*passedCheck, error) {
 
 	m.libraryMu.Lock()
 	defer m.libraryMu.Unlock()
+	if hold, held := m.store.LibraryHold(roleKey); held {
+		if hold.Inputs == inputsHash(inputs) {
+			return nil, m.refuseLibrary(sess, hold.Reason)
+		}
+		// An apply changed what the check read.
+		m.dropLibraryHold(roleKey)
+	}
 	c := m.libraryChecks[roleKey]
 	if c == nil {
 		if m.libraryChecks == nil {
@@ -153,18 +185,21 @@ func (m *Manager) libraryPass(sess *api.Session) (*passedCheck, error) {
 		c = &libraryCheck{}
 		m.libraryChecks[roleKey] = c
 	}
+	if !c.running && c.inputs != inputs {
+		c.pause, c.firstTimeout = 0, time.Time{}
+	}
 	if !c.running && c.inputs == inputs {
 		age := m.now().Sub(c.at)
 		if pass := c.passed; pass != nil {
 			c.passed = nil
 			if m.now().Sub(pass.at) < libraryPassFresh {
 				if why := m.stillAccepted(pass); why != "" {
-					c.verdict, c.at = why, m.now()
-					return nil, m.refuseLibrary(sess, why)
+					c.verdict, c.at, c.pause = why, m.now(), libraryRecheckAfter
+					return nil, m.refusePass(sess, pass, why)
 				}
 				return pass, nil
 			}
-		} else if c.verdict != "" && age < libraryRecheckAfter {
+		} else if c.verdict != "" && age < c.pause {
 			return nil, m.refuseLibrary(sess, c.verdict)
 		}
 	}
@@ -172,7 +207,7 @@ func (m *Manager) libraryPass(sess *api.Session) (*passedCheck, error) {
 		c.running, c.inputs, c.verdict, c.passed, c.started = true, inputs, "", nil, m.now()
 		go m.runLibraryCheck(c, req, inputs)
 	}
-	if m.now().Sub(c.started) > libraryRecheckAfter {
+	if m.now().Sub(c.started) > libraryCheckLimit {
 		return nil, m.refuseLibrary(sess, libraryStuck)
 	}
 	// The normal first step: no standing record and no event.
@@ -208,7 +243,7 @@ func (m *Manager) confirmLibraries(sess *api.Session, pass *passedCheck) error {
 		return fmt.Errorf("refuse to start session %s: the role changed while it was being started: %w", sess.Key(), ErrPlacementRefused)
 	}
 	if why := m.stillAccepted(pass); why != "" {
-		return m.refuseLibrary(sess, why)
+		return m.refusePass(sess, pass, why)
 	}
 	return nil
 }
@@ -230,19 +265,99 @@ func (m *Manager) runLibraryCheck(c *libraryCheck, req libraryRequest, inputs st
 	}()
 	m.libraryMu.Lock()
 	defer m.libraryMu.Unlock()
-	c.running, c.verdict, c.passed, c.at = false, verdict, pass, m.now()
+	now := m.now()
+	slow := !c.started.IsZero() && now.Sub(c.started) > libraryCheckLimit
+	if slow {
+		pass, verdict = nil, libraryTooSlow
+	}
+	c.running, c.verdict, c.passed, c.at = false, verdict, pass, now
 	if pass != nil {
 		pass.at = c.at
 	}
+	roleKey := req.team.Key() + "/" + req.role.Name
 	// A check that ends after its role is gone leaves nothing behind.
 	team, err := m.store.GetTeam(req.team.Key())
 	if err != nil || !slices.ContainsFunc(team.Roles, func(r api.Role) bool { return r.Name == req.role.Name }) {
-		delete(m.libraryChecks, req.team.Key()+"/"+req.role.Name)
+		delete(m.libraryChecks, roleKey)
+		return
+	}
+	switch {
+	case verdict == "":
+		c.pause, c.firstTimeout = 0, time.Time{}
+	case isRun(req.role):
+		c.pause = libraryRecheckAfter
+	case !slow:
+		// Waiting cannot mend it.
+		m.holdLibrary(roleKey, req.role, inputs, verdict)
+		c.pause, c.firstTimeout = 0, time.Time{}
+	default:
+		if c.firstTimeout.IsZero() {
+			c.firstTimeout, c.pause = now, libraryRetryFirst
+		} else {
+			c.pause = min(2*c.pause, libraryRetryMax)
+		}
+		if now.Sub(c.firstTimeout) >= libraryHoldAfter {
+			m.holdLibrary(roleKey, req.role, inputs, verdict)
+		}
 	}
 }
 
+// isRun reports a role whose seats are runs, which are never held.
+func isRun(r api.Role) bool {
+	return r.Schedule != nil || r.Runtime.Mode == api.RuntimeModeHeadless
+}
+
+func inputsHash(inputs string) string {
+	sum := sha256.Sum256([]byte(inputs))
+	return hex.EncodeToString(sum[:])
+}
+
+// holdLibrary records that the role is held for why, and returns the reason as
+// stored. A parameter's value is taken out of why first.
+func (m *Manager) holdLibrary(roleKey string, role api.Role, inputs, why string) string {
+	for _, v := range role.Params {
+		// A very short value would blank unrelated words.
+		if s, ok := v.(string); ok && len(s) >= 4 {
+			why = strings.ReplaceAll(why, s, "(parameter)")
+		}
+	}
+	at := strings.LastIndex(roleKey, "/")
+	why += fmt.Sprintf("; held until `marvel reset-health %s --role %s`", roleKey[:at], roleKey[at+1:])
+	if err := m.store.PutLibraryHold(api.LibraryHold{Key: roleKey, Inputs: inputsHash(inputs), Reason: why}); err != nil {
+		log.Printf("session: keep the library hold of %s: %v", roleKey, err)
+	}
+	return why
+}
+
+func (m *Manager) dropLibraryHold(roleKey string) {
+	if err := m.store.DeleteLibraryHold(roleKey); err != nil {
+		log.Printf("session: %v", err)
+	}
+}
+
+// ReleaseLibraryHold forgets a role's hold and its retry record, so the next
+// spawn checks the libraries again.
+func (m *Manager) ReleaseLibraryHold(workspace, team, role string) {
+	key := workspace + "/" + team + "/" + role
+	m.libraryMu.Lock()
+	defer m.libraryMu.Unlock()
+	m.dropLibraryHold(key)
+	switch c := m.libraryChecks[key]; {
+	case c == nil:
+	case c.running:
+		// The entry stays, so a role has one check at a time.
+		c.pause, c.firstTimeout = 0, time.Time{}
+	default:
+		delete(m.libraryChecks, key)
+	}
+}
+
+// LibraryHolds lists the held roles.
+func (m *Manager) LibraryHolds() []api.LibraryHold { return m.store.LibraryHolds() }
+
 // holdVerdict keeps why a start from a passed check failed as the check's
-// answer for the same inputs, unless a newer check has started or ended.
+// answer for the same inputs, unless a newer check has started or ended. A
+// refusal that holds the role has already recorded the hold (refusePass).
 func (m *Manager) holdVerdict(sess *api.Session, pass *passedCheck, failed error) {
 	why := strings.TrimPrefix(failed.Error(), "refuse to start session "+sess.Key()+": ")
 	why = strings.TrimSuffix(why, ": "+ErrPlacementRefused.Error())
@@ -252,7 +367,7 @@ func (m *Manager) holdVerdict(sess *api.Session, pass *passedCheck, failed error
 	if c == nil || c.running || c.inputs != pass.inputs || !c.at.Equal(pass.at) {
 		return
 	}
-	c.passed, c.verdict, c.at = nil, why, m.now()
+	c.passed, c.verdict, c.at, c.pause = nil, why, m.now(), libraryRecheckAfter
 }
 
 // libraryVerdict is the passed check, or why the role is not started.

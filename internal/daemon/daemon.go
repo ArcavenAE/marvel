@@ -2766,6 +2766,7 @@ func (d *Daemon) handleResetHealth(params json.RawMessage) daemonrpc.Response {
 	}
 
 	cleared := d.teamCtrl.ClearRoleHealthForRole(t.Workspace, t.Name, p.Role)
+	d.sessMgr.ReleaseLibraryHold(t.Workspace, t.Name, p.Role)
 	// A cleared freeze or elapsed backoff means the reconciler can now spawn
 	// the role's missing replicas; run one pass so the effect is immediate
 	// rather than waiting for the next tick.

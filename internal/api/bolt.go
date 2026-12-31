@@ -78,7 +78,10 @@ var (
 	// bucketCadenceStatus is new the same way: a declared cadence's slot
 	// clock and slot records.
 	bucketCadenceStatus = []byte("cadence_status")
-	bucketMeta          = []byte("meta")
+	// bucketLibraryHolds is new the same way: a role held after a refused
+	// library check.
+	bucketLibraryHolds = []byte("library_holds")
+	bucketMeta         = []byte("meta")
 )
 
 var (
@@ -116,6 +119,7 @@ var allBuckets = [][]byte{
 	bucketSuspend,
 	bucketResumeJournal,
 	bucketAlive,
+	bucketLibraryHolds,
 	bucketMeta,
 }
 
@@ -279,6 +283,16 @@ func (s *Store) rehydrate() error {
 				return nil
 			}
 			s.workspaces[w.Key()] = &w
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := tx.Bucket(bucketLibraryHolds).ForEach(func(k, v []byte) error {
+			var h LibraryHold
+			if err := json.Unmarshal(v, &h); err != nil {
+				return fmt.Errorf("unmarshal library hold %s: %w", string(k), err)
+			}
+			s.libraryHolds[string(k)] = h
 			return nil
 		}); err != nil {
 			return err
