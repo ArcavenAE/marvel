@@ -118,6 +118,12 @@ func (c *Controller) actOnBusRecord(t *api.Team, role *api.Role, sess api.Sessio
 		return
 	}
 
+	// A held role starts no shift, so its seat is not asked for a handoff
+	// either. The record waits for the hold to end.
+	if heldForKeys(role) {
+		return
+	}
+
 	// Not before the bus beat is stale.
 	if !c.busBeatStale(sess, now) {
 		return
