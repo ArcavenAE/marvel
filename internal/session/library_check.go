@@ -60,6 +60,9 @@ type libraryRequest struct {
 	role api.Role
 }
 
+// WithApplyLock runs an apply's store writes.
+func (m *Manager) WithApplyLock(apply func() error) error { return apply() }
+
 // checkLibraries refuses the spawn of a role that names a definition. It never
 // reads a library itself: the caller holds the controller's lock, so the read
 // runs in the background and a later pass takes its answer.
