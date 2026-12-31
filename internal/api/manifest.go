@@ -580,6 +580,9 @@ func validateManifest(m *Manifest) (*Manifest, error) {
 			if r.Definition == "" && r.Runtime.Image == "" && r.Runtime.Command == "" {
 				return nil, fmt.Errorf("parse manifest: team[%d].role[%d].runtime needs image or command", i, j)
 			}
+			if k := libraryKeyWithoutDefinition(r); k != "" {
+				return nil, fmt.Errorf("parse manifest: team %s role %s: %s needs a definition", t.Name, r.Name, k)
+			}
 			for _, k := range slices.Sorted(maps.Keys(r.Params)) {
 				switch r.Params[k].(type) {
 				case string, bool:
@@ -1721,4 +1724,20 @@ func cloneBoolPtr(b *bool) *bool {
 	}
 	v := *b
 	return &v
+}
+
+// libraryKeyWithoutDefinition names a role key that only a definition gives a
+// meaning, set on a role that names none, or "" when there is none.
+func libraryKeyWithoutDefinition(r ManifestRole) string {
+	switch {
+	case r.Definition != "":
+		return ""
+	case r.Recipe != "":
+		return "recipe"
+	case r.Params != nil:
+		return "params"
+	case r.AllowProposal:
+		return "allow_proposal"
+	}
+	return ""
 }

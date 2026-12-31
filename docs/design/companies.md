@@ -135,6 +135,8 @@ companies:
     - {name: acme-roles, version: 2026-11-01-ecc28ac, hash: <the 64-character tree hash>}
 ```
 
+- `recipe`, `params` and `allow_proposal` on a role with no `definition` are refused at parse.
+- A check that has not finished after one minute is a refusal that says so, until it answers.
 - A library is accepted when its name, version and tree hash are one entry. No list refuses every library, and the refusal names the hash it read.
 - The check runs in the background. The first pass says the libraries are still being checked; a refusal stands for one minute, then the libraries are read again, so a change to a root or the list applies within a minute and not at the very next launch.
 - One check runs per role at a time.

@@ -36,7 +36,10 @@ const (
 	libraryRecheckAfter = time.Minute
 
 	libraryChecking = "libraries are still being checked"
-	libraryPassed   = "the libraries pass, but this marvel checks a definition and does not yet apply it"
+	// A check still running after libraryRecheckAfter is no longer a first
+	// step: it is reported, since a dead mount never answers.
+	libraryStuck  = "the library check has not finished after 1m; a library folder may not be answering"
+	libraryPassed = "the libraries pass, but this marvel checks a definition and does not yet apply it"
 )
 
 // libraryCheck is the state of one role's check. At most one runs at a time, so
@@ -46,6 +49,7 @@ type libraryCheck struct {
 	running bool
 	verdict string
 	at      time.Time
+	started time.Time
 }
 
 // libraryRequest is what one check reads, copied out of the store.
@@ -88,8 +92,11 @@ func (m *Manager) checkLibraries(sess *api.Session) error {
 		return m.refuseLibrary(sess, c.verdict)
 	}
 	if !c.running {
-		c.running, c.inputs, c.verdict = true, inputs, ""
+		c.running, c.inputs, c.verdict, c.started = true, inputs, "", m.now()
 		go m.runLibraryCheck(c, req)
+	}
+	if m.now().Sub(c.started) > libraryRecheckAfter {
+		return m.refuseLibrary(sess, libraryStuck)
 	}
 	// The normal first step: no standing record and no event.
 	return fmt.Errorf("refuse to start session %s: %s: %w", sess.Key(), libraryChecking, ErrPlacementRefused)

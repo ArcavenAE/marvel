@@ -330,7 +330,7 @@ func TestOneCheckInFlightPerRole(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	mgr.Clock = func() time.Time { return now }
 	for i := 0; i < 20; i++ {
-		wantRefused(t, start(mgr, "builder"), checking)
+		wantRefused(t, start(mgr, "builder"))
 		now = now.Add(time.Hour)
 	}
 	deadline := time.Now().Add(time.Second)
