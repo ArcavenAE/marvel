@@ -82,6 +82,15 @@ type Manager struct {
 	// SecretNote. A nil gate waits for nothing.
 	SpawnGate func() string
 	NetMounts func() []string
+	// Libraries is what the library check reads: the roots, this marvel's
+	// version and the accepted list. The daemon supplies it.
+	Libraries LibraryHost
+	// applyMu holds an apply back while a launch is between its last library
+	// check and its pane. See WithApplyLock.
+	applyMu sync.RWMutex
+	// libraryMu guards libraryChecks, one check state per role.
+	libraryMu     sync.Mutex
+	libraryChecks map[string]*libraryCheck
 
 	// roleReader replaces the store read that answers which role a session is
 	// and whether it names a sandbox profile; nil means the store. A seam for
@@ -1566,6 +1575,9 @@ func (m *Manager) Create(sess *api.Session) error {
 	if err := m.checkSecretArgs(sess); err != nil {
 		return err
 	}
+	if err := m.checkLibraries(sess); err != nil {
+		return err
+	}
 	image, inContainer, err := m.containerPlacement(sess)
 	if err != nil {
 		return err
@@ -1738,6 +1750,22 @@ func (m *Manager) Create(sess *api.Session) error {
 	// See ArcavenAE/marvel#9.
 	log.Printf("session %s exec: %s", sess.Key(), plan.command)
 
+	// An apply can change the role between the first check and here, so it
+	// is made again, and a refusal is undone as a failed spawn is. No apply
+	// lands from here until the pane exists.
+	m.applyMu.RLock()
+	applyAllowed := sync.OnceFunc(m.applyMu.RUnlock)
+	defer applyAllowed()
+	if err := m.checkLibraries(sess); err != nil {
+		if plan.stream != nil {
+			discardSink(plan.stream.FIFO)
+		}
+		_ = m.store.DeleteSession(sess.Key())
+		m.sweepBackendOverlay(*sess)
+		m.teardownViews(sess.Key())
+		return err
+	}
+
 	inst := runtime.NewTmuxInstance(runtime.TmuxConfig{
 		Panes:       m.driver,
 		TmuxSession: tmuxSess,
@@ -1751,7 +1779,9 @@ func (m *Manager) Create(sess *api.Session) error {
 		// windows keep closing on exit, as before.
 		KeepOnExit: sess.Runtime.Mode == api.RuntimeModeHeadless,
 	})
-	if err := inst.Spawn(context.Background()); err != nil {
+	err = inst.Spawn(context.Background())
+	applyAllowed()
+	if err != nil {
 		// Clean up store on failure. The overlay goes with it: this path never
 		// reaches Delete, so without this the file outlives the failed spawn at
 		// the same per-key path, and a later session with that key but a
@@ -3757,14 +3787,24 @@ func (m *Manager) PlacementRefusals() []PlacementRefusal {
 // running) and when the role or its team is gone, so the condition does not
 // outlive the want behind it.
 func (m *Manager) ClearPlacementRefusal(workspace, team, role string) {
-	m.refusedMu.Lock()
-	defer m.refusedMu.Unlock()
 	key := workspace + "/" + team + "/" + role
+	// Lock order: libraryMu before refusedMu, as checkLibraries takes them, so
+	// this releases refusedMu before it takes libraryMu.
+	m.refusedMu.Lock()
 	delete(m.refused, key)
 	delete(m.refused, key+containerRefusalSuffix)
 	delete(m.refused, key+sandboxRefusalSuffix)
 	delete(m.refused, key+harnessHomeRefusalSuffix)
 	delete(m.refused, key+privateDirRefusalSuffix)
+	delete(m.refused, key+libraryRefusalSuffix)
+	m.refusedMu.Unlock()
+	// A check still running keeps its entry, so a role has one check at a
+	// time however often its refusals are cleared.
+	m.libraryMu.Lock()
+	defer m.libraryMu.Unlock()
+	if c := m.libraryChecks[key]; c != nil && !c.running {
+		delete(m.libraryChecks, key)
+	}
 }
 
 func (m *Manager) now() time.Time {

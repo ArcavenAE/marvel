@@ -117,8 +117,8 @@ func TestATeamKeyAloneHoldsNoRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b = bytes.Replace(b, []byte(`"Name":"defined"`), []byte(`"Name":"defined","Definition":"d"`), 1)
-	b = bytes.Replace(b, []byte(`{"Name":"crew"`), []byte(`{"Name":"crew","Company":"c"`), 1)
+	b = bytes.Replace(b, []byte(`"Name":"defined"`), []byte(`"Name":"defined","Launch":"d"`), 1)
+	b = bytes.Replace(b, []byte(`{"Name":"crew"`), []byte(`{"Name":"crew","TeamLibrary":"c"`), 1)
 	s, path := openStored(t, b)
 	rewrite(t, s, path)
 	again := NewStore()
@@ -133,7 +133,7 @@ func TestATeamKeyAloneHoldsNoRole(t *testing.T) {
 		t.Errorf("held = %q and %q, want only the role with the key held", tm.Roles[0].Held, tm.Roles[1].Held)
 	}
 	after := rewrite(t, again, path)
-	for _, want := range []string{`"Company":"c"`, `"Definition":"d"`} {
+	for _, want := range []string{`"TeamLibrary":"c"`, `"Launch":"d"`} {
 		if !bytes.Contains(after, []byte(want)) {
 			t.Errorf("record = %s, lost %s", after, want)
 		}

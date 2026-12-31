@@ -44,7 +44,7 @@ func (c *Controller) InitiateShiftOpts(teamKey, role string, opts ShiftOpts) err
 	// initiateShiftLocked owns the refusals for a shift in progress, a pruning
 	// team and an unknown role, so the paths below leave them to it.
 	held := slices.ContainsFunc(t.Roles, func(r api.Role) bool {
-		return (role == "" || r.Name == role) && heldForKeys(&r)
+		return (role == "" || r.Name == role) && cannotStartAgain(&r)
 	})
 	if held || t.Shift.Phase != api.ShiftNone || t.Pruning != nil {
 		return c.initiateShiftLocked(teamKey, role)

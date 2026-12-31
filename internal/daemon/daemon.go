@@ -518,6 +518,7 @@ func NewWithOptions(opts Options) (*Daemon, error) {
 	// On macOS every seat starts under the deny of the privacy folders and
 	// network volumes, with no setting; a role opts out with tcc_deny = false.
 	sessMgr.TCCDeny = true
+	sessMgr.Libraries = libraryHost{}
 	teamCtrl := team.NewController(store, sessMgr)
 	// Zero leaves the controller on its built-in default (10 minutes);
 	// a nonzero value from --shift-timeout / MARVEL_SHIFT_TIMEOUT overrides.
@@ -1851,7 +1852,9 @@ func (d *Daemon) handleApply(params json.RawMessage) daemonrpc.Response {
 	gooseAdvisories := m.GooseAdvisories()
 	openCodeAdvisories := m.OpenCodeAdvisories()
 
-	if err := m.ApplyFrom(d.store, p.ManifestSource); err != nil {
+	// No launch is between its last library check and its pane while the apply
+	// writes (session.Manager.WithApplyLock).
+	if err := d.sessMgr.WithApplyLock(func() error { return m.ApplyFrom(d.store, p.ManifestSource) }); err != nil {
 		return daemonrpc.Response{Error: fmt.Sprintf("apply manifest: %v", err)}
 	}
 	// The prune runs on the store the apply left, before the posture loop and
