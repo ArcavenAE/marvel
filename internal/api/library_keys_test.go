@@ -1,6 +1,8 @@
 package api
 
 import (
+	"bytes"
+	"encoding/json"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -147,5 +149,30 @@ name = "squad"
 				t.Fatalf("refusal must name %s and say it needs a definition: %v", key, err)
 			}
 		})
+	}
+}
+
+// An older marvel holds a stored role that carries a key it does not know, so a
+// plain role must not gain the library keys by being written.
+func TestAPlainRoleIsStoredWithoutTheLibraryKeys(t *testing.T) {
+	plain, err := json.Marshal(Team{Name: "crew", Roles: []Role{{Name: "plain"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"Company", "Recipes", "Definition", "Recipe", "Params", "AllowProposal"} {
+		if bytes.Contains(plain, []byte(`"`+key+`":`)) {
+			t.Errorf("a plain role and team are stored with %s: %s", key, plain)
+		}
+	}
+	full, err := json.Marshal(Team{Name: "crew", Company: "c", Recipes: "r", Roles: []Role{{
+		Name: "builder", Definition: "role/builder", Recipe: "x", Params: map[string]any{"a": true}, AllowProposal: true,
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"Company", "Recipes", "Definition", "Recipe", "Params", "AllowProposal"} {
+		if !bytes.Contains(full, []byte(`"`+key+`":`)) {
+			t.Errorf("a key that is set is not stored: %s", key)
+		}
 	}
 }

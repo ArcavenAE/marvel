@@ -292,6 +292,9 @@ const ContextFeedStatusline = "statusline"
 // it exec'd. Resource readings are therefore a rollup over the pid's
 // subtree, not a read of the pid itself. See internal/procstat.
 type Session struct {
+	// Definition is the definition the role had when this launch was asked
+	// for. It is carried to the spawn and never stored.
+	Definition string `toml:"-" json:"-"`
 	// SettingSources is the value marvel appended as --setting-sources at
 	// launch, kept for describe. Empty when marvel passed none (a wrapper owns
 	// its command line). Nothing reads it back for a restart: a new launch

@@ -17,6 +17,7 @@ import (
 	"github.com/arcavenae/marvel/internal/company"
 	"github.com/arcavenae/marvel/internal/config"
 	"github.com/arcavenae/marvel/internal/events"
+	"github.com/arcavenae/marvel/internal/runtime"
 	"github.com/arcavenae/marvel/internal/tmux/tmuxtest/fake"
 )
 
@@ -482,4 +483,60 @@ func TestAPanicInTheCheckIsARefusal(t *testing.T) {
 	if c.running || !strings.Contains(c.verdict, "library check failed") {
 		t.Errorf("after a panic: running %v verdict %q, want a finished check that says it failed", c.running, c.verdict)
 	}
+}
+
+// applyDuringPrepare runs an apply between the launch's first check and its
+// spawn: the adapter is prepared in that window.
+type applyDuringPrepare struct {
+	placementSpy
+	apply func()
+}
+
+func (a *applyDuringPrepare) Prepare(ctx *runtime.LaunchContext) (*runtime.LaunchResult, error) {
+	a.apply()
+	return a.placementSpy.Prepare(ctx)
+}
+
+// An apply during a launch must not let it start without the text its role
+// names, in either order.
+func TestAnApplyDuringALaunchStartsNoSessionWithoutTheText(t *testing.T) {
+	edit := func(t *testing.T, mgr *Manager, f func(*api.Team)) {
+		if err := mgr.store.UpdateTeam("acme/squad", func(team *api.Team) error { f(team); return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removeBuilder := func(team *api.Team) { team.Roles = team.Roles[1:] }
+	sess := func(role, definition string) *api.Session {
+		return &api.Session{
+			Workspace: "acme", Team: "squad", Role: role, Name: "squad-" + role + "-g1-0", Definition: definition,
+			Runtime: api.Runtime{Name: "placementspy", Command: "placementspy"},
+		}
+	}
+	t.Run("a definition added before the spawn", func(t *testing.T) {
+		host, _ := newHost(t, "ratified")
+		mgr := libManager(t, host, libName)
+		edit(t, mgr, func(team *api.Team) { team.Roles[0].Definition = "" })
+		spy := &applyDuringPrepare{apply: func() {
+			edit(t, mgr, func(team *api.Team) { team.Roles[0].Definition = "role/builder" })
+		}}
+		mgr.adapters.Register(spy)
+		err := mgr.Create(sess("builder", ""))
+		wantRefused(t, err)
+		if _, got := mgr.store.GetSession("acme/squad-builder-g1-0"); got == nil {
+			t.Error("the refused session is still stored")
+		}
+	})
+	t.Run("the role removed before the check", func(t *testing.T) {
+		host, _ := newHost(t, "ratified")
+		mgr := libManager(t, host, libName)
+		edit(t, mgr, removeBuilder)
+		wantRefused(t, mgr.Create(sess("builder", "role/builder")))
+	})
+	t.Run("an ad-hoc run with no role", func(t *testing.T) {
+		host, _ := newHost(t, "ratified")
+		mgr := libManager(t, host, libName)
+		if err := mgr.Create(sess("adhoc", "")); err != nil {
+			t.Fatalf("an ad-hoc run did not start: %v", err)
+		}
+	})
 }
