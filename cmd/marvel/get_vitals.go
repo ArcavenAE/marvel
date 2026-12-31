@@ -13,6 +13,21 @@ import (
 	"github.com/arcavenae/marvel/internal/hostvitals"
 )
 
+// namedSnapshot is one daemon's snapshot with the computer name from the reply
+// envelope, as the -o json documents print it.
+type namedSnapshot struct {
+	Hostname string `json:"hostname,omitempty"`
+	hostvitals.Snapshot
+}
+
+// vitalsHeading is how every form of the text view names the computer.
+func vitalsHeading(host string) string {
+	if host == "" {
+		return "host vitals (host not reported)"
+	}
+	return "host vitals on " + drawn(host)
+}
+
 // getVitals prints what `marvel get vitals` shows: the daemon's latest host
 // vitals sample, its time, each threshold with its state and each gap line.
 // It makes one host.vitals call, which the daemon answers from memory. Every
@@ -34,25 +49,25 @@ func getVitals(w io.Writer, output string) error {
 		return fmt.Errorf("decode host vitals: %w", err)
 	}
 	if output == "json" {
-		out, err := json.MarshalIndent(snap, "", "  ")
+		out, err := json.MarshalIndent(namedSnapshot{Hostname: drawn(resp.DaemonHost), Snapshot: snap}, "", "  ")
 		if err != nil {
 			return err
 		}
 		_, err = fmt.Fprintln(w, string(out))
 		return err
 	}
-	return printVitals(w, snap, time.Now())
+	return printVitals(w, resp.DaemonHost, snap, time.Now())
 }
 
 // printVitals writes the table form of a snapshot. now is the reader's clock,
-// used only for the age of the sample.
-func printVitals(w io.Writer, snap hostvitals.Snapshot, now time.Time) error {
+// used only for the age of the sample, and host is the name the daemon sent.
+func printVitals(w io.Writer, host string, snap hostvitals.Snapshot, now time.Time) error {
 	switch {
 	case !snap.Enabled:
-		_, err := fmt.Fprintln(w, "host vitals is off on this daemon: set host_vitals: true on its cluster in the marvel config to turn it on (docs/design/host-vitals.md)")
+		_, err := fmt.Fprintf(w, "%s is off on this daemon: set host_vitals: true on its cluster in the marvel config to turn it on (docs/design/host-vitals.md)\n", vitalsHeading(host))
 		return err
 	case !snap.Sampled:
-		if _, err := fmt.Fprintln(w, "host vitals is on and has taken no sample yet; the first reading comes with the daemon's first metrics pass"); err != nil {
+		if _, err := fmt.Fprintf(w, "%s is on and has taken no sample yet; the first reading comes with the daemon's first metrics pass\n", vitalsHeading(host)); err != nil {
 			return err
 		}
 	default:
@@ -60,7 +75,7 @@ func printVitals(w io.Writer, snap hostvitals.Snapshot, now time.Time) error {
 		if snap.At != nil {
 			age = fmt.Sprintf(", sampled %s (%s ago)", snap.At.UTC().Format(time.RFC3339), now.Sub(*snap.At).Round(time.Second))
 		}
-		if _, err := fmt.Fprintf(w, "host vitals%s\n", age); err != nil {
+		if _, err := fmt.Fprintf(w, "%s%s\n", vitalsHeading(host), age); err != nil {
 			return err
 		}
 		for _, t := range snap.Thresholds {

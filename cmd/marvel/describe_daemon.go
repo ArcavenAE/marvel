@@ -19,6 +19,9 @@ import (
 type daemonDescription struct {
 	Address string `json:"address"`
 	Rung    string `json:"rung"`
+	// Hostname is the client's copy of the reply envelope's name, left out
+	// when the daemon sent none.
+	Hostname string `json:"hostname,omitempty"`
 	daemon.DaemonStatus
 }
 
@@ -37,7 +40,7 @@ func describeDaemon(w io.Writer) error {
 	if resp.Error != "" {
 		return fmt.Errorf("%s", resp.Error)
 	}
-	d := daemonDescription{Address: addr, Rung: string(rung)}
+	d := daemonDescription{Address: addr, Rung: string(rung), Hostname: drawn(resp.DaemonHost)}
 	if err := json.Unmarshal(resp.Result, &d.DaemonStatus); err != nil {
 		return fmt.Errorf("decode daemon status: %w", err)
 	}

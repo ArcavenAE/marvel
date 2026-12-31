@@ -21,8 +21,8 @@ import (
 
 // clusterVitals is one cluster's snapshot in the -o json document.
 type clusterVitals struct {
-	Cluster  string              `json:"cluster"`
-	Snapshot hostvitals.Snapshot `json:"snapshot"`
+	Cluster  string        `json:"cluster"`
+	Snapshot namedSnapshot `json:"snapshot"`
 }
 
 // vitalsFanOutDocument is what `get vitals --all-clusters -o json` prints: one
@@ -35,9 +35,9 @@ type vitalsFanOutDocument struct {
 
 // readClusterVitals asks one cluster for its host vitals under the timer. The
 // snapshot is nil unless the cluster answered.
-func readClusterVitals(t clusterTarget, timer time.Duration) (clusterRecord, *hostvitals.Snapshot) {
+func readClusterVitals(t clusterTarget, timer time.Duration) (clusterRecord, *namedSnapshot) {
 	rec := clusterRecord{Cluster: t.Name}
-	finish := func() (clusterRecord, *hostvitals.Snapshot) {
+	finish := func() (clusterRecord, *namedSnapshot) {
 		rec.AsOf = time.Now().UTC().Format(time.RFC3339)
 		if !rec.answered() && rec.Next == "" {
 			rec.Next = nextStep(rec.Outcome)
@@ -76,12 +76,12 @@ func readClusterVitals(t clusterTarget, timer time.Duration) (clusterRecord, *ho
 	}
 	rec.AsOf = time.Now().UTC().Format(time.RFC3339)
 	rec.Next = nextStep(rec.Outcome)
-	return rec, &snap
+	return rec, &namedSnapshot{Hostname: resp.DaemonHost, Snapshot: snap}
 }
 
 // collectFanOutVitals resolves every named cluster from its own config entry,
 // then reads them all in parallel. Results come back in the order of names.
-func collectFanOutVitals(names []string) ([]clusterRecord, []*hostvitals.Snapshot, error) {
+func collectFanOutVitals(names []string) ([]clusterRecord, []*namedSnapshot, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, nil, fmt.Errorf("the client config is unreadable: %w", err)
@@ -95,7 +95,7 @@ func collectFanOutVitals(names []string) ([]clusterRecord, []*hostvitals.Snapsho
 		targets = append(targets, t)
 	}
 	records := make([]clusterRecord, len(targets))
-	snaps := make([]*hostvitals.Snapshot, len(targets))
+	snaps := make([]*namedSnapshot, len(targets))
 	timer := fanOutTimeout
 	var wg sync.WaitGroup
 	for i, t := range targets {
@@ -132,7 +132,7 @@ func runFanOutVitals(cmd *cobra.Command, names []string, format string, hasOutpu
 		doc := vitalsFanOutDocument{Clusters: records, Vitals: []clusterVitals{}}
 		for i, s := range snaps {
 			if s != nil {
-				doc.Vitals = append(doc.Vitals, clusterVitals{Cluster: records[i].Cluster, Snapshot: *s})
+				doc.Vitals = append(doc.Vitals, clusterVitals{Cluster: records[i].Cluster, Snapshot: namedSnapshot{Hostname: drawn(s.Hostname), Snapshot: s.Snapshot}})
 			}
 		}
 		out, err := renderGetOutput(doc, "json")
@@ -150,7 +150,7 @@ func runFanOutVitals(cmd *cobra.Command, names []string, format string, hasOutpu
 
 // printFanOutVitals writes one block per cluster. A cluster that gave no
 // reading gets a gap line with its outcome and the next step.
-func printFanOutVitals(w io.Writer, records []clusterRecord, snaps []*hostvitals.Snapshot, now time.Time) error {
+func printFanOutVitals(w io.Writer, records []clusterRecord, snaps []*namedSnapshot, now time.Time) error {
 	for i, r := range records {
 		if snaps[i] == nil {
 			line := fmt.Sprintf("cluster %s: GAP %s: %s", r.Cluster, r.Outcome, drawn(r.Cause))
@@ -165,7 +165,7 @@ func printFanOutVitals(w io.Writer, records []clusterRecord, snaps []*hostvitals
 		if _, err := fmt.Fprintf(w, "cluster %s:\n", r.Cluster); err != nil {
 			return err
 		}
-		if err := printVitals(w, *snaps[i], now); err != nil {
+		if err := printVitals(w, snaps[i].Hostname, snaps[i].Snapshot, now); err != nil {
 			return err
 		}
 	}

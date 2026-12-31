@@ -8,6 +8,7 @@ package daemonrpc
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/arcavenae/marvel/internal/events"
 )
@@ -53,10 +54,25 @@ type Response struct {
 	// readable by a client that predates it. Diagnostic only, like DaemonHome.
 	DaemonBuild json.RawMessage `json:"daemon_build,omitempty"`
 
+	// DaemonHost is the short name of the computer the answering daemon runs
+	// on (ShortHost), read on each reply. It is stamped on every response,
+	// refusals and decode errors included, so a key that is refused a method
+	// still learns it, as it learns DaemonHome. Empty from a daemon that
+	// predates the field and after a failed read. It is for reading only:
+	// two computers can share a short name, so nothing may group by it.
+	DaemonHost string `json:"daemon_host,omitempty"`
+
 	// Starting is true on every response the daemon sends while it is still
 	// adopting tmux state, so a client reading get or describe knows the rows
 	// may be incomplete. Absent once the daemon has finished starting.
 	Starting bool `json:"starting,omitempty"`
+}
+
+// ShortHost cuts a host name at the first dot and lowercases it, so an
+// employer's or home network's domain stays out of pasted output.
+func ShortHost(name string) string {
+	short, _, _ := strings.Cut(name, ".")
+	return strings.ToLower(short)
 }
 
 // EventsBatch is the result of the events method and one message on an

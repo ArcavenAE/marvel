@@ -5,7 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+
+	"github.com/arcavenae/marvel/internal/daemonrpc"
 )
 
 // manifestSource names where a manifest is applied from, "<host>:<path>": the
@@ -21,8 +22,7 @@ func manifestSource(manifestPath string) (string, error) {
 }
 
 func sourceOf(hostname, manifestPath string) (string, error) {
-	host, _, _ := strings.Cut(hostname, ".")
-	host = strings.ToLower(host)
+	host := daemonrpc.ShortHost(hostname)
 	if host == "" {
 		return "", errors.New("host name is empty")
 	}

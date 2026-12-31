@@ -411,3 +411,71 @@ func TestUnattributedOrphanJSONCarriesArgsCwdAndAge(t *testing.T) {
 		}
 	}
 }
+
+// get vitals names the computer in the text and the JSON, with vitals off too,
+// and across a cluster set, in the one call it already makes.
+func TestGetVitalsNamesTheHost(t *testing.T) {
+	off := hostvitals.Snapshot{}
+	for _, tt := range []struct {
+		name, host, output string
+		snap               hostvitals.Snapshot
+		want               string
+	}{
+		{"sampled", "box-one", "", sampledSnapshot(), "host vitals on box-one, sampled 2026-11-20T21:55:00Z"},
+		{"sampled, no name", "", "", sampledSnapshot(), "host vitals (host not reported), sampled 2026-11-20T21:55:00Z"},
+		{"off", "box-one", "", off, "host vitals on box-one is off"},
+		{"no sample yet", "box-one", "", hostvitals.Snapshot{Enabled: true}, "host vitals on box-one is on and has taken no sample yet"},
+		{"off, no name", "", "", off, "host vitals (host not reported) is off"},
+		{"no sample yet, no name", "", "", hostvitals.Snapshot{Enabled: true}, "host vitals (host not reported) is on and has taken no sample yet"},
+		{"json", "box-one", "json", sampledSnapshot(), `"hostname": "box-one"`},
+		{"json, off", "box-one", "json", off, `"hostname": "box-one"`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			socket, methods := hostReplySocket(t, "host.vitals", tt.snap, tt.host)
+			pointAt(t, socket)
+			var out bytes.Buffer
+			if err := getVitals(&out, tt.output); err != nil {
+				t.Fatalf("getVitals: %v", err)
+			}
+			if !strings.Contains(out.String(), tt.want) {
+				t.Errorf("output lacks %q:\n%s", tt.want, out.String())
+			}
+			if got := methods(); len(got) != 1 {
+				t.Errorf("methods = %v, want one call", got)
+			}
+		})
+	}
+	t.Run("json, no name", func(t *testing.T) {
+		socket, _ := hostReplySocket(t, "host.vitals", sampledSnapshot(), "")
+		pointAt(t, socket)
+		var out bytes.Buffer
+		if err := getVitals(&out, "json"); err != nil {
+			t.Fatalf("getVitals: %v", err)
+		}
+		if strings.Contains(out.String(), `"hostname"`) {
+			t.Errorf("output has a hostname key with no name sent:\n%s", out.String())
+		}
+	})
+	t.Run("all clusters", func(t *testing.T) {
+		sockA, _ := hostReplySocket(t, "host.vitals", sampledSnapshot(), "box-one")
+		sockB, _ := hostReplySocket(t, "host.vitals", sampledSnapshot(), "box-two")
+		clusterConfig(t, config.Cluster{Name: "a", Socket: sockA}, config.Cluster{Name: "b", Socket: sockB})
+		for _, tt := range []struct {
+			args  []string
+			wants []string
+		}{
+			{[]string{"get", "vitals", "--all-clusters"}, []string{"host vitals on box-one,", "host vitals on box-two,"}},
+			{[]string{"get", "vitals", "--all-clusters", "-o", "json"}, []string{`"hostname": "box-one"`, `"hostname": "box-two"`}},
+		} {
+			code, out, errOut := runFanGet(t, tt.args...)
+			if code != 0 {
+				t.Fatalf("exit %d, want 0; stderr %q", code, errOut)
+			}
+			for _, want := range tt.wants {
+				if !strings.Contains(out, want) {
+					t.Errorf("%v lacks %q:\n%s", tt.args, want, out)
+				}
+			}
+		}
+	})
+}
