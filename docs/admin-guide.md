@@ -1473,6 +1473,91 @@ If this host has a cp policy with `enabled = true`, cp calls start being served
 when the daemon is upgraded to a version with no reader check. See
 [The cp policy](#the-cp-policy) first.
 
+Before you install a version that has the home path check, run this as the
+daemon's user, with `MARVEL_HOME` set as the daemon has it. It reads names,
+owners and modes, changes nothing and does not stop the install. If you use
+`MARVEL_HOME`, it must be exported.
+
+```bash
+/bin/sh <<'EOF'
+me=$(id -u)
+nl='
+'
+if [ -z "${MARVEL_HOME:-}${HOME:-}" ]; then
+  echo "not checked: HOME and MARVEL_HOME are both empty"; exit
+fi
+home="${MARVEL_HOME:-$HOME/.marvel}"
+case $home in
+  *"$nl"*) echo "not checked: the path has a newline in it"; exit ;;
+  */..|*/../*) echo "not checked: the path has .. in it"; exit ;;
+  /*) ;;
+  *) echo "not checked: MARVEL_HOME is not an absolute path"; exit ;;
+esac
+home="$home/h"
+real="$home"
+while [ ! -e "$real" ] && [ ! -L "$real" ] && [ "$real" != / ] && [ "$real" != . ]; do
+  real=$(dirname "$real") && [ -n "$real" ] || { echo "not checked: dirname failed"; exit; }
+done
+failed=0
+if to=$(cd -P "$real" && pwd -P && echo x); then
+  to=${to%x}
+  real=${to%"$nl"}
+else
+  why="not a folder you can enter"
+  [ -e "$real" ] || why="a link to nothing"
+  printf 'could not read: %s (%s)\n' "$real" "$why"
+  failed=1
+  real="$home"
+fi
+case $real in
+  *"$nl"*) echo "not checked: the path has a newline in it"; exit ;;
+esac
+{ for d in "$home" "$real"; do
+  while :; do
+    printf '%s\n' "$d"
+    case $d in /|.) break ;; esac
+    d=$(dirname "$d") && [ -n "$d" ] || { echo failed; break; }
+  done
+done | sort -u && echo end; } | {
+  found=$failed
+  count=0
+  complete=0
+  while IFS= read -r d; do
+    case $d in
+      end) complete=1; continue ;;
+      failed) found=1; continue ;;
+    esac
+    [ -e "$d" ] || [ -L "$d" ] || continue
+    count=$((count + 1))
+    if ! owner=$(find "$d" -prune ! -user "$me" ! -user root) ||
+      ! mode=$(find -H "$d" -prune \( -perm -020 -o -perm -002 \) ! -perm -1000) ||
+      { [ -d "$d" ] && [ ! -x "$d" ]; }; then
+      printf 'could not read: %s\n' "$d"; found=1
+    elif [ -n "$owner$mode" ]; then
+      printf 'marvel would refuse: %s\n' "$d"; found=1
+    fi
+  done
+  if [ "$count" = 0 ] || [ "$complete" = 0 ]; then
+    printf 'not checked: the folders of %s were not all read\n' "$home"
+  elif [ "$found" = 0 ]; then
+    printf 'checked %s: no folder on its path would be refused\n' "$home"
+  else
+    printf 'checked %s: see the lines above\n' "$home"
+  fi
+}
+EOF
+```
+
+For each folder it names, correct the owner or mode, or move marvel's home, as
+[The path to a private harness home](#the-path-to-a-private-harness-home) says.
+The command has two limits: it does not follow a chain of links hop by hop,
+and it does not read access control lists.
+It checks marvel's home plus `/h` and the folders above it only. It does not list
+each seat's own folder, a home a seat has recorded, or another base marvel falls
+back to.
+
+Then upgrade:
+
 ```bash
 marvel upgrade
 ```
