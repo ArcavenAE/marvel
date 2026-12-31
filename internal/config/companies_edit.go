@@ -128,6 +128,9 @@ func nodeAt(m *yaml.Node, key string, kind yaml.Kind) (*yaml.Node, error) {
 	if v.Kind == yaml.ScalarNode && v.Tag == "!!null" {
 		v.Kind, v.Tag, v.Value, v.Style = kind, "", "", 0
 	}
+	if err := unanchored(key, v); err != nil {
+		return nil, err
+	}
 	if v.Kind != kind {
 		return nil, fmt.Errorf("%s is not written as a plain block, so it is not edited", key)
 	}
@@ -136,6 +139,15 @@ func nodeAt(m *yaml.Node, key string, kind yaml.Kind) (*yaml.Node, error) {
 		v.Style = 0
 	}
 	return v, nil
+}
+
+// unanchored refuses a value that carries a YAML anchor: changing it would
+// change every alias of it too.
+func unanchored(key string, v *yaml.Node) error {
+	if v.Anchor != "" {
+		return fmt.Errorf("%s carries the anchor &%s, which other settings may use, so it is not changed", key, v.Anchor)
+	}
+	return nil
 }
 
 func mappingAt(m *yaml.Node, key string) (*yaml.Node, error) {
@@ -151,13 +163,17 @@ func text(s string) *yaml.Node {
 	return n
 }
 
-func put(m *yaml.Node, key, value string) {
+func put(m *yaml.Node, key, value string) error {
 	if v := valueAt(m, key); v != nil {
+		if err := unanchored(key, v); err != nil {
+			return err
+		}
 		v.Kind, v.Content, v.Alias = yaml.ScalarNode, nil, nil
 		v.SetString(value)
-		return
+		return nil
 	}
 	m.Content = append(m.Content, text(key), text(value))
+	return nil
 }
 
 // SetTool names the program a recipe asks for as tool:<name>.
@@ -171,15 +187,20 @@ func (e *CompaniesEdit) setIn(key, name, value string) error {
 	if err != nil {
 		return err
 	}
-	put(m, name, value)
+	if err := put(m, name, value); err != nil {
+		return err
+	}
 	e.changed = true
 	return nil
 }
 
 // SetSpawnLog sets the file a launch from a definition appends its line to.
-func (e *CompaniesEdit) SetSpawnLog(path string) {
-	put(e.block, "spawn_log", path)
+func (e *CompaniesEdit) SetSpawnLog(path string) error {
+	if err := put(e.block, "spawn_log", path); err != nil {
+		return err
+	}
 	e.changed = true
+	return nil
 }
 
 // AddRoot adds a library folder.
@@ -190,9 +211,11 @@ func (e *CompaniesEdit) AddRoot(path string) error {
 // Accept adds one entry to the accepted list.
 func (e *CompaniesEdit) Accept(lib AcceptedLibrary) error {
 	entry := &yaml.Node{Kind: yaml.MappingNode, Style: yaml.FlowStyle}
-	put(entry, "name", lib.Name)
-	put(entry, "version", lib.Version)
-	put(entry, "hash", lib.Hash)
+	entry.Content = []*yaml.Node{
+		text("name"), text(lib.Name),
+		text("version"), text(lib.Version),
+		text("hash"), text(lib.Hash),
+	}
 	return e.appendTo("accepted", entry)
 }
 

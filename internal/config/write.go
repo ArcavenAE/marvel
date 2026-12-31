@@ -11,7 +11,8 @@ import (
 // writeWhole replaces the file at path with data, or leaves it as it was: the
 // bytes go to a new file beside it, which is then renamed over it. A linked
 // config keeps its link, since the file the link names is the one replaced. An
-// existing file keeps its mode and a new one is the user's alone.
+// existing file keeps its mode, a read-only one is refused, and a new one is
+// the user's alone.
 func writeWhole(path string, data []byte) error {
 	target, err := linkTarget(path)
 	if err != nil {
@@ -21,6 +22,11 @@ func writeWhole(path string, data []byte) error {
 	switch fi, err := os.Stat(target); {
 	case err == nil:
 		mode = fi.Mode().Perm()
+		// The rename asks only the folder, and a file made read-only is
+		// meant to stay.
+		if mode&0o200 == 0 {
+			return fmt.Errorf("%s is read-only, so it is left as it was", target)
+		}
 	case !errors.Is(err, fs.ErrNotExist):
 		return err
 	}

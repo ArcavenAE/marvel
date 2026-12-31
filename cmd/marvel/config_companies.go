@@ -194,12 +194,15 @@ func companiesAcceptCmd() *cobra.Command {
 			if !libraryHash.MatchString(hash) {
 				return fmt.Errorf("%q is not a tree hash of 64 lowercase hex characters", hash)
 			}
+			// The exact entry first: a hand-written file can hold two hashes.
+			if slices.ContainsFunc(e.Now.Accepted, func(a config.AcceptedLibrary) bool {
+				return a.Name == name && a.Version == version && a.Hash == hash
+			}) {
+				return nil
+			}
 			for _, a := range e.Now.Accepted {
 				if a.Name != name || a.Version != version {
 					continue
-				}
-				if a.Hash == hash {
-					return nil
 				}
 				return fmt.Errorf("%s@%s is already accepted with hash %s; to replace it, first run marvel config companies drop %s %s %s",
 					name, version, a.Hash, name, version, a.Hash)
@@ -252,8 +255,7 @@ func companiesSpawnLogCmd() *cobra.Command {
 				if !filepath.IsAbs(args[0]) && !strings.HasPrefix(args[0], "~/") {
 					return fmt.Errorf("spawn log %s is neither an absolute path nor under ~/", args[0])
 				}
-				e.SetSpawnLog(args[0])
-				return nil
+				return e.SetSpawnLog(args[0])
 			})
 		},
 	}
