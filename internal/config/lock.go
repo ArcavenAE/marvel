@@ -6,12 +6,20 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 )
 
 // OnLockWait is called when a change finds the config lock held, before it
 // waits. It does nothing outside a test, which uses it to know that a command
 // is waiting.
 var OnLockWait = func() {}
+
+// lockWait is how long a change waits for the lock; callerUID is who is
+// writing. A test sets them.
+var (
+	lockWait  = 5 * time.Second
+	callerUID = os.Geteuid
+)
 
 // lockConfig takes the lock every writer of the config at path holds from its
 // read to its rename. It sits beside the file a linked config names, so homes

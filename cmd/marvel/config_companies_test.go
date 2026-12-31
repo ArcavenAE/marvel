@@ -558,3 +558,18 @@ func TestAcceptDoesNotTakeALinkedCompanyFile(t *testing.T) {
 		t.Errorf("a version a start would not read was compared: %q", out)
 	}
 }
+
+func TestAcceptSaysWhenACopyCouldNotBeRead(t *testing.T) {
+	home, _ := configHome(t, plainConfig)
+	root := filepath.Join(home, "libs")
+	dir := library(t, root, "gamma", "v1")
+	mustRun(t, "companies", "add", root)
+	if err := os.Chmod(dir, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	out := mustRun(t, "companies", "accept", "gamma", "v1", strings.Repeat("8", 64))
+	if !strings.Contains(out, "could not be read") || strings.Contains(out, "in no library folder") {
+		t.Errorf("output = %q, want it to say the copy could not be read", out)
+	}
+}
