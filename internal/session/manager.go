@@ -2043,9 +2043,8 @@ func (m *Manager) refuseHome(sess *api.Session, why string, kind events.Kind) er
 	case strings.HasSuffix(why, beingRemovedEnding):
 		next = "it starts on a later pass"
 	case strings.HasSuffix(why, homePathEnding):
-		// The directory named may be a parent, which is not to be removed, and
-		// a seat keeps the home its record names, wherever marvel's home goes.
-		next = "correct its owner or mode, then it starts on a later pass; moving marvel's home helps only a new seat"
+		// The directory named may be a parent, which is not to be removed.
+		next = "correct its owner or mode, then it starts on a later pass"
 	}
 	msg := fmt.Sprintf("not started: %s/%s has no usable harness home: %s; the seat is not started and does not share the operator's home (%s)", sess.Team, sess.Role, why, next)
 	m.refusedMu.Lock()

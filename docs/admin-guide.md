@@ -155,9 +155,9 @@ The check applies at the next launch of an existing seat. That seat is held,
 with the directory named, and tried again on a later pass. Running seats are
 left alone, and files stay where they are.
 
-The refusal names the directory; correct its owner or mode. An existing seat
-keeps the home its record names, which is checked again, so moving marvel's home
-helps only a new seat.
+The refusal names the directory; correct its owner or mode, or move marvel's
+home. A codex seat relaunched under the same name keeps the home its record
+names, which is checked again.
 
 ## Starting the daemon
 
