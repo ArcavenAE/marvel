@@ -1305,6 +1305,8 @@ func (c *Config) Validate() error {
 
 // Save writes the config to config.yaml in the layout root, whole or not at
 // all.
+// It takes no lock: a command that changes the config uses Update or
+// EditCompanies.
 func Save(cfg *Config) error {
 	path, err := configPath()
 	if err != nil {

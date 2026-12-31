@@ -40,7 +40,7 @@ func lockConfig(path string) (target string, unlock func(), err error) {
 	}
 	f, err := os.OpenFile(target+".lock", os.O_CREATE|os.O_RDWR, 0o600)
 	if errors.Is(err, fs.ErrPermission) {
-		return "", nil, fmt.Errorf("the folder %s must be writable, and its lock file yours: %w", filepath.Dir(target), err)
+		return "", nil, fmt.Errorf("the folder %s must be writable, and its lock file yours and writable: %w", filepath.Dir(target), err)
 	}
 	if err != nil {
 		return "", nil, err
