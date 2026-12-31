@@ -31,6 +31,9 @@ const (
 	// unchanged decision is written again. A longer gap in the log is time the
 	// policy was not evaluated: the daemon down or the cluster suspended.
 	failoverRepeatAfter = time.Hour
+	// failoverOwedMax is how many unwritten lines one log may owe. Past it the
+	// oldest are dropped, and the daemon log says how many.
+	failoverOwedMax = 1000
 	// The proposal log's two events.
 	failoverProposalEntered = "entered"
 	failoverProposalLeft    = "left"
@@ -53,6 +56,8 @@ type failoverPolicyState struct {
 	saidAt time.Time
 	// owed is each log's lines not yet written, oldest first.
 	owed map[string][]api.FailoverRecord
+	// dropped counts each log's owed lines given up since it last caught up.
+	dropped map[string]int
 	// unread says the logs have not been read back yet. Nothing is written to
 	// them until they are.
 	unread bool
@@ -94,7 +99,7 @@ func newFailoverEvaluator(dir string) *failoverEvaluator {
 func (e *failoverEvaluator) state(p api.Failover) *failoverPolicyState {
 	st, ok := e.policies[p.Key()]
 	if !ok {
-		st = &failoverPolicyState{owed: map[string][]api.FailoverRecord{}, unread: true}
+		st = &failoverPolicyState{owed: map[string][]api.FailoverRecord{}, dropped: map[string]int{}, unread: true}
 		e.policies[p.Key()] = st
 	}
 	if st.unread {
@@ -193,6 +198,10 @@ func (e *failoverEvaluator) read(p api.Failover, file string) ([]api.FailoverRec
 // record puts a line behind any its log still owes and writes what it can.
 func (e *failoverEvaluator) record(p api.Failover, st *failoverPolicyState, file string, r api.FailoverRecord) {
 	st.owed[file] = append(st.owed[file], r)
+	if n := len(st.owed[file]) - failoverOwedMax; n > 0 {
+		st.owed[file] = st.owed[file][n:]
+		st.dropped[file] += n
+	}
 	e.flush(p, st)
 }
 
@@ -206,10 +215,15 @@ func (e *failoverEvaluator) flush(p api.Failover, st *failoverPolicyState) {
 	for _, file := range []string{failoverDecisionsFile, failoverProposalsFile} {
 		for len(st.owed[file]) > 0 {
 			if err := e.append(p, file, st.owed[file][0]); err != nil {
-				log.Printf("warning: failover %s: append to %s: %v", p.Key(), file, err)
+				log.Printf("warning: failover %s: append to %s: %v (dropped %d owed lines past the limit of %d)",
+					p.Key(), file, err, st.dropped[file], failoverOwedMax)
 				break
 			}
 			st.owed[file] = st.owed[file][1:]
+		}
+		if n := st.dropped[file]; n > 0 && len(st.owed[file]) == 0 {
+			log.Printf("warning: failover %s: %s is written again; %d older lines were dropped and are not in it", p.Key(), file, n)
+			st.dropped[file] = 0
 		}
 	}
 }
