@@ -140,6 +140,10 @@ type LaunchContext struct {
 	// launch as unsandboxed, so a field nothing set refuses rather than
 	// launches (goose-adapter-v1.1.md section 6, decision 2).
 	SandboxProfile string
+	// WriteScoped is set when the staged profile, read back from disk, holds
+	// both the write block and the privacy block
+	// (docs/design/seat-write-scope.md section 2).
+	WriteScoped bool
 }
 
 // ProjectionTarget is an adapter's answer to "where does this session's

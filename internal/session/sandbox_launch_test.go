@@ -625,7 +625,7 @@ func TestAProfiledSeatWhosePlanFallsBackToTheDirectCommandIsRefused(t *testing.T
 			if fail == nil || fail.reason != RefusalSandboxChanged {
 				t.Fatalf("unwrappedProfiledLaunch = %+v, want a %q refusal", fail, RefusalSandboxChanged)
 			}
-			want := "not started: squad/seat named a sandbox profile when it was checked, and the planned launch carries none (its team, role or workspace changed before the launch was planned); nothing is started unsandboxed"
+			want := "not started: squad/seat was to start under a sandbox when it was checked, and the planned launch carries none (its team, role or workspace changed before the launch was planned); nothing is started unsandboxed"
 			if fail.msg != want {
 				t.Errorf("message = %q, want %q", fail.msg, want)
 			}

@@ -389,6 +389,9 @@ func FreehandAccountEnvRefusal(rt api.Runtime, env map[string]string) string {
 	return freehandRefusalCommand(freehandRefuseRoleEnvConflict)
 }
 
+// FreehandNotItsAdapter is the line FreehandNamedElsewhere's refusal prints.
+func FreehandNotItsAdapter() string { return freehandRefusalLine(freehandRefuseNoAdapter) }
+
 func freehandRefusalLine(reason string) string {
 	lines := []string{"marvel: freehand launch refused: " + reason}
 	if reason == freehandRefuseCommand {
