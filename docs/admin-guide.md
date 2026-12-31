@@ -1653,7 +1653,10 @@ mean the read failed. Both columns are opt-in: name them in `--columns` or
 told by a hash of the boot id that is never printed. It prints the computer's
 figures once, from the newest sample, keeps process rows, top processes and
 orphans per cluster, and adds up seat memory. The sum reads `at least` when a
-cluster sent no figure, and `unknown` when two entries may be one daemon.
+cluster sent no figure, or its sample is more than 3 minutes behind the newest on
+that computer (its rows then say how old it is), and `unknown` when two entries
+may be one daemon or no current figure is left. A cluster whose daemon sends no
+boot id is not grouped, so its computer may be listed twice.
 
 A process of the user's own that started under a seat and lost its parent shows
 up as an orphan, since marvel cannot tell a wanted app from a leftover. To keep

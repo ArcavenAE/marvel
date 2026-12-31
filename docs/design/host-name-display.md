@@ -1,6 +1,6 @@
 # Which computer a cluster runs on: design and build plan
 
-- **Status:** Proposal, 2026-12-30, for review. It changes no code.
+- **Status:** Proposal, 2026-12-30, reviewed. Built as A (#1906), B (#1908) and C (#1914).
 - **Asked for in:** #1881 (A), #1413 (B, the `hostname` column) and #1882 (C).
 - **How it was made:** a three-round design panel (reliability, security, runtime platform, test architecture). Code claims that decide something here were checked against the source; section 7 lists what was not.
 - **Code read at:** marvel `9fc9cad4`. The rules changed after the first review (sections 3.2 to 3.5) were checked at `1989ce42`.
@@ -101,7 +101,7 @@ Rule 4 covers three cases:
 | top processes | each cluster's own list, labelled |
 | orphans | each cluster's own list, labelled, with no group total |
 
-Each daemon samples once a minute, so members can be about a minute apart. That is why one member supplies all of the computer's figures. Process RSS and the top list are per cluster because a daemon in a container sees only that container's processes, so one member's figures could hide another's breach. Entries proven to be one daemon print their per-cluster rows once, under both names.
+Each daemon samples once a minute, so members can be about a minute apart. That is why one member supplies all of the computer's figures. A seat figure whose sample is more than 3 minutes behind the newest in its group is not added: the line reads `at least` and names the member with its age, or `unknown` when no current figure is left, and a doubtful pair stays `unknown` whatever its age. Samples are compared with each other, not with the reader's clock, so a group whose samples are all old is added, and only the age in the heading shows it. Process RSS and the top list are per cluster because a daemon in a container sees only that container's processes, so one member's figures could hide another's breach. Entries proven to be one daemon print their per-cluster rows once, under both names.
 
 **Which name the heading shows.** The heading and the JSON `hostname` show the name reported by the member in `figures_from`, and any member that reported a different name is listed with it: `computer box-one (a, b), b reports box-two`. If that member reported no name, the heading says `host not reported` and the key is absent. The newest sample supplies the figures, and on a tie the cluster named first does.
 
@@ -134,7 +134,7 @@ Membership shows the grouping, so no reader needs the id.
 
 Three flat tickets in one chain, each on its own PR: **A, then B, then C**. B needs A's envelope field. C needs A's name, and follows B so that two open PRs never edit the same client files.
 
-None of these tests exists yet. A test marked *guard* would pass on main once added. It is there to fail on a wrong build, and is not proof of new behaviour.
+These tests were planned before any of them existed. A test marked *guard* was expected to pass on main once added. It is there to fail on a wrong build, and is not proof of new behaviour.
 
 ### A
 

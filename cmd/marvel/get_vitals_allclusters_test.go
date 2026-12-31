@@ -243,6 +243,7 @@ type member struct {
 	identity any // replaces the identity built from id, pid and started
 	at       time.Time
 	seats    int
+	without  string // one seat key to leave out of the reply
 	edit     func(*hostvitals.Snapshot)
 }
 
@@ -273,6 +274,7 @@ func (m member) reply(t *testing.T) daemonrpc.Response {
 	}
 	if m.seats >= 0 && snap.Sampled {
 		result["seat_count"], result["seat_rss_bytes"] = m.seats, uint64(m.seats)<<32
+		delete(result, m.without)
 	}
 	switch {
 	case m.identity != nil:
@@ -581,7 +583,7 @@ func TestVitalsSameNameDifferentIDStaysApart(t *testing.T) {
 	b := socketOf(t, member{host: "box-one", id: "id2", pid: 2, seats: 1})
 	text, _, computers := readGroups(t, cluster("a", a), cluster("b", b))
 	wantIn(t, text, "cluster a:", "cluster b:")
-	if strings.Contains(text, "computer ") || len(computers) == 1 {
+	if strings.Contains(text, "computer ") || len(computers) != 2 {
 		t.Errorf("a name grouped two computers:\n%s\n%v", text, computers)
 	}
 }
@@ -592,7 +594,7 @@ func TestVitalsWithoutAnIDNeverGroups(t *testing.T) {
 	b := socketOf(t, member{host: "box-one", id: "", pid: 1, seats: 1})
 	text, _, computers := readGroups(t, cluster("a", a), cluster("b", b))
 	wantIn(t, text, "cluster a:", "cluster b:")
-	if strings.Contains(text, "computer ") || len(computers) == 1 {
+	if strings.Contains(text, "computer ") || len(computers) != 2 {
 		t.Errorf("clusters with no id were grouped:\n%s\n%v", text, computers)
 	}
 }
@@ -745,5 +747,149 @@ func TestGetVitalsAllClustersStartingClusterKeepsItsNextStep(t *testing.T) {
 	}
 	if got, want := doc.Clusters[0].Next, nextStep(outcomeStarting); got != want {
 		t.Errorf("next = %q, want %q", got, want)
+	}
+}
+
+// noSeats checks that the only computers entry has no seat figures.
+func noSeats(t *testing.T, computers []map[string]any) {
+	t.Helper()
+	seats := seatsOf(t, computers)
+	_, count := seats["count"]
+	_, size := seats["rss_bytes"]
+	if count || size || seats["complete"] != false {
+		t.Errorf("seats = %v, want no figures and complete false", seats)
+	}
+}
+
+// A sample far behind the newest in its group is never added: the total reads
+// "at least", and everything printed for that member carries its age.
+func TestVitalsGroupLeavesAnOldSampleOutOfTheSum(t *testing.T) {
+	old := socketOf(t, member{host: "box-one", id: "id1", pid: 1, seats: 2, at: memberAt.Add(-24 * time.Hour)})
+	fresh := socketOf(t, member{host: "box-one", id: "id1", pid: 2, seats: 3})
+	text, _, computers := readGroups(t, cluster("a", old), cluster("b", fresh))
+	line := strings.Join(linesWith(text, "seat memory"), "\n")
+	wantIn(t, line, "at least 3 seats, 12.0 GiB, from b", "no current figure from a (sample ", " old)")
+	if strings.Contains(line, "%") {
+		t.Errorf("a partial sum carries a percentage: %q", line)
+	}
+	seats := seatsOf(t, computers)
+	if seats["count"] != float64(3) || seats["rss_bytes"] != float64(3<<32) || seats["complete"] != false {
+		t.Errorf("seats = %v, want 3, %d and complete false", seats, uint64(3<<32))
+	}
+	wantIn(t, text, "top processes, a, sample ", "orphans, a, sample ")
+	for _, l := range linesWith(text, "login of box-one") {
+		if strings.Contains(l, "a, sample ") == strings.Contains(l, "b: ") {
+			t.Errorf("the old member's row carries no age, or the fresh one does: %q", l)
+		}
+	}
+	for _, not := range []string{"top processes, b, sample ", "orphans, b, sample ", "b, sample "} {
+		if strings.Contains(text, not) {
+			t.Errorf("the fresh member reads as old (%q):\n%s", not, text)
+		}
+	}
+}
+
+// Three minutes behind is still current; more is not.
+func TestVitalsGroupOldSampleLine(t *testing.T) {
+	for _, tt := range []struct {
+		behind   time.Duration
+		count    float64
+		complete bool
+	}{{3 * time.Minute, 5, true}, {3*time.Minute + time.Second, 3, false}} {
+		a := socketOf(t, member{host: "box-one", id: "id1", pid: 1, seats: 2, at: memberAt.Add(-tt.behind)})
+		b := socketOf(t, member{host: "box-one", id: "id1", pid: 2, seats: 3})
+		_, _, computers := readGroups(t, cluster("a", a), cluster("b", b))
+		if seats := seatsOf(t, computers); seats["count"] != tt.count || seats["complete"] != tt.complete {
+			t.Errorf("%s behind: seats = %v, want %v and complete %v", tt.behind, seats, tt.count, tt.complete)
+		}
+	}
+}
+
+// Doubt comes before age: leaving the old one of a pair out must not turn
+// "unknown" into "at least".
+func TestVitalsGroupDoubtBeatsAnOldSample(t *testing.T) {
+	a := socketOf(t, member{host: "box-one", id: "id1", pid: 9, seats: 5, at: memberAt.Add(-24 * time.Hour)})
+	b := socketOf(t, member{host: "box-one", id: "id1", pid: 9, seats: 5})
+	text, _, computers := readGroups(t, cluster("a", a), cluster("b", b))
+	wantIn(t, text, "seat memory unknown: b may be the same daemon as a")
+	if strings.Contains(text, "at least") {
+		t.Errorf("a doubtful sum reads at least:\n%s", text)
+	}
+	noSeats(t, computers)
+}
+
+// With no current figure left the sum is unknown, never the old figure.
+func TestVitalsGroupWithOnlyAnOldFigureIsUnknown(t *testing.T) {
+	a := socketOf(t, member{host: "box-one", id: "id1", pid: 1, seats: 2, at: memberAt.Add(-24 * time.Hour)})
+	b := socketOf(t, member{host: "box-one", id: "id1", pid: 2, seats: -1})
+	text, _, computers := readGroups(t, cluster("a", a), cluster("b", b))
+	wantIn(t, strings.Join(linesWith(text, "seat memory"), "\n"), "seat memory unknown: no figure from b", "no current figure from a (sample ")
+	noSeats(t, computers)
+}
+
+// A member that sends one seat field without the other sends no figure.
+func TestVitalsGroupOneSeatFieldAloneIsNoFigure(t *testing.T) {
+	for _, without := range []string{"seat_count", "seat_rss_bytes"} {
+		a := socketOf(t, member{host: "box-one", id: "id1", pid: 1, seats: 2})
+		b := socketOf(t, member{host: "box-one", id: "id1", pid: 2, seats: 3, without: without})
+		text, _, computers := readGroups(t, cluster("a", a), cluster("b", b))
+		wantIn(t, text, "at least 2 seats, 8.0 GiB, from a; no figure from b")
+		if seats := seatsOf(t, computers); seats["count"] != float64(2) || seats["complete"] != false {
+			t.Errorf("without %s: seats = %v", without, seats)
+		}
+	}
+}
+
+// Two names of one daemon read different samples: the newer one's figures are
+// used, and a newer one without a figure leaves the older unused.
+func TestVitalsGroupOneDaemonSpeaksThroughItsNewestSample(t *testing.T) {
+	older := member{host: "box-one", id: "id1", pid: 1, seats: 2}
+	newer := older
+	newer.seats, newer.at = 7, memberAt.Add(time.Minute)
+	sock := socketInTurn(t, older, newer)
+	text, _, computers := readGroups(t, cluster("a", sock), cluster("b", sock))
+	wantIn(t, text, "7 seats", "sampled 2026-11-20T21:56:00Z")
+	if seats := seatsOf(t, computers); seats["count"] != float64(7) || seats["complete"] != true {
+		t.Errorf("seats = %v, want the newer sample's 7", seats)
+	}
+
+	newer.seats = -1
+	sock = socketInTurn(t, older, newer)
+	text, _, computers = readGroups(t, cluster("a", sock), cluster("b", sock))
+	wantIn(t, text, "seat memory unknown: no figure from a, b")
+	noSeats(t, computers)
+}
+
+// On equal sample times the cluster named first supplies the figures.
+func TestVitalsGroupTieGoesToTheFirstNamed(t *testing.T) {
+	one := socketOf(t, member{host: "box-one", id: "id1", pid: 1, seats: 1})
+	two := socketOf(t, member{host: "box-two", id: "id1", pid: 2, seats: 1})
+	for _, tt := range []struct {
+		first, second config.Cluster
+		name          string
+	}{
+		{cluster("a", one), cluster("b", two), "box-one"},
+		{cluster("a", two), cluster("b", one), "box-two"},
+	} {
+		_, _, computers := readGroups(t, tt.first, tt.second)
+		if len(computers) != 1 || computers[0]["figures_from"] != "a" || computers[0]["hostname"] != tt.name {
+			t.Errorf("computers = %v, want %s from a", computers, tt.name)
+		}
+	}
+}
+
+// One daemon reached by its socket and by mrvl:// gives two kinds of evidence,
+// so nothing proves it is one and it is not added twice.
+func TestGroupVitalsSocketAndMRVLAreNotProvenOne(t *testing.T) {
+	sock := socketOf(t, member{host: "box-one", id: "id1", pid: 9, seats: 1})
+	entry := func(name, addr string) vitalsMember {
+		return vitalsMember{
+			cluster: name, id: "id1", pid: 9, started: memberAt.Add(-time.Hour), sampled: memberAt,
+			evidence: []string{addr, daemonKey(addr, "SHA256:k")},
+		}
+	}
+	got := groupVitals([]vitalsMember{entry("a", sock), entry("b", "mrvl://op@one:6785")})
+	if len(got) != 1 || len(got[0].daemons) != 2 || len(got[0].maybe) != 1 {
+		t.Errorf("groups = %+v, want one group of 2 daemons with 1 doubt", got)
 	}
 }

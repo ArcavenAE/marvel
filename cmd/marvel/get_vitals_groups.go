@@ -14,6 +14,11 @@ import (
 // (docs/design/host-name-display.md section 3). The grouping is for reading:
 // the boot id is each daemon's own word, and nothing gates on a group.
 
+// oldAfter is how far behind the newest sample in its group a sample may be and
+// still be added. Daemons sample once a minute. Member is compared with member,
+// never with the reader's clock, which can be off.
+const oldAfter = 3 * time.Minute
+
 // vitalsMember is what one answering cluster offers for grouping, as plain
 // values, so the rules are tested without a dial.
 type vitalsMember struct {
@@ -144,7 +149,7 @@ type seatSum struct {
 	RSSBytes *uint64 `json:"rss_bytes,omitempty"`
 	Complete bool    `json:"complete"`
 
-	counted, missing []string
+	counted, missing, old []string
 }
 
 func namesOf(r []*clusterReading, idx []int) []string {
@@ -168,8 +173,26 @@ func figuresOf(r []*clusterReading, set []int) *clusterReading {
 	return nil
 }
 
-// sumSeats counts each daemon once. A doubtful pair gives no figures, even
-// when every member reported.
+// oldBy is how far f's sample is behind the group's newest when that is too far
+// to add, else zero.
+func oldBy(r []*clusterReading, g vitalsGroup, f *clusterReading) time.Duration {
+	if g.figures < 0 {
+		return 0
+	}
+	if d := r[g.figures].member.sampled.Sub(f.member.sampled); d > oldAfter {
+		return d
+	}
+	return 0
+}
+
+// ageNote says how old a member's sample is by the reader's clock. It is for
+// reading only.
+func ageNote(f *clusterReading, now time.Time) string {
+	return fmt.Sprintf("sample %s old", now.Sub(f.member.sampled).Round(time.Second))
+}
+
+// sumSeats counts each daemon once, and never adds an old figure. A doubtful
+// pair gives no figures, even when every member reported.
 func sumSeats(r []*clusterReading, g vitalsGroup) seatSum {
 	var s seatSum
 	var count int
@@ -180,6 +203,10 @@ func sumSeats(r []*clusterReading, g vitalsGroup) seatSum {
 			s.missing = append(s.missing, namesOf(r, set)...)
 			continue
 		}
+		if oldBy(r, g, f) > 0 {
+			s.old = append(s.old, namesOf(r, set)...)
+			continue
+		}
 		s.counted = append(s.counted, namesOf(r, set)...)
 		count += *f.SeatCount
 		size += *f.SeatRSSBytes
@@ -187,7 +214,7 @@ func sumSeats(r []*clusterReading, g vitalsGroup) seatSum {
 	if len(g.maybe) > 0 || len(s.counted) == 0 {
 		return s
 	}
-	s.Count, s.RSSBytes, s.Complete = &count, &size, len(s.missing) == 0
+	s.Count, s.RSSBytes, s.Complete = &count, &size, len(s.missing) == 0 && len(s.old) == 0
 	return s
 }
 
@@ -242,19 +269,29 @@ var computerRows = map[string]bool{"swap used": true, "memory pressure": true, "
 // seatRow is the daemon's own seat line, which the group's sum replaces.
 const seatRow = "seat memory"
 
-func seatLine(r []*clusterReading, g vitalsGroup, s seatSum) string {
+func seatLine(r []*clusterReading, g vitalsGroup, s seatSum, now time.Time) string {
 	var doubts []string
 	for _, p := range g.maybe {
 		doubts = append(doubts, fmt.Sprintf("%s may be the same daemon as %s", r[p[1]].member.cluster, r[p[0]].member.cluster))
 	}
-	counted, missing := strings.Join(s.counted, ", "), strings.Join(s.missing, ", ")
+	counted := strings.Join(s.counted, ", ")
+	var left []string
+	if len(s.missing) > 0 {
+		left = append(left, "no figure from "+strings.Join(s.missing, ", "))
+	}
+	for _, set := range g.daemons {
+		if f := figuresOf(r, set); f != nil && slices.Contains(s.old, r[set[0]].member.cluster) {
+			left = append(left, fmt.Sprintf("no current figure from %s (%s)", strings.Join(namesOf(r, set), ", "), ageNote(f, now)))
+		}
+	}
+	without := strings.Join(left, "; ")
 	switch {
 	case len(doubts) > 0:
 		return "seat memory unknown: " + strings.Join(doubts, "; ")
 	case s.Count == nil:
-		return "seat memory unknown: no figure from " + missing
+		return "seat memory unknown: " + without
 	case !s.Complete:
-		return fmt.Sprintf("seat memory: at least %d seats, %s, from %s; no figure from %s", *s.Count, rssText(*s.RSSBytes), counted, missing)
+		return fmt.Sprintf("seat memory: at least %d seats, %s, from %s; %s", *s.Count, rssText(*s.RSSBytes), counted, without)
 	}
 	of := ""
 	if total := r[g.figures].Reading.MemTotal; total > 0 {
@@ -313,11 +350,11 @@ func printComputer(w io.Writer, r []*clusterReading, g vitalsGroup, now time.Tim
 			}
 		}
 	}
-	if _, err := fmt.Fprintf(w, "  %s\n", seatLine(r, g, sumSeats(r, g))); err != nil {
+	if _, err := fmt.Fprintf(w, "  %s\n", seatLine(r, g, sumSeats(r, g), now)); err != nil {
 		return err
 	}
 	for _, set := range g.daemons {
-		if err := printDaemon(w, r, g, set); err != nil {
+		if err := printDaemon(w, r, g, set, now); err != nil {
 			return err
 		}
 	}
@@ -326,12 +363,17 @@ func printComputer(w io.Writer, r []*clusterReading, g vitalsGroup, now time.Tim
 
 // printDaemon writes what only one daemon can know, labelled with every
 // cluster name it goes by.
-func printDaemon(w io.Writer, r []*clusterReading, g vitalsGroup, set []int) error {
+func printDaemon(w io.Writer, r []*clusterReading, g vitalsGroup, set []int, now time.Time) error {
 	f := figuresOf(r, set)
 	if f == nil {
 		return nil
 	}
-	label := strings.Join(namesOf(r, set), ", ")
+	names := strings.Join(namesOf(r, set), ", ")
+	label := names
+	if oldBy(r, g, f) > 0 {
+		// Everything printed for an old member says how old it is.
+		label += ", " + ageNote(f, now)
+	}
 	orphansRead := true
 	for _, t := range f.Thresholds {
 		if (t.Name == "orphan CPU" || t.Name == "orphan memory") && t.State == "gap" {
@@ -347,7 +389,7 @@ func printDaemon(w io.Writer, r []*clusterReading, g vitalsGroup, set []int) err
 		title, unmatched := "top processes, "+label+":", "-"
 		if len(g.daemons) > 1 {
 			// Another cluster's seat would read as not a seat.
-			title, unmatched = fmt.Sprintf("top processes, %s (seats known to %s only):", label, label), "?"
+			title, unmatched = fmt.Sprintf("top processes, %s (seats known to %s only):", label, names), "?"
 		}
 		if err := printTop(w, title, f.Top, unmatched); err != nil {
 			return err

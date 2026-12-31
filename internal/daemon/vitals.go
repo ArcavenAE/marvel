@@ -161,8 +161,9 @@ func vitalsProcs(table []procstat.Proc) []hostvitals.Proc {
 }
 
 // handleHostVitals answers host.vitals from the sampler's memory: the latest
-// reading, its time, each threshold with its state and each gap. It reads
-// nothing from the host and writes nothing, and a daemon whose sampler is off
+// reading, its time, each threshold with its state and each gap. It writes
+// nothing and reads nothing from the host, except that it retries the boot id
+// while none is cached. A daemon whose sampler is off
 // or was never built answers the off snapshot, not an error.
 func (d *Daemon) handleHostVitals() daemonrpc.Response {
 	snap := d.vitals.Snapshot()
