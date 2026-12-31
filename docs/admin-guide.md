@@ -1241,6 +1241,8 @@ The routes were measured in `us-east-1` only. Each launch starts in a new home. 
 user and marvel cannot tell one from another, so a jail is not private: put
 nothing private or secret in it. Treat a landed file as untrusted input. A
 policy that lets `local` put also lets any seat leave a file for every other.
+Jail files are writable by any process running as the daemon's user, so
+leaving out `local` does not keep files out.
 
 The daemon
 looks for one file per host, and no flag or variable moves it:
@@ -1254,6 +1256,11 @@ The file and every directory above it must belong to a user other than the
 daemon's and must not be writable by the daemon's user, so create it with
 administrator rights. It is read on every call: removing it, or setting
 `enabled = false`, takes effect on the next one.
+
+Before this version every cp call was refused, even with a valid policy. If
+this host already has a policy with `enabled = true`, it takes effect when the
+daemon is upgraded. To keep cp off, set `enabled = false` or remove the file
+first.
 
 A policy with `enabled = true` takes effect on the next call. Make the jail
 directory first: cp does not create it, the daemon's user must be able to
@@ -1287,7 +1294,8 @@ daemons with a workspace of the same name get the same rule. A daemon protects
 its own home only, so list a second daemon's home in `refuse_roots`. It also
 does not yet know where libraries are installed, so list each installed library
 folder there, including sideshow's store (`~/.local/share/sideshow`, written
-as an absolute path).
+as an absolute path). List only folders that exist: a listed folder
+that is missing refuses every call for that workspace.
 
 A call with no policy is refused as A2. A served call writes its audit lines,
 and each refusal writes one line to
@@ -1393,6 +1401,10 @@ A CI job runs agents for automated code review or testing.
 runs the team, and stops. No persistent state needed.
 
 ## Upgrading
+
+If this host has a cp policy with `enabled = true`, cp calls start being served
+when the daemon is upgraded to a version with no reader check. See
+[The cp policy](#the-cp-policy) first.
 
 ```bash
 marvel upgrade
