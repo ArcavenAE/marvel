@@ -1,6 +1,6 @@
 # Companies: installed definition libraries, and the cast pinned to one
 
-Status: design, for a ruling. Revised 2026-11-20, after the first recommendation lapsed on 2026-11-08 and was sent back for revision. The readers are built and nothing calls them yet: `internal/company` decodes `company.toml` and recipe files, resolves a pin, runs the launch checks and computes the tree hash. No manifest key, verb or launch path uses it. Sections "What changed since 2026-11-01" and "What is now understood" are new; the rest is the 2026-11-01 design with the changes those sections name.
+Status: design, for a ruling. Revised 2026-11-20, after the first recommendation lapsed on 2026-11-08 and was sent back for revision. `internal/company` decodes `company.toml` and recipe files, resolves a pin, runs the launch checks and computes the tree hash. The launch path calls it to check a role that names a `definition`, and does not start that role ("Checking a role's libraries"). No verb uses it, and no definition is applied. Sections "What changed since 2026-11-01" and "What is now understood" are new; the rest is the 2026-11-01 design with the changes those sections name.
 
 ## Why
 
@@ -16,7 +16,7 @@ Read at marvel main 41c8dff1.
 |---|---|---|
 | The company and recipe schema | `docs/design/company-recipe-schema.md` (#1346) | The keys of `company.toml`, the two library kinds (`definitions`, `recipes`), the recipe format and the refusal table are written down. This design points at it and does not restate it. |
 | Strict decoders | `internal/company/company.go`, `recipe.go` (#1351) | `DecodeCompany` and `DecodeRecipe` read the schema and refuse what it refuses. |
-| The pin resolver and the launch checks | `internal/company/resolve.go`, `check.go` (#1359) | `Resolve` turns a pin into a library through an `Env` the caller supplies; `Check` runs the per-launch checks (definition present, status, recipe fit). Nothing calls either yet (`internal/company/doc.go`). |
+| The pin resolver and the launch checks | `internal/company/resolve.go`, `check.go` (#1359) | `Resolve` turns a pin into a library through an `Env` the caller supplies; `Check` runs the per-launch checks (definition present, status, recipe fit). The launch check of a role with a `definition` calls both. |
 | The tree hash | `internal/company/treehash.go`, with the worked vector below as a test | The v1 definition below is code, and an installer can be checked against it. |
 | A per-role sandbox profile | `sandbox_profile` on a role (`internal/api/manifest.go`), launch under `sandbox-exec` (#1260); example profiles for opencode (#1494, #1497) | E1 no longer needs a new launch path. marvel already launches a role under a profile; E1 becomes the deny rules for company roots that marvel adds to the profile it applies. |
 | Teams mix harnesses | claude, codex, opencode and goose seats run in one team today | A recipe per role, pinned beside the company, is how a team says which harness and model each seat uses. |
@@ -135,15 +135,17 @@ companies:
     - {name: acme-roles, version: 2026-11-01-ecc28ac, hash: <the 64-character tree hash>}
 ```
 
-- `recipe`, `params` and `allow_proposal` on a role with no `definition` are refused at parse.
+- `recipe`, `params` and `allow_proposal` on a role with no `definition` are refused at parse. `recipe = ""` and `allow_proposal = false` count as not set.
 - A check that has not finished after one minute is a refusal that says so, until it answers.
 - A library is accepted when its name, version and tree hash are one entry. No list refuses every library, and the refusal names the hash it read.
-- The check runs in the background. The first pass says the libraries are still being checked; a refusal stands for one minute, then the libraries are read again, so a change to a root or the list applies within a minute and not at the very next launch.
+- The check runs in the background. The first pass says the libraries are still being checked; a refusal stands for one minute, counted from when the check ended, then the libraries are read again. A change to a root or the list is therefore not seen at the very next launch. A check still running is not replaced, so no fixed time bounds when a change is seen.
 - One check runs per role at a time.
+- Not checked: that a library's files are read-only, and, for a recipes library the role does not use, anything beyond its hash and its place on the accepted list.
 - A team with no `company` is refused: the builtin company is not built.
 - No tool or host value can be configured, so a recipe that names `tool:` or `{var:}` is refused.
-- A health restart leaves a running session of such a role alone. A shift of a role with a handoff asks the seat for it and then starts no successor; the old seat stays.
-- A scheduled role with a `definition` never runs: its firing is tried until the next one is due, and no run is recorded.
+- Hibernate, shift and replacement of such a role are refused, and no seat of it is asked for a handoff. A wake does not wait for it.
+- A running session of such a role gets no health restart and no scheduled replacement.
+- A scheduled role with a `definition` never runs: its clock stands, one `role.held` event says why, and `marvel describe team` shows a `Definition` condition.
 
 ## Verbs marvel owns
 
