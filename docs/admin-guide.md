@@ -1477,6 +1477,42 @@ If this host has a cp policy with `enabled = true`, cp calls start being served
 when the daemon is upgraded to a version with no reader check. See
 [The cp policy](#the-cp-policy) first.
 
+Before you install a version that has the home path check, run this as the
+daemon's user, with `MARVEL_HOME` set as the daemon has it. It reads names,
+owners and modes, changes nothing and does not stop the install.
+
+```bash
+me=$(id -u)
+home="${MARVEL_HOME:-$HOME/.marvel}/h"
+real="$home"
+while [ ! -e "$real" ]; do real=$(dirname "$real"); done
+real=$(cd -P "$real" && pwd -P)
+found=0
+for d in "$home" "$real"; do
+  while :; do
+    if [ -e "$d" ] && [ -n "$(find "$d" -prune ! -user "$me" ! -user root
+        find -H "$d" -prune \( -perm -020 -o -perm -002 \) ! -perm -1000)" ]; then
+      echo "marvel would refuse: $d"
+      found=1
+    fi
+    [ "$d" = / ] && break
+    d=$(dirname "$d")
+  done
+done
+if [ "$found" = 0 ]; then
+  echo "checked $home: no folder on its path would be refused"
+else
+  echo "checked $home: see the folders above"
+fi
+```
+
+For each folder it names, correct the owner or mode, or move marvel's home, as
+[The path to a private harness home](#the-path-to-a-private-harness-home) says.
+A folder can be named twice. The command has two limits: it does not follow a
+chain of links hop by hop, and it does not read access control lists.
+
+Then upgrade:
+
 ```bash
 marvel upgrade
 ```
