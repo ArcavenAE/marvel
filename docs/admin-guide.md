@@ -130,7 +130,8 @@ name are refused until the mode is put back.
 
 A `MARVEL_SEAT_HOME` in an account's env is applied after marvel's and wins, so
 the variable can then name a different directory from the profile's
-`SESSION_DIR`.
+`SESSION_DIR`. A cluster's `seat_env.unset` that names the variable still
+removes it from the pane.
 
 `HOME` is unchanged. A command that writes under `$HOME` is still refused unless
 the profile allows it, so point its state at `$MARVEL_SEAT_HOME` or grant the
@@ -142,8 +143,21 @@ This applies to every harness that gets a private home, a plain command under a
 profile included. marvel does not start a seat in a private harness home when
 another account could change the path to it. Every directory on that path, links
 followed, must belong to the daemon's user or to root, and must not be writable
-by its group or by others unless it is sticky. The refusal names the directory;
-correct its owner or mode, or move marvel's home.
+by its group or by others unless it is sticky. marvel reads owners and modes;
+access control lists are not read.
+
+The setups this usually stops are a home under a folder that is group-writable
+and not sticky (mode 0775 included, also when the group is the user's own), and
+a home under a folder owned by another account that is not root (some mapped
+mounts, or a daemon running as root over another user's folder).
+
+The check applies at the next launch of an existing seat. That seat is held,
+with the directory named, and tried again on a later pass. Running seats are
+left alone, and files stay where they are.
+
+The refusal names the directory; correct its owner or mode. An existing seat
+keeps the home its record names, which is checked again, so moving marvel's home
+helps only a new seat.
 
 ## Starting the daemon
 
@@ -1422,6 +1436,10 @@ A CI job runs agents for automated code review or testing.
 runs the team, and stops. No persistent state needed.
 
 ## Upgrading
+
+A private harness home is now refused when another account could change the path
+to it, at a seat's next launch. See
+[The path to a private harness home](#the-path-to-a-private-harness-home).
 
 ```bash
 marvel upgrade
