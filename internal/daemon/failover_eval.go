@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,6 +45,10 @@ const (
 
 // failoverPolicyState is what the evaluator remembers of one policy.
 type failoverPolicyState struct {
+	// policy names the logs, for the writer that runs outside the lock.
+	policy api.Failover
+	// writing says one goroutine is writing this policy's owed lines.
+	writing    bool
 	evaluation *api.FailoverEvaluation
 	// recent is the newest failoverRecentKept changes in the decision log,
 	// oldest first; an hourly repeat is not one.
@@ -102,6 +107,7 @@ func (e *failoverEvaluator) state(p api.Failover) *failoverPolicyState {
 		st = &failoverPolicyState{owed: map[string][]api.FailoverRecord{}, dropped: map[string]int{}, unread: true}
 		e.policies[p.Key()] = st
 	}
+	st.policy = p
 	if st.unread {
 		e.load(p, st)
 	}
@@ -195,32 +201,61 @@ func (e *failoverEvaluator) read(p api.Failover, file string) ([]api.FailoverRec
 	return out, nil
 }
 
-// record puts a line behind any its log still owes and writes what it can.
-func (e *failoverEvaluator) record(p api.Failover, st *failoverPolicyState, file string, r api.FailoverRecord) {
+// record puts a line behind any its log still owes. drain writes it.
+func (e *failoverEvaluator) record(st *failoverPolicyState, file string, r api.FailoverRecord) {
 	st.owed[file] = append(st.owed[file], r)
 	if n := len(st.owed[file]) - failoverOwedMax; n > 0 {
-		st.owed[file] = st.owed[file][n:]
+		// The line being written stays at the head until its write returns.
+		keep := 0
+		if st.writing {
+			keep = 1
+		}
+		st.owed[file] = slices.Delete(st.owed[file], keep, keep+n)
 		st.dropped[file] += n
+		log.Printf("warning: failover %s: %s owes its limit of %d lines; dropped %d older lines so far",
+			st.policy.Key(), file, failoverOwedMax, st.dropped[file])
 	}
-	e.flush(p, st)
 }
 
-// flush writes each log's owed lines in order. A write that fails is said in
-// the daemon log; that line and those after it in the same log wait for the
-// next evaluation.
-func (e *failoverEvaluator) flush(p api.Failover, st *failoverPolicyState) {
-	if st.unread {
+// drain writes what every policy's logs are owed. The caller must not hold
+// e.mu: a slow disk then holds up only the goroutine writing to it.
+func (e *failoverEvaluator) drain() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, st := range slices.Collect(maps.Values(e.policies)) {
+		e.flush(st)
+	}
+}
+
+// flush writes each log's owed lines in order, one writer to a policy at a
+// time; lines owed meanwhile are written by that writer too. A write that fails
+// is said in the daemon log; that line and those after it in the same log wait
+// for the next evaluation. The caller holds e.mu, which is released around each
+// write.
+func (e *failoverEvaluator) flush(st *failoverPolicyState) {
+	if st.unread || st.writing {
 		return
 	}
-	for _, file := range []string{failoverDecisionsFile, failoverProposalsFile} {
-		for len(st.owed[file]) > 0 {
-			if err := e.append(p, file, st.owed[file][0]); err != nil {
-				log.Printf("warning: failover %s: append to %s: %v (dropped %d owed lines past the limit of %d)",
-					p.Key(), file, err, st.dropped[file], failoverOwedMax)
-				break
-			}
-			st.owed[file] = st.owed[file][1:]
+	st.writing = true
+	defer func() { st.writing = false }()
+	files := []string{failoverDecisionsFile, failoverProposalsFile}
+	failed := map[string]bool{}
+	for {
+		i := slices.IndexFunc(files, func(f string) bool { return !failed[f] && len(st.owed[f]) > 0 })
+		if i < 0 {
+			return
 		}
+		file, p := files[i], st.policy
+		line := st.owed[file][0]
+		e.mu.Unlock()
+		err := e.append(p, file, line)
+		e.mu.Lock()
+		if err != nil {
+			log.Printf("warning: failover %s: append to %s: %v", p.Key(), file, err)
+			failed[file] = true
+			continue
+		}
+		st.owed[file] = st.owed[file][1:]
 		if n := st.dropped[file]; n > 0 && len(st.owed[file]) == 0 {
 			log.Printf("warning: failover %s: %s is written again; %d older lines were dropped and are not in it", p.Key(), file, n)
 			st.dropped[file] = 0
@@ -288,7 +323,7 @@ func failoverMessage(p api.Failover, r api.FailoverRecord) string {
 func (e *failoverEvaluator) endProposal(em events.Emitter, p api.Failover, st *failoverPolicyState, r api.FailoverRecord) {
 	was := *st.proposal
 	r.Event = failoverProposalLeft
-	e.record(p, st, failoverProposalsFile, r)
+	e.record(st, failoverProposalsFile, r)
 	st.proposal, st.saidAt = nil, time.Time{}
 	em.Emit(events.Event{
 		Kind: events.KindFailoverProposalEnded, Severity: events.SeverityInfo,
@@ -298,8 +333,8 @@ func (e *failoverEvaluator) endProposal(em events.Emitter, p api.Failover, st *f
 }
 
 // keep adds a line to the decision log, and a change to what describe gives.
-func (e *failoverEvaluator) keep(p api.Failover, st *failoverPolicyState, r api.FailoverRecord) {
-	e.record(p, st, failoverDecisionsFile, r)
+func (e *failoverEvaluator) keep(st *failoverPolicyState, r api.FailoverRecord) {
+	e.record(st, failoverDecisionsFile, r)
 	st.lastAt = r.At
 	if n := len(st.recent); n == 0 || !sameFailoverDecision(st.recent[n-1], r) {
 		st.recent = append(st.recent, r)
@@ -311,13 +346,12 @@ func (e *failoverEvaluator) keep(p api.Failover, st *failoverPolicyState, r api.
 // or an hour without a line (or a clock set back past the last line), and says a proposal once on entering it and again once per cooldown.
 func (e *failoverEvaluator) observe(em events.Emitter, p api.Failover, on string, dec api.FailoverDecision, now time.Time) {
 	st := e.state(p)
-	e.flush(p, st)
 	rec := api.FailoverRecord{
 		At: now, Decision: dec.String(), Detail: dec.Detail, Mode: p.Mode, On: on,
 		From: dec.From, To: dec.To, Percent: dec.Percent, ReadAt: dec.ReadAt, ResetsAt: dec.ResetsAt,
 	}
 	if n := len(st.recent); n == 0 || !sameFailoverDecision(st.recent[n-1], rec) || now.Sub(st.lastAt) > failoverRepeatAfter || now.Before(st.lastAt) {
-		e.keep(p, st, rec)
+		e.keep(st, rec)
 	}
 
 	if st.proposal != nil && (dec.Kind != api.DecisionPropose || st.proposal.From != dec.From || st.proposal.To != dec.To) {
@@ -328,7 +362,7 @@ func (e *failoverEvaluator) observe(em events.Emitter, p api.Failover, on string
 		if entering {
 			entered := rec
 			entered.Event = failoverProposalEntered
-			e.record(p, st, failoverProposalsFile, entered)
+			e.record(st, failoverProposalsFile, entered)
 			st.proposal = &entered
 		}
 		if entering || now.Sub(st.saidAt) >= p.Cooldown {
@@ -359,24 +393,25 @@ func (e *failoverEvaluator) observe(em events.Emitter, p api.Failover, on string
 // disabled and ends its open proposal. A disabled policy is not evaluated.
 func (e *failoverEvaluator) disabled(em events.Emitter, p api.Failover, now time.Time) {
 	st := e.state(p)
-	e.flush(p, st)
 	st.evaluation = nil
 	rec := api.FailoverRecord{At: now, Decision: api.DecisionDisabled, Mode: p.Mode}
 	if n := len(st.recent); n > 0 && st.recent[n-1].Decision != api.DecisionDisabled {
-		e.keep(p, st, rec)
+		e.keep(st, rec)
 	}
 	if st.proposal != nil {
 		e.endProposal(em, p, st, rec)
 	}
 }
 
-// evaluateFailovers runs one evaluation of every stored policy. It reads the
-// store and the readings and writes to neither.
+// evaluateFailovers runs one evaluation of every stored policy, then writes the
+// lines it owes. It reads the store and the readings and writes to neither.
 func (d *Daemon) evaluateFailovers(now time.Time) {
 	e := d.failoverEval
 	if e == nil {
 		return
 	}
+	// Deferred calls run last first, so the lock is released before drain.
+	defer e.drain()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	policies := d.store.ListFailovers()
