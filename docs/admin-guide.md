@@ -136,6 +136,15 @@ the variable can then name a different directory from the profile's
 the profile allows it, so point its state at `$MARVEL_SEAT_HOME` or grant the
 path in the profile.
 
+### The path to a private harness home
+
+This applies to every harness that gets a private home, a plain command under a
+profile included. marvel does not start a seat in a private harness home when
+another account could change the path to it. Every directory on that path, links
+followed, must belong to the daemon's user or to root, and must not be writable
+by its group or by others unless it is sticky. The refusal names the directory;
+correct its owner or mode, or move marvel's home.
+
 ## Starting the daemon
 
 ### Local only (default)
