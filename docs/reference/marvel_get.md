@@ -57,6 +57,8 @@ The label is declared, never checked against the login. Every one of these cells
 is diagnostic only: nothing gates or acts on it. They are the first columns cut on a narrow terminal when
 they came from rest. KEY and CLUSTER are columns too: on a cluster-set read KEY leads
 the table when no column list is given, and a list decides whether it prints.
+HOSTNAME is the computer the answering daemon says it runs on, - when it sends none.
+CLUSTER is - on a one-cluster read through --socket or MARVEL_SOCKET.
 On a terminal the default table leaves out a column that is blank in every row; in -w a column
 the watch has shown stays shown while it runs. A column list is never thinned.
 For a session on the operator's own login the source reads ambient:api-key+oauth-token
@@ -205,7 +207,7 @@ marvel get <resource-type> [flags]
 ```
       --account string            with get account-readings: keep the accounts whose key contains this text
       --all-clusters              with get sessions, get teams, get workspaces, get schedules or get vitals: read every cluster in the client config, in parallel, each under its own 10 s timer
-      --columns string            sessions columns, comma-separated and in order (overrides display.session_columns); names: workspace, team, role, generation, name, state, health, composer, pane, context, cpu, rss, desk, runtime, llm, workdir, tout, rate, last-active, last-turn, age, active, tin, cr, cw, prompt, hit, spec, account, 5h, 7d, 5h-reset, 7d-reset, read, backend, cred, authhome, login, cluster, key, cost, wide, acct, service, rest
+      --columns string            sessions columns, comma-separated and in order (overrides display.session_columns); names: workspace, team, role, generation, name, state, health, composer, pane, context, cpu, rss, desk, runtime, llm, workdir, tout, rate, last-active, last-turn, age, active, tin, cr, cw, prompt, hit, spec, account, 5h, 7d, 5h-reset, 7d-reset, read, backend, cred, authhome, login, cluster, hostname, key, cost, wide, acct, service, rest
       --header                    print the daemon header above the sessions table even when stdout is not a terminal
       --load                      with get teams: one row per team with seats, mean ACTIVE% and limited seats
       --no-trunc                  print RUNTIME and WORKDIR in full instead of cutting them to fit
