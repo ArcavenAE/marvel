@@ -2204,6 +2204,11 @@ func (m *Manager) prepareSessionHome(lctx *runtime.LaunchContext, adapter runtim
 			return held("private %s is unavailable and the seat would share the operator's home: %v", spec.EnvVar, err)
 		}
 	}
+	// Whichever branch chose the directory, the seat is launched by its path,
+	// so no other account may be able to change where that path leads.
+	if why := homePathRefusal(dir, os.Geteuid()); why != "" {
+		return held("the private %s at %s is not usable: %s", spec.EnvVar, dir, why)
+	}
 	if spec.Seed != nil {
 		// Seeded files are marvel's own, rewritten at every launch. Where
 		// they carry the seat's rules (SeedRequired) a failed seed holds the
