@@ -126,19 +126,28 @@ func runRepoint(out io.Writer, in io.Reader, interactive bool, name, newAddr str
 		return errors.New("not confirmed; nothing was changed")
 	}
 
-	already, err := knownhosts.Recorded(layout, newHP)
-	if err != nil {
-		return err
-	}
-	if !holdsKey(already, presented) {
-		if err := knownhosts.Trust(layout, newHP, presented); err != nil {
+	// The question was asked without the lock, so the config is read again
+	// under it, and the cluster must still be where the person was told.
+	shown := cl.Server
+	err = config.Update(func(cfg *config.Config, loadErr error) error {
+		if loadErr != nil {
+			return loadErr
+		}
+		if now, err := cfg.GetCluster(name); err != nil || now == nil || now.Server != shown {
+			return fmt.Errorf("cluster %q changed while the question was open; nothing was changed", name)
+		}
+		already, err := knownhosts.Recorded(layout, newHP)
+		if err != nil {
 			return err
 		}
-	}
-	if err := cfg.AddCluster(name, newAddr, ""); err != nil {
-		return err
-	}
-	if err := config.Save(cfg); err != nil {
+		if !holdsKey(already, presented) {
+			if err := knownhosts.Trust(layout, newHP, presented); err != nil {
+				return err
+			}
+		}
+		return cfg.AddCluster(name, newAddr, "")
+	})
+	if err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(out, "Cluster %q now points at %s.\n", name, newAddr)

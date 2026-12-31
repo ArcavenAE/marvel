@@ -7,8 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
-	"syscall"
 
 	"gopkg.in/yaml.v3"
 )
@@ -23,28 +21,20 @@ type CompaniesEdit struct {
 }
 
 // EditCompanies runs edit on the companies block and writes the file whole.
-// It holds a lock on config.yaml.lock from the read to the write, so two edits
-// at once do not lose one. Save's other callers do not take that lock. An edit
-// that returns an error, or changes nothing, leaves the file alone, and so
-// does a file that cannot be read as a config.
+// It holds the config lock from the read to the write, as Update does, so two
+// changes at once do not lose one. An edit that returns an error, or changes
+// nothing, leaves the file alone, and so does a file that cannot be read as a
+// config.
 func EditCompanies(edit func(*CompaniesEdit) error) error {
 	path, err := configPath()
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("create config directory: %w", err)
-	}
-	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	unlock, err := lockConfig(path)
 	if err != nil {
 		return err
 	}
-	// Closing releases the lock. The file stays: removing it would let two
-	// writers lock two files.
-	defer func() { _ = lock.Close() }()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return fmt.Errorf("lock %s: %w", lock.Name(), err)
-	}
+	defer unlock()
 
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {

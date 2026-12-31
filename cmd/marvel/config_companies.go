@@ -22,9 +22,7 @@ import (
 const configLockNote = `
 
 The daemon reads the file at each apply and launch, so no restart is needed.
-The file is replaced whole. add-cluster, repoint, use-cluster and remove-cluster
-do not take this command's lock, so one of them run at the same moment can lose
-one of the two writes.`
+The file is replaced whole.`
 
 var libraryHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 

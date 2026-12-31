@@ -2903,10 +2903,6 @@ Use a DNS name for a remote host. An IPv4 literal is written, with a
 warning, because a literal keeps dialing the old address after the host moves.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load()
-			if err != nil {
-				return err
-			}
 			identity := addIdentity
 			if identity == "" && !addIdentityDefault && (strings.HasPrefix(args[1], "mrvl://") || strings.HasPrefix(args[1], "ssh://")) {
 				layout, err := paths.Default()
@@ -2916,13 +2912,19 @@ warning, because a literal keeps dialing the old address after the host moves.`,
 					}
 				}
 			}
-			if err := cfg.AddCluster(args[0], args[1], identity); err != nil {
-				return err
-			}
-			if w := config.DialLiteralWarning(args[1]); w != "" {
-				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), w)
-			}
-			if err := config.Save(cfg); err != nil {
+			err := config.Update(func(cfg *config.Config, loadErr error) error {
+				if loadErr != nil {
+					return loadErr
+				}
+				if err := cfg.AddCluster(args[0], args[1], identity); err != nil {
+					return err
+				}
+				if w := config.DialLiteralWarning(args[1]); w != "" {
+					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), w)
+				}
+				return nil
+			})
+			if err != nil {
 				return err
 			}
 			if identity != "" {
@@ -2943,15 +2945,13 @@ warning, because a literal keeps dialing the old address after the host moves.`,
 		Short: "Remove a cluster",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load()
-			if err != nil && !errors.Is(err, config.ErrInvalidClusterName) {
-				return err
-			}
-			// A bad name is exactly what remove-cluster is for; proceed.
-			if err := cfg.RemoveCluster(args[0]); err != nil {
-				return err
-			}
-			return config.Save(cfg)
+			return config.Update(func(cfg *config.Config, loadErr error) error {
+				// A bad name is exactly what remove-cluster is for; proceed.
+				if loadErr != nil && !errors.Is(loadErr, config.ErrInvalidClusterName) {
+					return loadErr
+				}
+				return cfg.RemoveCluster(args[0])
+			})
 		},
 	})
 
@@ -2960,16 +2960,18 @@ warning, because a literal keeps dialing the old address after the host moves.`,
 		Short: "Set the current cluster",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			cfg, err := config.Load()
+			err := config.Update(func(cfg *config.Config, loadErr error) error {
+				if loadErr != nil {
+					return loadErr
+				}
+				// Verify it exists.
+				if _, err := cfg.ResolveCluster(args[0]); err != nil {
+					return err
+				}
+				cfg.CurrentCluster = args[0]
+				return nil
+			})
 			if err != nil {
-				return err
-			}
-			// Verify it exists.
-			if _, err := cfg.ResolveCluster(args[0]); err != nil {
-				return err
-			}
-			cfg.CurrentCluster = args[0]
-			if err := config.Save(cfg); err != nil {
 				return err
 			}
 			fmt.Printf("Switched to cluster %q\n", args[0])
