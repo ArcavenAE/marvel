@@ -2246,6 +2246,11 @@ func (c *Controller) restartSession(sess *api.Session, t *api.Team, role *api.Ro
 	if len(role.UnknownKeys) > 0 {
 		return
 	}
+	// Nor does a role with a definition: marvel checks one and does not yet
+	// apply it, so the successor would be refused. 2.2 removes this.
+	if role.Definition != "" {
+		return
+	}
 	roleKey := t.Workspace + "/" + t.Name + "/" + role.Name
 	rh := c.getRoleHealth(roleKey)
 	now := c.nowUTC()

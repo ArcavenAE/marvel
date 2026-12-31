@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -56,6 +57,14 @@ func libWrite(t *testing.T, path, body string) {
 	}
 }
 
+// follow points a library's current link at one version, for a pin by name.
+func follow(t *testing.T, root, name, version string) {
+	t.Helper()
+	if err := os.Symlink(version, filepath.Join(root, name, "current")); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // accept returns the accepted-list entry for a version directory as it is now.
 func accept(t *testing.T, dir, name, version string) config.AcceptedLibrary {
 	t.Helper()
@@ -90,6 +99,7 @@ sha256 = %q
 slice = "sha256:%s"
 border = "sha256:%s"
 `, libName, libVer, status, hex.EncodeToString(sum[:]), zeroHash, zeroHash))
+	follow(t, root, libName, libVer)
 	return &libHost{roots: []string{root}, accepted: []config.AcceptedLibrary{accept(t, dir, libName, libVer)}}, dir
 }
 
@@ -217,6 +227,7 @@ recipe_schema = 1
 requires = { definition_schema = 1 }
 source = { url = "https://example.invalid/acme-recipes.git", commit = "b41d0e2" }
 `)
+	follow(t, host.roots[0], recLib, recLibVer)
 	mgr := libManager(t, host, libName)
 	if err := mgr.store.UpdateTeam("acme/squad", func(team *api.Team) error { team.Recipes = recLib; return nil }); err != nil {
 		t.Fatal(err)
@@ -293,4 +304,74 @@ func TestRefusedRoleIsCheckedAgainAfterAMinute(t *testing.T) {
 	wantRefused(t, settled(t, mgr), "accepted list")
 	now = now.Add(31 * time.Second)
 	wantRefused(t, settled(t, mgr), notYet)
+}
+
+type countingHost struct {
+	*libHost
+	reads atomic.Int32
+}
+
+func (h *countingHost) Accepted() ([]config.AcceptedLibrary, error) {
+	h.reads.Add(1)
+	<-h.block
+	return h.accepted, nil
+}
+
+// A root or list that never answers holds one check for a role, however often
+// the reconciler asks and however long it waits.
+func TestOneCheckInFlightPerRole(t *testing.T) {
+	base, _ := newHost(t, "ratified")
+	base.block = make(chan struct{})
+	host := &countingHost{libHost: base}
+	t.Cleanup(func() { close(base.block) })
+	mgr := libManager(t, base, libName)
+	mgr.Libraries = host
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	mgr.Clock = func() time.Time { return now }
+	for i := 0; i < 20; i++ {
+		wantRefused(t, start(mgr, "builder"), checking)
+		now = now.Add(time.Hour)
+	}
+	deadline := time.Now().Add(time.Second)
+	for host.reads.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if got := host.reads.Load(); got != 1 {
+		t.Fatalf("checks in flight = %d, want 1", got)
+	}
+}
+
+// Checking is silent; a refusal is one event until its text changes.
+func TestRefusalIsReportedOnceUntilItChanges(t *testing.T) {
+	host, _ := newHost(t, "ratified")
+	listed := host.accepted
+	host.accepted = nil
+	mgr := libManager(t, host, libName)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	mgr.Clock = func() time.Time { return now }
+	count := func() int {
+		n := 0
+		for _, e := range mgr.Events.(*events.Ring).Snapshot(events.Filter{}, 100) {
+			if e.Kind == events.KindSessionPlacementRefused {
+				n++
+			}
+		}
+		return n
+	}
+	wantRefused(t, start(mgr, "builder"), checking)
+	if got := count(); got != 0 {
+		t.Fatalf("events while checking = %d, want 0", got)
+	}
+	for i := 0; i < 30; i++ {
+		wantRefused(t, settled(t, mgr), "accepted list")
+		now = now.Add(2 * time.Minute)
+	}
+	if got := count(); got != 1 {
+		t.Fatalf("events for one standing refusal over an hour = %d, want 1", got)
+	}
+	host.accepted = listed
+	wantRefused(t, settled(t, mgr), notYet)
+	if got := count(); got != 2 {
+		t.Fatalf("events after the refusal changed = %d, want 2", got)
+	}
 }

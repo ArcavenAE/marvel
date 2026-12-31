@@ -85,6 +85,9 @@ type Manager struct {
 	// Libraries is what the library check reads: the roots, this marvel's
 	// version and the accepted list. The daemon supplies it.
 	Libraries LibraryHost
+	// libraryMu guards libraryChecks, one check state per role.
+	libraryMu     sync.Mutex
+	libraryChecks map[string]*libraryCheck
 
 	// roleReader replaces the store read that answers which role a session is
 	// and whether it names a sandbox profile; nil means the store. A seam for
@@ -1567,6 +1570,9 @@ func (m *Manager) Create(sess *api.Session) error {
 		return err
 	}
 	if err := m.checkSecretArgs(sess); err != nil {
+		return err
+	}
+	if err := m.checkLibraries(sess); err != nil {
 		return err
 	}
 	image, inContainer, err := m.containerPlacement(sess)

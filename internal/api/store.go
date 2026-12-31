@@ -235,6 +235,7 @@ func cloneRole(r Role) Role {
 		sp.Any = slices.Clone(r.Shift.Any)
 		out.Shift = &sp
 	}
+	out.Params = maps.Clone(r.Params)
 	out.Views = slices.Clone(r.Views)
 	out.Cadence = slices.Clone(r.Cadence)
 	if r.Schedule != nil {

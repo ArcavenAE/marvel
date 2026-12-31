@@ -122,6 +122,27 @@ scope = "marvel"                                  # a parameter, not a role
 - Either way, the version is **resolved once per launch** and recorded on the session. A running session never changes version.
 - A role with no `definition` behaves as today. Nothing existing changes until a manifest opts in.
 
+## Checking a role's libraries
+
+What this version does, ahead of the rest of this page. A role with a `definition` has its team's libraries resolved, hashed and compared with the host's accepted list, then checked as [company-recipe-schema.md](company-recipe-schema.md) lists. **It is not started**, whether it passes or not: marvel does not yet apply a definition, and a role must never start without the text it names. A role with no `definition` starts as before, also when its team's pin is broken.
+
+The client config holds both lists. No command writes them yet.
+
+```yaml
+companies:
+  roots: [/path/to/libraries]
+  accepted:
+    - {name: acme-roles, version: 2026-11-01-ecc28ac, hash: <the 64-character tree hash>}
+```
+
+- A library is accepted when its name, version and tree hash are one entry. No list refuses every library, and the refusal names the hash it read.
+- The check runs in the background. The first pass says the libraries are still being checked; a refusal stands for one minute, then the libraries are read again, so a change to a root or the list applies within a minute and not at the very next launch.
+- One check runs per role at a time.
+- A team with no `company` is refused: the builtin company is not built.
+- No tool or host value can be configured, so a recipe that names `tool:` or `{var:}` is refused.
+- A health restart leaves a running session of such a role alone. A shift of a role with a handoff asks the seat for it and then starts no successor; the old seat stays.
+- A scheduled role with a `definition` never runs: its firing is tried until the next one is due, and no run is recorded.
+
 ## Verbs marvel owns
 
 | verb | does |

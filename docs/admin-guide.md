@@ -633,6 +633,14 @@ clusters:
 It is host policy, so it lives in the daemon's own cluster entry and never in a
 workspace manifest.
 
+### Libraries a role may use
+
+A role may name a `definition` from a library the team pins with `company` (and optionally `recipes`). marvel checks the library against the accepted list under `companies` in the client config and then **does not start the role**: applying a definition is not built yet. The refusal shows in `marvel describe` and `marvel events`, with the library's name, version and hash.
+
+**Do not add a `definition` to a running role with this version.** The running seat stays, but marvel will not restart it on a failed health check, and a shift starts no successor.
+
+The keys and the check are in [companies.md](design/companies.md#checking-a-roles-libraries).
+
 ## The message bus
 
 A cluster may declare a message broker. Marvel provisions it, keeps its

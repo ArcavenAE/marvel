@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -35,5 +36,21 @@ func TestCompaniesSectionIsReadAndKept(t *testing.T) {
 	}
 	if !reflect.DeepEqual(back.Companies.Accepted, want) {
 		t.Fatalf("accepted list lost on write: %s", out)
+	}
+}
+
+// A key an entry of the list carries and this marvel does not know survives a
+// write.
+func TestAcceptedEntryKeepsUnknownKeys(t *testing.T) {
+	var c Config
+	if err := yaml.Unmarshal([]byte("companies:\n  accepted:\n    - {name: a, version: v, hash: h, signed_by: someone}\n"), &c); err != nil {
+		t.Fatal(err)
+	}
+	out, err := yaml.Marshal(&c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "signed_by: someone") {
+		t.Fatalf("unknown key of an accepted entry lost on write: %s", out)
 	}
 }

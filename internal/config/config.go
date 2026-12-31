@@ -243,7 +243,9 @@ func isLocalSocket(addr string) bool {
 
 // Config is the top-level marvel client configuration.
 type Config struct {
-	Companies      Companies `yaml:"-"`
+	// Companies holds the library roots and the accepted list
+	// (docs/design/companies.md).
+	Companies      Companies `yaml:"companies,omitempty"`
 	Clusters       []Cluster `yaml:"clusters"`
 	CurrentCluster string    `yaml:"current_cluster"`
 	// Watchdog tunes the harness-state watchdog
@@ -1591,7 +1593,8 @@ type Companies struct {
 
 // AcceptedLibrary is one entry of the accepted list.
 type AcceptedLibrary struct {
-	Name    string `yaml:"name"`
-	Version string `yaml:"version"`
-	Hash    string `yaml:"hash"`
+	Name    string         `yaml:"name"`
+	Version string         `yaml:"version"`
+	Hash    string         `yaml:"hash"`
+	Extra   map[string]any `yaml:",inline"`
 }
