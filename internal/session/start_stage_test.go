@@ -1,10 +1,14 @@
 package session
 
 import (
+	"bytes"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	bolt "go.etcd.io/bbolt"
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/events"
@@ -53,6 +57,7 @@ func TestAPassAfterTheTimeLimitDoesNotStart(t *testing.T) {
 	now = now.Add(2 * time.Minute)
 	close(host.block)
 	wantRefused(t, verdict(t, mgr), "1m")
+	wantRefused(t, start(mgr, "builder"), "1m")
 }
 
 // A check that keeps running out of time is retried for an hour, then held.
@@ -124,6 +129,27 @@ func TestAHoldIsKeptOverARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	db, err := bolt.Open(path, 0o600, &bolt.Options{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.View(func(tx *bolt.Tx) error {
+		return tx.ForEach(func(name []byte, b *bolt.Bucket) error {
+			return b.ForEach(func(k, v []byte) error {
+				// The team's own record holds its parameters; nothing else may.
+				if string(name) != "teams" && bytes.Contains(v, []byte(marker)) {
+					t.Errorf("a parameter value is stored in %s/%s", name, k)
+				}
+				return nil
+			})
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
 	host.accepted = listed
 	reopened := api.NewStore()
 	if err := reopened.OpenBolt(path); err != nil {
@@ -136,4 +162,87 @@ func TestAHoldIsKeptOverARestart(t *testing.T) {
 	second.Libraries = host
 	second.adapters.Register(&placementSpy{})
 	wantRefused(t, start(second, "builder"), strings.TrimSuffix(strings.SplitN(refusal.Error(), ": ", 2)[1], ": "+ErrPlacementRefused.Error()))
+
+	if err := reopened.UpdateTeam("acme/squad", func(team *api.Team) error {
+		team.Roles[0].Params = nil
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mustStart(t, settled(t, second))
+}
+
+// A check that was running when marvel stopped is not a hold: it runs again.
+func TestARunningCheckIsNotAHoldAfterARestart(t *testing.T) {
+	host, _ := newHost(t, "ratified")
+	path := filepath.Join(t.TempDir(), "state.db")
+	store := api.NewStore()
+	if err := store.OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	stuck := *host
+	stuck.block = make(chan struct{})
+	first := libManagerOn(t, store, &stuck, libName)
+	wantRefused(t, start(first, "builder"), checking)
+	if err := store.CloseBolt(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := api.NewStore()
+	if err := reopened.OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.CloseBolt() })
+	second := NewManager(reopened, fake.New())
+	second.ProjectionDir = t.TempDir()
+	second.Libraries = host
+	second.adapters.Register(&placementSpy{})
+	mustStart(t, settled(t, second))
+	close(stuck.block)
+	idle(t, first)
+}
+
+// slowHost takes two minutes of the test's clock for each check.
+type slowHost struct {
+	*libHost
+	mu     sync.Mutex
+	now    time.Time
+	checks []time.Time
+}
+
+func (h *slowHost) add(d time.Duration) time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.now = h.now.Add(d)
+	return h.now
+}
+
+func (h *slowHost) Roots() ([]string, error) {
+	h.checks = append(h.checks, h.add(0))
+	h.add(2 * time.Minute)
+	return h.libHost.Roots()
+}
+
+// The pause between retries grows, up to five minutes.
+func TestTimeoutRetriesPauseLonger(t *testing.T) {
+	base, _ := newHost(t, "ratified")
+	mgr := libManager(t, base, libName)
+	begin := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	host := &slowHost{libHost: base, now: begin}
+	mgr.Libraries = host
+	mgr.Clock = func() time.Time { return host.add(0) }
+	for host.add(10*time.Second).Sub(begin) < 50*time.Minute {
+		wantRefused(t, start(mgr, "builder"))
+		idle(t, mgr)
+	}
+	var last time.Duration
+	for i := 1; i < len(host.checks); i++ {
+		pause := host.checks[i].Sub(host.checks[i-1]) - 2*time.Minute
+		if pause < last || pause > 5*time.Minute+10*time.Second {
+			t.Errorf("pause %d is %v after %v, want no shorter and at most 5m", i, pause, last)
+		}
+		last = pause
+	}
+	if last < 5*time.Minute {
+		t.Errorf("the last pause is %v after %d checks, want 5m", last, len(host.checks))
+	}
 }

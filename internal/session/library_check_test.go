@@ -392,10 +392,11 @@ func TestRefusalIsReportedOnceUntilItChanges(t *testing.T) {
 	if got := count(); got != 1 {
 		t.Fatalf("events for one standing refusal over an hour = %d, want 1", got)
 	}
+	// The role is held: a fixed list does not start it, and says nothing new.
 	host.accepted = listed
-	mustStart(t, settled(t, mgr))
+	wantRefused(t, settled(t, mgr), "accepted list")
 	if got := count(); got != 1 {
-		t.Fatalf("refusal events after the role started = %d, want still 1", got)
+		t.Fatalf("refusal events after the list was fixed = %d, want still 1", got)
 	}
 }
 
@@ -429,14 +430,9 @@ func TestCheckThatDoesNotEndIsReported(t *testing.T) {
 	if got := count(); got != 1 {
 		t.Fatalf("events for a check that does not end = %d, want 1", got)
 	}
+	// The answer comes past the limit, so it does not start the role.
 	release()
-	deadline := time.Now().Add(5 * time.Second)
-	err := start(mgr, "builder")
-	for err != nil && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-		err = start(mgr, "builder")
-	}
-	mustStart(t, err)
+	wantRefused(t, verdict(t, mgr), "did not finish within 1m")
 }
 
 // A role that is removed or scaled to zero keeps no library refusal.
