@@ -497,6 +497,57 @@ func (a *applyDuringPrepare) Prepare(ctx *runtime.LaunchContext) (*runtime.Launc
 	return a.placementSpy.Prepare(ctx)
 }
 
+// streamingSpy is applyDuringPrepare for a harness whose output marvel reads,
+// so the launch makes a pipe before it can be refused.
+type streamingSpy struct{ applyDuringPrepare }
+
+func (*streamingSpy) SupportsStream(*runtime.LaunchContext) bool { return true }
+
+func (s *streamingSpy) Prepare(ctx *runtime.LaunchContext) (*runtime.LaunchResult, error) {
+	res, err := s.applyDuringPrepare.Prepare(ctx)
+	if err == nil {
+		res.Stream = &runtime.StreamSpec{Format: runtime.StreamFormatClaudeCodeJSON, Path: ctx.StreamPath}
+	}
+	return res, err
+}
+
+func TestALaunchRefusedAtTheSpawnLeavesNoPipe(t *testing.T) {
+	host, _ := newHost(t, "ratified")
+	mgr := libManager(t, host, libName)
+	mgr.StreamDir = filepath.Join(t.TempDir(), "streams")
+	setDefinition := func(definition string) {
+		if err := mgr.store.UpdateTeam("acme/squad", func(team *api.Team) error {
+			team.Roles[0].Definition = definition
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setDefinition("")
+	made := 0
+	spy := &streamingSpy{}
+	spy.apply = func() {
+		entries, err := os.ReadDir(mgr.StreamDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		made = len(entries)
+		setDefinition("role/builder")
+	}
+	mgr.adapters.Register(spy)
+	wantRefused(t, start(mgr, "builder"))
+	if made != 1 {
+		t.Fatalf("control: %d pipes during the launch, want 1", made)
+	}
+	left, err := os.ReadDir(mgr.StreamDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 0 {
+		t.Errorf("the refused launch left %d pipes", len(left))
+	}
+}
+
 // An apply during a launch must not let it start without the text its role
 // names, in either order.
 func TestAnApplyDuringALaunchStartsNoSessionWithoutTheText(t *testing.T) {
