@@ -31,15 +31,28 @@ func countChecks(mgr *Manager, host *libHost) *countingRoots {
 	return c
 }
 
+// roleSession is builderSession with the role's runtime, as the controller
+// makes a seat.
+func roleSession(t *testing.T, mgr *Manager) *api.Session {
+	t.Helper()
+	team, err := mgr.store.GetTeam("acme/squad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := builderSession()
+	sess.Runtime = team.Roles[0].Runtime
+	return sess
+}
+
 // secondAsk runs one check, one start that fails, and a second start, and
 // returns both answers and how many reads the second one began.
 func secondAsk(t *testing.T, mgr *Manager, checks *countingRoots) (more int32, first, second error) {
 	t.Helper()
-	wantRefused(t, mgr.Create(builderSession()), checking)
+	wantRefused(t, mgr.Create(roleSession(t, mgr)), checking)
 	checkEnded(t, mgr)
-	first = mgr.Create(builderSession())
+	first = mgr.Create(roleSession(t, mgr))
 	read := checks.roots.Load()
-	second = mgr.Create(builderSession())
+	second = mgr.Create(roleSession(t, mgr))
 	checkEnded(t, mgr)
 	return checks.roots.Load() - read, first, second
 }
@@ -139,9 +152,9 @@ func TestOnePassAskedForTwiceAtOnceStartsOneSeat(t *testing.T) {
 // startedOnce asks until the check has answered and returns the answer.
 func startedOnce(t *testing.T, mgr *Manager) error {
 	t.Helper()
-	wantRefused(t, mgr.Create(builderSession()), checking)
+	wantRefused(t, mgr.Create(roleSession(t, mgr)), checking)
 	checkEnded(t, mgr)
-	return mgr.Create(builderSession())
+	return mgr.Create(roleSession(t, mgr))
 }
 
 func TestNoPromptFileStaysWhenTheServerFileCannotBeWritten(t *testing.T) {

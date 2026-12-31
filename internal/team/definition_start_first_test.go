@@ -321,6 +321,18 @@ func TestAnOldSeatThatCannotBeDeletedIsShed(t *testing.T) {
 		return f.ctrl.sessMgr.Delete(key)
 	}
 	f.sicken(seats[0].Key())
+	// A running surplus seat is asked for a handoff before it is ended.
+	if !f.passUntil(func() bool {
+		tm, err := f.store.GetTeam(restartTeam)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		_, asked := tm.Retiring[seats[0].Key()]
+		return asked
+	}) {
+		t.Fatalf("seats = %v, want %s asked to retire", keysOf(f.seats()), seats[0].Key())
+	}
+	f.ctrl.now = func() time.Time { return time.Now().UTC().Add(10 * time.Minute) }
 	f.restarted(seats[0])
 	if !failed.Load() {
 		t.Error("control: the restart's delete was not the one that failed")
