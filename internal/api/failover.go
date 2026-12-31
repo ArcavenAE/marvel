@@ -9,10 +9,10 @@ import (
 
 // Account failover policy (I-1076 FO3; docs/design/account-failover-policy.md
 // section 2). The manifest's failovers section says when a team moves between
-// logins. This file parses, validates and stores the section. Nothing reads a
-// stored policy yet: no evaluator, no executor, no hold. A policy that is
-// enabled and in mode "enabled" changes nothing until a later ticket builds
-// the part that acts.
+// logins. This file parses, validates and stores the section. The daemon
+// evaluates a stored policy and records what it would do (failover_eval.go).
+// There is no executor yet: a policy that is enabled and in mode "enabled"
+// moves nothing.
 
 // Failover modes and actions, as the manifest spells them.
 const (

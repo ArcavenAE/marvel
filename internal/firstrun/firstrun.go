@@ -36,7 +36,7 @@ func Rows() []Row {
 	}, {
 		ID:      "dev-channels-consent",
 		Screen:  "claude development-channels consent prompt, Channels: server:director",
-		Pattern: "panestate claude/2.1.310 and claude/2.1.345 dev-channels-consent, parked; answered only on the exact director channel line (internal/devchan)",
+		Pattern: "panestate claude/2.1.310, claude/2.1.345 and claude/2.1.358 dev-channels-consent, parked; answered only on the exact director channel line (internal/devchan)",
 		Action:  ActionKey,
 		Answer:  "option 1, I am using this for local development, by Enter on the selected row (internal/devchan)",
 	}}

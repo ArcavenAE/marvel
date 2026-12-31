@@ -24,7 +24,7 @@ func TestTwoChannelsLinesAreNeverAnswered(t *testing.T) {
 				t.Fatalf("the capture has no %q line to double", one)
 			}
 			raw = strings.Replace(raw, one, lines, 1)
-			r.a.Parked(seat(false), raw, parkedAt(t, raw))
+			r.parked(seat(false), raw, parkedAt(t, raw))
 			if len(r.sent) != 0 {
 				t.Fatalf("a key was sent for two Channels lines: %v", r.sent)
 			}

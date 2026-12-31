@@ -13,6 +13,7 @@ with each .meta.json giving the agentType.
 """
 import argparse
 import json
+import math
 import os
 import sys
 from datetime import datetime
@@ -20,6 +21,64 @@ from datetime import datetime
 CLASSES = ("input", "write_5m", "write_1h", "read", "output")
 TTL_5M, TTL_1H = 300, 3600
 ONE_HOUR_SHARE_LIMIT = 0.001  # the pin in brief section 6: under 0.1%
+
+
+# <synthetic> marks a record Claude Code wrote itself, such as for a failed request
+SYNTHETIC = "<synthetic>"
+LEFT_OUT = "<synthetic, left out>"  # one whose usage shows nothing to price
+MAX_TOKENS = 1_000_000_000  # no one request comes near this; a larger count is a fault
+KNOWN_FIELDS = ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+
+
+class BadModel(ValueError):
+    """A record whose model is not a string: nothing can price it."""
+
+
+class BadUsage(ValueError):
+    """A record whose usage is not an object of token counts."""
+
+
+def is_number(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def numbers(x):
+    """Every number anywhere in x."""
+    if is_number(x):
+        yield x
+    elif isinstance(x, (dict, list)):
+        for v in x.values() if isinstance(x, dict) else x:
+            yield from numbers(v)
+
+
+def is_finite(x):
+    """False for NaN and the infinities. An int is always finite, however large."""
+    return not isinstance(x, float) or math.isfinite(x)
+
+
+def bad_usage(usage, synthetic):
+    """Why usage cannot be read, or None. A missing or null token count reads as zero, as before."""
+    if not isinstance(usage, dict):
+        return "a usage that is not an object"
+    split = usage.get("cache_creation")
+    counts = [usage.get(k) for k in KNOWN_FIELDS]
+    if isinstance(split, dict):
+        counts += [split.get("ephemeral_5m_input_tokens"), split.get("ephemeral_1h_input_tokens")]
+    if any(v is not None and not (is_number(v) and is_finite(v)) for v in counts) or (
+            synthetic and not all(is_finite(n) for n in numbers(usage))):
+        return "a token count that is not a number"
+    if any(isinstance(v, float) for v in counts):
+        return "a token count that is not a whole number"
+    if any(v is not None and v < 0 for v in counts) or (synthetic and any(n < 0 for n in numbers(usage))):
+        return "a negative number"
+    if any(v is not None and v > MAX_TOKENS for v in counts):
+        return "a token count above %d" % MAX_TOKENS
+    return None
+
+
+def nothing_to_price(usage):
+    """The known fields are all there, and no number anywhere in the usage is above zero."""
+    return all(is_number(usage.get(k)) for k in KNOWN_FIELDS) and not any(n > 0 for n in numbers(usage))
 
 
 def zero():
@@ -54,7 +113,8 @@ def tokens_of(usage):
     if isinstance(split, dict) and "ephemeral_5m_input_tokens" in split:
         w1 = split.get("ephemeral_1h_input_tokens", 0) or 0
         w5 = split["ephemeral_5m_input_tokens"] or 0
-        if w5 + w1 != total_w:
+        # only a split that adds up to less than the total is filled; a larger one is kept as recorded
+        if w5 + w1 < total_w:
             unsplit = True
             w5 = total_w - w1
     else:
@@ -91,18 +151,30 @@ def load_transcript(sp, seen, stats):
             msg = r.get("message")
             if r.get("type") != "assistant" or not isinstance(msg, dict) or not msg.get("id") or "usage" not in msg:
                 continue
-            tok, unsplit = tokens_of(msg["usage"])
-            mid = msg["id"]
+            if not isinstance(msg.get("model", ""), str):
+                raise BadModel("%s: record %s has a model that is not a string" % (os.path.basename(sp.path), msg["id"]))
+            mid, model, usage = msg["id"], msg.get("model", ""), msg["usage"]
+            why = bad_usage(usage, model == SYNTHETIC)
+            if why:
+                raise BadUsage("%s: record %s has %s" % (os.path.basename(sp.path), mid, why))
+            # each record is judged by itself, before copies are dropped and totals are added
+            if model == SYNTHETIC and nothing_to_price(usage):
+                model = LEFT_OUT
+            tok, unsplit = tokens_of(usage)
+            recorded_model = msg.get("model", "")
             if mid in seen:
                 kept = seen[mid]
                 stats["duplicates_dropped"] += 1
-                if kept["tokens"] != tok:
+                if kept["usage"] != usage or kept["recorded_model"] != recorded_model:
                     stats["conflicting_duplicates"] += 1
+                if model == SYNTHETIC and kept["model"] == LEFT_OUT:
+                    kept["model"] = SYNTHETIC
                 for t in tools_of(msg):
                     if t not in kept["tools"]:
                         kept["tools"].append(t)
                 continue
-            req = {"id": mid, "ts": parse_ts(r["timestamp"]), "model": msg.get("model", ""),
+            req = {"id": mid, "ts": parse_ts(r["timestamp"]), "model": model, "recorded_model": recorded_model,
+                   "usage": usage,
                    "version": r.get("version"), "side": bool(r.get("isSidechain")),
                    "tokens": tok, "unsplit": unsplit, "tools": tools_of(msg),
                    "error": bool(r.get("isApiErrorMessage") or r.get("error")),

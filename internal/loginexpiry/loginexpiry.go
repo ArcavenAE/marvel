@@ -130,10 +130,12 @@ func Ask(ctx context.Context, program, configDir string, bound time.Duration) (R
 	werr := cmd.Wait()
 	_ = killGroup(cmd)
 	// A child that exited 0 on its own has answered, even when a grandchild held
-	// the pipe past the bound; one the bound killed has not.
+	// the pipe past the bound; one the bound killed has not. Nor has one that
+	// exited 0 as the bound cut it off, which Wait reports with an error other
+	// than ErrWaitDelay.
 	exited0 := cmd.ProcessState != nil && cmd.ProcessState.Success()
 	switch {
-	case ctx.Err() != nil && !exited0:
+	case ctx.Err() != nil && (!exited0 || werr != nil && !errors.Is(werr, exec.ErrWaitDelay)):
 		return Reading{}, &ReadError{Reason: ReasonTimedOut}
 	case werr != nil && (!errors.Is(werr, exec.ErrWaitDelay) || !exited0):
 		return Reading{}, &ReadError{Reason: ReasonExitNonZero}

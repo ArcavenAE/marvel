@@ -60,6 +60,8 @@ type doctorInput struct {
 	// errRemoteNotDialed for a remote daemon that was not asked for, and any
 	// other error when the daemon does not answer. Nil means no read.
 	Sessions func() ([]api.Session, error)
+	// Teams reads the stored teams. Nil means no read.
+	Teams func() ([]api.Team, error)
 	// Logins reads the daemon's login expiry answer. It returns an error when
 	// no daemon answers. Nil means no read.
 	Logins func() (api.AccountLogins, error)
@@ -120,6 +122,7 @@ func runDoctor(w io.Writer, in doctorInput) int {
 	checkCodexHome(r, in)
 	checkKeys(r, in)
 	checkSeats(r, in)
+	checkHeldRoles(r, in)
 	checkInstalled(r, in)
 	return r.failed
 }
@@ -571,6 +574,29 @@ func checkKeys(r *doctorReport, in doctorInput) {
 	r.line(statFail, "keys", fmt.Sprintf("%d permission issue(s) under the marvel home", len(issues)), "run `marvel keys doctor --fix`")
 }
 
+// checkHeldRoles names each stored role held for a key this release does not
+// know, and each team that stores one.
+func checkHeldRoles(r *doctorReport, in doctorInput) {
+	if in.Teams == nil {
+		return
+	}
+	teams, err := in.Teams()
+	if err != nil {
+		r.line(statSkip, "unknown-keys", "no team read from the daemon", "")
+		return
+	}
+	for _, t := range teams {
+		if len(t.UnknownKeys) > 0 {
+			r.line(statWarn, "unknown-keys", fmt.Sprintf("team %s stores keys this release does not know, kept as they are: %s", t.Key(), strings.Join(t.UnknownKeys, ", ")), "")
+		}
+		for _, role := range t.Roles {
+			if len(role.UnknownKeys) > 0 {
+				r.line(statWarn, "held-role", fmt.Sprintf("team %s role %s is held for keys this release does not know: %s; marvel starts no session of it and ends none by itself", t.Key(), role.Name, strings.Join(role.UnknownKeys, ", ")), "apply an entry with no unknown key")
+			}
+		}
+	}
+}
+
 func checkSeats(r *doctorReport, in doctorInput) {
 	if in.Sessions == nil {
 		r.line(statSkip, "seats", "no daemon read attempted", "")
@@ -729,6 +755,30 @@ func hostDoctorInput(args []string, remote bool) (doctorInput, error) {
 		in.Clusters = cfg.Clusters
 	}
 	in.Installs = hostInstallSource()
+	in.Teams = func() ([]api.Team, error) {
+		if isRemoteAddr(addr) && !remote {
+			return nil, errRemoteNotDialed
+		}
+		// The dial would create an empty known_hosts; doctor creates nothing.
+		if isRemoteAddr(addr) {
+			if _, err := os.Stat(layout.KnownHosts()); errors.Is(err, os.ErrNotExist) {
+				return nil, errKnownHostsAbsent
+			}
+		}
+		params, _ := json.Marshal(map[string]any{"resource_type": "teams"})
+		resp, err := send(daemonrpc.Request{Method: "get", Params: params})
+		if err != nil {
+			return nil, err
+		}
+		if resp.Error != "" {
+			return nil, fmt.Errorf("daemon refused the read")
+		}
+		var teams []api.Team
+		if err := json.Unmarshal(resp.Result, &teams); err != nil {
+			return nil, err
+		}
+		return teams, nil
+	}
 	in.Sessions = func() ([]api.Session, error) {
 		if isRemoteAddr(addr) && !remote {
 			return nil, errRemoteNotDialed

@@ -1,6 +1,9 @@
 package api
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // The failover evaluator (I-1076 FO4, aae-orc-s4gir): one decision per policy,
 // from the policy, the declared accounts, the readings and what the daemon
@@ -200,9 +203,9 @@ func failoverDecision(p Failover, accounts map[string]Account, readings ReadingS
 	case inCooldown(p, st, true, now):
 		return tr.hold("cooldown", "")
 	}
-	to := firstEligibleTarget(p, accounts, readings, st, current, now)
+	to, refused := firstEligibleTarget(p, accounts, readings, st, current, now)
 	if to == "" {
-		return tr.hold("no-target", "")
+		return tr.hold("no-target", refused)
 	}
 	switch {
 	case st.Fault != "":
@@ -227,26 +230,42 @@ func inCooldown(p Failover, st FailoverState, counts bool, now time.Time) bool {
 
 // firstEligibleTarget is the first account after the current one, in the order
 // the policy lists them, that may take the scope: not held, its last move not
-// ended in a fault, and, when metered, a fresh reading below the bar.
-func firstEligibleTarget(p Failover, accounts map[string]Account, readings ReadingSource, st FailoverState, current string, now time.Time) string {
+// ended in a fault, and, when metered, a fresh reading below the bar. With
+// none it says why each was refused, with no figure in the text: a new text is
+// a new line in the decision log.
+func firstEligibleTarget(p Failover, accounts map[string]Account, readings ReadingSource, st FailoverState, current string, now time.Time) (to, refused string) {
 	bar := float64(failoverTargetBar)
 	if p.FailbackWhen == FailbackWhenBelow {
 		bar = p.FailbackBelow
 	}
+	var why []string
 	for _, name := range p.Accounts[accountIndex(p.Accounts, current)+1:] {
 		acct, ok := accounts[name]
-		if !ok || st.HeldAccounts[name] || st.TargetFault[name] {
-			continue
-		}
-		if acct.Metered {
+		reason := ""
+		switch {
+		case !ok:
+			reason = "not declared"
+		case st.HeldAccounts[name]:
+			reason = "held"
+		case st.TargetFault[name]:
+			reason = "last move faulted"
+		case acct.Metered:
 			tr, bad := readTrigger(p, accounts, readings, name, now)
-			if bad != nil || tr.percent >= bar {
-				continue
+			switch {
+			case bad != nil && bad.Reason == "stale":
+				reason = "stale"
+			case bad != nil:
+				reason = "no reading"
+			case tr.percent >= bar:
+				reason = "too full"
 			}
 		}
-		return name
+		if reason == "" {
+			return name, ""
+		}
+		why = append(why, name+": "+reason)
 	}
-	return ""
+	return "", strings.Join(why, "; ")
 }
 
 // failbackDue reports whether the way back to the primary may be proposed:

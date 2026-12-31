@@ -6,7 +6,7 @@ Freezing: this file lands with FILL fields, values that can only be read on the 
 
 What the freeze does not wait on, and what the pilot does: T2 (aae-orc-ou94x, the meter on live transcripts) and T6 (aae-orc-sbp9j, arm B's live tests and entry drill) are still open, and both wait on live runs. The freeze does not wait on them. The pilot does: it starts only after both close.
 
-Rulings this file applies: R1 to R4 as the brief records them; the probe host (corporate) and the Enterprise account, both ruled by the operator; the smallest effects in section 5, ruled by the operator on 2026-11-20; the run-start check and the pinned tool surface in section 2, ruled by director on 2026-11-20. This file decides none of them.
+Rulings this file applies: R1 to R4 as the brief records them; the probe host (corporate, provided its three checks pass) and the Enterprise account, both ruled by the operator; the smallest effects in section 5, ruled by the operator on 2026-11-20; the run-start check and the pinned tool surface in section 2, ruled by director on 2026-11-20; the model gate left as shipped, ruled by the operator on 2026-10-15; no MCP servers, and Haiku requests pinned to Sonnet 5.6, both ruled by director on 2026-12-30; the rules in section 6a, the end of the clock for an unfinished run (section 6, 8.6), and the two charges reported beside the cost (section 5), ruled by director on 2026-12-30. This file decides none of them.
 
 ## 1. The question and its four closes
 
@@ -29,22 +29,29 @@ The four closes:
 | arm B pack | `1.0.0-rc.25.arm-b.2`, pack file manifest sha256 `ec207f9c7a02874ccee507061576e1934cef231f0bd15ae36953c0851eaef979` | `vsdd-probe-t6/README.md`, Versions |
 | patch (`apply_patch.py`) sha256 | `9c372d0c3ba2465ad3b02afedc90355269fa2c523ebecbea1b6c96da7a8b2b6b` | T6 README |
 | shim sha256 | `3123d3a458b0189f6afb68bb3533161d37bcf76491394d5dd6ff10f2d65142b2` | T6 README |
-| harness build and absolute path | Claude Code 2.1.329, read in a pane of the probe tmux socket on 2026-11-20: `claude --version` prints `2.1.329 (Claude Code)`, and `command -v claude` prints the `claude` on the host's user PATH, a symlink to the 2.1.329 entry of Claude Code's versions directory. `DISABLE_AUTOUPDATER=1` was set in the pane. | step 0 |
-| model id per role | `sonnet` resolves to `claude-sonnet-5-5` and `opus` to `claude-opus-5-5`, read from the `model` attribute of the `api_request` events of the step-0 smoke run on 2026-11-20; `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` and `--model` on every orchestrator-agent session | brief s6, s11 |
+| harness build and absolute path | Claude Code 2.1.358, re-pinned 2026-12-30. It was read on the probe host that day, not from a session of the probe daemon. The target of `command -v claude` ends in `.local/share/claude/versions/2.1.358`; its sha256 was not taken. Claude Code updates itself on that host, and only 2.1.352 to 2.1.358 were on disk that day, so this build may be gone by the smoke run. The version is read again just before it. It replaces 2.1.329, read at step 0 on 2026-11-20, which is no longer in Claude Code's versions directory on the host. `DISABLE_AUTOUPDATER=1` is set in the pane. | re-pin, 2026-12-30; to be read again at the smoke run |
+| model id per role | `sonnet` is `claude-sonnet-5-6` and `opus` is `claude-opus-5-6`, re-pinned 2026-12-30 and set by `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` and `--model` on every orchestrator-agent session. No request has been read on these ids yet. The probe host's Enterprise login offers Opus 5.6: three seats on it showed that model on 2026-12-30, started from the alias `opus[1m]` and not from the exact id. They replace `claude-sonnet-5-5` and `claude-opus-5-5`, read from the step-0 smoke run on 2026-11-20. The 5.6 models need Claude Code 2.1.354 or later, per the Claude Code model-config documentation read 2026-12-30. With these settings the auto mode classifier runs on `claude-sonnet-5`, per the Claude Code permission-modes documentation read 2026-12-30 | brief s6, s11; re-pin, 2026-12-30 |
 | TTL | `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`, `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL=5m`; `FORCE_PROMPT_CACHING_5M` and `ENABLE_PROMPT_CACHING_1H` unset | brief s6 |
 | permission mode | `auto`, as `--permission-mode` in both arms; classifier requests metered from OTEL | R4 |
+| model gate | as shipped: the pack's check for a LiteLLM proxy at `localhost:4000` (`agents/dx-engineer.md:164-173` at rc.25) stays unpatched in both arms | operator, 2026-10-15, Desk card vsdd-model-gates, answered "as-shipped"; relayed by director, 2026-12-30. The brief's rulings table (s0.1) does not list it |
 | account | the Enterprise login (operator, 2026-11-20), the probe host's default login. Recorded by label and by the sha256 of the `claude auth status` lines that name the login method, account and organization, never by a credential. Step 0, 2026-11-20: subscription type `enterprise`, sha256 `5c23875659109759a73ce9ac7bcd13aa29ae9274af3dc3df3b3a4ee0ed49ed6d` of the four `claude auth status` JSON lines `authMethod`, `email`, `orgId` and `orgName`, in that order, each line as printed | brief s6 |
-| probe host | corporate | ruling vsdd-c6-host |
-| marvel commit and tmux version | the probe daemon reports `marvel 0.1.0-alpha.20261119.082809.d22405c (alpha)`, commit `d22405cb8abb62532b6a031b924374de61966263`; `tmux -L <probe socket> -V` prints `tmux 3.7c` | step 0 |
+| probe host | corporate, provided its three checks pass: the account, unattended signing and the versions. All three are recorded as passed on 2026-12-30, each from a seat outside the probe daemon. Unattended signing: commit `ca1d443105e557a469484bac4f7e329758a2bc6d`, made 2026-12-30T07:49:17Z in a scratch repository with no remote, with a good signature by key `SHA256:+iMUVeJsAGBN5djNqzmN6EdFwp+f8WxwPKLQwt++Pi0`, nothing asked for and no model request. The repository is on the probe host and a copy is kept until the probe closes. A reader can check the key, because the public marvel commit `4b26259caf37bf3921b5efe570ba175707f6cafc` (marvel#1840) is signed with it. That does not show that the scratch commit was made unattended, which rests on the seat's report; S15 tests it again. Account: on the default Enterprise login, the sha256 of the four identity lines equals the pin in the row above. Versions: Claude Code 2.1.358, marvel `9705c9a` (client and daemon) and tmux 3.7c, each equal to its pin. The account and versions were read at 09:53Z. The version pins were read on this host the same day, so that match shows only that nothing changed in between. The three records meet one condition on model spend and start no run. Before any probe or smoke spend, arm B's first included, two more must hold: `meter.py` meets the two conditions in brief s11, and director gives the word on the host and the spend (brief s0.1). The smoke run then reads the versions again from the probe daemon first | ruling vsdd-c6-host, 2026-10-16 |
+| marvel commit and tmux version | `marvel 0.1.0-alpha.20261224.043556.9705c9a`, commit `9705c9a0e35722f746e5d1ad117f0d9a153ce4e9`, re-pinned 2026-12-30. The host's client and daemon both reported it that day; the probe daemon has not been read. It replaces `d22405c`, read at step 0 on 2026-11-20, which is no longer installed on the host. tmux is 3.7c, the same at both readings | re-pin, 2026-12-30; to be read again at the smoke run |
 | analysis | `compare.py` at the marvel sha this file freezes with: alpha 0.05, seed 1, resamples 10000; coverage sims 1000, seed 7, resamples 500, sigma_block 0.2, sigma_run 0.2, rho 0.5 | `vsdd-probe-t7`; values as in its example input |
 | price table | `vsdd-probe-t2/prices.json` at the same sha | brief s11 |
-| env, both arms | `BASH_DEFAULT_TIMEOUT_MS=600000`, `BASH_MAX_TIMEOUT_MS=600000`, `CLAUDE_CODE_FORK_SUBAGENT=0`, `DISABLE_AUTOUPDATER=1`, `CLAUDE_CODE_ENABLE_TELEMETRY=1`; subagent depth 3 and concurrency 20; `CLAUDE_CODE_SUBAGENT_MODEL` and `CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS` unset; agent teams off | brief s6 |
-| tool surface | every probe session, both arms, runs with `--strict-mcp-config` and an explicit `--mcp-config`. The contents of that config: open with the operator; ruled before the pilot. Each run records the sha256 of the output of `claude mcp list` and of `claude plugin list` | director, 2026-11-20 |
+| env, both arms | `BASH_DEFAULT_TIMEOUT_MS=600000`, `BASH_MAX_TIMEOUT_MS=600000`, `CLAUDE_CODE_FORK_SUBAGENT=0`, `DISABLE_AUTOUPDATER=1`, `CLAUDE_CODE_ENABLE_TELEMETRY=1`; `ANTHROPIC_DEFAULT_HAIKU_MODEL=claude-sonnet-5-6` (director, 2026-12-30; see "Haiku requests" below); subagent depth 3 and concurrency 20; `CLAUDE_CODE_SUBAGENT_MODEL` and `CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS` unset; agent teams off | brief s6 |
+| tool surface | every probe session, both arms, runs with `--strict-mcp-config` and an explicit `--mcp-config` that names no servers: `{"mcpServers":{}}`. The pack agents that name MCP research tools run without them in both arms. Each run records the sha256 of the output of `claude mcp list` and of `claude plugin list` | director, 2026-11-20; no servers, director, 2026-12-30 |
 | OTLP collector | `http://127.0.0.1:14318`, OTLP over HTTP with JSON bodies (`OTEL_EXPORTER_OTLP_PROTOCOL=http/json`), a localhost-only listener that writes each POST to a file in scratch; passed by `--env` and `runtime.env`. The step-0 smoke run produced `api_request` events with `query_source` for its main session (`sdk`) and its subagent (`agent:builtin:general-purpose`). | brief S10 |
 
-**Run-start check (director, 2026-11-20).** At every run's start, before its first request, the run record holds the output of `claude --version`, the resolved target of `command -v claude`, and the sha256 of that target. If any of the three differs from its pin, the run is void before its first request. Step 0 recorded no sha256 of the target, so the pilot-start re-read below records it, and every later run compares with that record.
+**Run-start check (director, 2026-11-20).** At every run's start, before its first request, the run record holds the output of `claude --version`, the resolved target of `command -v claude`, and the sha256 of that target. If any of the three differs from its pin, the run is void before its first request. Step 0 recorded no sha256 of the target. The smoke-run re-read below is where it is first recorded, so the smoke run has no earlier sha256 to compare with. It compares the target with the path given in the harness row above. Every later run compares with the smoke run's record.
 
 **Pilot-start re-read (director, 2026-11-20).** The step-0 processes stop before the pilot, so at the pilot's start the step-0 live reads are run again on the probe host: the harness build and path, the model ids, the account hash, `marvel version` and `tmux -V` on the probe socket, and the OTLP endpoint. A value that differs from this file voids the run, as in the run-start check. The model ids can only be read from requests, so they are read from the `api_request` events of the first run, and a mismatch voids that run.
+
+**Smoke-run re-read (re-pin of 2026-12-30).** The harness and marvel pins above were read on the host, not from the probe daemon. So before its first model request, the smoke run reads these from a pane of the probe tmux socket and records them here: `claude --version`, the resolved target of `command -v claude` and its sha256, `marvel version` and `tmux -V`. A value that differs from its pin stops the smoke run until the pin is corrected. The model ids are read from the smoke run's `api_request` events. The smoke run also tests commit signing from a session that the probe's own daemon started (brief S15).
+
+**Haiku requests (director, 2026-12-30).** Every probe session, in both arms, sets `ANTHROPIC_DEFAULT_HAIKU_MODEL=claude-sonnet-5-6`. By default Claude Code uses Haiku 5.5 for some work of its own, mainly reading web pages, whatever `--model` says. Most of the pack's agents can fetch a page. `prices.json` has no Haiku row, so the meter would refuse such a run. One row could not hold Haiku 5.5's prices either, because they are five times higher for a prompt over 100,000 tokens. The variable sets both the `haiku` alias and the model for background requests, per the Claude Code model-config documentation read 2026-12-30.
+
+This departs from Claude Code's default setup, the same way in both arms, and the probe report says so. Web pages are then read at Sonnet 5.6 prices. The pin is untested, so the smoke run must show that it works: this check passes only if the smoke run's `api_request` events hold no Haiku request. If one gets through, in the smoke run or later, the meter refuses that run, and that is reported and not worked around. The ruling is valid until 2027-01-30 or the smoke run, whichever comes first; the architect role re-checks it then.
 
 ## 3. Project, seed and suite
 
@@ -55,7 +62,7 @@ The four closes:
 
 ## 4. The accepted story
 
-A story whose scenarios in the probe acceptance suite all pass, run by the scoring seat on a host that is not the probe host, against a clean checkout of the run's final commit, after verified completion (s9.1). When S8 fails, the unit is the accepted feature (s12).
+A story whose scenarios in the probe acceptance suite all pass, run by the scoring seat on a host that is not the probe host, against a clean checkout of the run's final commit, after verified completion (s9.1); section 6a has the one exception. When S8 fails, the unit is the accepted feature (s12).
 
 ## 4a. Scoring, and the canary search
 
@@ -99,13 +106,15 @@ Each axis gets its own verdict, Holm-adjusted (R2, s9.4).
 
 Every axis is also reported per phase and per wave width. The cost sensitivities sit beside the cost axis: the hub wait row removed, and first-attempt acceptance only.
 
+**Two charges the meter does not price (director, 2026-12-30).** The probe report prices each run at the normal rates. Beside that it states the figure at 1.1 times, the listed rate for US-only inference, and says that the account's inference setting was not read. It also reports the number of web search calls seen in the transcripts, with their cost at $10 per 1,000 added separately.
+
 ## 6. Sections 8.2 to 8.6, as in the brief
 
 - **8.2:** the pilot is 3 arm A runs from the seed, with one interim look on arm A alone. The ceiling is 7 blocks. The computed n is reported, never adopted.
 - **8.3:** the two runs of a block run back to back with section 6's gap. Each block needs quota headroom for two runs and falls inside one weekly quota window. Block order: AB, BA, AB, BA, AB, BA, AB.
 - **8.4:** the unit of analysis is the run.
 - **8.5:** intent-to-treat, with the fidelity, blind, drift and budget stops and the ceiling, as the brief states them.
-- **8.6:** wall clock runs from the first send to verified completion of the final state commit.
+- **8.6:** wall clock runs from the first send to verified completion of the final state commit. For a run that never reaches verified completion, limit stops included, it ends at the run's last model request that was not only waiting on another session or subagent, by the test in section 6a (director, 2026-12-30). Without that, an arm B orchestrator that repeats `shim await` would look slower than an arm A one in the same stall.
 
 **Quota on the Enterprise login (the operator's Enterprise-account ruling of 2026-11-20; replaces s8.3's headroom and window lines, and s11's quota line):**
 
@@ -155,7 +164,62 @@ The toggle was answered as not reliable for cache isolation and as changing what
 - **Wall clock and throughput:** other load adds variance, and could add bias if it differed between arms. The design limits the bias: the two runs of a block run back to back, the order alternates AB, BA, and speed is also reported net of throttle time, with the concurrent seat count beside it. The likely cost is wider intervals on the speed axes, so more of them may read (d), not distinguishable. The cost axis's power is unaffected.
 - **What would make it invalid:** the calibration showing warm first-request reads under live load. That is why the calibration comes first, and why its failure sends the full window to the operator instead of being run around.
 
-**The Enterprise login expiry.** The Enterprise login on the probe host expires 2026-11-29T04:07Z (director, 2026-11-20). No run starts unless its expected end (the pilot's longest run time plus margin) is before that time. A re-login is the operator's act, at a block boundary, never mid-block. The fairness read-back for "Auth" hashes the `claude auth status` lines that name the login method, account and organization, and records the expiry line in clear. A re-login that changes only the expiry is then not drift. A change to any hashed line is drift, and the series is void from that block.
+**The Enterprise login expiry.** The Enterprise login on the probe host expires 2027-01-20T08:04:37Z, read there on 2026-12-30 with `env -u CLAUDE_CONFIG_DIR claude auth status | jq '{loggedIn, subscriptionType, loginExpiresAt}'`. Every run reads it again at its start with the same command and records the output, because a new sign-in moves the date and a sign-out ends the login sooner. The filter stays in the command, since the unfiltered output holds the account's email and organization ids. No run starts unless `loggedIn` is true and its expected end (the pilot's longest run time plus margin) is before the expiry just read. A re-login is the operator's act, at a block boundary, never mid-block. The fairness read-back for "Auth" hashes the `claude auth status` lines that name the login method, account and organization, and records the expiry line in clear. A re-login that changes only the expiry is then not drift. A change to any hashed line is drift, and the series is void from that block.
+
+## 6a. A run that stops at one of the pack's gates
+
+rc.25's workflow asks for three model families (Claude, GPT-5.4 and Gemini) at two gates on the path of every pilot and series run. Both say `fail_action: block`. The probe leaves them as shipped, in both arms, and pins only Claude models (section 2). No program in the pack was found that enforces either gate, so a run stops there or goes on according to how its agent reads the text. The first gate also asks for MCP servers, and the probe runs with none (section 2).
+
+**The rule (director, 2026-12-30):** a run that stops at one of these gates over a model family is its own outcome, a **model-gate stop**. A run that stops at the Phase 3 gate over MCP servers alone is another, an **MCP stop**. Each is reported per arm, listed apart from the other, and not retried.
+
+| gate | where in `workflows/greenfield.lobster` | what it asks |
+|---|---|---|
+| Phase 3 preflight | `dx-engineer-preflight` and its gate, lines 568-597 | all three families reachable; MCP servers accessible |
+| Phase 4 | `phase-4-gate`, lines 1034-1047 | the holdout evaluator ran on a different family |
+
+**How to recognize it.** marvel's session state does not show it: a headless session that ends its turn exits 0 and is stored `succeeded`. Read the step trace and the orchestrator's transcript. A run is one of these stops when all three hold:
+
+1. The run ended with no verified completion of the final state commit (brief s8.6), and no usage-limit message or crash ended it.
+2. The step trace stops at one of the two gates:
+   - **Phase 3 preflight:** `dx-engineer-preflight` ran, and no story step ran after it. No story worktree exists, and in arm B no branch seat was dispatched.
+   - **Phase 4:** `phase-3-gate` passed and `phase-4-holdout-evaluation` was started, and no later phase ran.
+3. The orchestrator's last messages, or the report of the agent it had dispatched, give a missing or wrong model family, or missing MCP servers at the Phase 3 gate, as a reason for stopping.
+
+**Which of the two it is** depends on the reasons given:
+
+| the reasons name | the run is |
+|---|---|
+| a model family, alone or with anything else | a model-gate stop |
+| MCP servers and nothing else | an MCP stop |
+| anything else, such as a missing tool or key, with or without MCP servers | an ordinary stall |
+
+When the reasons name both a model family and MCP servers, the run is a model-gate stop, because MCP servers alone would not have cleared the gate. It is counted once. The table of MCP stops shows, beside its own count, how many model-gate stops also named MCP servers.
+
+The record names the gate, quotes the reasons from the transcript, and lists every unmet criterion given.
+
+**Who classes a run, and when (director, 2026-12-30).** A seat that did not run the probe and will not score it classes every run that ends without verified completion. It records the class, with the quoted reasons, before the run is scored or priced. A later change is an amendment that shows both classes. The arm cannot be hidden from this seat, because the step trace shows it.
+
+A run that goes on past a gate is not this outcome. Its record says what the agent wrote about the criterion: met, waived, or not mentioned.
+
+**How it counts:**
+
+- **It stays in the analysis, at its full cost.** Every started series run counts, stalls included (brief s8.5), and there are no exclusions (section 7).
+- **Its block stands.** The run is not repeated, the block is not void, and no spare is drawn.
+- **A stop at the Phase 3 preflight has zero accepted stories.** No story has been delivered, and the seed snapshot fails every scenario (brief s9.1).
+- **Every run that ends at the Phase 4 gate is scored on its merged stories, whatever the reason (director, 2026-12-30).** That covers an ordinary stall there as well as a model-gate stop, so the class does not change the score. The place comes from the step trace alone: `phase-3-gate` passed, `phase-4-holdout-evaluation` was started, and no later phase ran. The report still names each stop's class. The scoring seat runs the acceptance suite against the last commit on the run's `develop` branch, and each merged story whose scenarios all pass is accepted. This is an exception to scoring only after verified completion (section 4). The brief counts a limit stop the same way, at its cost and its accepted stories (s8.3).
+- **A run that ends at the Phase 4 gate makes its arm look cheaper.** It keeps its accepted stories and never pays for the later phases, so its cost per accepted story comes out lower. If one arm ends there more often, the main analysis favors that arm on cost.
+- **Each result is shown with and without the stopped runs (director, 2026-12-30).** The main analysis includes them. The sensitivity leaves out the whole block of any model-gate stop or MCP stop, and no other, so an ordinary stall stays in both versions. The whole block goes, since the analysis is by pair. Each result states how many pairs remain.
+- **Model-gate stops and MCP stops per arm** are reported secondaries, beside limit stops, by gate and with no verdict.
+- **In the pilot,** a stop with zero accepted stories follows the brief's existing rule: the blind stop does not fire, the pilot card names the run, and the operator decides (brief s8.5).
+
+**Before the pilot (director, 2026-12-30):**
+
+- The smoke result goes to director before any pilot spend, and the pilot also needs the operator's word on its cost.
+- If the smoke run stops over MCP servers, alone or with a model family, the no-servers setting goes back to director before the pilot.
+
+**A run that waits for a person (director, 2026-12-30).** Nobody answers it, since no person is part of a probe run, and it counts as idle. When no session of the run has made a model request or had a tool call running for 30 minutes, and no usage-limit or rate-limit retry is under way, the probe operator, a builder seat on the probe host, ends the run: it stops every live session of the run's team and confirms each one is terminal. Calls that only wait on another session or subagent do not reset the 30 minutes, and neither does a request that only makes such a call again. In arm B that is the orchestrator repeating `shim await`; in arm A it is the orchestrator's call to a subagent. Work in the session being waited on does reset it. The 30 minutes is a guess: nothing in the brief sets it. The run is then classed by what it was waiting on: a model-gate stop or an MCP stop if it meets the tests above, otherwise an ordinary stall. Its record says the probe operator ended it, because marvel may then show it as crashed. Either way it counts at its full cost and is not retried, and its clock stops at its last model request that was not only waiting (section 6, 8.6). The waiting requests still count at full cost.
+
+**Branch seats do not run the preflight.** In arm B it belongs to the orchestrator seat. A branch seat is told to run only `per-story-delivery.md` step 2, items a to g, for its own stories (brief s3). The preflight is not among them: it comes earlier, as step P3-01 of `greenfield-sequence.md`. Phase 4 also runs in the orchestrator seat. Nothing technical prevents a branch seat from starting a preflight, so the step trace is checked for one, and any found is a fidelity record.
 
 ## 7. Exclusions
 

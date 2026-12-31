@@ -541,6 +541,38 @@ marvel config remove-cluster staging
 `~/.marvel/config.yaml`. Created automatically on first use with a
 `local` cluster resolving to `~/.marvel/run/marvel.sock`.
 
+### Keys this release does not know
+
+A newer marvel may write team, role or config keys that an older one does not
+know. After going back to the older one:
+
+- A stored role with such a key is held. No session of it starts, a shift or
+  replacement of it is refused and none is triggered, and its stored bytes are
+  kept. marvel starts no session of a held role and ends none by itself, apart
+  from a scheduled run's own deadline and an end that was already asked for (a
+  prune, or a retirement already pending). A person can still end one by name.
+  A scale-down or a hibernate of the role is refused, and a shift in progress
+  passes over it. The other roles of the team run as before. `marvel doctor` and
+  `marvel describe team` name the role and the keys, never their values. To release it,
+  apply an entry with no unknown key; apply names what it dropped. An entry
+  that still has an unknown key leaves the role held.
+- A stored team key with no role key holds nothing. It is kept, and `marvel
+  doctor` names it. Applying the team replaces it, and apply says which.
+- `marvel config` keeps keys it does not know when it writes `config.yaml`.
+
+A team file with an unknown role or team key is reported by `marvel work` and
+applied without it. To refuse such a file instead, set this on the cluster and
+restart the daemon:
+
+```yaml
+clusters:
+  - name: local
+    team_file_unknown_keys: refuse   # report is the default
+```
+
+Whatever the setting, `marvel work` refuses a TOML file whose team or role
+entry has two `name` keys, and a file whose unknown keys it cannot read.
+
 ### The environment of a seat (`seat_env`)
 
 A seat's pane starts with the environment of the daemon's tmux server, which is

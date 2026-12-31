@@ -57,6 +57,14 @@ jobs:
           GOFUMPT_VERSION: v0.12.0
         run: go install "mvdan.cc/gofumpt@${GOFUMPT_VERSION}"
 
+      - name: Install sideshow
+        # internal/company has the real sideshow install two libraries and
+        # reads what it wrote. Pinned to a full commit, never a branch or
+        # "latest": a later sideshow is tested when this line moves.
+        env:
+          SIDESHOW_COMMIT: 918346259ada1eb78e49a9aa21bea9877a666fe7
+        run: go install "github.com/ArcavenAE/sideshow/cmd/sideshow@${SIDESHOW_COMMIT}"
+
       - name: Check formatting (gofumpt)
         run: |
           UNFORMATTED=$(gofumpt -l .)
@@ -85,7 +93,7 @@ jobs:
         # Tools this job installs: a test that needs one fails when it is
         # missing, where it would skip off CI (internal/requiretool, marvel#646).
         env:
-          MARVEL_REQUIRED_TOOLS: nats-server
+          MARVEL_REQUIRED_TOOLS: nats-server,sideshow
         # The default shell has no pipefail, so go test's status survives tee
         # only because the step asks for it.
         run: |
@@ -145,6 +153,60 @@ jobs:
 
       - name: Validate build
         run: go build -o /dev/null ./cmd/marvel
+
+  changed-tests:
+    # A new flaky test can pass once on its own pull request and then block
+    # other people's pushes. This repeats only the tests a pull request adds or
+    # edits, under -race, so the flake shows where it was introduced
+    # (aae-orc-9zv1d). A helper-only edit selects nothing.
+    name: Changed tests (race, repeated)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: 'go.mod'
+          cache-dependency-path: go.sum
+
+      - name: Install nats-server
+        # The broker-backed internal/bus tests skip when nats-server is not on
+        # PATH (newTestSupervisor), so without this step CI skips them. The
+        # version is the one mise.toml pins; internal/toolchain/pin_test.go
+        # asserts they match. The download is checked against the release's
+        # SHA-256 before it is unpacked; bump the version and the checksum
+        # together, taking the checksum from the release's SHA256SUMS.
+        env:
+          NATS_SERVER_VERSION: v2.15.0
+          NATS_SERVER_SHA256: 5d2c51caca950333aba84911df7d377f826f3a59ec36061c6539105084f65c92
+        run: |
+          set -euo pipefail
+          name="nats-server-${NATS_SERVER_VERSION}-linux-amd64"
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${name}.tar.gz" \
+            "https://github.com/nats-io/nats-server/releases/download/${NATS_SERVER_VERSION}/${name}.tar.gz"
+          echo "${NATS_SERVER_SHA256}  ${RUNNER_TEMP}/${name}.tar.gz" | sha256sum --check --strict -
+          mkdir -p "${RUNNER_TEMP}/nats-bin"
+          tar -xzf "${RUNNER_TEMP}/${name}.tar.gz" -C "${RUNNER_TEMP}/nats-bin" --strip-components=1 "${name}/nats-server"
+          echo "${RUNNER_TEMP}/nats-bin" >> "${GITHUB_PATH}"
+          "${RUNNER_TEMP}/nats-bin/nats-server" --version
+
+      - name: Repeat the new and edited tests
+        # HEAD is GitHub's merge of the pull request into the current base
+        # branch, so its first parent is that base. The pull request's
+        # recorded base sha can lag it.
+        env:
+          MARVEL_REQUIRED_TOOLS: nats-server
+        run: go run ./internal/changedtests/changed-tests -base HEAD^1
 
   view-macos:
     # The view swap and seal behavior differs by OS (a lookup through a symlink

@@ -20,7 +20,12 @@ while :; do sleep 0.1; done
 
 func waitFor(t *testing.T, d *Driver, pane, want string) string {
 	t.Helper()
-	deadline := time.Now().Add(4 * time.Second)
+	return waitForWithin(t, d, pane, want, 4*time.Second)
+}
+
+func waitForWithin(t *testing.T, d *Driver, pane, want string, limit time.Duration) string {
+	t.Helper()
+	deadline := time.Now().Add(limit)
 	for {
 		got, err := d.CapturePane(pane)
 		if err != nil {
@@ -53,6 +58,37 @@ func repaintPane(t *testing.T, command string) (*Driver, string) {
 		t.Fatal(err)
 	}
 	return d, pane
+}
+
+// shellUp is printed by shellCommand's shell once it is running. Nothing has
+// been typed by then, so the terminal cannot echo it into the pane first.
+const shellUp = "shell-up"
+
+// shellCommand runs before, then says shellUp and becomes an interactive sh.
+func shellCommand(before string) string {
+	return "sh -c '" + before + "echo " + shellUp + "; exec sh'"
+}
+
+// waitForShell waits until the shell of shellCommand is running. The name of
+// the foreground program cannot tell it: NewPane runs the command through the
+// login shell, which may itself be named sh.
+func waitForShell(t *testing.T, d *Driver, pane string) {
+	t.Helper()
+	waitForWithin(t, d, pane, shellUp, 10*time.Second)
+}
+
+// A program named sh that has not yet become the shell does not satisfy the
+// wait, as a login shell named sh would not.
+func TestShellWaitIsNotSatisfiedByALauncherNamedSh(t *testing.T) {
+	d, pane := repaintPane(t, shellCommand("sleep 1; "))
+	waitForShell(t, d, pane)
+	got, err := d.CapturePane(pane)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, shellUp) {
+		t.Errorf("the wait returned before the shell was running; pane:\n%s", got)
+	}
 }
 
 // Repaint reaches a program that only redraws on a resize signal, with no input
@@ -97,7 +133,8 @@ func TestRepaintReachesAProgramUnderAWrapper(t *testing.T) {
 // goes to the shell, which survives it; the result names the shell so the
 // caller does not mistake that for a harness repaint.
 func TestRepaintOfAShellIsHarmlessAndNamesTheShell(t *testing.T) {
-	d, pane := repaintPane(t, "sh")
+	d, pane := repaintPane(t, shellCommand(""))
+	waitForShell(t, d, pane)
 	if err := d.SendKeys(pane, "echo shell-alive-1", true, true); err != nil {
 		t.Fatal(err)
 	}
