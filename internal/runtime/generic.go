@@ -11,6 +11,23 @@ import (
 // GenericScraper.
 type Generic struct{}
 
+// seatHomeEnv names the private directory marvel made for a plain command
+// under a sandbox profile. The command needs no variable to run; this is how it
+// finds the directory the profile's SESSION_DIR names.
+const seatHomeEnv = "MARVEL_SEAT_HOME"
+
+// SessionHome gives a plain command under a sandbox profile a private
+// directory, because the profile's write rule is stated for SESSION_DIR and a
+// command with no harness has no home of its own to state (marvel#1741). With
+// no profile there is nothing to state and no directory is made. The directory
+// starts empty and HOME is left as it is.
+func (g *Generic) SessionHome(ctx *LaunchContext) (SessionHomeSpec, bool) {
+	if ctx.SandboxProfile == "" {
+		return SessionHomeSpec{}, false
+	}
+	return SessionHomeSpec{EnvVar: seatHomeEnv}, true
+}
+
 // PaneRangeCapturer is the slice of the tmux driver GenericScraper needs.
 // Declaring it here keeps package runtime free of a hard tmux dependency
 // and lets tests drive the scraper without a tmux server.
@@ -111,6 +128,9 @@ func (g *Generic) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 	copy(args, ctx.Session.Runtime.Args)
 
 	env := baseEnv(ctx)
+	if ctx.HarnessHomePath != "" {
+		env[seatHomeEnv] = ctx.HarnessHomePath
+	}
 
 	return &LaunchResult{
 		Command: buildCommand(binary, args),
@@ -120,4 +140,5 @@ func (g *Generic) Prepare(ctx *LaunchContext) (*LaunchResult, error) {
 
 func init() {
 	var _ Adapter = (*Generic)(nil)
+	var _ SessionHomeAssigner = (*Generic)(nil)
 }

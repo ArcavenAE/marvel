@@ -106,6 +106,18 @@ permitted"); such a role carries the same deny rules in its own profile. A role
 that names `sandbox_profile` gets the deny rules appended after its profile.
 Linux hosts are unchanged. The design is in `docs/design/seat-tcc-deny.md`.
 
+### A plain command under `sandbox_profile`
+
+A role whose image has no adapter runs a plain command. Under `sandbox_profile`
+marvel makes a private directory for the seat, passes it to the profile as
+`SESSION_DIR`, and sets `MARVEL_SEAT_HOME` to it for the command. The directory
+starts empty. A `MARVEL_SEAT_HOME` in the role's own env is replaced by marvel's.
+Without a profile no directory is made and marvel does not set the variable.
+
+`HOME` is unchanged. A command that writes under `$HOME` is still refused unless
+the profile allows it, so point its state at `$MARVEL_SEAT_HOME` or grant the
+path in the profile.
+
 ## Starting the daemon
 
 ### Local only (default)

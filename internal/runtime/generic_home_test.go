@@ -71,3 +71,25 @@ func TestAProfileLeavesTheOtherHarnessHomesAlone(t *testing.T) {
 		}
 	}
 }
+
+// A manifest env that names MARVEL_SEAT_HOME loses to the home marvel made, as
+// with the other harness home variables, so the variable and SESSION_DIR name
+// one directory. With no home made, the manifest's value is passed through.
+func TestGenericPrivateHomeWinsOverTheRoleEnv(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ made, want string }{
+		{"/state/homes/abc", "/state/homes/abc"},
+		{"", "/from/the/manifest"},
+	} {
+		ctx := genericContext("/state/p.sb")
+		ctx.Session.Runtime.Env = map[string]string{"MARVEL_SEAT_HOME": "/from/the/manifest"}
+		ctx.HarnessHomePath = c.made
+		res, err := (&Generic{}).Prepare(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := res.Env["MARVEL_SEAT_HOME"]; got != c.want {
+			t.Errorf("home %q: MARVEL_SEAT_HOME = %q, want %q", c.made, got, c.want)
+		}
+	}
+}
