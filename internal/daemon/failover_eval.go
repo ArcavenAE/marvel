@@ -35,6 +35,10 @@ const (
 	// failoverOwedMax is how many unwritten lines one log may owe. Past it the
 	// oldest are dropped, and the daemon log says how many.
 	failoverOwedMax = 1000
+	// failoverClockStep is how far back a time must be to count as the clock set
+	// back. Two overlapping evaluations take their times before the lock, so a
+	// smaller step is only their order.
+	failoverClockStep = time.Minute
 	// The proposal log's two events.
 	failoverProposalEntered = "entered"
 	failoverProposalLeft    = "left"
@@ -66,6 +70,22 @@ type failoverPolicyState struct {
 	// unread says the logs have not been read back yet. Nothing is written to
 	// them until they are.
 	unread bool
+	// first is what was decided first while unread, firstProposes whether it
+	// was a proposal, and latest the time decided last while unread.
+	first         *api.FailoverRecord
+	firstProposes bool
+	latest        time.Time
+}
+
+// decidedUnread notes a decision made while the logs have not been read.
+func (st *failoverPolicyState) decidedUnread(r api.FailoverRecord, proposes bool) {
+	if !st.unread {
+		return
+	}
+	if st.first == nil {
+		st.first, st.firstProposes = &r, proposes
+	}
+	st.latest = r.At
 }
 
 // owedLines is how many lines the policy's logs are behind.
@@ -132,8 +152,11 @@ func (e *failoverEvaluator) load(p api.Failover, st *failoverPolicyState) {
 		}
 	}
 	st.recent = recent[max(0, len(recent)-failoverRecentKept):]
-	if n := len(logged); n > 0 && st.lastAt.IsZero() {
-		st.lastAt = logged[n-1].At
+	if n := len(logged); n > 0 {
+		if st.lastAt.IsZero() {
+			st.lastAt = logged[n-1].At
+		}
+		st.dropRepeat(logged[n-1])
 	}
 	if n := len(proposals); n > 0 && proposals[n-1].Event == failoverProposalEntered {
 		st.adoptProposal(proposals[n-1])
@@ -141,24 +164,51 @@ func (e *failoverEvaluator) load(p api.Failover, st *failoverPolicyState) {
 	st.unread = false
 }
 
-// adoptProposal takes up the proposal the log holds open. What is owed since was
-// decided without knowing of it: the same proposal entered again is dropped, and
-// any other one gets the line that ends the logged one first.
-func (st *failoverPolicyState) adoptProposal(open api.FailoverRecord) {
-	owed := st.owed[failoverProposalsFile]
-	switch {
-	case len(owed) == 0:
-		st.proposal, st.saidAt = &open, open.At
-	case owed[0].From == open.From && owed[0].To == open.To:
-		st.owed[failoverProposalsFile] = owed[1:]
-		if len(owed) == 1 {
-			st.proposal = &open
-		}
-	default:
-		left := owed[0]
-		left.Event = failoverProposalLeft
-		st.owed[failoverProposalsFile] = append([]api.FailoverRecord{left}, owed...)
+// dropRepeat takes back the first owed decision when it says what the last
+// logged line still says: the hourly line was not yet due by the latest
+// decision made while unread.
+func (st *failoverPolicyState) dropRepeat(last api.FailoverRecord) {
+	owed := st.owed[failoverDecisionsFile]
+	if len(owed) == 0 || st.dropped[failoverDecisionsFile] > 0 || !sameFailoverDecision(last, owed[0]) {
+		return
 	}
+	if st.latest.Sub(last.At) > failoverRepeatAfter || st.latest.Before(last.At.Add(-failoverClockStep)) {
+		return
+	}
+	st.owed[failoverDecisionsFile] = owed[1:]
+	if len(owed) == 1 {
+		st.lastAt = last.At
+	}
+}
+
+// adoptProposal takes up the proposal the log holds open. What was decided
+// while unread did not know of it. If the first such decision was that same
+// proposal, it went on: its second "entered" line is dropped. If not, it ended
+// then, and that line goes ahead of everything owed since.
+func (st *failoverPolicyState) adoptProposal(open api.FailoverRecord) {
+	if st.first == nil {
+		st.proposal, st.saidAt = &open, open.At
+		return
+	}
+	owed := st.owed[failoverProposalsFile]
+	left := *st.first
+	if st.firstProposes && left.From == open.From && left.To == open.To {
+		if len(owed) == 0 {
+			st.proposal = &open
+			return
+		}
+		if owed[0].At.Equal(left.At) {
+			st.owed[failoverProposalsFile] = owed[1:]
+			if len(owed) == 1 {
+				st.proposal = &open
+			}
+			return
+		}
+		// The limit dropped the lines between, so it ended by the next one.
+		left = owed[0]
+	}
+	left.Event = failoverProposalLeft
+	st.owed[failoverProposalsFile] = append([]api.FailoverRecord{left}, owed...)
 }
 
 // path is a policy's log file, or "" with no directory. Workspace and policy
@@ -205,6 +255,11 @@ func (e *failoverEvaluator) read(p api.Failover, file string) ([]api.FailoverRec
 func (e *failoverEvaluator) record(st *failoverPolicyState, file string, r api.FailoverRecord) {
 	st.owed[file] = append(st.owed[file], r)
 	if n := len(st.owed[file]) - failoverOwedMax; n > 0 {
+		// The proposal log alternates, so its lines go in pairs: what is owed
+		// still starts with the same kind of line.
+		if file == failoverProposalsFile {
+			n += n % 2
+		}
 		// The line being written stays at the head until its write returns.
 		keep := 0
 		if st.writing {
@@ -350,7 +405,8 @@ func (e *failoverEvaluator) observe(em events.Emitter, p api.Failover, on string
 		At: now, Decision: dec.String(), Detail: dec.Detail, Mode: p.Mode, On: on,
 		From: dec.From, To: dec.To, Percent: dec.Percent, ReadAt: dec.ReadAt, ResetsAt: dec.ResetsAt,
 	}
-	if n := len(st.recent); n == 0 || !sameFailoverDecision(st.recent[n-1], rec) || now.Sub(st.lastAt) > failoverRepeatAfter || now.Before(st.lastAt) {
+	st.decidedUnread(rec, dec.Kind == api.DecisionPropose)
+	if n := len(st.recent); n == 0 || !sameFailoverDecision(st.recent[n-1], rec) || now.Sub(st.lastAt) > failoverRepeatAfter || now.Before(st.lastAt.Add(-failoverClockStep)) {
 		e.keep(st, rec)
 	}
 
@@ -395,6 +451,7 @@ func (e *failoverEvaluator) disabled(em events.Emitter, p api.Failover, now time
 	st := e.state(p)
 	st.evaluation = nil
 	rec := api.FailoverRecord{At: now, Decision: api.DecisionDisabled, Mode: p.Mode}
+	st.decidedUnread(rec, false)
 	if n := len(st.recent); n > 0 && st.recent[n-1].Decision != api.DecisionDisabled {
 		e.keep(st, rec)
 	}

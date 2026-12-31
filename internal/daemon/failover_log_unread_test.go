@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -120,5 +121,76 @@ func TestFailoverAnUnchangedDecisionIsNotRepeatedAfterALateRead(t *testing.T) {
 
 	if got, want := foStamped(t, dir, "decisions.jsonl"), []string{"hold: below@0s"}; !slices.Equal(got, want) {
 		t.Errorf("decision lines = %q, want %q", got, want)
+	}
+}
+
+// When the logs stay unreadable past the hour, the hourly line was due and is
+// written.
+func TestFailoverALongUnreadStretchKeepsItsDecisionLine(t *testing.T) {
+	dir := t.TempDir()
+	first := evalDaemon(t, nil, dir)
+	foPolicy(t, first, nil)
+	below(t, first, foT0)
+
+	restore := foUnreadable(t, dir)
+	second := evalDaemon(t, first.store, dir)
+	below(t, second, foT0.Add(5*time.Minute))
+	below(t, second, foT0.Add(61*time.Minute))
+	restore()
+	below(t, second, foT0.Add(62*time.Minute))
+
+	if got, want := foStamped(t, dir, "decisions.jsonl"), []string{"hold: below@0s", "hold: below@5m0s"}; !slices.Equal(got, want) {
+		t.Errorf("decision lines = %q, want %q", got, want)
+	}
+}
+
+// The limit reached while a write is running keeps the line being written, once,
+// and the newest ones, and the proposal log still alternates.
+func TestFailoverTheLimitDuringAWriteLosesNeitherEnd(t *testing.T) {
+	dir := t.TempDir()
+	d := evalDaemon(t, nil, dir)
+	foPolicy(t, d, nil)
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	d.failoverEval.closeLog = func(f *os.File) error {
+		once.Do(func() {
+			close(entered)
+			<-release
+		})
+		return f.Close()
+	}
+	foRead(t, d, "ultra-a", 95, foT0)
+	foRead(t, d, "ultra-b", 10, foT0)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		d.evaluateFailovers(foT0)
+	}()
+	<-entered
+	const more = 1101
+	for i := 1; i <= more; i++ {
+		at := foT0.Add(time.Duration(i) * time.Second)
+		if i%2 == 0 {
+			over(t, d, at)
+		} else {
+			below(t, d, at)
+		}
+	}
+	close(release)
+	<-done
+
+	got := foStamped(t, dir, "decisions.jsonl")
+	if len(got) != 1000 || got[0] != "propose: failover@0s" || got[1] == got[0] || got[len(got)-1] != "hold: below@18m21s" {
+		t.Errorf("decision lines = %d, first %q, last %q; want 1000 from the one being written to the newest", len(got), got[:min(2, len(got))], got[max(0, len(got)-1):])
+	}
+	lines := foRecords(t, dir, "proposals.jsonl")
+	for i := 1; i < len(lines); i++ {
+		if lines[i].Event == lines[i-1].Event {
+			t.Errorf("proposal lines %d and %d of %d are both %q", i-1, i, len(lines), lines[i].Event)
+			break
+		}
+	}
+	if n := len(lines); n == 0 || n > 1000 {
+		t.Errorf("proposal lines = %d, want at most the limit", n)
 	}
 }

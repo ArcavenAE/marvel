@@ -1304,9 +1304,9 @@ A line that cannot be written is kept and retried, and `get failovers` shows
 line owed when the daemon stops may be lost. Each file owes at most 1000 lines;
 past that the oldest are dropped and the daemon log says how many. A file that
 cannot be opened to read back is tried again at each evaluation, and nothing is
-written for that policy until both files have been read; decisions and proposal
-events carry on meanwhile. A clock set back writes the current decision once
-more, so times in `decisions.jsonl` can step backwards.
+written for that policy until both files have been opened; decisions and proposal
+events carry on meanwhile. A clock set back by more than a minute writes the
+current decision once more, so times in `decisions.jsonl` can step backwards.
 
 Readings come from the seats running on an account. An account no seat runs on
 has none, so it shows `no-reading` or `stale` and is never proposed as a metered
