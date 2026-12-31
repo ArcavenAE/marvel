@@ -33,7 +33,8 @@ const RefusalLibrary = "library"
 const (
 	libraryRefusalSuffix = "#library"
 	// libraryRecheckAfter is how long a verdict stands before the libraries are
-	// read again, so a changed list, root or tree applies within it.
+	// read again. It is counted from when a check ended, and a running check is
+	// not replaced, so it does not bound when a change is seen.
 	libraryRecheckAfter = time.Minute
 
 	libraryChecking = "libraries are still being checked"

@@ -1750,6 +1750,9 @@ func (m *Manager) Create(sess *api.Session) error {
 	// An apply can change the role between the first check and here, so it
 	// is made again, and a refusal is undone as a failed spawn is.
 	if err := m.checkLibraries(sess); err != nil {
+		if plan.stream != nil {
+			discardSink(plan.stream.FIFO)
+		}
 		_ = m.store.DeleteSession(sess.Key())
 		m.sweepBackendOverlay(*sess)
 		m.teardownViews(sess.Key())

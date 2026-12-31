@@ -124,10 +124,12 @@ func collapseReplacements(t *api.Team, role string, rows []api.Session) ([]api.S
 	// A prune that was asked for takes a held role's pair too, or it could
 	// never finish.
 	r := roleOf(t, role)
-	// So does a scale to zero of a role with a definition, or the pair's
-	// hidden seat would stay.
-	none := r != nil && r.Definition != "" && t.DesiredReplicas(r) == 0
-	if len(entries) == 0 || none || (t.Pruning != nil && cannotStartAgain(r)) {
+	// A role with a definition hides no more pairs than it asks seats for, so
+	// a scale down ends both seats of the others and their records go.
+	if r != nil && r.Definition != "" {
+		entries = entries[:min(len(entries), max(0, t.DesiredReplicas(r)))]
+	}
+	if len(entries) == 0 || (t.Pruning != nil && cannotStartAgain(r)) {
 		return rows, 0
 	}
 	paired := make(map[string]bool, 2*len(entries))
