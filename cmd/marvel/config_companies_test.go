@@ -483,6 +483,11 @@ func TestAKeySuppliedByAMergeIsNotChanged(t *testing.T) {
 		"block spawn log": {block, "spawn_log", []string{"companies", "spawn-log", "/var/new.log"}},
 		"top add":         {top, "companies", []string{"companies", "add", "HOME"}},
 		"top set":         {top, "companies", []string{"tools", "set", "new", "/new"}},
+		"a list of merges": {
+			plainConfig + "a: &a {vars: {v: x}}\nb: &b {roots: [/a]}\ncompanies:\n    <<: [*a, *b]\n",
+			"roots",
+			[]string{"companies", "add", "HOME"},
+		},
 		"a merged tool": {
 			plainConfig + "defaults: &d {old: /old}\ncompanies:\n    tools:\n        <<: *d\n",
 			"old",

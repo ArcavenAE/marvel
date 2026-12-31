@@ -21,7 +21,8 @@ import (
 
 const configLockNote = `
 
-The daemon reads the file at each apply and launch, so no restart is needed.
+The daemon reads the file each time it checks or starts a team from a library,
+so no restart is needed.
 The file is replaced whole.`
 
 var libraryHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -159,27 +160,33 @@ func libraryName(s string) bool {
 	return s != "" && !strings.HasPrefix(s, ".") && !strings.ContainsAny(s, "/@")
 }
 
-// installedHashes returns the tree hash of name@version in each library folder
-// that holds it, reading real folders only, as a start does.
-func installedHashes(roots []string, name, version string) ([]string, error) {
-	var hashes []string
+// installedHash returns the tree hash of name@version, or "" when no library
+// folder holds that version as a start reads it. A name held in two folders is
+// refused, as a start refuses it.
+func installedHash(roots []string, name, version string) (string, error) {
+	var holders []string
+	held := ""
 	for _, root := range roots {
-		dir := filepath.Join(root, name, version)
-		folders := true
-		for _, p := range []string{filepath.Dir(dir), dir} {
-			fi, err := os.Lstat(p)
-			folders = folders && err == nil && fi.IsDir()
-		}
-		if _, err := os.Stat(filepath.Join(dir, "company.toml")); !folders || err != nil {
+		versions := company.Versions(filepath.Join(root, name))
+		if len(versions) == 0 {
 			continue
 		}
-		hash, err := company.TreeHash(dir)
-		if err != nil {
-			return nil, fmt.Errorf("hash %s@%s in %s: %w", name, version, root, err)
+		holders = append(holders, root)
+		if versions[version] {
+			held = root
 		}
-		hashes = append(hashes, hash)
 	}
-	return hashes, nil
+	if len(holders) > 1 {
+		return "", fmt.Errorf("%s is in two library folders, %s and %s, so no start would take it", name, holders[0], holders[1])
+	}
+	if held == "" {
+		return "", nil
+	}
+	hash, err := company.TreeHash(filepath.Join(held, name, version))
+	if err != nil {
+		return "", fmt.Errorf("hash %s@%s in %s: %w", name, version, held, err)
+	}
+	return hash, nil
 }
 
 func companiesAcceptCmd() *cobra.Command {
@@ -205,16 +212,14 @@ func companiesAcceptCmd() *cobra.Command {
 				return fmt.Errorf("%s@%s is already accepted with hash %s; to replace it, first run marvel config companies drop %s %s %s",
 					name, version, a.Hash, name, version, a.Hash)
 			}
-			installed, err := installedHashes(e.Now.Roots, name, version)
+			have, err := installedHash(e.Now.Roots, name, version)
 			if err != nil {
 				return err
 			}
-			for _, have := range installed {
-				if have != hash {
-					return fmt.Errorf("the installed %s@%s has hash %s, not %s", name, version, have, hash)
-				}
+			if have != "" && have != hash {
+				return fmt.Errorf("the installed %s@%s has hash %s, not %s", name, version, have, hash)
 			}
-			if len(installed) == 0 {
+			if have == "" {
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%s@%s is in no library folder, so the hash was not checked\n", name, version)
 			}
 			return e.Accept(config.AcceptedLibrary{Name: name, Version: version, Hash: hash})

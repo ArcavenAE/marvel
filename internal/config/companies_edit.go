@@ -7,6 +7,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"reflect"
+	"slices"
 
 	"gopkg.in/yaml.v3"
 )
@@ -15,9 +17,11 @@ import (
 // works on the file's own YAML, so every other setting and comment stays.
 type CompaniesEdit struct {
 	// Now is the block as the file held it before this edit.
-	Now     Companies
-	block   *yaml.Node
-	changed bool
+	Now   Companies
+	block *yaml.Node
+	// asked applies each change to the decoded file, to compare with what the
+	// edited file decodes to.
+	asked []func(companies map[string]any)
 }
 
 // EditCompanies runs edit on the companies block and writes the file whole.
@@ -55,7 +59,7 @@ func EditCompanies(edit func(*CompaniesEdit) error) error {
 	if err := edit(e); err != nil {
 		return err
 	}
-	if !e.changed {
+	if len(e.asked) == 0 {
 		return nil
 	}
 
@@ -68,7 +72,72 @@ func EditCompanies(edit func(*CompaniesEdit) error) error {
 	if _, _, err := parseForEdit(out.Bytes()); err != nil {
 		return fmt.Errorf("%s is left as it was: the edit would not read back: %w", path, err)
 	}
+	if err := onlyAsked(data, out.Bytes(), e.asked); err != nil {
+		return fmt.Errorf("%s is left as it was: %w", path, err)
+	}
 	return writeWhole(path, out.Bytes())
+}
+
+// onlyAsked reports an error unless after decodes to what before decodes to
+// with the asked changes made, and nothing else different.
+func onlyAsked(before, after []byte, asked []func(map[string]any)) error {
+	var want, got map[string]any
+	if err := errors.Join(yaml.Unmarshal(before, &want), yaml.Unmarshal(after, &got)); err != nil {
+		return err
+	}
+	if want == nil {
+		want = map[string]any{}
+	}
+	companies := childMap(want, "companies")
+	for _, change := range asked {
+		change(companies)
+	}
+	if !reflect.DeepEqual(want, got) {
+		return errors.New("the edit would change more than was asked")
+	}
+	return nil
+}
+
+// childMap returns the mapping at key in m, adding one when there is none.
+func childMap(m map[string]any, key string) map[string]any {
+	c, _ := m[key].(map[string]any)
+	if c == nil {
+		c = map[string]any{}
+		m[key] = c
+	}
+	return c
+}
+
+// suppliedByMerge reports whether a `<<` merge in m supplies key, which m does
+// not write itself. Writing it beside the merge would replace what the merge
+// gives.
+func suppliedByMerge(m *yaml.Node, key string) bool {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Tag == "!!merge" && holdsMergeKey(m.Content[i+1], key) {
+			return true
+		}
+	}
+	return false
+}
+
+func holdsMergeKey(v *yaml.Node, key string) bool {
+	switch v.Kind {
+	case yaml.AliasNode:
+		return holdsMergeKey(v.Alias, key)
+	case yaml.MappingNode:
+		return valueAt(v, key) != nil || suppliedByMerge(v, key)
+	case yaml.SequenceNode:
+		for _, item := range v.Content {
+			if holdsMergeKey(item, key) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func mergeRefusal(key string) error {
+	return fmt.Errorf("%s comes from a YAML merge (<<), so writing it here would replace it; it is not changed", key)
 }
 
 // parseForEdit reads data both as a config and as YAML nodes. It refuses a
@@ -110,6 +179,9 @@ func valueAt(m *yaml.Node, key string) *yaml.Node {
 func nodeAt(m *yaml.Node, key string, kind yaml.Kind) (*yaml.Node, error) {
 	v := valueAt(m, key)
 	if v == nil {
+		if suppliedByMerge(m, key) {
+			return nil, mergeRefusal(key)
+		}
 		v = &yaml.Node{Kind: kind}
 		k := &yaml.Node{}
 		k.SetString(key)
@@ -162,6 +234,9 @@ func put(m *yaml.Node, key, value string) error {
 		v.SetString(value)
 		return nil
 	}
+	if suppliedByMerge(m, key) {
+		return mergeRefusal(key)
+	}
 	m.Content = append(m.Content, text(key), text(value))
 	return nil
 }
@@ -180,7 +255,7 @@ func (e *CompaniesEdit) setIn(key, name, value string) error {
 	if err := put(m, name, value); err != nil {
 		return err
 	}
-	e.changed = true
+	e.asked = append(e.asked, func(c map[string]any) { childMap(c, key)[name] = value })
 	return nil
 }
 
@@ -189,13 +264,13 @@ func (e *CompaniesEdit) SetSpawnLog(path string) error {
 	if err := put(e.block, "spawn_log", path); err != nil {
 		return err
 	}
-	e.changed = true
+	e.asked = append(e.asked, func(c map[string]any) { c["spawn_log"] = path })
 	return nil
 }
 
 // AddRoot adds a library folder.
 func (e *CompaniesEdit) AddRoot(path string) error {
-	return e.appendTo("roots", text(path))
+	return e.appendTo("roots", text(path), path)
 }
 
 // Accept adds one entry to the accepted list.
@@ -206,16 +281,19 @@ func (e *CompaniesEdit) Accept(lib AcceptedLibrary) error {
 		text("version"), text(lib.Version),
 		text("hash"), text(lib.Hash),
 	}
-	return e.appendTo("accepted", entry)
+	return e.appendTo("accepted", entry, map[string]any{"name": lib.Name, "version": lib.Version, "hash": lib.Hash})
 }
 
-func (e *CompaniesEdit) appendTo(key string, n *yaml.Node) error {
+func (e *CompaniesEdit) appendTo(key string, n *yaml.Node, decoded any) error {
 	seq, err := nodeAt(e.block, key, yaml.SequenceNode)
 	if err != nil {
 		return err
 	}
 	seq.Content = append(seq.Content, n)
-	e.changed = true
+	e.asked = append(e.asked, func(c map[string]any) {
+		list, _ := c[key].([]any)
+		c[key] = append(slices.Clone(list), decoded)
+	})
 	return nil
 }
 
@@ -235,6 +313,10 @@ func (e *CompaniesEdit) removeFrom(key string, i int) error {
 		return fmt.Errorf("%s has no entry %d", key, i)
 	}
 	seq.Content = append(seq.Content[:i], seq.Content[i+1:]...)
-	e.changed = true
+	e.asked = append(e.asked, func(c map[string]any) {
+		if list, _ := c[key].([]any); i < len(list) {
+			c[key] = slices.Delete(slices.Clone(list), i, i+1)
+		}
+	})
 	return nil
 }

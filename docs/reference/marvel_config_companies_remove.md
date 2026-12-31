@@ -6,7 +6,8 @@ Remove a library folder
 
 Remove a library folder.
 
-The daemon reads the file at each apply and launch, so no restart is needed.
+The daemon reads the file each time it checks or starts a team from a library,
+so no restart is needed.
 The file is replaced whole.
 
 ```

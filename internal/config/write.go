@@ -8,9 +8,14 @@ import (
 	"path/filepath"
 )
 
+// renameFile is os.Rename; a test makes it fail.
+var renameFile = os.Rename
+
 // writeWhole replaces the file at path with data, or leaves it as it was: the
-// bytes go to a new file beside it, which is then renamed over it. A linked
-// config keeps its link, since the file the link names is the one replaced. An
+// bytes go to a new file beside it, which is then renamed over it, so the
+// folder must be writable. A config that is a symbolic link keeps its link,
+// since the file the link names is the one replaced. A hard link is broken by
+// the rename: the other name keeps the old bytes. An
 // existing file keeps its mode, a read-only one is refused, and a new one is
 // the user's alone.
 func writeWhole(path string, data []byte) error {
@@ -41,7 +46,7 @@ func writeWhole(path string, data []byte) error {
 	if err := errors.Join(werr, tmp.Chmod(mode), tmp.Sync(), tmp.Close()); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), target)
+	return renameFile(tmp.Name(), target)
 }
 
 // linkTarget follows path while it is a symbolic link, also to a target that

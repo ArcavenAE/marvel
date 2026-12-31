@@ -47,7 +47,7 @@ A reference copy is installed from the master at a version. A working copy is de
 - Roots are read from config, never from the environment, so a daemon started by launchd or systemd resolves the same paths as a shell. marvel reads the key **at each apply and each launch**, so an added or removed root applies to the next one, with no restart. A running session is not affected.
 - **What marvel skips:** any entry whose name starts with `.` (an installer's staging and lock files), any `<version>` without a `company.toml`, and any `<name>` with no such version. A root can therefore be a general package store holding other content.
 - **Ambiguity:** a name held in two roots is refused, for an exact pin and for a name-only pin alike, naming both roots. marvel never picks one.
-- marvel refuses a root that is inside, or contains, a `marvel cp` jail (`docs/design/marvel-cp.md`), so the file channel can never write a reference copy. The same set of paths, read the same way, is the one `marvel cp` refuses.
+- marvel refuses a root that is inside, or contains, a `marvel cp` jail (`docs/design/marvel-cp.md`), so the file channel can never write a reference copy. This refusal is not built yet. The same set of paths, read the same way, is the one `marvel cp` refuses.
 
 ### Layout of a version
 
