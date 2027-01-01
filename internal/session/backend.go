@@ -216,7 +216,7 @@ const backendSelectorPrefix = "CLAUDE_CODE_USE_"
 // selectsBackend reports whether env turns a backend selector on.
 func selectsBackend(env map[string]string) bool {
 	for k, v := range env {
-		if strings.HasPrefix(k, backendSelectorPrefix) && v != "" && v != "0" {
+		if strings.HasPrefix(k, backendSelectorPrefix) && api.BackendFlagTruthy(v) {
 			return true
 		}
 	}

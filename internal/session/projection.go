@@ -292,13 +292,28 @@ func (m *Manager) mergeBackendOverlay(settings map[string]any, sess *api.Session
 		}
 		// Anything else would rewrite the running seat's file without its
 		// backend.
-		if env, ok := overlay["env"].(map[string]any); !ok || len(env) == 0 {
-			return fmt.Errorf("the overlay this seat was launched with holds no env")
+		if env, ok := overlay["env"].(map[string]any); !ok || !namesSelector(env, api.Backend(sess.Runtime.Backend)) {
+			return fmt.Errorf("the overlay this seat was launched with does not set its backend")
 		}
 	} else if overlay, err = api.BuildBackendOverlay(backendOverlayFor(sess)); err != nil {
 		return err
 	}
 	return layOver(settings, overlay)
+}
+
+// namesSelector reports whether env sets the backend's own selector, or, for a
+// mode that has none, any selector, since every overlay pins them all.
+func namesSelector(env map[string]any, backend api.Backend) bool {
+	if selector, ok := api.BackendSelector(backend); ok {
+		_, set := env[selector]
+		return set
+	}
+	for k := range env {
+		if strings.HasPrefix(k, backendSelectorPrefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // passedAtLaunch reports whether the session's record names the projected file
