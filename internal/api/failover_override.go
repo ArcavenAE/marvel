@@ -261,8 +261,9 @@ type FailoverView struct {
 	// Move is the policy's newest move record, which says where a stopped or
 	// faulted move left each role.
 	Move *FailoverMove `json:"move,omitempty"`
-	// MoveCleared says neither an override nor the fault of that move stands,
-	// so where it left the roles is no longer where they are.
+	// MoveCleared says a person ran clear after that move, or nothing of it
+	// stands, so where it left the roles and the way back are old. Clear
+	// moves no seat.
 	MoveCleared bool `json:"move_cleared,omitempty"`
 }
 
@@ -298,8 +299,9 @@ func (s *Store) ListFailoverViews() []FailoverView {
 		}
 		if m := v.Move; m != nil && (m.State == FailoverMoveDone || m.State == FailoverMoveStopped) {
 			_, stands := s.failoverOverrides[FailoverOverride{Workspace: f.Workspace, Policy: f.Name}.Key()]
-			// A move that touched no role left no override to clear.
-			v.MoveCleared = !stands && (len(m.Moved) > 0 || !m.ShiftedAt.IsZero())
+			// A record with no clear on it is judged by what stands: one that
+			// touched no role left no override to clear.
+			v.MoveCleared = !m.ClearedAt.IsZero() || (!stands && (len(m.Moved) > 0 || !m.ShiftedAt.IsZero()))
 		}
 		if h, ok := s.failoverHolds[FailoverHold{Kind: FailoverHoldPolicy, Workspace: f.Workspace, Name: f.Name}.Key()]; ok {
 			c := *h

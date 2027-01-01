@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -289,10 +290,33 @@ func (s *Store) ClearFailover(workspace, policy string) (removed *FailoverOverri
 		return nil, false, err
 	}
 	fault, err = s.endFaultLocked(p)
+	if err == nil && (was || fault) {
+		s.stampClearedLocked(p)
+	}
 	if was {
 		removed = had
 	}
 	return removed, fault, err
+}
+
+// stampClearedLocked records the clear on the policy's newest move. The clear
+// has happened by now, so a failed write is logged and the view falls back to
+// what it can tell without it.
+func (s *Store) stampClearedLocked(p Failover) {
+	var last *FailoverMove
+	for _, m := range s.failoverMoves {
+		if m.of(p) && (last == nil || m.StartedAt.After(last.StartedAt)) {
+			last = m
+		}
+	}
+	if last == nil {
+		return
+	}
+	c := cloneMove(last)
+	c.ClearedAt = time.Now().UTC()
+	if err := s.putMoveLocked(&c); err != nil {
+		log.Printf("failover: %s: the clear was not recorded on the move: %v", p.Key(), err)
+	}
 }
 
 func cloneMove(m *FailoverMove) FailoverMove {

@@ -452,6 +452,12 @@ func (r *failoverRunner) shift(m *api.FailoverMove, key string, now time.Time) {
 		if undo != nil {
 			why += "; the override was not put back: " + undo.Error()
 		}
+		// The stored record may go on saying the shift began, if the fault
+		// cannot be saved now.
+		if r.unshifted == nil {
+			r.unshifted = map[string]bool{}
+		}
+		r.unshifted[m.Key()] = true
 		r.fail(m, why)
 	}
 }
