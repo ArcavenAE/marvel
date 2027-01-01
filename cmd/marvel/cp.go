@@ -49,7 +49,10 @@ A failure after the request was sent is reported as unknown: the daemon may
 still have done the work.
 
 cp is not for key material. Tokens, keys and credential files go through
-` + "`marvel credential`" + `.`,
+` + "`marvel credential`" + `. A push is refused before anything is sent when any
+name on the way to the file is a credential file name: a folder or file in the
+local path, the working directory's included, a link in a chain, or a part of a
+link's target, also one a later ".." leaves. No flag overrides that.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true
@@ -99,8 +102,8 @@ type cpClient struct {
 	replace   bool
 	timeout   time.Duration
 	out       io.Writer
-	// credential is set for a copy whose remote or local path, or the file a
-	// pushed link resolves to, is a K1 name.
+	// credential is set for a push whose remote path is a K1 name, and for a
+	// pull whose remote or local path is one.
 	// No line carries its digest, which would fingerprint a secret (U1), and
 	// the daemon's answer is not needed to tell.
 	credential bool
@@ -243,16 +246,21 @@ func (c cpClient) push(local, remote string) error {
 	if fi.Size() > daemonrpc.DefaultMaxRequestBytes {
 		return fmt.Errorf("%s is %d bytes, more than one request can carry", local, fi.Size())
 	}
-	source, content, err := readWalked(local)
+	taken, content, err := readWalked(local)
 	if err != nil {
 		return err
+	}
+	// Refused before the dial, on any name the walk that read the bytes took,
+	// the typed ones among them.
+	if daemon.CPCredentialPath(taken) {
+		return fmt.Errorf("refused: K1 (%s has a credential file name on it or on the way to its file; nothing was sent; use `marvel credential` for key material)", local)
 	}
 	sum := sha256.Sum256(content)
 	req := api.FilePutRequest{
 		Workspace: c.workspace, Path: remote, Size: int64(len(content)),
 		SHA256: hex.EncodeToString(sum[:]), Replace: c.replace, Content: content,
 	}
-	c.credential = credentialCopy(remote, local) || daemon.CPCredentialPath(filepath.ToSlash(source))
+	c.credential = daemon.CPCredentialPath(remote)
 	var res api.FilePutResult
 	if err := c.call(daemonrpc.MethodFilePut, req, &res); err != nil {
 		return c.failed("put", remote, req.Size, req.SHA256, err)

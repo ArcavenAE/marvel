@@ -30,16 +30,18 @@ type cpDir struct {
 // the descriptor of the one before it, with no link followed by the kernel, so
 // a rename of any directory on the path cannot change which file is reached.
 // A link is read and its target walked in turn. The returned name is the
-// slash-separated path of the components walked, which is the path K1 judges.
-func walkSource(local string) (*os.File, string, error) {
+// slash-separated path of the components walked. taken is every name the walk
+// took to get there, in order: links, the parts of their targets, and folders a
+// later ".." left. K1 judges taken.
+func walkSource(local string) (file *os.File, name string, taken []string, err error) {
 	var stack []cpDir
 	defer func() {
 		for _, d := range stack {
 			_ = unix.Close(d.fd)
 		}
 	}()
-	fail := func(err error) (*os.File, string, error) {
-		return nil, "", &fs.PathError{Op: "open", Path: local, Err: err}
+	fail := func(err error) (*os.File, string, []string, error) {
+		return nil, "", nil, &fs.PathError{Op: "open", Path: local, Err: err}
 	}
 	start := func(path string) error {
 		for _, d := range stack {
@@ -88,6 +90,7 @@ func walkSource(local string) (*os.File, string, error) {
 			stack[0].fd = fd
 			continue
 		}
+		taken = append(taken, name)
 		parent := stack[len(stack)-1].fd
 		var st unix.Stat_t
 		if err := unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
@@ -135,7 +138,7 @@ func walkSource(local string) (*os.File, string, error) {
 				names = append(names, d.name)
 			}
 			names = append(names, name)
-			return os.NewFile(uintptr(fd), local), "/" + strings.Join(names, "/"), nil
+			return os.NewFile(uintptr(fd), local), "/" + strings.Join(names, "/"), taken, nil
 		}
 	}
 	return fail(errors.New("is not a regular file"))
@@ -151,12 +154,12 @@ func slicesHasName(rest []string) bool {
 	return false
 }
 
-// readWalked reads the file local names through walkSource and returns the path
-// K1 is to judge with the bytes. The file is read from the one descriptor the
+// readWalked reads the file local names through walkSource and returns, with the
+// bytes, the names the walk took as one slash-separated path for K1 to judge. The file is read from the one descriptor the
 // walk returned, and its size and modification time are the same before and
 // after the read, so the bytes are those of one file at one moment.
 func readWalked(local string) (string, []byte, error) {
-	f, source, err := walkSource(local)
+	f, _, taken, err := walkSource(local)
 	if err != nil {
 		return "", nil, err
 	}
@@ -181,5 +184,5 @@ func readWalked(local string) (string, []byte, error) {
 	if after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) || int64(len(content)) != after.Size() {
 		return "", nil, fmt.Errorf("%s changed while it was read; nothing was sent", local)
 	}
-	return source, content, nil
+	return strings.Join(taken, "/"), content, nil
 }

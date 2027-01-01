@@ -52,7 +52,7 @@ func TestCpWalkNamesARelativePathByTheWholePathWalked(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f, got, err := walkSource(c.local)
+			f, got, _, err := walkSource(c.local)
 			if err != nil {
 				t.Fatalf("walkSource(%q) from %q: %v", c.local, c.cwd, err)
 			}
@@ -64,9 +64,9 @@ func TestCpWalkNamesARelativePathByTheWholePathWalked(t *testing.T) {
 	}
 }
 
-// U1 and A-side K1: a file under a K1 directory keeps its digest out of the
-// client's output when it is named relatively, from inside the directory or
-// through a ".." out of it. A scratch HOME holds a fake credentials directory.
+// K4: a file under a K1 directory is refused when it is named relatively, from
+// inside the directory or through a ".." out of it, and the same name outside
+// one still goes. A scratch HOME holds a fake credentials directory.
 func TestCpPushOfARelativeSourceUnderAK1DirectoryPrintsNoDigest(t *testing.T) {
 	content := []byte("a refresh token\n")
 	home, err := filepath.EvalSymlinks(t.TempDir())
@@ -88,7 +88,12 @@ func TestCpPushOfARelativeSourceUnderAK1DirectoryPrintsNoDigest(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Chdir(c.cwd)
-			newCPDaemon(t, cpPutAnswers(cpSum(content), len(content)))
+			d := newCPDaemon(t, cpPutAnswers(cpSum(content), len(content)))
+			// A source under a K1 directory is refused (K4).
+			if !c.digest {
+				wantCpSourceRefused(t, d, content, c.local, "lab:copy.json")
+				return
+			}
 			out, err := runCP(c.local, "lab:copy.json")
 			if err != nil {
 				t.Fatalf("push: %v\n%s", err, out)
