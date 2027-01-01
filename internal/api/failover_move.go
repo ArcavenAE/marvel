@@ -53,6 +53,32 @@ func (m FailoverMove) open() bool {
 	return m.State != FailoverMoveDone && m.State != FailoverMoveStopped
 }
 
+// unknown reports whether the record is in a state this release does not know.
+func (m FailoverMove) unknown() bool {
+	return m.open() && m.State != FailoverMoveRunning && m.State != FailoverMoveFault
+}
+
+func (m FailoverMove) unknownError() error {
+	return fmt.Errorf("the move to %s is in state %q, which this release does not know", m.To, m.State)
+}
+
+// UnknownFailoverMove is why a person's clear must leave the policy's records
+// alone, or nil: such a move may be one a newer release has running.
+func (s *Store) UnknownFailoverMove(workspace, policy string) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.unknownLocked(Failover{Workspace: workspace, Name: policy})
+}
+
+func (s *Store) unknownLocked(p Failover) error {
+	for _, m := range s.failoverMoves {
+		if m.of(p) && m.unknown() {
+			return m.unknownError()
+		}
+	}
+	return nil
+}
+
 // blockLocked is why the policy's records stop a move, or nil. except is the
 // key of a record being replaced.
 func (s *Store) blockLocked(p Failover, except string) error {
@@ -66,7 +92,7 @@ func (s *Store) blockLocked(p Failover, except string) error {
 		case FailoverMoveFault:
 			return fmt.Errorf("the move to %s ended in a fault; run marvel failover clear after looking", m.To)
 		default:
-			return fmt.Errorf("the move to %s is in state %q, which this release does not know", m.To, m.State)
+			return m.unknownError()
 		}
 	}
 	return nil
@@ -109,14 +135,18 @@ func (s *Store) ListFailoverMoves() []FailoverMove {
 }
 
 // EndFailoverFault marks the policy's faulted moves stopped and reports whether
-// there was one. The records stay, and a running move is not touched.
+// there was one. The records stay, and a running move is not touched. A record
+// in an unknown state refuses the call and nothing changes.
 func (s *Store) EndFailoverFault(workspace, policy string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := Failover{Workspace: workspace, Name: policy}
+	if err := s.unknownLocked(p); err != nil {
+		return false, err
+	}
 	ended := false
 	for key, m := range s.failoverMoves {
-		if !m.of(p) || !m.open() || m.State == FailoverMoveRunning {
+		if !m.of(p) || m.State != FailoverMoveFault {
 			continue
 		}
 		c := *m
@@ -263,7 +293,7 @@ func (s *Store) FailoverMoveRefusal(p Failover, from, to string) error {
 			return refuse(fmt.Errorf("role %s is held: %s", name, r.Held))
 		case team.Hibernate.Covers(name):
 			return refuse(fmt.Errorf("role %s is hibernated", name))
-		case !p.AllowNoHandoff && !stored.AllowNoHandoff && (r.Shift == nil || r.Shift.Handoff == ""):
+		case !stored.AllowNoHandoff && (r.Shift == nil || r.Shift.Handoff == ""):
 			return refuse(fmt.Errorf("role %s declares no handoff", name))
 		}
 		// The login the role is on now: its own env, under the override that

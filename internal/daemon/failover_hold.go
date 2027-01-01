@@ -138,6 +138,9 @@ func (d *Daemon) handleFailoverClear(params json.RawMessage) daemonrpc.Response 
 			return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s has a move running; clear does not end it", ws, name)}
 		}
 	}
+	if err := d.store.UnknownFailoverMove(ws, name); err != nil {
+		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s: %v", ws, name, err)}
+	}
 	// Read before the override goes. Removed first, ended second: a daemon
 	// stopped between the two leaves the fault, which blocks.
 	where := d.failoverSeats(ws, name)
