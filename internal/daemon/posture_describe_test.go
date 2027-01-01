@@ -125,32 +125,49 @@ func TestDescribeTeamSaysAnOffSettingOnAConvergingTeam(t *testing.T) {
 	}
 }
 
-// The resume-on-boot setting is what it is now, with where it comes from.
+// The resume-on-boot line gives the team's own setting and its source, and names
+// the roles that differ. Status is True only when every role resumes.
 func TestDescribeTeamSaysTheResumeOnBootSetting(t *testing.T) {
 	on, off := true, false
 	for name, tc := range map[string]struct {
-		cluster, team, role *bool
-		want                []string
+		cluster, team, worker, nightly *bool
+		status                         string
+		want                           []string
 	}{
-		"default":       {nil, nil, nil, []string{"on", "from the default"}},
-		"cluster on":    {&on, nil, nil, []string{"on", "from the cluster"}},
-		"cluster lock":  {&off, &on, &on, []string{"off", "from the cluster"}},
-		"team off":      {nil, &off, nil, []string{"off", "from the team"}},
-		"role override": {nil, &off, &on, []string{"on", "from the team", "set per role: nightly on"}},
+		"default":      {nil, nil, nil, nil, "True", []string{"on, from the default"}},
+		"cluster on":   {&on, nil, nil, nil, "True", []string{"on, from the cluster"}},
+		"cluster lock": {&off, &on, nil, &on, "False", []string{"off, from the cluster"}},
+		"team off":     {nil, &off, nil, nil, "False", []string{"off, from the team"}},
+		"one role on under a team off": {
+			nil, &off, nil, &on, "False",
+			[]string{"off, from the team", "resumes: nightly", "does not resume: worker"},
+		},
+		"every role off, team unset": {
+			nil, nil, &off, &off, "False",
+			[]string{"on, from the default", "does not resume: worker, nightly"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := onlyType(t, holdConditions(t, tc.cluster, func(tm *api.Team) {
-				tm.ConvergencePosture, tm.ResumeOnBoot, tm.Roles[1].ResumeOnBoot = api.PostureHold, tc.team, tc.role
+				tm.ConvergencePosture, tm.ResumeOnBoot = api.PostureHold, tc.team
+				tm.Roles[0].ResumeOnBoot, tm.Roles[1].ResumeOnBoot = tc.worker, tc.nightly
 			}), "ResumeOnBoot")
 			wantSaid(t, c, append(tc.want, "applies at the next boot")...)
-			status := "True"
-			if tc.want[0] == "off" {
-				status = "False"
-			}
-			if c.Status != status || !strings.HasPrefix(c.Message, tc.want[0]+",") {
-				t.Errorf("ResumeOnBoot = %+v, want status %s and %q first", c, status, tc.want[0])
+			if c.Status != tc.status || !strings.HasPrefix(c.Message, tc.want[0]) {
+				t.Errorf("ResumeOnBoot = %+v, want status %s and %q first", c, tc.status, tc.want[0])
 			}
 		})
+	}
+}
+
+// A converging team with one role that would not come back says so.
+func TestDescribeTeamNamesARoleThatWillNotResume(t *testing.T) {
+	off := false
+	got := holdConditions(t, nil, func(tm *api.Team) { tm.Roles[1].ResumeOnBoot = &off })
+	c := onlyType(t, got, "ResumeOnBoot")
+	wantSaid(t, c, "on, from the default", "resumes: worker", "does not resume: nightly")
+	if c.Status != "False" || len(got) != 1 {
+		t.Errorf("conditions = %+v, want the setting alone with status False", got)
 	}
 }
 
