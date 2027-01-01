@@ -1349,6 +1349,15 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 		verb, pastTense = "AdoptOrReclaim", "killed"
 	}
 
+	// A daemon start settles the rows a stopped launch left with no pane. It
+	// runs first: a pane it takes over is adopted below, and a pane it holds
+	// is left, under either start policy. `marvel reap` runs beside launches
+	// in flight, so it settles nothing.
+	var held map[string]bool
+	if policy != KillUnrecorded {
+		held = m.settleRowsWithoutPane(names, prefix, actor, recordedByPane)
+	}
+
 	for _, name := range names {
 		if !strings.HasPrefix(name, prefix) {
 			continue
@@ -1433,7 +1442,7 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 			// silently rather than reported: a healthy fleet's own base
 			// pane is not news, and reporting it is what left reap
 			// unable to ever say clean.
-			if !p.Created {
+			if !p.Created || held[p.ID] || held[name] {
 				continue
 			}
 
@@ -1895,6 +1904,7 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		Panes:       m.driver,
 		TmuxSession: tmuxSess,
 		Title:       sess.Name,
+		SessionKey:  sess.Key(),
 		Dir:         sess.WorkDir,
 		Command:     plan.command,
 		Env:         plan.env,
