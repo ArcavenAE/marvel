@@ -456,11 +456,13 @@ type Session struct {
 	// (docs/design/harness-state-watchdog-p1.md). Nil until it has looked and
 	// found something. Advisory and restart-neutral, like ActivityState: nothing
 	// in the restart or shift path reads it. Status, not spec.
-	HarnessState    *HarnessState `json:"harness_state,omitempty" toml:"-"`
-	FailureCount    int           `toml:"-"`
-	RestartCount    int           `toml:"-"`
-	LastHealthCheck time.Time     `toml:"-"`
-	CreatedAt       time.Time     `toml:"-"`
+	HarnessState *HarnessState `json:"harness_state,omitempty" toml:"-"`
+	// Blocked is the blocked record (blocked.go). Status only, not persisted.
+	Blocked         *Blocked  `json:"blocked,omitempty" toml:"-"`
+	FailureCount    int       `toml:"-"`
+	RestartCount    int       `toml:"-"`
+	LastHealthCheck time.Time `toml:"-"`
+	CreatedAt       time.Time `toml:"-"`
 	// TranscriptGap says why the watchdog's transcript reader has no reading
 	// for this seat, when it has none. Empty while it reads or does not apply.
 	// Status only, never persisted.
