@@ -299,6 +299,13 @@ func (m *Manager) libraryPass(sess *api.Session) (*passedCheck, error) {
 				why, mend := m.stillAccepted(pass)
 				switch {
 				case why == "":
+					// A stop waits for the launch from here, under the hold
+					// of libraryMu that took the pass, until the file is the
+					// seat's or is gone. One that began earlier has cleared
+					// c.passed. Create owes the Done.
+					if pass.passFile != "" {
+						m.checksRunning.Add(1)
+					}
 					return pass, nil
 				case !mend:
 					m.dropPass(pass)

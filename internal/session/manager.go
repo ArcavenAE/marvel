@@ -1627,19 +1627,16 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	var seatUp bool
 	settle := func() {}
 	if pass != nil && pass.passFile != "" {
-		m.preflightCalled("handover")
-		checkFile, pass.passFile = pass.passFile, ""
-		if !m.countCheck() {
-			m.removeFile(sess.Key(), checkFile)
-			return m.refuseLibrary(sess, preflightStopped)
-		}
+		// libraryPass counted this launch for StopChecks; settle ends it.
 		settle = sync.OnceFunc(m.checksRunning.Done)
+		checkFile, pass.passFile = pass.passFile, ""
 		defer func() {
 			if !seatUp {
 				m.removeFile(sess.Key(), checkFile)
 			}
 			settle()
 		}()
+		m.preflightCalled("handover")
 	}
 	image, inContainer, err := m.containerPlacement(sess)
 	if err != nil {
