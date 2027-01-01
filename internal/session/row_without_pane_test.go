@@ -203,6 +203,14 @@ func TestARestartTakesOverTheStampedPane(t *testing.T) {
 			if want := h.tmux("display-message", "-p", "-t", pane, "#{pane_pid}"); strconv.Itoa(got.PID) != want {
 				t.Errorf("row has pid %d, want %s", got.PID, want)
 			}
+			// The start is saved beside the pid, as at any adoption.
+			start, err := h.mgr.paneStart(got.PID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.PanePIDStart == "" || got.PanePIDStart != start {
+				t.Errorf("row has pane start %q, want %q", got.PanePIDStart, start)
+			}
 			for _, ev := range h.ring.Snapshot(events.Filter{Kind: events.KindReconcileLeft}, 0) {
 				if strings.Contains(ev.Message, pane) {
 					t.Errorf("the pane taken over is also reported left: %s", ev.Message)
@@ -269,6 +277,35 @@ func TestAFailedPaneListingHoldsTheRow(t *testing.T) {
 		if strings.Contains(all, never) {
 			t.Errorf("the report %q offers %q with no pane listed", all, never)
 		}
+	}
+}
+
+type unlistableOnce struct {
+	TmuxDriver
+	failed *bool
+}
+
+func (u unlistableOnce) ListPanes(name string) ([]tmux.PaneInfo, error) {
+	if !*u.failed {
+		*u.failed = true
+		return nil, errors.New("list-panes: refused once by the test")
+	}
+	return u.TmuxDriver.ListPanes(name)
+}
+
+// A listing that failed and then answered does not let --reclaim kill a pane
+// that could be the held row's.
+func TestAListingThatFailedOnceKillsNothing(t *testing.T) {
+	h := newHalfStarted(t, "test-unlistable-once")
+	key := h.row("worker-0", "")
+	pane := h.pane("worker-0", "")
+	real := h.mgr.driver
+	h.mgr.driver = unlistableOnce{real, new(bool)}
+	t.Cleanup(func() { h.mgr.driver = real })
+	h.restart((*Manager).AdoptOrReclaim)
+	h.held(key)
+	if !h.alive(pane) {
+		t.Errorf("pane %s was killed", pane)
 	}
 }
 
