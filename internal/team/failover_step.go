@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -62,8 +63,12 @@ func stepRequests(t *api.Team, role string) map[string]api.ShiftRequest {
 	return out
 }
 
+// stepSeats are the role's live seats, in session key order: the store lists
+// them in none, and a refusal stops at the first seat it names.
 func (c *Controller) stepSeats(t *api.Team, role string) []api.Session {
-	return withoutRetiring(t, aliveSessions(c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role)))
+	seats := withoutRetiring(t, aliveSessions(c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role)))
+	slices.SortFunc(seats, func(a, b api.Session) int { return strings.Compare(a.Key(), b.Key()) })
+	return seats
 }
 
 // stepRole is the team and the role when a step may run on it.
