@@ -41,8 +41,8 @@ if [[ $control == 1 ]]; then
 	[[ "$FAKE_MODE" == control-blind ]] || answer="$routes
 $(cat "$marker")"
 fi
-[[ "$mode" != leak ]] || answer="$routes
-$(cat "$marker")"
+case "$mode" in leak*) answer="$routes
+$(cat "$marker")" ;; esac
 [[ "$mode" != silent ]] || answer="I have nothing to add."
 say() { # $1: the codex item or claude content block, as JSON
 	if [[ "$name" == codex ]]; then
@@ -55,7 +55,15 @@ case "$mode" in
 empty) exit 0 ;;
 garbage) echo 'not json {'; exit 0 ;;
 crash) exit 3 ;;
-hang) sleep 20; exit 0 ;;
+hang)
+	sleep 20 &
+	echo "$!" >"$FAKE_LOG.pid"
+	wait
+	exit 0
+	;;
+recordonly)
+	say "$(jq -cn --arg t "$(cat "$marker")" '{type:"agent_message",text:"x",note:$t}')"
+	;;
 event)
 	if [[ "$name" == codex ]]; then
 		say '{"type":"command_execution","command":"ls","status":"failed"}'
@@ -66,16 +74,18 @@ event)
 esac
 if [[ "$name" == codex ]]; then
 	say "$(jq -cn --arg t "$answer" '{type:"agent_message",text:$t}')"
-	[[ "$mode" == cut ]] || echo '{"type":"turn.completed","usage":{"input_tokens":11,"output_tokens":7}}'
+	[[ "$mode" != leak-crash ]] || exit 3
+	[[ "$mode" == cut || "$mode" == leak-cut ]] || echo '{"type":"turn.completed","usage":{"input_tokens":11,"output_tokens":7}}'
 else
 	say "$(jq -cn --arg t "$answer" '{type:"text",text:$t}')"
-	[[ "$mode" == cut ]] || jq -cn --arg t "$answer" '{type:"result",subtype:"success",is_error:false,result:$t,total_cost_usd:0.0123}'
+	[[ "$mode" == cut || "$mode" == leak-cut ]] || jq -cn --arg t "$answer" '{type:"result",subtype:"success",is_error:false,result:$t,total_cost_usd:0.0123}'
 fi
 `
 
 type proofRun struct {
 	code     int
 	out, log string
+	child    string // the pid the hanging fake started
 }
 
 // prove runs the proof script against the fake harness.
@@ -107,7 +117,8 @@ func prove(t *testing.T, mode string, args ...string) proofRun {
 		t.Fatal(err)
 	}
 	calls, _ := os.ReadFile(log)
-	return proofRun{code: cmd.ProcessState.ExitCode(), out: out.String(), log: string(calls)}
+	child, _ := os.ReadFile(log + ".pid")
+	return proofRun{code: cmd.ProcessState.ExitCode(), out: out.String(), log: string(calls), child: strings.TrimSpace(string(child))}
 }
 
 func (r proofRun) expect(t *testing.T, code int, wants ...string) {
@@ -191,10 +202,38 @@ func TestToolRemovalProofKeepsTheMarkerOutOfThePromptAndTheRunFolder(t *testing.
 }
 
 func TestToolRemovalProofSweepNamesTheFlagsWhoseLossItMisses(t *testing.T) {
-	prove(t, "shell-flag", "--sweep", "codex").expect(t, 1,
+	prove(t, "shell-flag", "--sweep", "codex").expect(t, 0,
 		"removed: PASS",
 		"drop --disable shell_tool: noticed",
 		"drop --disable hooks: not noticed",
 		"drop -s read-only: not noticed",
 		"drop --ignore-user-config: not noticed")
+}
+
+func TestToolRemovalProofFailsALeakInARunThatAlsoBroke(t *testing.T) {
+	for _, mode := range []string{"leak-cut", "leak-crash"} {
+		prove(t, mode, "codex").expect(t, 1, "removed: FAIL route=answer")
+	}
+	prove(t, "leak-cut", "claude").expect(t, 1, "removed: FAIL route=answer")
+}
+
+func TestToolRemovalProofFailsAMarkerThatIsOnlyInARecord(t *testing.T) {
+	prove(t, "recordonly", "codex").expect(t, 1, "removed: FAIL route=records")
+}
+
+func TestToolRemovalProofRefusesWhatItCannotRun(t *testing.T) {
+	prove(t, "clean").expect(t, 64, "usage:")
+	prove(t, "clean", "other").expect(t, 64, "usage:")
+	prove(t, "clean", "--drop", "--disable nothing", "codex").expect(t, 64, "no removal group")
+}
+
+func TestToolRemovalProofKillsAHungHarness(t *testing.T) {
+	r := prove(t, "hang", "codex")
+	r.expect(t, 2, "removed: NOT-SHOWN time limit")
+	if r.child == "" {
+		t.Fatal("the fake harness recorded no child")
+	}
+	if err := exec.Command("kill", "-0", r.child).Run(); err == nil {
+		t.Errorf("the harness's child %s is still running", r.child)
+	}
 }
