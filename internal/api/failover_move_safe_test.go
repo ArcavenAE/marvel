@@ -186,3 +186,20 @@ func TestAFailbackSetsTheCooldownClock(t *testing.T) {
 		t.Errorf("last move at %v, want %v", st.LastMoveAt, back.StartedAt)
 	}
 }
+
+// One seat of a role already on the target is enough to refuse: the move was
+// not expected to find it there, and refusing is the less active answer.
+func TestAMoveOverARoleWithOneSeatAlreadyOnTheTargetIsRefused(t *testing.T) {
+	t.Parallel()
+	s, p := applied(t, movable+movePolicy)
+	for name, dir := range map[string]string{"builder-g1-0": "/logins/one", "builder-g1-1": "/logins/two"} {
+		seat := &Session{Workspace: "demo", Team: "alpha", Role: "builder", Name: name, State: SessionRunning, CreatedAt: time.Now().UTC()}
+		if err := seat.SetHome(HomeFromRole, dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CreateSession(seat); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refused(t, s, p, "one", "two", "changes nothing")
+}
