@@ -27,6 +27,7 @@ func wrapFreehandSecrets(t *testing.T, needs ...string) (command, note, fifos st
 		"bd":      {"BEADS_DOLT_PASSWORD", "stand-in"},
 	}
 	mgr.SeatSecretDir, mgr.SeatSecretWait = t.TempDir(), 5*time.Second
+	finishHandOvers(t, mgr.SeatSecretDir)
 	rt := api.Runtime{Name: "freehand", Command: "wrapper", Freehand: &api.FreehandRuntime{KeySource: api.FreehandKeyCommand}}
 	sess := &api.Session{Name: "seat-g1-0", Workspace: "w", Runtime: rt}
 	plan := &launchPlan{command: "true"}
