@@ -15,6 +15,10 @@ type procInfo struct {
 	pid, ppid int
 	start     time.Time
 	tty       string // empty when the process has no terminal
+	// started is start in the form a session records it, and mark is the same
+	// moment on the clock probe.now reads.
+	started string
+	mark    time.Duration
 }
 
 // peerTrace is what was read about a local caller when its connection was
@@ -37,6 +41,7 @@ type peerProbe struct {
 	proc   func(pid int) (procInfo, error)
 	marker func(pid int) (procargs.Marker, error)
 	line   func(string)
+	now    func() time.Duration // the start-time clock, read at accept
 }
 
 var probe = peerProbe{

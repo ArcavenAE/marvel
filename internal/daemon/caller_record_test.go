@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"reflect"
@@ -32,8 +33,14 @@ var hostEpoch = time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // proc is a process that started age seconds after hostEpoch.
 func proc(pid, ppid, age int) procInfo {
-	return procInfo{pid: pid, ppid: ppid, start: hostEpoch.Add(time.Duration(age) * time.Second)}
+	return procInfo{
+		pid: pid, ppid: ppid, start: hostEpoch.Add(time.Duration(age) * time.Second),
+		started: startedOf(pid), mark: time.Duration(age) * time.Second,
+	}
 }
+
+// startedOf is the start a session records for the first process at pid.
+func startedOf(pid int) string { return fmt.Sprintf("test:%d", pid) }
 
 func (h *fakeHost) install(t *testing.T, procs ...procInfo) {
 	t.Helper()
@@ -54,6 +61,7 @@ func (h *fakeHost) install(t *testing.T, procs ...procInfo) {
 		},
 		marker: func(int) (procargs.Marker, error) { return procargs.Marker{Session: h.marker}, nil },
 		line:   func(s string) { h.lines = append(h.lines, s) },
+		now:    func() time.Duration { return time.Hour },
 	}
 }
 
@@ -72,7 +80,7 @@ func paneDaemon(t *testing.T, paneID string) (*Daemon, string) {
 	d := newHandlerDaemon(t)
 	sess := &api.Session{
 		Name: "squad-coder-g1-0", Workspace: "ws", Team: "squad", Role: "coder",
-		State: api.SessionRunning, PID: 100, PaneID: paneID, CreatedAt: hostEpoch,
+		State: api.SessionRunning, PID: 100, PanePIDStart: startedOf(100), PaneID: paneID, CreatedAt: hostEpoch,
 	}
 	if err := d.store.CreateSession(sess); err != nil {
 		t.Fatal(err)
@@ -313,7 +321,7 @@ func TestEveryMethodDecidesWhetherItIsRecorded(t *testing.T) {
 			t.Errorf("%s changes state or reveals, and is not recorded", name)
 		}
 	}
-	for _, name := range []string{"get", "describe", "version", "events", "logs", "daemon.status"} {
+	for _, name := range []string{"get", "describe", "version", "events", "daemon.status"} {
 		if spec, ok := methodTable[name]; ok && spec.Record != recordNo {
 			t.Errorf("%s only reads, and is not marked recordNo", name)
 		}

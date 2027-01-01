@@ -36,6 +36,9 @@ import (
 
 // Manager creates and destroys sessions.
 type Manager struct {
+	// startOf reads a process's start time. Nil reads the kernel.
+	startOf func(pid int) (string, error)
+
 	// refusedMu guards refused: the directory a spawn of each team and role was
 	// last refused for, so the event is emitted once per change and not once per
 	// reconcile tick.

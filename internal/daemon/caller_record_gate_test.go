@@ -146,7 +146,7 @@ func TestCallerRecordNearestMatchWins(t *testing.T) {
 			d, _ := paneDaemon(t, "%1")
 			if err := d.store.CreateSession(&api.Session{
 				Name: "inner", Workspace: "ws", Team: "squad", Role: "coder",
-				State: api.SessionRunning, PID: 200, PaneID: "%2", CreatedAt: hostEpoch,
+				State: api.SessionRunning, PID: 200, PanePIDStart: startedOf(200), PaneID: "%2", CreatedAt: hostEpoch,
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -288,9 +288,11 @@ func TestCallerRecordHoldsAPanicInEachRead(t *testing.T) {
 					t.Errorf("the reader's panic reached the caller: %v", r)
 				}
 			}()
+			h.lines = nil
 			if got := localCall(d); !reflect.DeepEqual(got, want) {
 				t.Errorf("response = %+v, want %+v", got, want)
 			}
+			wantField(t, oneLine(t, h), "class", "unknown")
 		})
 	}
 }
