@@ -26,6 +26,11 @@ const (
 	perDurableNote = "per durable"
 )
 
+// instanceShape is a seat consumer's name after "<prefix><agent id>_": director's
+// 26-character instance and an optional suffix it knows (cmd/director-mcp,
+// localinherit.go, seatDurableInstance and seatSuffix).
+var instanceShape = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}(-role|-inherit|-[ao][0-9]+)?$`)
+
 // inboxNames names a seat's local subjects in the order localFilters gives
 // them, for the note that says which one has no reader.
 var inboxNames = []string{"own", "role"}
@@ -162,20 +167,6 @@ func localFilters(seat api.Session) ([]string, error) {
 	return out, nil
 }
 
-// durableID is the agent id of a durable name under prefix: the text before
-// its last underscore. ok is false for a name that is not of that form.
-func durableID(name, prefix string) (string, bool) {
-	rest, ok := strings.CutPrefix(name, prefix)
-	if !ok {
-		return "", false
-	}
-	i := strings.LastIndex(rest, "_")
-	if i <= 0 {
-		return "", false
-	}
-	return rest[:i], true
-}
-
 func sameSet(a, b []string) bool {
 	a, b = slices.Clone(a), slices.Clone(b)
 	slices.Sort(a)
@@ -200,12 +191,27 @@ func (s *SeatMail) readTier(ctx context.Context, which Tier, stream, prefix, id 
 	// not this seat's reader.
 	var mine []Durable
 	for _, d := range ds.List {
-		did, ok := durableID(d.Name, prefix)
-		if !ok || did != id {
+		rest, ok := strings.CutPrefix(d.Name, prefix+id+"_")
+		// Another underscore means a longer id that starts with this one.
+		if !ok || strings.Contains(rest, "_") {
 			continue
 		}
-		if sameSet(d.Filters, filters) || (len(d.Filters) == 1 && slices.Contains(filters, d.Filters[0])) {
-			mine = append(mine, d)
+		shape := instanceShape.FindStringSubmatch(rest)
+		if shape == nil {
+			return tier{}, fmt.Errorf("consumer %q claims seat %q and is not a seat consumer's name", d.Name, id)
+		}
+		// The plain name reads the own inbox or all of them, and "-role" the
+		// role inbox. A consumer director makes to take over old mail owes a
+		// fixed set of messages, so its count is not the seat's unread.
+		switch shape[1] {
+		case "":
+			if sameSet(d.Filters, filters) || sameSet(d.Filters, filters[:1]) {
+				mine = append(mine, d)
+			}
+		case "-role":
+			if len(filters) > 1 && sameSet(d.Filters, filters[1:]) {
+				mine = append(mine, d)
+			}
 		}
 	}
 
@@ -429,9 +435,10 @@ func aggregate(tiers []tier, rows []DurableRow, observed time.Time, note string)
 		}
 	}
 	oldest := DurationOf(age)
-	if depth > 0 && !slices.ContainsFunc(rows, func(r DurableRow) bool { return r.OldestSeq != 0 }) {
-		// Mail was counted and no oldest message was read, as after a purge
-		// between the two reads: its age is not known, never zero.
+	if slices.ContainsFunc(rows, func(r DurableRow) bool { return r.Pending+r.AckPending > 0 && r.OldestSeq == 0 }) {
+		// A row counts mail and no oldest message was read for it, as after a
+		// purge between the two reads: the seat's age is not known, and another
+		// row's oldest does not stand for it.
 		oldest = Duration{}
 	}
 	st := MailState{
