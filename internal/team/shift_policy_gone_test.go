@@ -1,6 +1,7 @@
 package team
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -206,5 +207,54 @@ func TestAFailoverRequestOutlivesItsShiftBlock(t *testing.T) {
 	}
 	if n := f.count(events.KindShiftHoldReleased); n != 0 {
 		t.Errorf("%d hold-released events, want none", n)
+	}
+}
+
+// The state a daemon that died here left behind: a saved request and a role
+// with no shift block. A daemon that loads it ticks, drops the request and
+// keeps the seat.
+func TestTheTickRunsOnSavedStateWithARequestAndNoShiftBlock(t *testing.T) {
+	const ws = "test-policy-gone-saved"
+	path := filepath.Join(t.TempDir(), "marvel.bolt")
+	clock := newTestClock(listEpoch)
+
+	saved := &listFixture{t: t, store: api.NewStore(), clock: clock, teamKey: ws + "/squad"}
+	if err := saved.store.OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	role := maxAgeRole(t.TempDir())
+	createTeamFixture(t, saved.store, ws, "squad", []api.Role{role})
+	key := seedAsked(t, saved, ws, role.Name, api.ShiftRequest{Cause: api.HandoffCauseManual})
+	applyWithoutShift(t, saved, ws)
+	if err := saved.store.CloseBolt(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, _, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	if err := store.OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.CloseBolt() })
+	ctrl.now = clock.Now
+	f := &listFixture{t: t, store: store, ctrl: ctrl, clock: clock, ring: events.NewRing(0), teamKey: saved.teamKey}
+	ctrl.Events = f.ring
+	loaded, err := store.GetTeam(f.teamKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := loaded.ShiftRequests[key]; !ok || loaded.Roles[0].Shift != nil {
+		t.Fatalf("the saved state did not load as written: requests %+v, shift %+v", loaded.ShiftRequests, loaded.Roles[0].Shift)
+	}
+
+	got := tick(t, f)
+	if _, ok := got.ShiftRequests[key]; ok {
+		t.Fatalf("the request still stands: %+v", got.ShiftRequests[key])
+	}
+	if _, err := store.GetSession(key); err != nil {
+		t.Errorf("the seat did not survive the load: %v", err)
+	}
+	if n := f.count(events.KindShiftHoldReleased); n != 1 {
+		t.Errorf("%d hold-released events, want 1", n)
 	}
 }
