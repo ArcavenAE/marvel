@@ -1201,6 +1201,10 @@ records `team.shift-hold-released` with `reason` `seat-gone` or
 `policy-removed`. `marvel describe team` shows each pending request with when
 it was made and, once escalated, `escalated_at`.
 
+An apply that removes the role's whole shift block also drops a request you made
+with `marvel shift`, and one made to repair a bus credential. The event says so
+and names the `marvel shift` command to run.
+
 A seat that cannot write a file on the daemon host, such as one in a read-only
 sandbox, can hand off through the daemon instead. `marvel handoff put` reads the
 handoff text from stdin, and `marvel mcp handoff` serves the same call as an MCP
