@@ -8,15 +8,15 @@ import (
 	"time"
 )
 
-func revokable(t *testing.T, s *Store, name, token string) string {
+func revokable(t *testing.T, s *Store, token string) string {
 	t.Helper()
 	sess := &Session{
-		Name: name, Workspace: "ws", Team: "squad", Role: "worker",
+		Name: "a-0", Workspace: "ws", Team: "squad", Role: "worker",
 		State: SessionRunning, CreatedAt: time.Now().UTC(),
 		HeartbeatTokenHash: HashHeartbeatToken(token),
 	}
 	if err := s.CreateSession(sess); err != nil {
-		t.Fatalf("create %s: %v", name, err)
+		t.Fatalf("create the session: %v", err)
 	}
 	return sess.Key()
 }
@@ -32,7 +32,7 @@ func revoke(t *testing.T, s *Store, key, next string) Session {
 
 func TestRevokedTokenIsNamedRevokedOnEveryReportPath(t *testing.T) {
 	s := NewStore()
-	key := revokable(t, s, "a-0", "first")
+	key := revokable(t, s, "first")
 	revoke(t, s, key, "second")
 
 	_, beat := s.UpdateSessionHeartbeat(NewHeartbeatRequestWithToken(key, "first", 10, ""))
@@ -47,7 +47,7 @@ func TestRevokedTokenIsNamedRevokedOnEveryReportPath(t *testing.T) {
 
 func TestAnUnknownTokenIsStale(t *testing.T) {
 	s := NewStore()
-	key := revokable(t, s, "a-0", "first")
+	key := revokable(t, s, "first")
 
 	_, beat := s.UpdateSessionHeartbeat(NewHeartbeatRequestWithToken(key, "never-minted", 10, ""))
 	_, account := s.AuthenticateAccountReport(key, "never-minted")
@@ -67,7 +67,7 @@ func TestRevokedListSurvivesAStoreRoundTripAndCaps(t *testing.T) {
 	if err := s.CreateWorkspace(&Workspace{Name: "ws"}); err != nil {
 		t.Fatal(err)
 	}
-	key := revokable(t, s, "a-0", "token-0")
+	key := revokable(t, s, "token-0")
 	for i := 1; i <= MaxRevokedTokens+2; i++ {
 		revoke(t, s, key, fmt.Sprintf("token-%d", i))
 	}
