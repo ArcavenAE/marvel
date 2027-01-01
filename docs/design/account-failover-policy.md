@@ -204,6 +204,9 @@ What the executor adds to these steps:
 
 - It runs only where the cluster entry sets `failover_moves: true`, and only for a policy whose `scope.roles` names the roles.
 - A move does not start while a live seat of those roles records no login, or one that is not the home of `from`. The event names the role and the seat.
+- It does not start a move where a role declares no handoff or has no live seat, or where the target declares no login.
+- One move runs in a team at a time. Another shift or replacement in the team is waited for, for up to 15 minutes. A handoff is waited for for the role's window plus 30 minutes. Past either bound the move is a fault.
+- A stopped or faulted move that moved a role carries the commands that take it back.
 - No move starts when the before record cannot be written. An after record is written for a done, stopped or faulted move.
 - After a stopped move the scope cannot be narrowed to the roles not yet moved, because the override makes the evaluator take the whole scope to be on the target. The way back is `marvel failover clear`, then `marvel shift` for each moved role; the whole team is then on its first login and the move can be proposed again, after the cooldown.
 

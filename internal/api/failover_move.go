@@ -63,6 +63,10 @@ type FailoverMove struct {
 	ShiftedAt time.Time `json:"shifted_at,omitzero"`
 	Moved     []string  `json:"moved,omitempty"`
 	Failing   string    `json:"failing,omitempty"`
+	// AskedAt is when the role in hand was asked, and BlockedSince when
+	// another shift in the team was first seen in the way.
+	AskedAt      time.Time `json:"asked_at,omitzero"`
+	BlockedSince time.Time `json:"blocked_since,omitzero"`
 }
 
 // Key is the store key of the record.
@@ -415,8 +419,14 @@ func (s *Store) stoppedAdviceLocked(p Failover, err error) error {
 	if last == nil || last.State != FailoverMoveStopped || len(last.Moved) == 0 {
 		return err
 	}
-	shifts := make([]string, len(last.Moved))
-	for i, role := range last.Moved {
+	// A move that began off the primary left its waiting roles off it too, and
+	// clear takes that away from them.
+	back := last.Moved
+	if stored, ok := s.failovers[p.Key()]; ok && len(stored.Accounts) > 0 && last.From != stored.Accounts[0] {
+		back = last.Roles
+	}
+	shifts := make([]string, len(back))
+	for i, role := range back {
 		shifts[i] = fmt.Sprintf("marvel shift %s/%s --role %s", p.Workspace, last.Team, role)
 	}
 	return fmt.Errorf("%w; a move stopped after %s: run marvel failover clear %s, then %s; that puts the whole team back on its first login, and marvel can propose the move again",

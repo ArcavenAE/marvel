@@ -16,8 +16,8 @@ import (
 
 // The role step of a relogin move (aae-orc-4kpzt, design section 5.1): ask
 // every seat of a role for its handoff without shifting, report each written,
-// missing or waiting, then shift the role once all are written. Nothing calls
-// it yet; the executor does.
+// missing or waiting, then shift the role once all are written. The executor
+// in internal/daemon calls it.
 
 // failoverNotice leads the handoff ask of a move.
 const failoverNotice = "marvel is about to move this role to another login and restart this seat. Write your handoff"
