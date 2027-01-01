@@ -124,3 +124,9 @@ func TestTheClearHelpSaysItEndsAFaultAndRefusesARunningMove(t *testing.T) {
 		}
 	}
 }
+
+func TestTheClearHelpSaysItRefusesAnUnknownState(t *testing.T) {
+	if long := failoverCmd().Long; !strings.Contains(long, "does not know") {
+		t.Errorf("failover help does not say clear refuses an unknown state:\n%s", long)
+	}
+}

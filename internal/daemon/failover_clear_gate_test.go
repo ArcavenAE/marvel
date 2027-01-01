@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -77,5 +78,24 @@ func TestTheClearVerbAndAStartNeverBothSucceed(t *testing.T) {
 	}
 	if both != 0 || neither != 0 {
 		t.Errorf("of %d pairs, both succeeded %d times and neither %d times, want 0 and 0", pairs, both, neither)
+	}
+}
+
+// A refused clear says what a person does next.
+func TestARefusedClearNamesWhatToDo(t *testing.T) {
+	for state, want := range map[string]string{
+		api.FailoverMoveRunning: "run it again",
+	} {
+		d := failoverDaemon(t)
+		p := d.store.ListFailovers()[0]
+		if err := d.store.PutFailoverMove(&api.FailoverMove{
+			Workspace: p.Workspace, Policy: p.Name, Team: p.Team, Direction: api.FailoverDirectionFailover, From: "ultra-a", To: "ultra-b",
+			State: state, StartedAt: time.Now().UTC(), ResetAt: time.Now().Add(time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := d.handleFailoverClear(mustParams(t, daemonrpc.FailoverParams{Policy: p.Key()})).Error; !strings.Contains(got, want) {
+			t.Errorf("%s: clear says %q, want it to say %q", state, got, want)
+		}
 	}
 }

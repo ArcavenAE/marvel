@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -223,11 +224,14 @@ func TestTheScopesAccountIsFoundForEachRole(t *testing.T) {
 		return q
 	}
 	allowed(t, s, narrowed("helper"), "one", "three")
-	refused(t, s, narrowed("helper"), "two", "three", "on one")
+	refused(t, s, narrowed("helper"), "two", "three", "helper is on one")
 	allowed(t, s, narrowed("builder"), "two", "three")
-	refused(t, s, narrowed("builder"), "one", "three", "on two")
-	refused(t, s, p, "one", "three", "different accounts")
-	refused(t, s, p, "two", "three", "different accounts")
+	refused(t, s, narrowed("builder"), "one", "three", "builder is on two")
+	// Both roles: whichever `from` is given, one role is elsewhere, and the
+	// refusal names it and the way to drop a left-over override.
+	refused(t, s, p, "one", "three", "role builder is on two")
+	refused(t, s, p, "two", "three", "role helper is on one")
+	refused(t, s, p, "two", "three", "marvel failover clear demo/p")
 }
 
 // The override goes first. When the fault cannot then be ended it still blocks,
@@ -258,4 +262,82 @@ func TestAFaultThatCannotBeEndedStillBlocks(t *testing.T) {
 		t.Errorf("overrides after a reopen = %+v, want none", got)
 	}
 	refused(t, again, p, "one", "two", "ended in a fault")
+}
+
+// An apply that moves the policy to another team leaves the old override, which
+// says nothing of the new team's roles.
+func TestAnOverrideOfTheTeamThePolicyLeftDoesNotSayWhereItIsNow(t *testing.T) {
+	t.Parallel()
+	s, p := applied(t, movable+threeAccountPolicy)
+	putOverride(t, s, "p")
+	if err := s.CreateTeam(&Team{Workspace: "demo", Name: "beta", Roles: []Role{{
+		Name: "builder", Runtime: Runtime{Name: "claude", Command: "sleep"},
+		Shift: &ShiftPolicy{Handoff: "/h/{session}.md", HandoffMarker: "DONE"},
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	p.Team = "beta"
+	if err := s.PutFailover(&p); err != nil {
+		t.Fatal(err)
+	}
+	allowed(t, s, p, "one", "three")
+	refused(t, s, p, "two", "three", "is on one")
+}
+
+// An apply that widens the policy's roles leaves an override over fewer.
+func TestAnOverrideNarrowerThanTheWidenedPolicyIsNotTheWholeScope(t *testing.T) {
+	t.Parallel()
+	s, p := applied(t, twoRoles+threeAccountPolicy)
+	if err := s.PutFailoverOverride(&FailoverOverride{Workspace: "demo", Policy: "p", Team: "alpha", Roles: []string{"builder"}, From: "one", To: "two"}); err != nil {
+		t.Fatal(err)
+	}
+	p.Roles = []string{"builder", "helper"}
+	if err := s.PutFailover(&p); err != nil {
+		t.Fatal(err)
+	}
+	m := aMove(FailoverMoveRunning)
+	m.From, m.To = "two", "three"
+	if err := s.BeginFailoverMove(p, &m); err == nil || !strings.Contains(err.Error(), "helper is on one") {
+		t.Errorf("begin over both roles: err = %v, want a refusal saying helper is on one", err)
+	}
+	if got := s.ListFailoverMoves(); len(got) != 0 {
+		t.Errorf("records = %+v, want none", got)
+	}
+}
+
+// One seat of several on the target is said by name, with what to do.
+func TestTheSeatAlreadyOnTheTargetIsNamedWithTheNextStep(t *testing.T) {
+	t.Parallel()
+	s, p := applied(t, movable+movePolicy)
+	seat := &Session{Workspace: "demo", Team: "alpha", Role: "builder", Name: "builder-g1-1", State: SessionRunning}
+	if err := seat.SetHome(HomeFromAccount, "/logins/two"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateSession(seat); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, s, p, "one", "two", "seat builder-g1-1")
+	refused(t, s, p, "one", "two", "marvel shift demo/alpha --role builder")
+}
+
+// These two pass before the fixes; they pin what a start records.
+func TestAStartRecordsAFailbackAndTheStoredRoles(t *testing.T) {
+	t.Parallel()
+	s, p := applied(t, twoRoles+movePolicy)
+	p.Roles = []string{"builder"}
+	if err := s.PutFailover(&p); err != nil {
+		t.Fatal(err)
+	}
+	putOverride(t, s, "p")
+	whole := p
+	whole.Roles = nil
+	m := aMove(FailoverMoveRunning)
+	m.From, m.To, m.ResetAt = "two", "one", time.Time{}
+	if err := s.BeginFailoverMove(whole, &m); err != nil {
+		t.Fatalf("begin the failback: %v", err)
+	}
+	got := s.ListFailoverMoves()
+	if len(got) != 1 || got[0].Direction != FailoverDirectionFailback || !slices.Equal(got[0].Roles, []string{"builder"}) {
+		t.Errorf("records = %+v, want one failback over builder", got)
+	}
 }
