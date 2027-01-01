@@ -72,10 +72,15 @@ func preflightTable(program, timeout string) string {
 	return table
 }
 
-// tried asks for the builder until its check has answered.
+// loadedStartLimit is the limit for a check whose test is not about the limit:
+// on a loaded host a real start can take more than 5 s (aae-orc-fhx11).
+const loadedStartLimit = "30s"
+
+// tried asks for the builder until its check has answered. It waits longer than
+// loadedStartLimit, so the check's own limit is what ends a slow one.
 func tried(t *testing.T, mgr *Manager) error {
 	t.Helper()
-	deadline := time.Now().Add(8 * time.Second)
+	deadline := time.Now().Add(45 * time.Second)
 	for {
 		err := mgr.Create(builderSession())
 		if err == nil || !strings.Contains(err.Error(), checking) || time.Now().After(deadline) {

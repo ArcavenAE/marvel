@@ -35,6 +35,7 @@ func secretRig(t *testing.T, src SeatSecretSource) (*sandboxRig, string) {
 	r.mgr.SeatSecrets = src
 	r.mgr.SeatSecretDir = dir
 	r.mgr.SeatSecretWait = 5 * time.Second
+	finishHandOvers(t, dir)
 	return r, dir
 }
 
