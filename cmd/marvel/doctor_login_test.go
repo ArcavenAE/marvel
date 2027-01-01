@@ -198,9 +198,10 @@ func TestDoctorLoginAnswerPrintedDuringTheKillIsATimeout(t *testing.T) {
 			return oldKill(pid)
 		}
 		_ = syscall.Kill(child, syscall.SIGKILL)
+		// doctor waits on the leader while this runs, so once it has exited its
+		// pid is gone.
 		for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-			state, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
-			if err != nil || strings.HasPrefix(strings.TrimSpace(string(state)), "Z") {
+			if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
 				return oldKill(pid)
 			}
 		}
