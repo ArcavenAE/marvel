@@ -89,6 +89,10 @@ func (s *Store) ListFailoverOverrides() []FailoverOverride {
 func (s *Store) ClearFailoverOverride(workspace, policy string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.clearOverrideLocked(workspace, policy)
+}
+
+func (s *Store) clearOverrideLocked(workspace, policy string) (bool, error) {
 	key := FailoverOverride{Workspace: workspace, Policy: policy}.Key()
 	if _, ok := s.failoverOverrides[key]; !ok {
 		return false, nil
