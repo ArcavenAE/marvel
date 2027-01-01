@@ -254,3 +254,32 @@ func TestAListedMoveIsACopyOfTheStoredOne(t *testing.T) {
 		t.Errorf("moves after a reopen = %+v, want one over builder", got)
 	}
 }
+
+// A running record replaces only a running one, so a finished move is not
+// opened again under its own key.
+func TestARunningRecordReplacesOnlyARunningOne(t *testing.T) {
+	t.Parallel()
+	for _, state := range []string{FailoverMoveDone, FailoverMoveStopped, FailoverMoveRunning} {
+		s, _ := applied(t, movable+movePolicy)
+		m := FailoverMove{Workspace: "demo", Policy: "p", From: "one", To: "two", State: state, StartedAt: time.Now().UTC(), ResetAt: time.Now().Add(time.Hour)}
+		if err := s.PutFailoverMove(&m); err != nil {
+			t.Fatal(err)
+		}
+		again := m
+		again.State, again.Detail = FailoverMoveRunning, "again"
+		err := s.PutFailoverMove(&again)
+		got := s.ListFailoverMoves()
+		if state == FailoverMoveRunning {
+			if err != nil || len(got) != 1 || got[0].Detail != "again" {
+				t.Errorf("running over running: err = %v, moves = %+v, want it replaced", err, got)
+			}
+			continue
+		}
+		if err == nil {
+			t.Errorf("%s: a running record replaced it", state)
+		}
+		if len(got) != 1 || got[0].State != state || got[0].Detail != "" {
+			t.Errorf("%s: moves = %+v, want the stored record unchanged", state, got)
+		}
+	}
+}
