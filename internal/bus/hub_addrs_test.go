@@ -53,6 +53,8 @@ func newSigner(t *testing.T) ssh.Signer {
 	return s
 }
 
+// The hub advertises only the configured address. A broker learns what its hub
+// advertises and would otherwise return to ::1 by itself, with no reload.
 func newHubRig(t *testing.T) *hubRig {
 	t.Helper()
 	ns := requiretool.Path(t, "nats-server")
@@ -70,7 +72,7 @@ func newHubRig(t *testing.T) *hubRig {
 	r.dir, r.runDir = filepath.Join(root, "state", "nats"), root
 	markStarted(net.JoinHostPort("::1", strconv.Itoa(r.sshPort)))
 	conf := filepath.Join(t.TempDir(), "hub.conf")
-	if err := os.WriteFile(conf, []byte(fmt.Sprintf("listen: \"127.0.0.1:%d\"\nleafnodes { listen: \"[::1]:%d\" }\nauthorization { users: [ { nkey: %s } ] }\n", ports[2], r.leafPort, pub)), 0o600); err != nil {
+	if err := os.WriteFile(conf, []byte(fmt.Sprintf("listen: \"127.0.0.1:%d\"\nleafnodes { listen: \"[::1]:%d\", advertise: \"127.0.0.1:%d\" }\nauthorization { users: [ { nkey: %s } ] }\n", ports[2], r.leafPort, r.leafPort, pub)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	startNats(t, ns, conf, nil)
