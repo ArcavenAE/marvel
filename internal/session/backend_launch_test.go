@@ -44,6 +44,8 @@ func TestBackendBehindShellTextIsRefused(t *testing.T) {
 		"and":             {"claude && true", nil, true},
 		"redirect":        {"claude > out.log", nil, true},
 		"bare dashes":     {"claude", []string{"--"}, true},
+		"line break":      {"claude\ntrue", nil, true},
+		"background":      {"claude &", nil, true},
 		"home path":       {"$HOME/bin/claude", nil, false},
 		"quoted bar":      {"claude --append-system-prompt 'a | b; c # d'", nil, false},
 		"substitution":    {"$(which claude | head -1)", nil, false},
@@ -220,6 +222,76 @@ func TestTheLaunchKeepsTheAccountItWasPlannedUnder(t *testing.T) {
 			}
 			if !strings.Contains(buf.String(), "with account acct-b it resolves to default") {
 				t.Errorf("log %q does not name the account and backend of the launch", buf.String())
+			}
+		})
+	}
+}
+
+// An override put after the launch was planned is not in the pane, so neither
+// the file nor the log follows it.
+func TestAnOverridePutAfterThePlanChangesNothing(t *testing.T) {
+	mgr := backendManager(t)
+	if err := mgr.store.PutAccount(&api.Account{Name: "acct-b", Harness: "claude", Metered: true, Env: map[string]string{
+		"CLAUDE_CODE_USE_BEDROCK": "0", "AWS_PROFILE": "later",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	sess := sessionFor("worker", "claude")
+	sess.Runtime.Backend = "bedrock"
+	plan := mgr.planLaunch(sess)
+	putOverride(t, mgr)
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	_, err := mgr.applyBackendOverlay(sess, &plan)
+	log.SetOutput(os.Stderr)
+	if err != nil {
+		t.Fatalf("applyBackendOverlay: %v", err)
+	}
+	env := passedFileEnv(t, sess)
+	if env["CLAUDE_CODE_USE_BEDROCK"] != "1" || env["AWS_PROFILE"] != nil || plan.env["AWS_PROFILE"] != "" {
+		t.Errorf("file env = %v, pane profile %q, want the role's backend and no account value", env, plan.env["AWS_PROFILE"])
+	}
+	if strings.Contains(buf.String(), "declares backend") {
+		t.Errorf("log %q names a move the launch did not make", buf.String())
+	}
+}
+
+// Skipping a launching backend seat skips nothing else: a launching seat with
+// no backend and a running seat with one both take a policy edit.
+func TestAPolicyEditStillReachesTheOtherSeats(t *testing.T) {
+	for name, tc := range map[string]struct {
+		backend string
+		state   api.SessionState
+	}{
+		"launching, no backend": {"", api.SessionPending},
+		"running, backend":      {"bedrock", api.SessionRunning},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mgr := backendPolicy(t, map[string]any{"KEEP": "before"})
+			sess := sessionFor("worker", "claude")
+			sess.Runtime.Backend = tc.backend
+			plan := mgr.planLaunch(sess)
+			if _, err := mgr.applyBackendOverlay(sess, &plan); err != nil {
+				t.Fatalf("applyBackendOverlay: %v", err)
+			}
+			sess.State = tc.state
+			if err := mgr.store.CreateSession(sess); err != nil {
+				t.Fatalf("store session: %v", err)
+			}
+			if err := mgr.store.UpdatePolicy("acme/p", func(p *api.Policy) error {
+				p.Settings = map[string]any{"env": map[string]any{"KEEP": "after"}}
+				return nil
+			}); err != nil {
+				t.Fatalf("edit the policy: %v", err)
+			}
+			mgr.Reproject()
+			env := passedFileEnv(t, sess)
+			if env["KEEP"] != "after" {
+				t.Errorf("env = %v, want the edited policy", env)
+			}
+			if tc.backend != "" && env["CLAUDE_CODE_USE_BEDROCK"] != "1" {
+				t.Errorf("env = %v, want the backend kept", env)
 			}
 		})
 	}

@@ -93,11 +93,11 @@ func (m *Manager) applyBackendOverlay(sess *api.Session, plan *launchPlan) (map[
 	if m.containerSeat(sess) {
 		return nil, fmt.Errorf("backend %s: a seat in a container placement cannot read the settings file that selects it; remove the backend or the container placement", sess.Runtime.Backend)
 	}
-	settings, err := m.launchOverlay(sess, plan.env)
+	settings, err := m.launchOverlay(sess, plan)
 	if err != nil {
 		return nil, err
 	}
-	m.logMovedBackend(sess, settings)
+	m.logMovedBackend(sess, plan.accountName, settings)
 	path := m.backendOverlayPath(sess.Key())
 	if m.BackendOverlayDir != "" {
 		if why := m.requirePrivateDir(m.BackendOverlayDir); why != "" {
@@ -156,6 +156,43 @@ func runsShellCommand(words []string) bool {
 	return false
 }
 
+// hasShellSyntax reports whether command holds shell syntax that would keep
+// flags appended to it from reaching the program: an unquoted operator,
+// redirect, line break or comment. Quoted text, variables and command
+// substitutions are left alone.
+func hasShellSyntax(command string) bool {
+	var quote byte
+	depth := 0
+	for i := 0; i < len(command); i++ {
+		c := command[i]
+		switch {
+		case c == '\\' && quote != '\'':
+			i++
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"' || c == '`':
+			quote = c
+		case c == '$' && i+1 < len(command) && command[i+1] == '(':
+			depth++
+			i++
+		case depth > 0:
+			switch c {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			}
+		case strings.IndexByte("|;&<>\n", c) >= 0:
+			return true
+		case c == '#' && (i == 0 || command[i-1] == ' ' || command[i-1] == '\t'):
+			return true
+		}
+	}
+	return false
+}
+
 // containerSeat reports whether the session is placed in a container, where the
 // directories the settings files live in are not mounted.
 func (m *Manager) containerSeat(sess *api.Session) bool {
@@ -173,14 +210,12 @@ func (m *Manager) containerSeat(sess *api.Session) bool {
 // launchOverlay builds the overlay of a launch so that it agrees with the pane
 // for every key a failover account set: the account's value is laid over the
 // role's, and over the overlay's own pins, since the file outranks the pane.
-func (m *Manager) launchOverlay(sess *api.Session, pane map[string]string) (map[string]any, error) {
+func (m *Manager) launchOverlay(sess *api.Session, plan *launchPlan) (map[string]any, error) {
 	account := map[string]string{}
-	if m.store != nil {
-		for k := range m.store.AccountEnvForSeat(sess.Workspace, sess.Team, sess.Role) {
-			// A key the account env was refused is not in the pane.
-			if v, ok := pane[k]; ok {
-				account[k] = v
-			}
+	for k := range plan.account {
+		// A key the account env was refused is not in the pane.
+		if v, ok := plan.env[k]; ok {
+			account[k] = v
 		}
 	}
 	with := *sess
@@ -227,11 +262,7 @@ func selectsBackend(env map[string]string) bool {
 // logMovedBackend says in one line that a failover account leaves the seat on
 // another backend than its role declares. That is allowed, an account overrides
 // a role, but not in silence. It names no value from the account env.
-func (m *Manager) logMovedBackend(sess *api.Session, settings map[string]any) {
-	if m.store == nil {
-		return
-	}
-	account := m.store.AccountNameForSeat(sess.Workspace, sess.Team, sess.Role)
+func (m *Manager) logMovedBackend(sess *api.Session, account string, settings map[string]any) {
 	declared := api.Backend(sess.Runtime.Backend)
 	resolved := api.ClassifySettingsBackend(settings)
 	if account == "" || api.BackendMatches(declared, resolved) {
@@ -261,6 +292,12 @@ func layOverFile(path string, overlay map[string]any) error {
 func (m *Manager) passedSettings(sess *api.Session, command string) (string, error) {
 	if command == "" {
 		return "", nil
+	}
+	if hasShellSyntax(sess.Runtime.Command) {
+		return "", fmt.Errorf("backend %s: the role's command is shell text, which can take away the --settings marvel appends; run claude or forestage alone", sess.Runtime.Backend)
+	}
+	if sess.Runtime.Name == "claude" && slices.Contains(sess.Runtime.Args, "--") {
+		return "", fmt.Errorf("backend %s: the role's args hold a bare --, after which claude reads --settings as prompt text; remove it", sess.Runtime.Backend)
 	}
 	own := slices.Clone(sess.Runtime.Args)
 	for _, word := range strings.Fields(sess.Runtime.Command) {
@@ -365,7 +402,7 @@ func (m *Manager) VerifyBackend(sess api.Session) api.BackendVerification {
 	// started without --settings (before marvel passed the backend that way).
 	if m.ProjectionDir != "" && api.BackendOverlayWarranted(in.Intended) &&
 		sess.BackendOverlayPath != "" && !strings.HasSuffix(sess.BackendOverlayPath, ".settings.json") {
-		v.Problems = append(v.Problems, "the harness was not passed the file that selects this backend; restart the seat")
+		v.Problems = append(v.Problems, "it cannot be shown for a seat started before this change that the harness was passed the file that selects this backend; restart the seat to be sure")
 		v.OK = false
 	}
 	if readErr != nil {
@@ -390,6 +427,11 @@ func readBackendOverlay(path string) (map[string]any, error) {
 	if err := json.Unmarshal(data, &settings); err != nil {
 		return nil, fmt.Errorf("parse backend overlay %s: %w", path, err)
 	}
+	// JSON null decodes without an error into a nil map, which cannot be merged
+	// into.
+	if settings == nil {
+		return nil, fmt.Errorf("parse backend overlay %s: not a JSON object", path)
+	}
 	return settings, nil
 }
 
@@ -407,7 +449,9 @@ func (m *Manager) sweepBackendOverlay(sess api.Session) {
 	m.sweepLaunchFiles(sess.Key())
 	paths := []string{sess.BackendOverlayPath}
 	// The overlay itself, when the record names the projected file it was
-	// merged into or nothing at all.
+	// merged into or nothing at all. Its path is not recorded then, so it is
+	// computed from the current BackendOverlayDir: if that moved since the
+	// launch, the old <session>.json stays behind.
 	if m.BackendOverlayDir != "" && (sess.BackendOverlayPath == "" || strings.HasSuffix(sess.BackendOverlayPath, ".settings.json")) {
 		paths = append(paths, m.backendOverlayPath(sess.Key()))
 	}

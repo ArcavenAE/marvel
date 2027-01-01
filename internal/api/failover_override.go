@@ -109,32 +109,18 @@ func (o *FailoverOverride) covers(workspace, team, role string) bool {
 }
 
 // AccountEnvForSeat is the env of the account a seat's role is overridden onto,
-// or nil when no override covers the seat or the account declares no env. When
-// two overrides cover one seat, the one with the lower key wins; scopes do not
-// overlap within a manifest source, so this only orders a rare cross-source case.
+// or nil when no override covers the seat or the account declares no env.
 func (s *Store) AccountEnvForSeat(workspace, team, role string) map[string]string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	keys := make([]string, 0, len(s.failoverOverrides))
-	for k, o := range s.failoverOverrides {
-		if o.covers(workspace, team, role) {
-			keys = append(keys, k)
-		}
-	}
-	if len(keys) == 0 {
-		return nil
-	}
-	sort.Strings(keys)
-	a, ok := s.accounts[s.failoverOverrides[keys[0]].To]
-	if !ok {
-		return nil
-	}
-	return maps.Clone(a.Env)
+	_, env := s.AccountForSeat(workspace, team, role)
+	return env
 }
 
-// AccountNameForSeat is the name of the account whose env AccountEnvForSeat
-// gives for the seat, or "" when no override covers it.
-func (s *Store) AccountNameForSeat(workspace, team, role string) string {
+// AccountForSeat is the name and env of the account a seat's role is overridden
+// onto, read together so the two always describe the same account. Both are
+// empty when no override covers the seat. When two overrides cover one seat, the
+// one with the lower key wins; scopes do not overlap within a manifest source,
+// so this only orders a rare cross-source case.
+func (s *Store) AccountForSeat(workspace, team, role string) (string, map[string]string) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	first, name := "", ""
@@ -143,7 +129,11 @@ func (s *Store) AccountNameForSeat(workspace, team, role string) string {
 			first, name = k, o.To
 		}
 	}
-	return name
+	a, ok := s.accounts[name]
+	if !ok {
+		return name, nil
+	}
+	return name, maps.Clone(a.Env)
 }
 
 // HoldFailover stores a hold and reports whether it was new. A hold already
