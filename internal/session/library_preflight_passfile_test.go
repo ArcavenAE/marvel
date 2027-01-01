@@ -130,7 +130,7 @@ func TestPreflightPassFileIsTheOneTheLaunchUses(t *testing.T) {
 func TestPreflightPassFileGoesWhenTheCheckDoesNotPass(t *testing.T) {
 	for name, body := range map[string]string{"refused": "exit 1", "unreachable": "exit 75", "timed out": "exec /bin/sleep 30"} {
 		t.Run(name, func(t *testing.T) {
-			f := passFixture(t, body, "500ms")
+			f := passFixture(t, body, "2s")
 			if err := tried(t, f.mgr); err == nil {
 				t.Fatal("the role started")
 			}

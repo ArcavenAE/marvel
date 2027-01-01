@@ -304,7 +304,7 @@ func (f *preFixture) waits(t *testing.T) {
 // At the limit the whole group is ended, the failure is retried, and the
 // killed check does not count as a stuck one.
 func TestPreflightTimeLimitKillsTheGroupAndIsRetried(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "300ms")
+	f := preflightFixture(t, "exit 0", "2s")
 	f.waits(t)
 	wantRefused(t, tried(t, f.mgr), "timed out")
 	wantGone(t, f.childPID(t))

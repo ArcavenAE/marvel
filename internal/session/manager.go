@@ -46,6 +46,9 @@ type Manager struct {
 	failures settingsFileFailures
 	// Clock is the time source for refusal bookkeeping; nil means time.Now.
 	Clock func() time.Time
+	// PreflightHook, when set, is told of each ExpirePasses and StopChecks,
+	// so the daemon's and the controller's calls can be checked.
+	PreflightHook func(call string)
 	// BearerReader says whether a bearer variable is set in the tmux
 	// environment a session's pane inherits; nil means the driver. A test sets
 	// it to make tmux unable to answer.

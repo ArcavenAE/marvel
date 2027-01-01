@@ -19,9 +19,15 @@ type CheckHost interface {
 
 // StopChecks ends every pre-flight check still running, so none outlives the
 // daemon that holds its time limit.
-func (m *Manager) StopChecks() {}
+func (m *Manager) StopChecks() { m.preflightCalled("stop") }
 
 // ExpirePasses drops every passing check nobody used within libraryPassFresh,
 // with the password file written for it. It reads the manager's clock; the
 // reconcile loop calls it.
-func (m *Manager) ExpirePasses() {}
+func (m *Manager) ExpirePasses() { m.preflightCalled("expire") }
+
+func (m *Manager) preflightCalled(call string) {
+	if m.PreflightHook != nil {
+		m.PreflightHook(call)
+	}
+}
