@@ -290,35 +290,40 @@ func postureSetter(s api.PostureSource) string {
 	return "set by: not recorded"
 }
 
-// resumeOnBootCondition is the setting as it reads now, and the level it comes
-// from. It says nothing about what the last boot decided.
+// resumeOnBootCondition is the team's own setting as it reads now, the level it
+// comes from, and which roles differ from it. Status is True only when every
+// role resumes. It says nothing about what the last boot decided.
 func resumeOnBootCondition(t api.Team, cluster *config.Cluster) roleCondition {
 	clusterOn := cluster.ResumeOnBootEnabled()
-	from := "the default"
-	var perRole []string
+	teamOn, from := true, "the default"
 	switch {
 	case !clusterOn:
+		teamOn, from = false, "the cluster"
+	case t.ResumeOnBoot != nil:
+		teamOn, from = *t.ResumeOnBoot, "the team"
+	case cluster != nil && cluster.ResumeOnBoot != nil:
 		from = "the cluster"
-	default:
-		if t.ResumeOnBoot != nil {
-			from = "the team"
-		} else if cluster != nil && cluster.ResumeOnBoot != nil {
-			from = "the cluster"
-		}
-		for _, r := range t.Roles {
-			if r.ResumeOnBoot != nil {
-				perRole = append(perRole, r.Name+" "+onOff(*r.ResumeOnBoot))
-			}
+	}
+	var resume, stay []string
+	for i := range t.Roles {
+		if t.RoleResumesOnBoot(&t.Roles[i], clusterOn) {
+			resume = append(resume, t.Roles[i].Name)
+		} else {
+			stay = append(stay, t.Roles[i].Name)
 		}
 	}
-	on := t.ResumesOnBoot(clusterOn)
-	status := "False"
-	if on {
-		status = "True"
+	status := "True"
+	if len(stay) > 0 || (len(t.Roles) == 0 && !teamOn) {
+		status = "False"
 	}
-	msg := onOff(on) + ", from " + from
-	if len(perRole) > 0 {
-		msg += ", set per role: " + strings.Join(perRole, ", ")
+	msg := onOff(teamOn) + ", from " + from
+	if (teamOn && len(stay) > 0) || (!teamOn && len(resume) > 0) {
+		if len(resume) > 0 {
+			msg += "; resumes: " + strings.Join(resume, ", ")
+		}
+		if len(stay) > 0 {
+			msg += "; does not resume: " + strings.Join(stay, ", ")
+		}
 	}
 	return roleCondition{Type: "ResumeOnBoot", Status: status, Message: msg + "; applies at the next boot"}
 }
