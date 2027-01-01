@@ -89,8 +89,8 @@ func (w *watchdog) record(now time.Time, s api.Session) blocked.Reading {
 			w.rec[key] = f
 		}
 	}
-	// A new or shorter file is read from its start, and nothing read from the
-	// old one is kept.
+	// A new or shorter file is read from its start, and the follower keeps
+	// nothing it read from the old one.
 	if !os.SameFile(f.file, info) || info.Size() < f.size {
 		*f = *newRecordFollow(f.path, info)
 	}
@@ -109,7 +109,11 @@ func (w *watchdog) record(now time.Time, s api.Session) blocked.Reading {
 		}
 	}
 	if f.cause == nil {
-		out.Op = blocked.Clear
+		// A record not read to its end yet says nothing about the cause that
+		// stands.
+		if f.caughtUp {
+			out.Op = blocked.Clear
+		}
 		return out
 	}
 	out.Op, out.Cause = blocked.Set, api.BlockedCause{
