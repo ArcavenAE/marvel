@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/config"
+	"github.com/arcavenae/marvel/internal/daemonrpc"
 )
 
 // teamDescription is describe team's result: the stored team, with its
@@ -160,6 +162,7 @@ func (d *Daemon) describeTeam(key string) (teamDescription, error) {
 	out.Conditions = append(out.Conditions, d.exposureConditions(t)...)
 	out.Conditions = append(out.Conditions, scheduleRefusedConditions(t)...)
 	out.Conditions = append(out.Conditions, d.spawnLogConditions(t)...)
+	out.Conditions = append(out.Conditions, d.postureConditions(t)...)
 	now := time.Now()
 	for _, key := range slices.Sorted(maps.Keys(t.ShiftRequests)) {
 		req := t.ShiftRequests[key]
@@ -242,6 +245,116 @@ func (d *Daemon) joinScheduleStatus(t api.Team, role api.Role) (scheduleDescript
 		})
 	}
 	return s, st, true
+}
+
+// postureConditions say why a team is not running all it declares after a
+// reboot: held, or roles withheld at boot, and the resume-on-boot setting. A
+// converging team with nothing withheld and the setting on gets none.
+func (d *Daemon) postureConditions(t api.Team) []roleCondition {
+	lift := d.liftCommand(t)
+	var out []roleCondition
+	held := t.Posture() == api.PostureHold
+	if held {
+		since := "since: not recorded"
+		if !t.PostureSetAt.IsZero() {
+			since = "since " + t.PostureSetAt.UTC().Format(time.RFC3339)
+		}
+		out = append(out, roleCondition{
+			Type: "Held", Status: "True", Since: t.PostureSetAt,
+			Message: "with no live seat, nothing starts; " + postureSetter(t.PostureSource) + ", " + since + "; " + lift + " lifts it",
+		})
+	}
+	for _, role := range t.BootWithheld {
+		out = append(out, roleCondition{
+			Role: role, Type: "WithheldAtBoot", Status: "True",
+			Message: "a resume on boot left this role out; " + lift + " releases it",
+		})
+	}
+	resume := resumeOnBootCondition(t, d.bootCluster)
+	if held || len(t.BootWithheld) > 0 || resume.Status == "False" {
+		out = append(out, resume)
+	}
+	return out
+}
+
+// liftCommand is what an operator runs to end a team's hold or release its
+// withheld roles. Converge refuses a hibernated team, which takes wake. A
+// daemon that started suspended refuses both until resume, and this asks the
+// same state the refusal does.
+func (d *Daemon) liftCommand(t api.Team) string {
+	verb, method := "converge", daemonrpc.MethodConverge
+	if t.Hibernate != nil && t.Hibernate.State == api.HibernateHibernated {
+		verb, method = "wake", daemonrpc.MethodTeamWake
+	}
+	lift := "`marvel " + verb + " " + t.Key() + "`"
+	if d.suspendHeld.Load() && !startingAllows(daemonrpc.Request{Method: method}) {
+		lift = "`marvel resume`, then " + lift
+	}
+	return lift
+}
+
+// postureSetter names the writer of a posture. A value it does not know is not
+// guessed at.
+func postureSetter(s api.PostureSource) string {
+	switch s {
+	case api.PostureSourceOperator:
+		return "set by an operator command"
+	case api.PostureSourceStart:
+		return "set by the daemon at start"
+	case api.PostureSourceBoot:
+		return "set by resume on boot"
+	}
+	return "set by: not recorded"
+}
+
+// resumeOnBootCondition is the team's own setting as it reads now, the level it
+// comes from, and which roles differ from it. Status is True only when every
+// role resumes. It says nothing about what the last boot decided.
+func resumeOnBootCondition(t api.Team, cluster *config.Cluster) roleCondition {
+	clusterOn := cluster.ResumeOnBootEnabled()
+	teamOn, from := true, "the default"
+	switch {
+	case !clusterOn:
+		teamOn, from = false, "the cluster"
+	case t.ResumeOnBoot != nil:
+		teamOn, from = *t.ResumeOnBoot, "the team"
+	case cluster != nil && cluster.ResumeOnBoot != nil:
+		from = "the cluster"
+	}
+	var resume, stay []string
+	for i := range t.Roles {
+		if t.RoleResumesOnBoot(&t.Roles[i], clusterOn) {
+			resume = append(resume, t.Roles[i].Name)
+		} else {
+			stay = append(stay, t.Roles[i].Name)
+		}
+	}
+	status := "True"
+	if len(stay) > 0 || len(t.Roles) == 0 {
+		status = "False"
+	}
+	msg := onOff(teamOn) + ", from " + from
+	if (teamOn && len(stay) > 0) || (!teamOn && len(resume) > 0) {
+		if len(resume) > 0 {
+			msg += "; on for: " + strings.Join(resume, ", ")
+		}
+		if len(stay) > 0 {
+			msg += "; off for: " + strings.Join(stay, ", ")
+		}
+	}
+	if len(t.Roles) == 0 {
+		msg += "; no roles, so nothing resumes"
+	}
+	msg += "; this is the setting only: a team held by an operator, hibernated or not recently running stays held" +
+		"; the cluster value is the one read at daemon start"
+	return roleCondition{Type: "ResumeOnBoot", Status: status, Message: msg}
+}
+
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
 }
 
 // scheduleRefusedConditions names each stored scheduled role that is held
