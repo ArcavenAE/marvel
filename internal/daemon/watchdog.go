@@ -41,8 +41,8 @@ const rollupSeats = 3
 
 // watchdog classifies a quiet pane as logged-out and surfaces it. It never
 // sends a key itself, injects text, restarts a session, or changes State or
-// HealthState: its store writes are Session.HarnessState and the screen's part
-// of Session.Blocked (test 10 pins it).
+// HealthState: its store writes are Session.HarnessState and the screen's and
+// the session record's parts of Session.Blocked (test 10 pins it).
 // The one key that follows from it is the answer to the development-channels
 // consent prompt of the director channel, sent by internal/devchan through the
 // inventoried sender in devchan.go.
@@ -101,6 +101,9 @@ type watchdog struct {
 	// tx holds, per session key, where the transcript reader left off.
 	tx map[string]*transcriptTail
 
+	// rec holds, per session key, the session-record follower's place.
+	rec map[string]*recordFollow
+
 	// uncovered holds, per "<harness>/<version>", how many examined sessions
 	// were on that uncovered version at the last pass. A key is present while
 	// the set is non-empty and gone when it empties, so a count change alone is
@@ -134,6 +137,7 @@ func newWatchdog(store *api.Store, ring *events.Ring, sets []panestate.Pattern, 
 		lastCapture: map[string]time.Time{}, rolled: map[string]string{}, failed: map[string]bool{},
 		uncovered: map[string]int{},
 		tailRead:  readTranscriptTail, tx: map[string]*transcriptTail{},
+		rec: map[string]*recordFollow{},
 	}
 }
 
@@ -291,11 +295,16 @@ func (w *watchdog) Once() {
 		seen[key] = true
 		screen := blocked.Reading{Source: api.BlockedFromScreen}
 		w.visit(now, s, &screen)
-		w.applyScreen(key, screen)
+		w.applyReadings(key, screen, w.record(now, s))
 	}
 	for k := range w.lastCapture {
 		if !seen[k] {
 			delete(w.lastCapture, k)
+		}
+	}
+	for k := range w.rec {
+		if !seen[k] {
+			delete(w.rec, k)
 		}
 	}
 	if w.answer != nil {
@@ -305,9 +314,10 @@ func (w *watchdog) Once() {
 	w.rollup(now)
 }
 
-// applyScreen records what the pass read for the blocked record. The screen's
-// cause lasts no longer than the parked mark, whatever ended it.
-func (w *watchdog) applyScreen(key string, screen blocked.Reading) {
+// applyReadings records what the pass read for the blocked record, both
+// sources at once, so that a pass that finds both announces one block. The
+// screen's cause lasts no longer than the parked mark, whatever ended it.
+func (w *watchdog) applyReadings(key string, screen, record blocked.Reading) {
 	s, err := w.store.GetSession(key)
 	if err != nil {
 		return
@@ -315,7 +325,7 @@ func (w *watchdog) applyScreen(key string, screen blocked.Reading) {
 	if hs := s.HarnessState; screen.Op == blocked.Keep && (hs == nil || hs.State != api.HarnessStateParked) {
 		screen.Op = blocked.Clear
 	}
-	blocked.Apply(w.store, w.ring, key, screen)
+	blocked.Apply(w.store, w.ring, key, screen, record)
 }
 
 // parkedCovered reports whether a passing parked pattern covers the version. A
@@ -348,6 +358,9 @@ func (w *watchdog) visit(now time.Time, s api.Session, screen *blocked.Reading) 
 		w.clear(s, "session ended")
 		delete(w.lastCapture, key)
 		delete(w.tx, key)
+		// An ended seat has no screen to read, so it reads not measurable.
+		fed := false
+		screen.Fed = &fed
 		return
 	}
 	// The transcript source reads before the quiet gate and before the did-work

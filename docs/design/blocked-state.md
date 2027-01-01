@@ -128,6 +128,7 @@ For each feeder, with a fake harness or a saved stream:
 - **A stall with no refusal,** such as a hung model call or a loop. That is idle detection.
 - **A refusal the harness does not name.** A sandbox or file-permission error is an ordinary failed command.
 - **The column.** It shows the cause, or `-` when a measurable seat has none, or `n/m` when no source is measurable for the seat. When only some are, it shows the cause or `-`, and `marvel describe` lists each source as fed or not measurable.
+- **A new record file.** `/clear` in Claude Code starts one, and marvel keeps the session id it launched with, so the follower reads the old file and a refusal standing there stays.
 - **A change of the fixed sentence** in a Claude Code release. The follower then finds no refusals and says nothing.
 - **It stays a reading.** A count of refusals is not a pass or fail condition for a check or a merge.
 
