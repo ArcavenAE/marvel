@@ -7,7 +7,7 @@ import "time"
 type LoginInput struct {
 	// Code is why there is no reading. It is "" when there is one.
 	Code string
-	// State is ok, expiring or lapsed.
+	// State is logged-in, expiring or lapsed.
 	State string
 	// ReadAt is the last read that gave a reading.
 	ReadAt time.Time
@@ -29,9 +29,32 @@ const (
 	ReasonLoginUnreadable = "login-unreadable"
 )
 
-// ReasonTmuxUnread marks a pane cell whose tmux listing failed.
-const ReasonTmuxUnread = "tmux-unread"
+// sourceLogin is the source of a login reading: the harness's own login status.
+const sourceLogin = "login-status"
 
-// PaneValidFor is how long one pane listing holds
-// (docs/design/seat-register.md section 5).
-const PaneValidFor = 30 * time.Second
+// loginCell is the login reading, fresh for LoginValidFor after the read, and
+// no longer than the login's expiry or the start of a run of failed reads. A
+// lapsed login's expiry is behind it and does not end the reading.
+func loginCell(in LoginInput) Cell {
+	if in.Code != "" {
+		return Cell{Source: in.Code}
+	}
+	c := heldCell(in.State, in.ReadAt, sourceLogin)
+	if c.Value == "" {
+		return c
+	}
+	c.ValidUntil = in.ReadAt.Add(LoginValidFor)
+	ends := []time.Time{in.FailingSince}
+	if in.State != stateLapsed {
+		ends = append(ends, in.ExpiresAt)
+	}
+	for _, end := range ends {
+		if !end.IsZero() && end.Before(c.ValidUntil) {
+			c.ValidUntil = end
+		}
+	}
+	return c
+}
+
+// stateLapsed is the login watch's word for a login that has ended.
+const stateLapsed = "lapsed"

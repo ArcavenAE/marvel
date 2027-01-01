@@ -18,9 +18,9 @@ func TestLoginCell(t *testing.T) {
 	}{
 		{"nothing known", nil, Cell{Source: SourceUnmeasured}, "- unmeasured"},
 		{
-			"ok", &LoginInput{State: "ok", ReadAt: read, ExpiresAt: far},
-			Cell{Value: "ok", ObservedAt: read, ValidUntil: read.Add(7 * time.Hour), Source: "login-status"},
-			"ok",
+			"logged in", &LoginInput{State: "logged-in", ReadAt: read, ExpiresAt: far},
+			Cell{Value: "logged-in", ObservedAt: read, ValidUntil: read.Add(7 * time.Hour), Source: "login-status"},
+			"logged-in",
 		},
 		{
 			"expiring", &LoginInput{State: "expiring", ReadAt: read, ExpiresAt: far},
@@ -33,8 +33,8 @@ func TestLoginCell(t *testing.T) {
 			"lapsed",
 		},
 		{
-			"ok whose expiry passed since the read", &LoginInput{State: "ok", ReadAt: read, ExpiresAt: renderNow.Add(-time.Minute)},
-			Cell{Value: "ok", ObservedAt: read, ValidUntil: renderNow.Add(-time.Minute), Source: "login-status"},
+			"ok whose expiry passed since the read", &LoginInput{State: "logged-in", ReadAt: read, ExpiresAt: renderNow.Add(-time.Minute)},
+			Cell{Value: "logged-in", ObservedAt: read, ValidUntil: renderNow.Add(-time.Minute), Source: "login-status"},
 			"?",
 		},
 		{
@@ -43,8 +43,8 @@ func TestLoginCell(t *testing.T) {
 			"?",
 		},
 		{
-			"reads failing since", &LoginInput{State: "ok", ReadAt: read, ExpiresAt: far, FailingSince: renderNow.Add(-time.Minute)},
-			Cell{Value: "ok", ObservedAt: read, ValidUntil: renderNow.Add(-time.Minute), Source: "login-status"},
+			"reads failing since", &LoginInput{State: "logged-in", ReadAt: read, ExpiresAt: far, FailingSince: renderNow.Add(-time.Minute)},
+			Cell{Value: "logged-in", ObservedAt: read, ValidUntil: renderNow.Add(-time.Minute), Source: "login-status"},
 			"?",
 		},
 		{"watch off", &LoginInput{Code: ReasonLoginWatchOff}, Cell{Source: "login-watch-off"}, "- login-watch-off"},

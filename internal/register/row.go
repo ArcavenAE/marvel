@@ -82,6 +82,7 @@ func (r Row) cells() []named {
 		{"mail.oldest_age", r.MailOldestAge},
 		{"mail.last_ack_at", r.MailLastAckAt},
 		{"mail.source", r.MailSource},
+		{"login.state", r.LoginState},
 	}
 	duties := make([]string, 0, len(r.Duties))
 	for d := range r.Duties {

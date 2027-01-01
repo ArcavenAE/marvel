@@ -125,7 +125,7 @@ func TestRegisterLoginStateFollowsTheSeatsAccount(t *testing.T) {
 	d.logins.tracker.Observe(lapsed, loginexpiry.Reading{}, nil, now)
 
 	rows, _ := getRegister(t, d)
-	wantCell(t, "login.state", rowFor(t, rows, seatWorker0).LoginState, "ok", now, now.Add(7*time.Hour), "login-status")
+	wantCell(t, "login.state", rowFor(t, rows, seatWorker0).LoginState, "logged-in", now, now.Add(7*time.Hour), "login-status")
 	wantCell(t, "login.state", rowFor(t, rows, seatWorker1).LoginState, "lapsed", now, now.Add(7*time.Hour), "login-status")
 	// The fixture's third seat runs no claude.
 	wantCellUnmeasured(t, "login.state", rowFor(t, rows, seatPlain).LoginState)
@@ -187,15 +187,23 @@ func TestRegisterListsTheNextWorkspaceAfterAListingError(t *testing.T) {
 	if err := d.store.CreateSession(&api.Session{Name: "other-g1-0", Workspace: "zzws", State: api.SessionRunning, PaneID: "%7"}); err != nil {
 		t.Fatal(err)
 	}
+	// Rows are read in no fixed order, so the listing that fails is whichever
+	// is asked first.
+	seats := map[string]string{"marvel-regws": seatWorker0, "marvel-zzws": "zzws/other-g1-0"}
+	var asked []string
 	d.listPanes = func(session string) ([]tmux.PaneInfo, error) {
-		if session == "marvel-regws" {
+		asked = append(asked, session)
+		if len(asked) == 1 {
 			return nil, errors.New("list-panes: exit status 1")
 		}
-		return []tmux.PaneInfo{{ID: "%7"}}, nil
+		return []tmux.PaneInfo{{ID: "%1"}, {ID: "%7"}}, nil
 	}
 	rows, _ := getRegister(t, d)
-	wantCell(t, "pane.alive", rowFor(t, rows, seatWorker0).PaneAlive, "", time.Time{}, time.Time{}, "tmux-unread")
-	if got := rowFor(t, rows, "zzws/other-g1-0").PaneAlive; got.Value != "pane listed" {
+	if len(asked) != 2 {
+		t.Fatalf("listed %v, want both workspaces", asked)
+	}
+	wantCell(t, "pane.alive", rowFor(t, rows, seats[asked[0]]).PaneAlive, "", time.Time{}, time.Time{}, "tmux-unread")
+	if got := rowFor(t, rows, seats[asked[1]]).PaneAlive; got.Value != "pane listed" {
 		t.Errorf("the second workspace's pane.alive = %+v, want pane listed", got)
 	}
 }
@@ -215,5 +223,5 @@ func TestRegisterLoginStateEndsWithTheExpiryOrTheFailure(t *testing.T) {
 
 	rows, _ := getRegister(t, d)
 	wantCell(t, "login.state", rowFor(t, rows, seatWorker0).LoginState, "expiring", read, expiry, "login-status")
-	wantCell(t, "login.state", rowFor(t, rows, seatWorker1).LoginState, "ok", read, failed, "login-status")
+	wantCell(t, "login.state", rowFor(t, rows, seatWorker1).LoginState, "logged-in", read, failed, "login-status")
 }

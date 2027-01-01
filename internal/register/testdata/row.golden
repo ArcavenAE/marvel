@@ -14,6 +14,6 @@ bus.publish_scope  declared
 mail.oldest_age    -
 mail.last_ack_at   -
 mail.source        -
-login.state        ok
+login.state        logged-in
 duty.ack           - unmeasured
 duty.first-turn    proven

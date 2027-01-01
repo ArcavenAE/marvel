@@ -43,7 +43,7 @@ func fixtureRow() Row {
 		InterruptKey:    declared("Escape"),
 		EmptyCCExits:    Cell{},
 		BusPublishScope: declared("director.inbox"),
-		LoginState:      fresh("ok", "login-status"),
+		LoginState:      fresh("logged-in", "login-status"),
 		Duties: map[string]Cell{
 			"duty.first-turn": fresh("proven", "pane:turn"),
 			"duty.ack":        unmeasured(),
