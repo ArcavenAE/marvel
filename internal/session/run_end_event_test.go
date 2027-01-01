@@ -128,3 +128,21 @@ func TestRunRecordKeepsTheExitStatusOutcome(t *testing.T) {
 		})
 	}
 }
+
+// The last end event decides, whichever way an earlier one went.
+func TestRunRecordFollowsTheLastEndEvent(t *testing.T) {
+	ok := freehandStream(t, "exit-ok.stdout.jsonl")
+	early := freehandStream(t, "context-full.stdout.jsonl")
+	t.Run("failed then good", func(t *testing.T) {
+		r := recordedRun(t, freehand.NewParser(freehand.Config{}), early+ok, api.RunSucceeded, "0")
+		if r.Outcome != api.RunSucceeded || r.Result == "" {
+			t.Errorf("run = %q result %q, want succeeded with its result", r.Outcome, r.Result)
+		}
+	})
+	t.Run("good then failed", func(t *testing.T) {
+		r := recordedRun(t, freehand.NewParser(freehand.Config{}), ok+early, api.RunSucceeded, "0")
+		if r.Outcome != api.RunFailed || r.Result != "" {
+			t.Errorf("run = %q result %q, want failed with no result", r.Outcome, r.Result)
+		}
+	})
+}
