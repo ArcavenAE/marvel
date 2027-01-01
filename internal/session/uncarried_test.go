@@ -5,7 +5,9 @@ import (
 	"maps"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/events"
 	"github.com/arcavenae/marvel/internal/runtime"
 	rtevents "github.com/arcavenae/marvel/internal/runtime/events"
@@ -162,20 +164,50 @@ func TestListedKindCarryingAnErrorStillRings(t *testing.T) {
 	})
 }
 
-// Retiring a session drops its counts, so a later session of the same name
-// starts at none.
-func TestRetiredSessionDropsItsCounts(t *testing.T) {
-	t.Parallel()
-	m := &Manager{Events: events.NewRing(20)}
-	key := testCoords().Session
-	forwardLine(t, m, runtime.StreamFormatClaudeCodeJSON, thinkingBlockLine)
-	if got := m.UncarriedEvents(key); len(got) != 1 {
-		t.Fatalf("counts before the delete = %v, want one kind", got)
+// countedRow makes the session row the test coordinates name.
+func countedRow(t *testing.T, store *api.Store, name string, created time.Time) {
+	t.Helper()
+	sess := &api.Session{Name: name, Workspace: testCoords().Workspace, CreatedAt: created}
+	if err := store.CreateSession(sess); err != nil {
+		t.Fatalf("create session: %v", err)
 	}
+}
+
+// The counts belong to the session row. A finished run whose row still stands
+// keeps them, because that is when someone reads describe. Once the row is
+// deleted, a later session of the same name starts at none.
+func TestCountsLastAsLongAsTheSessionRow(t *testing.T) {
+	t.Parallel()
+	store := api.NewStore()
+	m := &Manager{store: store, Events: events.NewRing(20)}
+	key := testCoords().Session
+	name := strings.TrimPrefix(key, testCoords().Workspace+"/")
+	born := time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC)
+	countedRow(t, store, name, born)
+	forwardLine(t, m, runtime.StreamFormatClaudeCodeJSON, thinkingBlockLine)
+
 	if _, _, err := m.retireInstance(key); err != nil {
 		t.Fatalf("retire: %v", err)
 	}
+	if got := m.UncarriedEvents(key); got["claude thinking block"] != 1 {
+		t.Fatalf("counts of a finished run = %v, want them kept", got)
+	}
+
+	if err := store.DeleteSession(key); err != nil {
+		t.Fatalf("delete session: %v", err)
+	}
+	countedRow(t, store, name, born.Add(time.Minute))
 	if got := m.UncarriedEvents(key); len(got) != 0 {
-		t.Errorf("counts after the delete = %v, want none", got)
+		t.Errorf("counts of a new session with the old name = %v, want none", got)
+	}
+
+	// A deleted row's counts do not stay in memory once another name counts.
+	if err := store.DeleteSession(key); err != nil {
+		t.Fatalf("delete session: %v", err)
+	}
+	countedRow(t, store, "other", born)
+	m.CountUncarried(testCoords().Workspace+"/other", "claude thinking block")
+	if n := len(m.uncarried.by); n != 1 {
+		t.Errorf("sessions held = %d, want 1", n)
 	}
 }
