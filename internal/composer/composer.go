@@ -10,6 +10,7 @@ package composer
 import (
 	"errors"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -84,12 +85,35 @@ func (unknownReader) Read(string) State { return Unknown }
 func (unknownReader) Escapes() bool     { return false }
 func (unknownReader) Preflight() bool   { return false }
 
-// codexHazards are the lines of codex's startup "Update available" menu and of
-// the installer it starts (measured on codex-cli 0.157.0, marvel#477). The
-// menu's default option runs the vendor's curl | sh installer on one Enter, so a
-// capture that shows any of them is refused. A false positive (chat text that
-// quotes the menu) refuses an inject, which is the safe direction.
-var codexHazards = []string{"Update available", "Update now", "Updating Codex", "install.sh"}
+// menuLine is the start of a screen line up to its first letter or digit: the
+// indent, the cursor mark, a border or a leading symbol.
+const menuLine = `(?m)^[^\p{L}\p{N}\n]*`
+
+// codexHazards match the lines of codex's startup "Update available" menu and
+// of the installer it starts (measured on codex-cli 0.157.0, marvel#477). The
+// menu's default option runs the vendor's curl | sh installer on one Enter, so
+// a capture that could be the menu, whole or in part, is refused.
+//
+// Each pattern matches a line of the menu or of the installer, not its words
+// wherever they appear: an idle codex screen does not scroll, so refusing on a
+// mention of "install.sh" or "Update now" left the seat unreachable. Any run of
+// whitespace between words, a line break included, matches, since a narrow pane
+// wraps the menu. Text that reproduces a menu line at the start of a screen
+// line cannot be told from the menu and is refused.
+var codexHazards = []*regexp.Regexp{
+	// The header.
+	regexp.MustCompile(menuLine + `Update\s+available[ \t]*(?:$|[·!:→—–-]|v?\d)`),
+	// The first option: with its command, cut after its words, or under the cursor.
+	regexp.MustCompile(menuLine + `(?:1\.\s*)?Update\s+now\s*\(`),
+	regexp.MustCompile(menuLine + `1\.\s*Update\s+now[ \t]*$`),
+	regexp.MustCompile(menuLine + `›[^\p{L}\p{N}\n]*(?:\d\.\s*)?Update\s+now\b`),
+	// The last option, which is what shows when the top is cut off.
+	regexp.MustCompile(menuLine + `(?:3\.\s*)?Skip\s+until\s+next\s+version[ \t]*$`),
+	// The end of the option's command, which a narrow pane puts on its own line.
+	regexp.MustCompile(`CODEX_NON_INTERACTIVE=1\s+sh\b`),
+	// The installer's progress line.
+	regexp.MustCompile(menuLine + `Updating\s+Codex[ \t]*(?:$|\.\.\.|…|via\b)`),
+}
 
 // codexReader reads codex. It recognizes the one state research has measured as
 // dangerous; every other capture is Unknown until the codex composer states are
@@ -100,11 +124,8 @@ type codexReader struct{}
 func (codexReader) Name() string { return "codex" }
 
 func (codexReader) Read(capture string) State {
-	// Wrapping can break the menu's words across lines and indents; the words
-	// are matched with any run of whitespace between them taken as one space.
-	text := strings.Join(strings.Fields(capture), " ")
 	for _, h := range codexHazards {
-		if strings.Contains(text, h) {
+		if h.MatchString(capture) {
 			return MenuUnsafe
 		}
 	}

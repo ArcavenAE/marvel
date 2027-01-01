@@ -181,13 +181,14 @@ func TestCodexReaderDoesNotTakeMentionsForTheMenu(t *testing.T) {
 	t.Parallel()
 	r := ReaderFor("codex")
 	for name, capture := range map[string]string{
-		"a review naming the installer": "• I reviewed tools/install.sh and found two quoting faults.\n",
-		"a diff naming the installer":   "diff --git a/tools/install.sh b/tools/install.sh\n+++ b/tools/install.sh\n",
-		"prose saying update now":       "• The dialog offers Update now as its first choice.\n",
-		"prose saying update available": "• marvel refuses while Update available is on screen.\n",
-		"both together in prose":        "• When Update available shows, do not pick Update now; tools/install.sh is ours.\n",
-		"a sentence starting the line":  "Update now the README, then run tools/install.sh again.\n",
-		"a sentence about updating":     "• Updating Codex configuration is the next task.\n",
+		"a review naming the installer":    "• I reviewed tools/install.sh and found two quoting faults.\n",
+		"a diff naming the installer":      "diff --git a/tools/install.sh b/tools/install.sh\n+++ b/tools/install.sh\n",
+		"prose saying update now":          "• The dialog offers Update now as its first choice.\n",
+		"prose saying update available":    "• marvel refuses while Update available is on screen.\n",
+		"both together in prose":           "• When Update available shows, do not pick Update now; tools/install.sh is ours.\n",
+		"a sentence starting the line":     "Update now the README, then run tools/install.sh again.\n",
+		"a sentence about updating":        "• Updating Codex configuration is the next task.\n",
+		"a menu line quoted in a sentence": "• The menu line is \"› 1. Update now (runs sh -c ...)\"\n",
 	} {
 		if got := r.Read(capture); got != Unknown {
 			t.Errorf("%s: Read = %q, want %q", name, got, Unknown)
@@ -213,6 +214,7 @@ func TestCodexReaderRefusesEveryShapeOfTheMenu(t *testing.T) {
 		"only the lower options":              "  › 2. Skip\n    3. Skip until next version\n  enter continue · esc skip\n",
 		"a header with a leading mark":        "  ✨ Update available! 0.157.0 -> 0.160.0\n",
 		"below a review naming the installer": "• I reviewed tools/install.sh and found two faults.\n\n" + codexUpdateMenu + "\n",
+		"a menu line quoted on its own line":  "• The menu shows:\n\n    › 1. Update now (runs sh -c ...)\n",
 		"the installer's progress line":       "Updating Codex via `sh -c 'curl -fsSL <vendor install.sh> | sh'`...\n",
 	} {
 		if got := r.Read(capture); got != MenuUnsafe {
