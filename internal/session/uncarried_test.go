@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"strings"
 	"testing"
@@ -17,6 +18,12 @@ import (
 // emits, as the drain goroutine does. It returns the adapter events.
 func forwardLine(t *testing.T, m *Manager, format runtime.StreamFormat, line string) []rtevents.Event {
 	t.Helper()
+	return forwardAs(t, m, testCoords(), format, line)
+}
+
+// forwardAs is forwardLine for the stream of a given session row.
+func forwardAs(t *testing.T, m *Manager, c coords, format runtime.StreamFormat, line string) []rtevents.Event {
+	t.Helper()
 	p, err := runtime.NewStreamParser(format, runtime.StreamParserConfig{AgentID: testCoords().Session})
 	if err != nil {
 		t.Fatalf("parser: %v", err)
@@ -24,7 +31,7 @@ func forwardLine(t *testing.T, m *Manager, format runtime.StreamFormat, line str
 	var got []rtevents.Event
 	err = p.Parse(context.Background(), strings.NewReader(line+"\n"), func(ev rtevents.Event) {
 		got = append(got, ev)
-		m.forwardStreamEvent(testCoords(), ev)
+		m.forwardStreamEvent(c, ev)
 	})
 	if err != nil {
 		t.Fatalf("parse: %v", err)
@@ -184,7 +191,9 @@ func TestCountsLastAsLongAsTheSessionRow(t *testing.T) {
 	name := strings.TrimPrefix(key, testCoords().Workspace+"/")
 	born := time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC)
 	countedRow(t, store, name, born)
-	forwardLine(t, m, runtime.StreamFormatClaudeCodeJSON, thinkingBlockLine)
+	row := testCoords()
+	row.Born = born
+	forwardAs(t, m, row, runtime.StreamFormatClaudeCodeJSON, thinkingBlockLine)
 
 	if _, _, err := m.retireInstance(key); err != nil {
 		t.Fatalf("retire: %v", err)
@@ -209,5 +218,79 @@ func TestCountsLastAsLongAsTheSessionRow(t *testing.T) {
 	m.CountUncarried(testCoords().Workspace+"/other", "claude thinking block")
 	if n := len(m.uncarried.by); n != 1 {
 		t.Errorf("sessions held = %d, want 1", n)
+	}
+}
+
+// A late event of a deleted session is rung: there is no row to count it on.
+// Nor is it counted on a later session that has taken the name.
+func TestLateEventIsNotCountedByNameAlone(t *testing.T) {
+	t.Parallel()
+	born := time.Date(2026, 7, 31, 12, 0, 0, 0, time.UTC)
+	for _, reused := range []bool{false, true} {
+		t.Run(fmt.Sprintf("name reused %t", reused), func(t *testing.T) {
+			t.Parallel()
+			store := api.NewStore()
+			ring := events.NewRing(20)
+			m := &Manager{store: store, Events: ring}
+			key := testCoords().Session
+			name := strings.TrimPrefix(key, testCoords().Workspace+"/")
+			old := testCoords()
+			old.Born = born
+			countedRow(t, store, name, born)
+			if err := store.DeleteSession(key); err != nil {
+				t.Fatalf("delete session: %v", err)
+			}
+			if reused {
+				countedRow(t, store, name, born.Add(time.Minute))
+			}
+			forwardAs(t, m, old, runtime.StreamFormatClaudeCodeJSON, `{"type":"system","subtype":"thinking_tokens"}`)
+
+			if got := ring.Snapshot(events.Filter{Kind: events.KindAgentError}, 0); len(got) != 1 {
+				t.Errorf("agent.error = %+v, want the late event rung", got)
+			}
+			if got := m.UncarriedEvents(key); len(got) != 0 {
+				t.Errorf("counts = %v, want none", got)
+			}
+		})
+	}
+}
+
+// Any sign of failure on a listed kind's line rings it. The recorded good
+// statuses are still counted.
+func TestFailureSignsRingAListedKind(t *testing.T) {
+	t.Parallel()
+	codex := func(extra string) string {
+		return `{"type":"item.completed","item":{"id":"i1","type":"reasoning",` + extra + `}}`
+	}
+	tests := []struct {
+		name  string
+		line  string
+		rings bool
+	}{
+		{"cancelled status", codex(`"status":"cancelled"`), true},
+		{"numeric status", codex(`"status":429`), true},
+		{"non-zero exit code", codex(`"exit_code":2`), true},
+		{"errors", codex(`"errors":["boom"]`), true},
+		{"type error", codex(`"content":[{"type":"error"}]`), true},
+		{"completed", codex(`"status":"completed"`), false},
+		{"in progress", codex(`"status":"in_progress"`), false},
+		{"zero and null exit codes", codex(`"exit_code":0,"last":{"exit_code":null},"errors":[]`), false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ring := events.NewRing(20)
+			m := &Manager{Events: ring}
+			forwardLine(t, m, runtime.StreamFormatCodexJSON, tc.line)
+
+			rung := len(ring.Snapshot(events.Filter{Kind: events.KindAgentError}, 0))
+			counted := len(m.UncarriedEvents(testCoords().Session))
+			if tc.rings && (rung != 1 || counted != 0) {
+				t.Errorf("rung %d counted %d, want it rung", rung, counted)
+			}
+			if !tc.rings && (rung != 0 || counted != 1) {
+				t.Errorf("rung %d counted %d, want it counted", rung, counted)
+			}
+		})
 	}
 }

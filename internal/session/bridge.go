@@ -3,6 +3,7 @@ package session
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/events"
 	rtevents "github.com/arcavenae/marvel/internal/runtime/events"
@@ -16,6 +17,9 @@ type coords struct {
 	Team      string
 	Role      string
 	Session   string
+	// Born is when the session row was created, which tells it from a later
+	// row of the same name.
+	Born time.Time
 }
 
 // bridgeEvent lifts one normalized adapter event into a ring event. The
