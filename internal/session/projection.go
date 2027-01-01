@@ -35,7 +35,7 @@ import (
 // bad between that check and this read, and for a projection that cannot be
 // written.
 func (m *Manager) projectForLaunch(lctx *runtime.LaunchContext, adapter runtime.Adapter) error {
-	target, wrote, _, shadowed, err := m.projectPolicy(lctx, adapter)
+	target, wrote, _, shadowed, err := m.projectPolicy(lctx, adapter, true)
 	if err != nil {
 		// A directory that is not private is refused, never downgraded to a
 		// launch without the file.
@@ -108,7 +108,7 @@ func (m *Manager) reproject(fileBackedOnly bool, detail string) int {
 			continue
 		}
 		before := projectedPermissions(adapter.ProjectionFor(lctx, m.ProjectionDir).Path)
-		target, wrote, changed, shadowed, err := m.projectPolicy(lctx, adapter)
+		target, wrote, changed, shadowed, err := m.projectPolicy(lctx, adapter, false)
 		if err != nil {
 			if !m.reportSettingsFileFailure(lctx.Session, err) {
 				log.Printf("session %s: re-projection failed: %v", sess.Key(), err)
@@ -205,9 +205,11 @@ func (m *Manager) reprojectContext(sess api.Session) (*runtime.LaunchContext, ru
 // where the policy does not define them (policy wins). A key the policy
 // shadows is reported to the caller so the merge is not silent. See
 // finding-011 and aae-orc-g698.
-func (m *Manager) projectPolicy(lctx *runtime.LaunchContext, adapter runtime.Adapter) (runtime.ProjectionTarget, bool, bool, []string, error) {
+func (m *Manager) projectPolicy(lctx *runtime.LaunchContext, adapter runtime.Adapter, launch bool) (runtime.ProjectionTarget, bool, bool, []string, error) {
 	feed := lctx.Session.Runtime.ContextFeed == api.ContextFeedStatusline
-	backend := backendOverlayEnabled(lctx.Session.Runtime.Backend)
+	// A re-projection writes the backend only into the file of a seat that was
+	// handed it at launch.
+	backend := backendOverlayEnabled(lctx.Session.Runtime.Backend) && (launch || passedAtLaunch(lctx.Session))
 	if m.ProjectionDir == "" || (lctx.Role.Policy == "" && !feed && !backend) {
 		return runtime.ProjectionTarget{}, false, false, nil, nil
 	}
@@ -252,7 +254,7 @@ func (m *Manager) projectPolicy(lctx *runtime.LaunchContext, adapter runtime.Ada
 	// A declared backend goes into the same file, because the harness keeps
 	// one --settings. It is merged here so a re-projection keeps it.
 	if backend {
-		if err := m.mergeBackendOverlay(settings, lctx.Session); err != nil {
+		if err := m.mergeBackendOverlay(settings, lctx.Session, launch); err != nil {
 			return target, false, false, nil, err
 		}
 	}
@@ -281,12 +283,17 @@ func (m *Manager) projectPolicy(lctx *runtime.LaunchContext, adapter runtime.Ada
 // it is built from the role, and applyBackendOverlay then lays the account's
 // values over it. A later re-projection reads the overlay that launch wrote, so
 // it keeps the launch's values and not those of an override set since.
-func (m *Manager) mergeBackendOverlay(settings map[string]any, sess *api.Session) error {
+func (m *Manager) mergeBackendOverlay(settings map[string]any, sess *api.Session, launch bool) error {
 	var overlay map[string]any
 	var err error
-	if passedAtLaunch(sess) {
+	if !launch {
 		if overlay, err = readBackendOverlay(m.backendOverlayPath(sess.Key())); err != nil {
 			return fmt.Errorf("read the overlay this seat was launched with: %w", err)
+		}
+		// Anything else would rewrite the running seat's file without its
+		// backend.
+		if env, ok := overlay["env"].(map[string]any); !ok || len(env) == 0 {
+			return fmt.Errorf("the overlay this seat was launched with holds no env")
 		}
 	} else if overlay, err = api.BuildBackendOverlay(backendOverlayFor(sess)); err != nil {
 		return err

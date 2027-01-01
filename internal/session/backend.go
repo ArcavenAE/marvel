@@ -137,6 +137,24 @@ func (m *Manager) applyBackendOverlay(sess *api.Session, plan *launchPlan) (map[
 	return nil, nil
 }
 
+// runsShellCommand reports whether words run a shell with -c, alone or joined
+// with other flags, by name or by path.
+func runsShellCommand(words []string) bool {
+	shell := false
+	for _, word := range words {
+		word = strings.Trim(word, `'"`)
+		switch filepath.Base(word) {
+		case "sh", "bash", "zsh", "dash", "ash", "ksh", "fish", "csh", "tcsh":
+			shell = true
+			continue
+		}
+		if shell && strings.HasPrefix(word, "-") && !strings.HasPrefix(word, "--") && strings.Contains(word, "c") {
+			return true
+		}
+	}
+	return false
+}
+
 // containerSeat reports whether the session is placed in a container, where the
 // directories the settings files live in are not mounted.
 func (m *Manager) containerSeat(sess *api.Session) bool {
@@ -173,6 +191,15 @@ func (m *Manager) launchOverlay(sess *api.Session, pane map[string]string) (map[
 		return nil, err
 	}
 	if env, ok := settings["env"].(map[string]string); ok {
+		// An account that selects a backend of its own replaces the role's
+		// selector, or the file would select both.
+		if selectsBackend(account) {
+			for k := range env {
+				if strings.HasPrefix(k, backendSelectorPrefix) {
+					env[k] = "0"
+				}
+			}
+		}
 		for k, v := range account {
 			if !backendReserved(k) {
 				env[k] = v
@@ -180,6 +207,20 @@ func (m *Manager) launchOverlay(sess *api.Session, pane map[string]string) (map[
 		}
 	}
 	return settings, nil
+}
+
+// backendSelectorPrefix starts every boolean backend selector Claude Code
+// reads.
+const backendSelectorPrefix = "CLAUDE_CODE_USE_"
+
+// selectsBackend reports whether env turns a backend selector on.
+func selectsBackend(env map[string]string) bool {
+	for k, v := range env {
+		if strings.HasPrefix(k, backendSelectorPrefix) && v != "" && v != "0" {
+			return true
+		}
+	}
+	return false
 }
 
 // layOverFile lays overlay over the settings file at path and writes it back.
@@ -207,6 +248,9 @@ func (m *Manager) passedSettings(sess *api.Session, command string) (string, err
 	own := slices.Clone(sess.Runtime.Args)
 	for _, word := range strings.Fields(sess.Runtime.Command) {
 		own = append(own, strings.Trim(word, `'"`))
+	}
+	if runsShellCommand(append(strings.Fields(sess.Runtime.Command), sess.Runtime.Args...)) {
+		return "", fmt.Errorf("backend %s: the role runs a shell with -c, which drops the --settings marvel appends; run claude or forestage directly", sess.Runtime.Backend)
 	}
 	for _, word := range own {
 		if word == "--settings" || strings.HasPrefix(word, "--settings=") {
