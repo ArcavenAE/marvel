@@ -98,7 +98,7 @@ func later(mgr *Manager) {
 // The file the check saw is the one the launch records and uses, and only one
 // is made.
 func TestPreflightPassFileIsTheOneTheLaunchUses(t *testing.T) {
-	f := passFixture(t, "exit 0", "5s")
+	f := passFixture(t, "exit 0", loadedStartLimit)
 	mustStart(t, tried(t, f.mgr))
 	path := f.passPath(t)
 
@@ -149,7 +149,7 @@ func TestPreflightPassFileGoesWhenTheCheckDoesNotPass(t *testing.T) {
 
 // A launch that fails after the check takes the file with it.
 func TestPreflightPassFileGoesWhenTheLaunchIsRefused(t *testing.T) {
-	f := passFixture(t, "exit 0", "5s")
+	f := passFixture(t, "exit 0", loadedStartLimit)
 	f.host.spawnLog = os.DevNull
 	wantRefused(t, tried(t, f.mgr), "regular file")
 	wantNoFile(t, f.passPath(t), "a refused launch")
@@ -167,7 +167,7 @@ func (f *preFixture) unused(t *testing.T) string {
 
 // A pass nobody uses loses its file when it runs out, without another ask.
 func TestPreflightPassFileGoesWhenAPassIsNeverUsed(t *testing.T) {
-	f := passFixture(t, "exit 0", "5s")
+	f := passFixture(t, "exit 0", loadedStartLimit)
 	path := f.unused(t)
 	f.mgr.ExpirePasses()
 	wantFile(t, path, "an expiry pass inside its 30s")
@@ -195,7 +195,7 @@ func TestPreflightPassFileGoesWhenThePassIsPutOutOfDate(t *testing.T) {
 	}
 	for name, act := range acts {
 		t.Run(name, func(t *testing.T) {
-			f := passFixture(t, "exit 0", "5s")
+			f := passFixture(t, "exit 0", loadedStartLimit)
 			path := f.unused(t)
 			act(t, f)
 			wantNoFile(t, path, name)
@@ -206,7 +206,7 @@ func TestPreflightPassFileGoesWhenThePassIsPutOutOfDate(t *testing.T) {
 // A file the launch has taken over belongs to a live seat: nothing that drops a
 // pass removes it.
 func TestPreflightPassFileOfALaunchedSeatIsNeverRemoved(t *testing.T) {
-	f := passFixture(t, "exit 0", "5s")
+	f := passFixture(t, "exit 0", loadedStartLimit)
 	mustStart(t, tried(t, f.mgr))
 	path := f.passPath(t)
 
@@ -229,7 +229,7 @@ func TestPreflightPassFileOfALaunchedSeatIsNeverRemoved(t *testing.T) {
 // A check for the same session key makes a file of its own and leaves a live
 // seat's alone.
 func TestPreflightALiveSeatUnderTheSameKeyKeepsItsFile(t *testing.T) {
-	f := passFixture(t, "exit 0", "5s")
+	f := passFixture(t, "exit 0", loadedStartLimit)
 	mustStart(t, tried(t, f.mgr))
 	live := f.passPath(t)
 
@@ -276,7 +276,7 @@ func TestPreflightPassFileLeftByAKilledDaemonIsSwept(t *testing.T) {
 // also when the check prints it.
 func TestPreflightPasswordValueStaysInItsFile(t *testing.T) {
 	logs := captureLog(t)
-	f := passFixture(t, `/bin/cat "$DIRECTOR_NATS_PASS_FILE"; /bin/cat "$DIRECTOR_NATS_PASS_FILE" >&2; exit 1`, "5s")
+	f := passFixture(t, `/bin/cat "$DIRECTOR_NATS_PASS_FILE"; /bin/cat "$DIRECTOR_NATS_PASS_FILE" >&2; exit 1`, loadedStartLimit)
 	err := tried(t, f.mgr)
 	if err == nil {
 		t.Fatal("the role started")
@@ -301,7 +301,7 @@ func TestPreflightPasswordValueStaysInItsFile(t *testing.T) {
 func TestPreflightAFileTheCheckSpoilsChangesNothing(t *testing.T) {
 	const marker = "spoiled-marker-3e8"
 	logs := captureLog(t)
-	f := passFixture(t, fmt.Sprintf(`printf %s > "$DIRECTOR_NATS_PASS_FILE"; /bin/chmod 000 "$DIRECTOR_NATS_PASS_FILE"; exit 0`, marker), "5s")
+	f := passFixture(t, fmt.Sprintf(`printf %s > "$DIRECTOR_NATS_PASS_FILE"; /bin/chmod 000 "$DIRECTOR_NATS_PASS_FILE"; exit 0`, marker), loadedStartLimit)
 	mustStart(t, tried(t, f.mgr))
 	path := f.passPath(t)
 	seen := []string{logs.String()}
