@@ -699,8 +699,23 @@ func (c *Controller) seatGeneration(t *api.Team, key string) int64 {
 	return t.Generation
 }
 
-// emitHoldReleased says a request stopped holding its role's slot.
+// emitHoldReleased says a request stopped holding its role's slot. No policy
+// declares a manual or a bus-repaired request, so one dropped for the policy
+// lost its whole shift block, and the message says what to do about it.
 func (c *Controller) emitHoldReleased(t *api.Team, role string, req api.ShiftRequest, reason string) {
+	message := fmt.Sprintf("cause=%s: the handoff request for %s, made %s, no longer holds the role's slot (%s)", req.Cause, req.Session, req.RequestedAt.Format(time.RFC3339), reason)
+	if reason == holdReasonPolicyRemoved {
+		command := fmt.Sprintf("marvel shift %s --role %s", t.Key(), role)
+		if req.Replace {
+			command = fmt.Sprintf("marvel shift %s --session %s", t.Key(), req.Session)
+		}
+		switch req.Cause {
+		case api.HandoffCauseManual:
+			message += "; the role no longer declares a shift block, so ask for the shift again: " + command
+		case api.HandoffCauseBusRepaired:
+			message += "; the role no longer declares a shift block, so the credential-repair shift will not happen; run " + command
+		}
+	}
 	events.Emit(c.Events, events.Event{
 		Kind:       events.KindShiftHoldReleased,
 		Severity:   events.SeverityInfo,
@@ -711,7 +726,7 @@ func (c *Controller) emitHoldReleased(t *api.Team, role string, req api.ShiftReq
 		Generation: c.seatGeneration(t, req.Session),
 		Cause:      shiftEventCause(req.Cause),
 		Reason:     reason,
-		Message:    fmt.Sprintf("cause=%s: the handoff request for %s, made %s, no longer holds the role's slot (%s)", req.Cause, req.Session, req.RequestedAt.Format(time.RFC3339), reason),
+		Message:    message,
 	})
 }
 

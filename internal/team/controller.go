@@ -2691,9 +2691,12 @@ roles:
 				continue
 			}
 			// A request no condition asked for (askedWithoutCondition) is kept
-			// whatever the policy declares, and advanced on a role that declares
-			// no automatic trigger at all (marvel#1447).
-			if !askedWithoutCondition(req.Cause) && !hasCondition(conds, req.Cause) {
+			// whatever conditions the policy declares, and advanced on a role
+			// that declares no automatic trigger at all (marvel#1447).
+			// With no shift block there is nothing to shift by, whoever asked.
+			// A failover request stays: its advance marks the seat missing.
+			blockGone := role.Shift == nil && req.Cause != api.HandoffCauseFailover
+			if blockGone || (!askedWithoutCondition(req.Cause) && !hasCondition(conds, req.Cause)) {
 				// The policy that asked no longer declares the cause.
 				c.dropShiftRequest(t, key, holdReasonPolicyRemoved)
 				continue
