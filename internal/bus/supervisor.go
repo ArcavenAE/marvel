@@ -84,6 +84,13 @@ type Supervisor struct {
 	// time between two attempts to recover a lost link; tests replace them.
 	hubLookup func(ctx context.Context, host string) ([]string, error)
 	hubRetry  time.Duration
+	// hubMu is held while a probing round writes; the rest is under mu. A
+	// round is due again by its own last start, and hubDown counts the down
+	// readings in a row.
+	hubMu                      sync.Mutex
+	hubBusy, hubStopped        bool
+	hubDown                    int
+	hubCollected, hubRecovered time.Time
 	// leafRepeatEvery is how long an enrolled leaf stays down before the
 	// event is repeated, and how often after that (defaultLeafDownRepeat).
 	leafRepeatEvery time.Duration
@@ -210,7 +217,9 @@ type Status struct {
 	// Pidfile is what the bus pidfile proved at the last start: proven, stale
 	// (removed, nothing signalled), legacy (no identity record) or none.
 	Pidfile string `json:"pidfile,omitempty"`
-	// HubStatus is the hub's leaf list as diagnostic lines, empty when no
+	// HubStatus also holds a line for each remembered hub address when
+	// hub.host_key is set. Otherwise it
+	// is the hub's leaf list as diagnostic lines, empty when no
 	// hub_monitor is configured (aae-orc-stqn9).
 	HubStatus []string `json:"hub_status,omitempty"`
 	// Seat is "<workspace>/<team>" when a director seat is declared; the
@@ -328,6 +337,8 @@ func NewSupervisor(mgr *Manager, runDir, logDir string, ring *events.Ring) (*Sup
 		dialTimeout:        defaultDialTimeout,
 		adoptProvisionWait: defaultAdoptProvisionWait,
 		leafPoll:           defaultLeafPoll,
+		hubLookup:          net.DefaultResolver.LookupHost,
+		hubRetry:           defaultHubRetry,
 		leafRepeatEvery:    defaultLeafDownRepeat,
 		now:                time.Now,
 		prober:             childproof.New(),
@@ -394,7 +405,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	s.proc.Store(proc)
 	s.mu.Lock()
 	s.parent = ctx
-	s.stopping = false
+	s.stopping, s.hubStopped = false, false
 	s.mu.Unlock()
 
 	v := s.classifyPidfile()
@@ -831,6 +842,7 @@ func (s *Supervisor) Stop(keep bool) {
 	s.mu.Lock()
 	s.stopping = true
 	s.mu.Unlock()
+	s.stopHubAddrs()
 	proc := s.proc.Load()
 	if proc == nil {
 		return
@@ -1210,26 +1222,43 @@ func (s *Supervisor) pollLeaf() {
 	if s.mgr.bus.HubURL == "" {
 		return
 	}
-	mon, err := MonitorAddr(s.mgr.bus.Listen)
-	if err != nil {
+	n, farEnds, ok := s.readLeafz()
+	if !ok {
 		return
 	}
+	s.observeLeaf(n, s.now())
+	s.tendHubAddrs(n > 0, farEnds)
+}
+
+// readLeafz is the broker's leaf count and the address of each link's far
+// end. ok is false when the monitor could not be read.
+func (s *Supervisor) readLeafz() (n int, farEnds []string, ok bool) {
+	mon, err := MonitorAddr(s.mgr.bus.Listen)
+	if err != nil {
+		return 0, nil, false
+	}
 	if checkDial(mon) != nil {
-		return
+		return 0, nil, false
 	}
 	cli := &http.Client{Timeout: 3 * time.Second}
 	resp, err := cli.Get("http://" + mon + "/leafz")
 	if err != nil {
-		return
+		return 0, nil, false
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var body struct {
 		Leafnodes int `json:"leafnodes"`
+		Leafs     []struct {
+			IP string `json:"ip"`
+		} `json:"leafs"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return
+		return 0, nil, false
 	}
-	s.observeLeaf(body.Leafnodes, s.now())
+	for _, l := range body.Leafs {
+		farEnds = append(farEnds, l.IP)
+	}
+	return body.Leafnodes, farEnds, true
 }
 
 // observeLeaf records one /leafz reading taken at now and reports it. It

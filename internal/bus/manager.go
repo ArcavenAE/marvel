@@ -72,6 +72,7 @@ type Manager struct {
 	hasLeafSeed func() bool
 	admin       User
 	seat        string            // the director seat's password; empty when no seat is declared
+	hubs        *hubStore         // remembered hub addresses; nil without hub.host_key
 	passwords   map[string]string // broker user name (a team, or <team>.supervisor) -> password
 
 	// leafAttached is the operator's connect/disconnect decision, persisted
@@ -248,6 +249,9 @@ func NewManager(dir, domain string, rb config.ResolvedBus, teams TeamLister, has
 		log.Printf("bus: recovered %d password(s) from %s; running sessions keep their credentials", n, filepath.Join(dir, AuthName))
 	}
 	m.leafAttached.Store(readLeafAttached(filepath.Join(dir, LeafStateName)))
+	if rb.HubHostKey != "" {
+		m.hubs = openHubStore(dir)
+	}
 	return m, nil
 }
 
@@ -453,6 +457,11 @@ func (m *Manager) Render() (bool, error) {
 		Admin:        m.admin,
 	}
 	spec.OmitServerName = m.omitServerName()
+	if m.hubs != nil {
+		// What was given stays listed across renders and restarts, so a
+		// render for another reason never drops a good link.
+		spec.HubURLs = hubURLsWith(spec.HubURLs, m.hubs.given())
+	}
 	if m.bus.Seat != nil && m.seat != "" {
 		spec.Seat = &SeatUser{Workspace: m.bus.Seat.Workspace, Team: m.bus.Seat.Team, Password: m.seat}
 	}
