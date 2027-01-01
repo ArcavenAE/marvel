@@ -257,11 +257,11 @@ func (s *Store) ClearFailover(workspace, policy string) (removed *FailoverOverri
 	p := Failover{Workspace: workspace, Name: policy}
 	for _, m := range s.failoverMoves {
 		if m.of(p) && m.State == FailoverMoveRunning {
-			return nil, false, fmt.Errorf("has a move running; clear does not end it")
+			return nil, false, fmt.Errorf("has a move running; clear does not end it; run it again when the move has ended")
 		}
 	}
 	if err := s.unknownLocked(p); err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("%w; upgrade marvel to the release that wrote it", err)
 	}
 	var had *FailoverOverride
 	if o, ok := s.failoverOverrides[FailoverOverride{Workspace: workspace, Policy: policy}.Key()]; ok {
@@ -273,11 +273,9 @@ func (s *Store) ClearFailover(workspace, policy string) (removed *FailoverOverri
 		return nil, false, err
 	}
 	fault, err = s.endFaultLocked(p)
-	// A stub: the removed override is not yet handed back.
 	if was {
-		removed = &FailoverOverride{}
+		removed = had
 	}
-	_ = had
 	return removed, fault, err
 }
 
@@ -499,24 +497,34 @@ func (s *Store) refusalLocked(p Failover, from, to string) error {
 			return refuse(fmt.Errorf("account %s changes nothing for role %s: it would stay on the login it is on", to, name))
 		}
 		// A definition's env reaches a seat and not the role's runtime env, so
-		// the home a running seat recorded is judged too. A role with no
-		// running seat, or a seat that recorded no home, shows nothing here.
+		// the home a live seat recorded is judged too. A role with no live
+		// seat, or a seat that recorded no home, shows nothing here, and a
+		// target with no declared home is never matched.
 		if seat := s.seatOnHomeLocked(p.Workspace, p.Team, name, configHomeSpelling(next)); seat != "" {
-			return refuse(fmt.Errorf("account %s changes nothing for role %s: seat %s is already on that login", to, name, seat))
+			return refuse(fmt.Errorf("account %s changes nothing for role %s: seat %s is already on that login; if the role's own setting does not name it, run marvel shift %s/%s --role %s and try again", to, name, seat, p.Workspace, p.Team, name))
 		}
 	}
-	// The account the scope is on, from the stored policy and its own override.
-	on := stored.Accounts[0]
-	if override != nil {
-		on = override.To
-	}
-	if from != on {
-		return refuse(fmt.Errorf("from is %s, and the scope is on %s", from, on))
+	// The account each role is on: the stored policy's own override where it
+	// covers the role, else the primary. An apply can leave an override over
+	// another team or fewer roles than the move holds.
+	for _, name := range roles {
+		on := stored.Accounts[0]
+		if override != nil && override.covers(p.Workspace, p.Team, name) {
+			on = override.To
+		}
+		if from == on {
+			continue
+		}
+		err := fmt.Errorf("role %s is on %s, not %s", name, on, from)
+		if override != nil {
+			err = fmt.Errorf("%w; if that override is left over, run marvel failover clear %s", err, p.Key())
+		}
+		return refuse(err)
 	}
 	return nil
 }
 
-// seatOnHomeLocked names a running seat of the role whose recorded home is the
+// seatOnHomeLocked names a live seat of the role whose recorded home is the
 // one given, or "".
 func (s *Store) seatOnHomeLocked(workspace, team, role, home string) string {
 	if home == "" {
