@@ -59,8 +59,9 @@ Build-derived cells (`harness.reader`, the interrupt table, `scope`, `bus.publis
 
 | field | kind | source | clock | valid_until |
 |---|---|---|---|---|
-| `role`, `team`, `harness`, `host` | standing | session store | spawn or respawn | next respawn |
-| `alive` | checked | heartbeat age; never activity | `LastHeartbeat` | 45 s |
+| `role`, `team`, `harness` | standing | session store | spawn or respawn | next respawn |
+| `host` | standing | the daemon's own host name, as its replies carry it | the read | next read |
+| `alive` | checked | heartbeat age; never activity | `HeartbeatArrivedAt`, which no pause moves | 45 s |
 | `pane.alive` | checked | `ListPanes`, once per tmux session | the call | 30 s |
 | `harness.version` | checked | statusline (seat-reported, pattern-gated) for claude; the watchdog verdict for others | the read | next read |
 | `harness.covered` | checked | the version against the pattern ranges, at read time | the read | next read |
