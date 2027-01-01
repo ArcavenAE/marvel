@@ -274,7 +274,7 @@ func hubURLsWith(configured, hosts []string) []string {
 // hubProbe is what one round of probes found.
 type hubProbe struct {
 	proven, wrong []string
-	shown         map[string]string // wrong address -> the fingerprint it showed
+	shown         map[string]string // the fingerprint each wrong address showed
 }
 
 // probeHub asks each address for its SSH host key, all at once. No
