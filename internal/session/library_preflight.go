@@ -20,3 +20,8 @@ type CheckHost interface {
 // StopChecks ends every pre-flight check still running, so none outlives the
 // daemon that holds its time limit.
 func (m *Manager) StopChecks() {}
+
+// ExpirePasses drops every passing check nobody used within libraryPassFresh,
+// with the password file written for it. It reads the manager's clock; the
+// reconcile loop calls it.
+func (m *Manager) ExpirePasses() {}
