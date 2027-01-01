@@ -49,9 +49,10 @@ A failure after the request was sent is reported as unknown: the daemon may
 still have done the work.
 
 cp is not for key material. Tokens, keys and credential files go through
-` + "`marvel credential`" + `. A push is refused before anything is sent when the
-local path, or the file it leads to through links, has a credential file name
-or sits under a folder with one. No flag overrides that.`,
+` + "`marvel credential`" + `. A push is refused before anything is sent when any
+name on the way to the file is a credential file name: a folder or file in the
+local path, the working directory's included, a link in a chain, or a part of a
+link's target, also one a later ".." leaves. No flag overrides that.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true
@@ -245,14 +246,14 @@ func (c cpClient) push(local, remote string) error {
 	if fi.Size() > daemonrpc.DefaultMaxRequestBytes {
 		return fmt.Errorf("%s is %d bytes, more than one request can carry", local, fi.Size())
 	}
-	source, content, err := readWalked(local)
+	taken, content, err := readWalked(local)
 	if err != nil {
 		return err
 	}
-	// Refused before the dial: the name as typed, and the path the bytes in
-	// hand were read through.
-	if daemon.CPCredentialPath(filepath.ToSlash(local)) || daemon.CPCredentialPath(filepath.ToSlash(source)) {
-		return fmt.Errorf("refused: K1 (%s is a credential file name or leads to one; nothing was sent; use `marvel credential` for key material)", local)
+	// Refused before the dial, on any name the walk that read the bytes took,
+	// the typed ones among them.
+	if daemon.CPCredentialPath(taken) {
+		return fmt.Errorf("refused: K1 (%s has a credential file name on it or on the way to its file; nothing was sent; use `marvel credential` for key material)", local)
 	}
 	sum := sha256.Sum256(content)
 	req := api.FilePutRequest{

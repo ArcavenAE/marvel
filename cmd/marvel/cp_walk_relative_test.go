@@ -52,7 +52,7 @@ func TestCpWalkNamesARelativePathByTheWholePathWalked(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			f, got, err := walkSource(c.local)
+			f, got, _, err := walkSource(c.local)
 			if err != nil {
 				t.Fatalf("walkSource(%q) from %q: %v", c.local, c.cwd, err)
 			}

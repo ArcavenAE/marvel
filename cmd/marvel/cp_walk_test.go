@@ -180,7 +180,7 @@ func TestCpWalkNamesTheDirectoriesItWalked(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", local, err)
 		}
-		f, got, err := walkSource(local)
+		f, got, _, err := walkSource(local)
 		if err != nil {
 			t.Errorf("%s: %v", local, err)
 			continue
@@ -200,7 +200,7 @@ func TestCpWalkNamesTheDirectoriesItWalked(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if f, _, err := walkSource(local); err == nil {
+		if f, _, _, err := walkSource(local); err == nil {
 			_ = f.Close()
 			t.Errorf("%s: the walk of %s succeeded", name, local)
 		}

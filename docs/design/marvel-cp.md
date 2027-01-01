@@ -173,7 +173,7 @@ A file channel can move anything, including a credential file. The test is the m
   - K1. A fixed refusal list for common credential file names (`auth.json`, `*.pem`, `id_*` without `.pub`, `.env`, `*credentials*`, `*.kdbx`), on whenever the channel is on, checked against every component of the path, in both directions, and matched without regard to letter case (the default macOS volume ignores case, so `AUTH.JSON` is `auth.json`). The owner cannot change it (V7, fixed list, 5-0): a policy key that names it is an unknown key and refuses the call.
   - K2. The help text and the refusal message point to `marvel credential` for key material.
   - K3. No content inspection. Scanning bytes for secrets would put marvel in the business of reading them, which the boundary argues against. This is a review item for the build, not a test row.
-  - K4. The client refuses a push before it dials, and before it reads the cluster's settings, when a component of the local path as typed, or of the path its walk reached the bytes through, is a K1 name. The remote name alone does not make the client refuse; the daemon's K1 answers that. `--replace` does not override it, and the refusal prints no digest and no content.
+  - K4. The client refuses a push before it dials, and before it reads the cluster's settings, when any name its walk took to reach the bytes is a K1 name: a component of the local path as typed or of the working directory before it, a link at any place in a chain, a part of a link's target, and a folder a later ".." leaves. The remote name alone does not make the client refuse; the daemon's K1 answers that. `--replace` does not override it, and the refusal prints no digest and no content.
 
 ## 9. For the operator
 
