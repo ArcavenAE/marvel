@@ -94,8 +94,11 @@ func (c *Controller) stepRole(teamKey, name string) (api.Team, *api.Role, error)
 
 // AskRoleHandoffs asks every live seat of the role for a handoff, without
 // shifting. A second call asks only the seats not yet asked, a restarted one
-// included. A request a trigger made is taken over. A seat whose handoff path
-// cannot be read is not asked: the call stops there with an error naming it.
+// included. A max-age or context-pressure request is taken over. A request of
+// any other cause but failover on a live seat, an operator's or a bus
+// repair's among them, refuses the step before anyone is asked. A seat whose
+// handoff path cannot be read is not asked: the call stops there with an error
+// naming it.
 func (c *Controller) AskRoleHandoffs(teamKey, roleName string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -106,6 +109,9 @@ func (c *Controller) AskRoleHandoffs(teamKey, roleName string) error {
 	seats := c.stepSeats(&t, roleName)
 	if len(seats) == 0 {
 		return fmt.Errorf("team %s: role %s has no live seat to ask", teamKey, roleName)
+	}
+	if err := c.heldForAnother(&t, teamKey, seats); err != nil {
+		return err
 	}
 	now := c.nowUTC()
 	cond := api.ShiftCondition{On: api.HandoffCauseFailover}
@@ -127,6 +133,23 @@ func (c *Controller) AskRoleHandoffs(teamKey, roleName string) error {
 		c.requestHandoff(&t, role, cond, sess, ask, now)
 		if req, ok := t.ShiftRequests[key]; !ok || req.Cause != api.HandoffCauseFailover {
 			return fmt.Errorf("team %s: the handoff ask of %s was not recorded", teamKey, key)
+		}
+	}
+	return nil
+}
+
+// heldForAnother refuses a step over a live seat that already holds a request
+// the step may not take over: dropping the step would not bring it back.
+func (c *Controller) heldForAnother(t *api.Team, teamKey string, seats []api.Session) error {
+	for _, sess := range seats {
+		req, ok := t.ShiftRequests[sess.Key()]
+		if !ok || c.stepSeatGone(req) {
+			continue
+		}
+		switch req.Cause {
+		case api.ShiftTriggerMaxAge, api.ShiftTriggerContextPressure, api.HandoffCauseFailover:
+		default:
+			return fmt.Errorf("team %s: %s holds a %s request; the role is not asked", teamKey, sess.Key(), req.Cause)
 		}
 	}
 	return nil

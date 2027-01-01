@@ -436,8 +436,11 @@ func (c *Controller) emitHandoffMissing(t *api.Team, role *api.Role, sess api.Se
 		again = " (repeated: the request is still escalated)"
 	}
 	decision := fmt.Sprintf("the seat keeps running and the team's supervisor decides whether to call the shift (marvel shift %s --role %s)", t.Key(), role.Name)
-	if req.Cause == api.HandoffCauseHibernate {
+	switch req.Cause {
+	case api.HandoffCauseHibernate:
 		decision = fmt.Sprintf("the seat keeps running, and the hibernate waits for it unless the operator ends it (marvel hibernate --end %s)", sess.Key())
+	case api.HandoffCauseFailover:
+		decision = "the seat keeps running and the move waits"
 	}
 	events.Emit(c.Events, events.Event{
 		Kind:       events.KindShiftHandoffMissing,
@@ -468,7 +471,7 @@ func (c *Controller) repeatHandoffMissing(t *api.Team, role *api.Role, sess api.
 	present := false
 	if role.Shift.Handoff != "" {
 		if path, err := handoffPath(role.Shift.Handoff, sess); err == nil {
-			read, ok := c.handoffProbes.complete(sess.Key(), path, role.Shift.HandoffMarker, req.RequestedAt.Truncate(time.Second), now)
+			read, ok := c.handoffProbes.completeOver(sess.Key(), path, role.Shift.HandoffMarker, req.RequestedAt.Truncate(time.Second), req.AskedOver, now)
 			if !due || !ok || !read.startedAt.After(last) {
 				return
 			}

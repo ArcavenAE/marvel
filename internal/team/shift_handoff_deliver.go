@@ -227,6 +227,8 @@ func causeClause(role *api.Role, req api.ShiftRequest) string {
 		return "was asked to write its handoff for a hibernate"
 	case api.HandoffCauseBusRepaired:
 		return "had its bus credential repaired"
+	case api.HandoffCauseFailover:
+		return "was asked to write its handoff ahead of an account move"
 	case api.HandoffCauseManual:
 		return "was asked by an operator to write its handoff for a shift"
 	}
@@ -247,11 +249,15 @@ func handoffMissingEnvelope(t *api.Team, role *api.Role, sess api.Session, req a
 	corr := fmt.Sprintf("handoff-missing/%s/%s/%s/%d", t.Workspace, t.Name, sess.Name, req.RequestedAt.Unix())
 	replyBy := now.Add(window)
 	expires := replyBy.Add(window)
-	decide := fmt.Sprintf("marvel shift %s --role %s", t.Key(), role.Name)
-	if req.Cause == api.HandoffCauseHibernate {
-		decide = fmt.Sprintf("marvel hibernate --end %s", sess.Key())
+	decide := fmt.Sprintf("Decide: marvel shift %s --role %s, or leave it running.", t.Key(), role.Name)
+	switch req.Cause {
+	case api.HandoffCauseHibernate:
+		decide = fmt.Sprintf("Decide: marvel hibernate --end %s, or leave it running.", sess.Key())
+	case api.HandoffCauseFailover:
+		// A shift is refused while the seats are asked, so none is offered.
+		decide = "The seat keeps running and the move waits."
 	}
-	text := fmt.Sprintf("handoff-missing: seat %s in %s role %s %s, asked %s; no handoff by %s. Decide: %s, or leave it running.",
+	text := fmt.Sprintf("handoff-missing: seat %s in %s role %s %s, asked %s; no handoff by %s. %s",
 		sess.Key(), t.Key(), role.Name, causeClause(role, req), req.RequestedAt.UTC().Format(time.RFC3339),
 		req.RequestedAt.Add(window).UTC().Format(time.RFC3339), decide)
 	env := envelope.Envelope{
