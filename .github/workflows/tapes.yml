@@ -133,7 +133,9 @@ jobs:
     # publish needs this job. A recording that fails here must not hold back the
     # other media of a release, so the job's failure is absorbed, each tape-*
     # artifact is kept only after every step before it passed, and
-    # front-door-report fails for a recording that has none.
+    # front-door-report fails for a recording that has none. That holds within
+    # one attempt: artifacts belong to the run, so after "re-run all jobs" an
+    # earlier attempt's file can remain. It is a good recording of the same commit.
     continue-on-error: true
     if: inputs.transcript == ''
     runs-on: ubuntu-26.04
@@ -214,7 +216,7 @@ jobs:
           set -euo pipefail
           # The sheet has 18 tiles of two seconds and drops the rest silently.
           seconds="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "out/${TAPE}.mp4")"
-          if [[ -z "${seconds}" ]] || ! awk -v s="${seconds}" 'BEGIN { exit !(s + 0 <= 36) }'; then
+          if ! [[ "${seconds}" =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v s="${seconds}" 'BEGIN { exit !(s + 0 <= 36) }'; then
             echo "::error::${TAPE} runs ${seconds:-an unknown number of} seconds and the contact sheet holds 36" >&2
             exit 1
           fi
@@ -245,7 +247,9 @@ jobs:
           grep -q -- '--- PASS: TestRenderedFirstFramesShowNoHiddenSetup' "${log}"
 
       - name: Keep the media
-        # Last, so a recording that failed a step above is never published.
+        # Last, so within one attempt a recording that failed a step above is not
+        # published. After a re-run, an earlier attempt's good file of the same
+        # commit can remain.
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tape-${{ matrix.recording }}
