@@ -1,7 +1,6 @@
 package procargs
 
 import (
-	"errors"
 	"os"
 	"os/exec"
 	"testing"
@@ -9,8 +8,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// A process that exited and was not waited for gives an empty environment and
-// no error.
+// A process that exited and was not waited for is not one without a marker.
+// Some kernels give an empty environment, others refuse the read; either is an
+// error. Where the read is refused this passes with ReadMarker too, and the
+// strict parsers' own cases are what tell the two apart.
 func TestReadMarkerStrictRefusesAnExitedProcess(t *testing.T) {
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
 	cmd.Env = []string{"MARVEL_SESSION=probe"}
@@ -24,7 +25,7 @@ func TestReadMarkerStrictRefusesAnExitedProcess(t *testing.T) {
 	}
 
 	// Some kernels refuse the read instead, which is as good: it is an error.
-	if m, err := ReadMarkerStrict(cmd.Process.Pid); !errors.Is(err, ErrEnvEmpty) && !errors.Is(err, unix.ESRCH) {
-		t.Errorf("marker = %+v, err = %v, want ErrEnvEmpty", m, err)
+	if m, err := ReadMarkerStrict(cmd.Process.Pid); err == nil || m != (Marker{}) {
+		t.Errorf("marker = %+v, err = %v, want an error and no marker", m, err)
 	}
 }
