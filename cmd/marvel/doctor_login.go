@@ -35,8 +35,11 @@ var (
 
 // runBounded runs a program and returns its combined output. The program gets
 // its own process group, so a timeout takes its children with it, and
-// WaitDelay closes the pipes if one still holds them. A program that exited on
-// its own is read by its exit, never called a timeout.
+// WaitDelay closes the pipes if one still holds them. A program that had exited
+// and been waited for when the limit passed is read by its exit, never called a
+// timeout. One still running then is a timeout whatever it goes on to print or
+// exit with: the group kill does not reach every member at once, so a program
+// whose child dies first can still answer and exit 0.
 //
 // A program in its own group does not get the terminal's interrupt, so an
 // interrupt or a termination sent to doctor kills the group and is then raised
@@ -54,7 +57,13 @@ func runBounded(name string, args ...string) (string, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return cancelGroup(cmd.Process) }
+	// Set by Cancel, which has returned by the time CombinedOutput does.
+	overran := false
+	cmd.Cancel = func() error {
+		err := cancelGroup(cmd.Process)
+		overran = !errors.Is(err, os.ErrProcessDone)
+		return err
+	}
 	cmd.WaitDelay = doctorWaitDelay
 
 	var caught os.Signal
@@ -87,10 +96,10 @@ func runBounded(name string, args ...string) (string, error) {
 	state := cmd.ProcessState
 	exited := state != nil && state.Exited()
 	switch {
+	case overran:
+		return string(out), errDoctorTimeout
 	case exited && state.Success():
 		return string(out), nil
-	case !exited && err != nil && ctx.Err() != nil:
-		return string(out), errDoctorTimeout
 	}
 	return string(out), err
 }

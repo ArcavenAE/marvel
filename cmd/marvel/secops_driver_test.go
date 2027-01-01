@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -308,8 +310,35 @@ const (
 // has not grown for stall, or once limit has passed since it started. A loop that
 // keeps calling is ended by limit.
 func runWhileProgressing(cmd *exec.Cmd, stall, limit time.Duration, progress func() int64) (out []byte, err error, timedOut bool) {
-	_ = progress()
-	return runWithin(cmd, min(stall, limit))
+	var buf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &buf, &buf
+	// Its own process group, as in runWithin.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return nil, err, false
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	began := time.Now()
+	last, moved := progress(), began
+	for {
+		select {
+		case err = <-done:
+			return buf.Bytes(), err, false
+		case now := <-tick.C:
+			if n := progress(); n > last {
+				last, moved = n, now
+			}
+			if now.Sub(moved) < stall && now.Sub(began) < limit {
+				continue
+			}
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			err = <-done
+			return buf.Bytes(), err, true
+		}
+	}
 }
 
 // runDriverGuard lays out a scratch directory and a "real-looking" marvel home

@@ -266,20 +266,22 @@ func TestSecops1CleanupEndsADaemonThatIgnoresTerm(t *testing.T) {
 report() { :; }
 bounded() { return 0; }
 . "$2"
-bash -c 'trap "echo term >>\"$TERMLOG\"" TERM; end=$((SECONDS + 55)); while ((SECONDS < end)); do sleep 1 & wait $!; done' >/dev/null 2>&1 &
+bash -c 'trap "echo term >>\"$TERMLOG\"" TERM; end=$((SECONDS + 55)); while ((SECONDS < end)); do sleep 1 & wait $!; done; : >"$RANOUT"' >/dev/null 2>&1 &
 daemon_pid=$!
 echo "$daemon_pid" >"$PIDFILE"
 (exit 0)
 cleanup`
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	// This limit only ends a stuck run. What says the wait was bounded is that
+	// cleanup returned while the daemon still had life left, which no load changes.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
+	ranOut := filepath.Join(dir, "ranout")
 	cmd := exec.CommandContext(ctx, "bash", "-c", script, "x", dir, lib)
-	cmd.Env = append(os.Environ(), "PIDFILE="+pidfile, "TERMLOG="+termlog)
+	cmd.Env = append(os.Environ(), "PIDFILE="+pidfile, "TERMLOG="+termlog, "RANOUT="+ranOut)
 	cmd.WaitDelay = 2 * time.Second
-	began := time.Now()
 	out, err := cmd.CombinedOutput()
-	if elapsed := time.Since(began); elapsed > 30*time.Second {
-		t.Errorf("cleanup-daemon-bound: cleanup took %s to end a daemon that ignores TERM, want under 30 s: a bounded wait after TERM and then KILL; output %q", elapsed.Round(time.Second), out)
+	if _, statErr := os.Stat(ranOut); statErr == nil {
+		t.Errorf("cleanup-daemon-bound: cleanup waited until a daemon that ignores TERM ended by itself: it wants a bounded wait after TERM and then KILL; output %q", out)
 	}
 	if err == nil {
 		t.Errorf("cleanup-daemon-exit: a daemon that did not stop on its own fails the run; output %q", out)
@@ -554,10 +556,12 @@ type tapeRun struct {
 
 type tapeResult struct {
 	rc, rc2 int
-	elapsed time.Duration
-	out     string
-	calls   string
-	gone    bool
+	// ranOut is set when the cleanup returned only after a hung stand-in had
+	// ended by itself, so nothing had bounded the wait for it.
+	ranOut bool
+	out    string
+	calls  string
+	gone   bool
 }
 
 func onOff(b bool) string {
@@ -598,7 +602,7 @@ func runTapeCleanup(t *testing.T, in tapeRun) (res tapeResult) {
 	}
 	write("marvel", `#!/bin/bash
 echo "marvel $*" >>"$CALLS"
-hang() { trap '' TERM; end=$((SECONDS + 100)); while ((SECONDS < end)); do sleep 1 & wait $!; done; }
+hang() { trap '' TERM; end=$((SECONDS + 100)); while ((SECONDS < end)); do sleep 1 & wait $!; done; : >"$RANOUT"; }
 case "$*" in
 *config*tmux-server*)
   if [[ "$CONFIG_HANG" == 1 ]]; then hang; fi
@@ -613,7 +617,7 @@ exit 0
 `)
 	write("tmux", `#!/bin/bash
 echo "tmux $*" >>"$CALLS"
-hang() { trap '' TERM; end=$((SECONDS + 100)); while ((SECONDS < end)); do sleep 1 & wait $!; done; }
+hang() { trap '' TERM; end=$((SECONDS + 100)); while ((SECONDS < end)); do sleep 1 & wait $!; done; : >"$RANOUT"; }
 case "$*" in
 *kill-server*)
   if [[ "$HANG_KILL" == 1 ]]; then hang; fi
@@ -623,7 +627,7 @@ case "$*" in
   if [[ -n "$MS_MSG" ]]; then echo "$MS_MSG" >&2; fi
   exit "$MS_RC" ;;
 *list-sessions*)
-  if [[ "$TMUX_HANG" == 1 ]]; then trap '' TERM; end=$((SECONDS + 50)); while ((SECONDS < end)); do sleep 1 & wait $!; done; fi
+  if [[ "$TMUX_HANG" == 1 ]]; then trap '' TERM; end=$((SECONDS + 50)); while ((SECONDS < end)); do sleep 1 & wait $!; done; : >"$RANOUT"; fi
   if [[ -n "$FINAL_MSG" ]]; then echo "$FINAL_MSG" >&2; fi
   exit "$FINAL_RC" ;;
 esac
@@ -643,28 +647,27 @@ exit 0
 eval "$DEF"
 case "$DAEMON" in
 term|stops) sleep 30 & export TAPE_DAEMON_PID=$! ;;
-stubborn) bash -c 'trap "echo term >>\"$TERMLOG\"" TERM; end=$((SECONDS + 50)); while ((SECONDS < end)); do sleep 1 & wait $!; done' >/dev/null 2>&1 &
+stubborn) bash -c 'trap "echo term >>\"$TERMLOG\"" TERM; end=$((SECONDS + 50)); while ((SECONDS < end)); do sleep 1 & wait $!; done; : >"$RANOUT"' >/dev/null 2>&1 &
   export TAPE_DAEMON_PID=$! ;;
 esac
-began=$SECONDS
 ` + name + `
 echo "rc=$?"
-echo "elapsed=$((SECONDS - began))"
+if [[ -e "$RANOUT" ]]; then echo stand-in-ran-out; fi
 # A process KILL ended can read as running until it is reaped, so a state of Z is gone.
 if [[ -n "${TAPE_DAEMON_PID:-}" ]]; then st=$(ps -o stat= -p "$TAPE_DAEMON_PID" 2>/dev/null | tr -d ' '); if [[ -z "$st" || "$st" == Z* ]]; then echo daemon-gone; else echo daemon-alive "$st"; fi; fi
 if [[ "$TWICE" == 1 ]]; then ` + name + `; echo "rc2=$?"; fi`
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "bash", "-c", script, "x", link)
 	finalMsg = strings.ReplaceAll(finalMsg, "<sock>", sock)
-	cmd.Env = append(os.Environ(), "STUBS="+stubs, "CALLS="+callsFile, "DEF="+def, "DAEMON="+daemon, "TERMLOG="+termlog,
+	cmd.Env = append(os.Environ(), "STUBS="+stubs, "CALLS="+callsFile, "RANOUT="+filepath.Join(dir, "ranout"), "DEF="+def, "DAEMON="+daemon, "TERMLOG="+termlog,
 		"FINAL_RC="+finalRC, "FINAL_MSG="+finalMsg, "TMUX_HANG="+map[bool]string{true: "1", false: "0"}[hang], "TWICE="+map[bool]string{true: "1", false: "0"}[in.twice],
 		"MS_RC="+msRC, "MS_MSG="+msMsg, "STOP_RC="+stopRC, "STOP_KILLS="+map[bool]string{true: "1", false: "0"}[daemon == "stops"],
 		"CONFIG_FAIL="+onOff(in.configFail), "CONFIG_HANG="+onOff(in.hangConfig), "STOP_HANG="+onOff(in.hangStop), "MS_HANG="+onOff(in.hangMsList), "HANG_KILL="+onOff(in.hangKill))
 	cmd.WaitDelay = 2 * time.Second
 	b, _ := cmd.CombinedOutput()
 	if ctx.Err() != nil {
-		t.Errorf("tape-cleanup-timeout: the cleanup did not end within 60 s; output %q", b)
+		t.Errorf("tape-cleanup-timeout: the cleanup did not end within 3 min; output %q", b)
 	}
 	out := strings.ReplaceAll(string(b), dir, "<scratch>")
 	m := regexp.MustCompile(`\brc=(\d+)`).FindStringSubmatch(out)
@@ -676,18 +679,13 @@ if [[ "$TWICE" == 1 ]]; then ` + name + `; echo "rc2=$?"; fi`
 	if m2 := regexp.MustCompile(`\brc2=(\d+)`).FindStringSubmatch(out); m2 != nil {
 		rc2, _ = strconv.Atoi(m2[1])
 	}
-	var elapsed time.Duration
-	if m3 := regexp.MustCompile(`elapsed=(\d+)`).FindStringSubmatch(out); m3 != nil {
-		n, _ := strconv.Atoi(m3[1])
-		elapsed = time.Duration(n) * time.Second
-	}
 	raw, _ := os.ReadFile(callsFile)
 	if daemon == "stubborn" {
 		if _, err := os.Stat(termlog); err != nil {
 			t.Errorf("tape-cleanup-term: the cleanup sent no TERM to a daemon that did not stop (the stand-in records the TERM it gets); output %q", out)
 		}
 	}
-	return tapeResult{rc: rc, rc2: rc2, elapsed: elapsed, out: out, calls: string(raw), gone: strings.Contains(out, "daemon-gone")}
+	return tapeResult{rc: rc, rc2: rc2, ranOut: strings.Contains(out, "stand-in-ran-out"), out: out, calls: string(raw), gone: strings.Contains(out, "daemon-gone")}
 }
 
 func TestSecops1TapeCleanupProvesTheTmuxServerIsGone(t *testing.T) {
@@ -742,9 +740,9 @@ func TestSecops1TapeCleanupEndsADaemonThatIgnoresTerm(t *testing.T) {
 		t.Errorf("tape-cleanup-kill: the daemon ignores TERM and is still running after the cleanup, which must follow TERM and a bounded wait with KILL and confirm it is gone; output %q", r.out)
 	}
 	// The stand-in lives for 50 s, so a cleanup that waits for it with no bound
-	// and never sends KILL takes about that long.
-	if r.elapsed > 20*time.Second {
-		t.Errorf("tape-cleanup-daemon-bound: the cleanup took %s to end a daemon that ignores TERM, want under 20 s: a bounded wait after TERM and then KILL; output %q", r.elapsed, r.out)
+	// and never sends KILL returns only once it has run out.
+	if r.ranOut {
+		t.Errorf("tape-cleanup-daemon-bound: the cleanup waited until a daemon that ignores TERM ended by itself: it wants a bounded wait after TERM and then KILL; output %q", r.out)
 	}
 }
 
@@ -759,17 +757,17 @@ func TestSecops1TapeCleanupBeforeAnyDaemonExists(t *testing.T) {
 
 // The final answer the stand-in gives is the clean pair, status 1 with the
 // no-server text, but it gives it after 50 s. A cleanup that waits for it with
-// no bound returns 0 after about 50 s, and one with a bound ends the check
-// itself, cannot tell the server is gone, and fails. Either way the cleanup
-// must return within 15 s.
+// no bound returns 0 once it has, and one with a bound ends the check itself,
+// cannot tell the server is gone, and fails. The cleanup must return before the
+// stand-in answers.
 func TestSecops1TapeCleanupBoundsATmuxThatHangs(t *testing.T) {
 	t.Parallel()
 	r := runTapeCleanup(t, tapeRun{daemon: "stops", finalRC: "1", finalMsg: "no server running on <sock>", hang: true})
 	if r.rc == 0 {
 		t.Errorf("tape-cleanup-hang: a tmux check that did not answer within its bound is not proof the server is gone, so the cleanup must fail; got status 0, %q", r.out)
 	}
-	if r.elapsed > 15*time.Second {
-		t.Errorf("tape-cleanup-bound: a tmux that hangs held the cleanup for %s, want under 15 s: the cleanup must end the check with its own bound; output %q", r.elapsed, r.out)
+	if r.ranOut {
+		t.Errorf("tape-cleanup-bound: the cleanup waited for a tmux that hangs until it answered by itself: the cleanup must end the check with its own bound; output %q", r.out)
 	}
 }
 

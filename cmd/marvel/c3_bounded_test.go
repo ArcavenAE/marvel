@@ -104,6 +104,12 @@ func c3BoundedEndsMarvel(t *testing.T, delay string) {
 	prog := "set -euo pipefail\n" +
 		"scratch=" + dir + "\nsock=" + dir + "/m.sock\n" +
 		"clean_env=(env -i \"PATH=$PATH\")\n" +
+		// bounded's clock starts when the stub has recorded its pid, not when
+		// bounded is called. With SECONDS unset it is a plain variable that only
+		// this stand-in sleep advances, so a stub that starts late is not ended
+		// before there is a pid to check.
+		"unset SECONDS\nSECONDS=0\n" +
+		"sleep() { if [[ -s " + pidFile + " ]]; then SECONDS=$((SECONDS + 1)); fi; command sleep 0.02; }\n" +
 		helper + bounded +
 		"rc=0\nbounded 1 " + name + " reap || rc=$?\necho \"rc=$rc\"\n"
 

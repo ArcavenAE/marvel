@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -125,7 +126,7 @@ func secops1SleepAfter(t *testing.T, tape, cmd string) time.Duration {
 // secops1Pane runs input in a shell started as the reel's pane is: the tape's
 // own line writes the rc file from a directory holding the repository's scripts,
 // with the stand-ins in place of marvel and of the files given.
-func secops1Pane(t *testing.T, files map[string]string, input string) (out string, took time.Duration, dir string) {
+func secops1Pane(t *testing.T, files map[string]string, input string) (out string, took, held time.Duration, dir string) {
 	t.Helper()
 	_, _, typed := secops1TapeCleanup(t)
 	i := secops1IndexOf(typed, `>"$TAPE_SCRATCH/rc"`)
@@ -157,9 +158,31 @@ func secops1Pane(t *testing.T, files map[string]string, input string) (out strin
 	pane.Dir, pane.Env = dir, env
 	pane.Stdin = strings.NewReader(input)
 	pane.WaitDelay = 2 * time.Second
+	// held counts from when the first stand-in recorded its pid, so a pane that
+	// is slow to start on a loaded host does not count against its deadline.
+	var started atomic.Int64
+	done := make(chan struct{})
+	go func() {
+		for {
+			if info, err := os.Stat(filepath.Join(dir, "pids")); err == nil && info.Size() > 0 {
+				started.Store(time.Now().UnixNano())
+				return
+			}
+			select {
+			case <-done:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+		}
+	}()
 	began := time.Now()
 	b, _ := pane.CombinedOutput()
-	return string(b), time.Since(began), dir
+	ended := time.Now()
+	close(done)
+	if at := started.Load(); at != 0 {
+		held = ended.Sub(time.Unix(0, at))
+	}
+	return string(b), ended.Sub(began), held, dir
 }
 
 // secops1Hang ignores TERM, records its pid and runs for 100 s.
@@ -186,9 +209,9 @@ func TestSecops1TapeWorkRunsUnderADeadline(t *testing.T) {
 		"bin/marvel": secops1HangWithChild,
 		"bin/hang":   secops1Hang,
 	}
-	out, took, dir := secops1Pane(t, files, cmd+"\necho went-on-$((40+2))\nexit\n")
-	if !strings.Contains(out, "went-on-42") || took > limit+2*time.Second {
-		t.Errorf("work-deadline: a %q that never returns held the pane for %s; it must be ended within the %s the tape sleeps after it, output %q", cmd, took.Round(time.Second), limit, out)
+	out, took, held, dir := secops1Pane(t, files, cmd+"\necho went-on-$((40+2))\nexit\n")
+	if !strings.Contains(out, "went-on-42") || held > limit+2*time.Second {
+		t.Errorf("work-deadline: a %q that never returns held the pane for %s; it must be ended within the %s the tape sleeps after it, output %q", cmd, held.Round(time.Second), limit, out)
 	}
 	if took < limit/2 {
 		t.Errorf("work-waits: marvel work was ended after %s of a %s slot; a healthy call needs time to answer", took.Round(time.Second), limit)
@@ -211,9 +234,9 @@ func TestSecops1TapeDriverRunsUnderADeadline(t *testing.T) {
 		cmd[:len(cmd)-2]: secops1HangWithChild,
 	}
 	input := "marvel work examples/secops.toml\n" + cmd + "\necho went-on-$((40+2))\nexit\n"
-	out, took, dir := secops1Pane(t, files, input)
-	if !strings.Contains(out, "went-on-42") || took > limit+2*time.Second {
-		t.Errorf("driver-deadline: a driver that never returns held the pane for %s; it must be ended within the %s the tape sleeps after it, output %q", took.Round(time.Second), limit, out)
+	out, took, held, dir := secops1Pane(t, files, input)
+	if !strings.Contains(out, "went-on-42") || held > limit+2*time.Second {
+		t.Errorf("driver-deadline: a driver that never returns held the pane for %s; it must be ended within the %s the tape sleeps after it, output %q", held.Round(time.Second), limit, out)
 	}
 	if took < limit/2 {
 		t.Errorf("driver-waits: the driver was ended after %s of a %s slot; the deadline of the line before must not carry over", took.Round(time.Second), limit)
