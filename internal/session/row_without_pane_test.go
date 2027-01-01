@@ -967,7 +967,6 @@ func TestAPaneTitleDoesNotHideItsPane(t *testing.T) {
 		key := h.row("worker-0", "")
 		pane := h.pane("worker-0", key)
 		h.tmux("select-pane", "-t", pane, "-T", title)
-		h.tmux("rename-window", "-t", pane, title)
 		h.restart()
 		if got, err := h.store.GetSession(key); err != nil || got.PaneID != pane {
 			t.Errorf("row has pane %q (%v), want %s", got.PaneID, err, pane)

@@ -53,3 +53,27 @@ func TestAMalformedPaneListingIsAnError(t *testing.T) {
 		t.Errorf("ListPanes = %+v and no error", panes)
 	}
 }
+
+// A tmux that passes a title through as it was set cannot change what a pane
+// is: marvel reads that apart from the free text.
+func TestFreeTextDoesNotChangeWhatAPaneIs(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "tmux")
+	// The title holds a tab and a newline. A listing that asks for it gets it in
+	// place; one that does not gets the fixed fields only.
+	writeExecutable(t, bin, []byte(`#!/bin/sh
+case "$*" in
+*pane_marker_none*) ;;
+*pane_title*'@marvel_pane'*) printf '%%1\t7\tsleep\ta\tb\nc\t1\tws/w\tabc\t\t0\t\t.\n' ;;
+*pane_title*) printf '%%1\tsleep\ta\tb\nc\n' ;;
+*) printf '%%1\t7\t0\t1\tws/w\tabc\t\t\t.\n' ;;
+esac
+`))
+	panes, err := (&Driver{binary: bin}).ListPanes("sess")
+	if err != nil || len(panes) != 1 {
+		t.Fatalf("ListPanes = %+v, %v, want the one pane", panes, err)
+	}
+	if p := panes[0]; p.ID != "%1" || !p.Created || p.Stamp != "ws/w" || p.Launch != "abc" {
+		t.Errorf("the pane reads %+v, want marvel's %%1 of ws/w, launch abc", p)
+	}
+}
