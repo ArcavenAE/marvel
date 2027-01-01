@@ -48,6 +48,8 @@ type cpAdmission struct {
 	Jail        string
 	RefuseRoots []string
 	DailyBytes  int64
+	// Replace is the caller row's grant to replace a file that exists (A3).
+	Replace bool
 }
 
 // cpEnv holds the guard's seams to the host, so a test can say who owns a file,
@@ -192,6 +194,7 @@ func (g *cpGuard) Admit(call cpCall) (*cpAdmission, error) {
 	return &cpAdmission{
 		Workspace: call.Workspace, Direction: dir, Jail: ws.Jail,
 		RefuseRoots: append([]string(nil), ws.RefuseRoots...), DailyBytes: ws.DailyBytes,
+		Replace: row.Replace,
 	}, nil
 }
 
