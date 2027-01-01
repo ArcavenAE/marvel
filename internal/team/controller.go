@@ -2685,8 +2685,9 @@ roles:
 				return // a role shift started, and a team starts one at a time
 			}
 		}
-		// A role being asked ahead of a move takes no trigger: another seat's
-		// marker would shift the whole role.
+		// A role being asked ahead of a move takes no trigger: an automatic
+		// request would replace the one seat asked, and a standing replacement
+		// blocks the role's shift.
 		if len(stepRequests(t, role.Name)) > 0 {
 			continue
 		}

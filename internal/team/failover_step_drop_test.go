@@ -50,7 +50,8 @@ func TestADropEndsTheStepAndTheTriggersAskAgain(t *testing.T) {
 }
 
 // While a role is asked, its triggers ask no other seat of it: a trigger's
-// marker would shift the whole role.
+// marker would replace that seat, and a standing replacement blocks the role's
+// shift.
 func TestNoTriggerActsOnTheRoleWhileItIsAsked(t *testing.T) {
 	t.Parallel()
 	f := newStepFixture(t, "test-step-quiet")

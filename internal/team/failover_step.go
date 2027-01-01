@@ -103,6 +103,23 @@ func (c *Controller) AskRoleHandoffs(teamKey, roleName string) error {
 	return nil
 }
 
+// record keeps what a step learned of one asked seat, and reports whether it
+// was stored.
+func (c *Controller) record(t *api.Team, role *api.Role, req api.ShiftRequest) bool {
+	if err := c.store.UpdateTeam(t.Key(), func(live *api.Team) error {
+		if cur, ok := live.ShiftRequests[req.Session]; ok {
+			cur.HandoffWritten, cur.Escalated, cur.EscalatedAt = req.HandoffWritten, req.Escalated, req.EscalatedAt
+			live.ShiftRequests[req.Session] = cur
+		}
+		return nil
+	}); err != nil {
+		log.Printf("shift: %s role %s: record the asked handoff: %v", t.Key(), role.Name, err)
+		return false
+	}
+	t.ShiftRequests[req.Session] = req
+	return true
+}
+
 // advanceStepRequest reads the marker of one asked seat. It never shifts: it
 // records the handoff as written, or as missing when the window ends, and
 // either answer stays.
@@ -112,6 +129,17 @@ func (c *Controller) advanceStepRequest(t *api.Team, role *api.Role, req api.Shi
 	}
 	sess, err := c.store.GetSession(req.Session)
 	if err != nil {
+		return
+	}
+	// An apply may have taken the role's handoff away since the ask. With no
+	// path there is nothing to read and no window: the seat is missing.
+	if role.Shift == nil || role.Shift.Handoff == "" {
+		if !req.Escalated {
+			req.Escalated, req.EscalatedAt = true, now
+			if c.record(t, role, req) {
+				log.Printf("shift: %s session %s: role %s no longer declares a handoff; missing", t.Key(), req.Session, role.Name)
+			}
+		}
 		return
 	}
 	if req.Escalated {
@@ -137,17 +165,9 @@ func (c *Controller) advanceStepRequest(t *api.Team, role *api.Role, req api.Shi
 		req.Escalated = true
 		req.EscalatedAt = now
 	}
-	if err := c.store.UpdateTeam(t.Key(), func(live *api.Team) error {
-		if cur, ok := live.ShiftRequests[req.Session]; ok {
-			cur.HandoffWritten, cur.Escalated, cur.EscalatedAt = req.HandoffWritten, req.Escalated, req.EscalatedAt
-			live.ShiftRequests[req.Session] = cur
-		}
-		return nil
-	}); err != nil {
-		log.Printf("shift: %s role %s: record the asked handoff: %v", t.Key(), role.Name, err)
+	if !c.record(t, role, req) {
 		return
 	}
-	t.ShiftRequests[req.Session] = req
 	if req.Escalated {
 		c.deliverHandoffMissing(t, role, sess, now)
 		c.emitHandoffMissing(t, role, sess, t.ShiftRequests[req.Session], now, false, false)
