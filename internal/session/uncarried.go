@@ -3,17 +3,25 @@ package session
 import (
 	"maps"
 	"sync"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/events"
 	rtevents "github.com/arcavenae/marvel/internal/runtime/events"
 )
 
 // uncarriedCounts holds, per session key, how often each listed kind arrived
-// (rtevents.Uncarried). It is in memory only: a daemon restart starts it
-// again, and a later session of the same name adds to it.
+// (rtevents.Uncarried). It is in memory only, so a daemon restart starts it
+// again.
 type uncarriedCounts struct {
 	mu sync.Mutex
-	by map[string]map[string]int
+	by map[string]*sessionCounts
+}
+
+// sessionCounts belongs to one session row, told apart from a later row of the
+// same name by when it was created.
+type sessionCounts struct {
+	born time.Time
+	n    map[string]int
 }
 
 // forwardStreamEvent hands one adapter event to the event ring, or counts it
@@ -27,22 +35,53 @@ func (m *Manager) forwardStreamEvent(c coords, ev rtevents.Event) {
 	events.Emit(m.Events, bridgeEvent(c, ev))
 }
 
-// CountUncarried adds one to a session's count of a listed kind.
+// rowBorn returns when the session row of key was created, and false once the
+// row is deleted. Reading the row, rather than hooking each place that deletes
+// one, is what keeps a finished run's counts and drops a deleted session's.
+func (m *Manager) rowBorn(key string) (time.Time, bool) {
+	if m.store == nil {
+		return time.Time{}, true
+	}
+	sess, err := m.store.GetSession(key)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return sess.CreatedAt, true
+}
+
+// CountUncarried adds one to a session's count of a listed kind. A new entry
+// first sweeps out those whose rows are gone.
 func (m *Manager) CountUncarried(key, name string) {
+	born, ok := m.rowBorn(key)
+	if !ok {
+		return
+	}
 	m.uncarried.mu.Lock()
 	defer m.uncarried.mu.Unlock()
-	if m.uncarried.by == nil {
-		m.uncarried.by = map[string]map[string]int{}
+	c := m.uncarried.by[key]
+	if c == nil || !c.born.Equal(born) {
+		if m.uncarried.by == nil {
+			m.uncarried.by = map[string]*sessionCounts{}
+		}
+		for k, old := range m.uncarried.by {
+			if b, ok := m.rowBorn(k); !ok || !b.Equal(old.born) {
+				delete(m.uncarried.by, k)
+			}
+		}
+		c = &sessionCounts{born: born, n: map[string]int{}}
+		m.uncarried.by[key] = c
 	}
-	if m.uncarried.by[key] == nil {
-		m.uncarried.by[key] = map[string]int{}
-	}
-	m.uncarried.by[key][name]++
+	c.n[name]++
 }
 
 // UncarriedEvents returns a copy of a session's counts, nil when it has none.
 func (m *Manager) UncarriedEvents(key string) map[string]int {
+	born, ok := m.rowBorn(key)
 	m.uncarried.mu.Lock()
 	defer m.uncarried.mu.Unlock()
-	return maps.Clone(m.uncarried.by[key])
+	c := m.uncarried.by[key]
+	if !ok || c == nil || !c.born.Equal(born) {
+		return nil
+	}
+	return maps.Clone(c.n)
 }
