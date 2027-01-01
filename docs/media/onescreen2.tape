@@ -28,6 +28,9 @@ Type `printf 'set -g status-right ""\n' > "$HOME/.tmux.conf"; cd "$HOME"` Enter
 Type `cp "$R/docs/media/onescreen-stall.toml" stall.toml; cp "$R/docs/media/onescreen-freeze.lua" freeze.lua` Enter
 Type `marvel daemon >marvel.log 2>&1 &` Enter
 Type `ok=0; for i in $(seq 100); do if marvel reap >/dev/null 2>&1; then ok=1; break; fi; sleep 0.3; done; [[ $ok = 1 ]] || { echo "daemon never answered"; exit 1; }` Enter
+# w returns when the list marks an agent, then clears its own command line, so
+# the screen is as it was before. The freeze is scripted (onescreen-freeze.lua).
+Type `w(){ until marvel get sessions | grep -q stalled; do sleep 1; done; printf '\033[1A\033[J'; }` Enter
 Type "marvel work stall.toml >/dev/null" Enter
 Sleep 6s
 Type "clear" Enter
@@ -36,7 +39,16 @@ Sleep 500ms
 Show
 
 Type "marvel get sessions --columns name,state,health,context,last-active | cat" Enter
-Sleep 18s
+Sleep 3s
+
+# The wait for the mark is left out of the recording. No output is edited.
+Hide
+Type "w" Enter
+Sleep 500ms
+Wait+Line@2m /^\$\s*$/
+Show
+Sleep 1s
+
 Type "marvel get sessions --columns name,state,health,context,last-active | cat" Enter
 Sleep 6s
 

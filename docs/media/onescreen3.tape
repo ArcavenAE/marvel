@@ -24,7 +24,7 @@ Type `if env | grep -q '^MARVEL_'; then echo "unset every MARVEL_ variable first
 Type `export PS1='$ ' R="$PWD" PATH="$PWD/bin:$PATH" HOME="$(mktemp -d /tmp/osh.XXXXXX)" TMUX_TMPDIR="$(mktemp -d /tmp/ost.XXXXXX)"` Enter
 Type `printf 'set -g status-right ""\n' > "$HOME/.tmux.conf"; cd "$HOME"` Enter
 # The lines above the list name the computer. The Tapes workflow crops them out
-# of this render, and the page's caption says so.
+# of this render, and the page's caption will say so.
 Type `cp "$R/docs/media/onescreen-demo.toml" marvel-demo.toml` Enter
 Type `marvel daemon >marvel.log 2>&1 &` Enter
 Type `ok=0; for i in $(seq 100); do if marvel reap >/dev/null 2>&1; then ok=1; break; fi; sleep 0.3; done; [[ $ok = 1 ]] || { echo "daemon never answered"; exit 1; }` Enter
@@ -33,7 +33,9 @@ Sleep 5s
 # The wait lets the agents print enough lines to fill their screens.
 Sleep 60s
 Type "clear; marvel get sessions --columns name,state,health -w" Enter
-Sleep 3s
+# The crop is a fixed height, made for six lines above the list. A longer header
+# times out here and fails the render, so no uncropped name is kept.
+Wait+Screen@30s /\A(?:[^\n]*\n){0,6}AGENT NAME/
 Show
 
 Sleep 3s

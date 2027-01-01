@@ -1,4 +1,4 @@
-# One agent declared for your normal sign-in, whose settings point at Bedrock.
+# One agent declared for your normal sign-in, whose environment points at Bedrock.
 [workspace]
 name = "demo-desk"
 
