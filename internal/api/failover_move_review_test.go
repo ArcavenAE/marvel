@@ -146,3 +146,56 @@ func TestAnOpenMoveBlocksEveryPolicyOverItsRoles(t *testing.T) {
 		allowed(t, s, other, "one", "two")
 	}
 }
+
+func TestAMoveFromAnAccountToItselfIsRefused(t *testing.T) {
+	t.Parallel()
+	s, p := movableStore(t)
+	refused(t, s, p, "one", "one", "same account")
+}
+
+// Another policy's override over a role in scope decides what that role spawns
+// with, so the move is refused and says which policy to clear.
+func TestAnotherPolicysOverrideOverTheScopeRefusesTheMove(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		role    string
+		refused bool
+	}{{"builder", true}, {"helper", false}} {
+		s, p := applied(t, twoRoles+movePolicy)
+		p.Roles = []string{"builder"}
+		if err := s.PutFailover(&p); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PutFailoverOverride(&FailoverOverride{Workspace: "demo", Policy: "a-old", Team: "alpha", Roles: []string{tc.role}, From: "one", To: "three"}); err != nil {
+			t.Fatal(err)
+		}
+		if tc.refused {
+			refused(t, s, p, "one", "two", "a-old")
+		} else {
+			allowed(t, s, p, "one", "two")
+		}
+	}
+}
+
+func TestARunningRecordDoesNotReplaceAFaultedOne(t *testing.T) {
+	t.Parallel()
+	s, _ := movableStore(t)
+	m := FailoverMove{Workspace: "demo", Policy: "p", From: "one", To: "two", State: FailoverMoveFault, StartedAt: time.Now().UTC(), ResetAt: time.Now().Add(time.Hour)}
+	if err := s.PutFailoverMove(&m); err != nil {
+		t.Fatal(err)
+	}
+	m.State = FailoverMoveRunning
+	if err := s.PutFailoverMove(&m); err == nil {
+		t.Error("a running record replaced a faulted one, want a refusal")
+	}
+	if got := s.ListFailoverMoves(); len(got) != 1 || got[0].State != FailoverMoveFault {
+		t.Errorf("records = %+v, want the fault as it was", got)
+	}
+}
+
+func TestAnEmptyScopeIsRefused(t *testing.T) {
+	t.Parallel()
+	s, p := applied(t, movable+movePolicy)
+	editTeam(t, s, func(tm *Team) { tm.Roles = nil })
+	refused(t, s, p, "one", "two", "no role")
+}

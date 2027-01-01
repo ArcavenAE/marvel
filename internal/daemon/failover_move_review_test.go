@@ -23,6 +23,9 @@ func TestClearByTheOldNameFreesTheSuccessor(t *testing.T) {
 	if err := d.store.PutFailoverMove(reviewMove(api.FailoverMoveFault)); err != nil {
 		t.Fatal(err)
 	}
+	if err := d.store.PutFailoverOverride(&api.FailoverOverride{Workspace: "demo", Policy: "alpha-off-ultra", Team: "alpha", From: "ultra-a", To: "ultra-b"}); err != nil {
+		t.Fatal(err)
+	}
 	old := d.store.ListFailovers()[0]
 	next := old
 	next.Name = "alpha-next"
@@ -40,6 +43,9 @@ func TestClearByTheOldNameFreesTheSuccessor(t *testing.T) {
 	}
 	if st := d.store.FailoverStateFor(next); st.Fault != "" {
 		t.Errorf("successor state after clear = %+v, want no fault", st)
+	}
+	if got := d.store.ListFailoverOverrides(); len(got) != 0 {
+		t.Errorf("overrides after clear = %+v, want the replaced policy's removed", got)
 	}
 }
 
