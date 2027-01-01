@@ -83,6 +83,8 @@ type Supervisor struct {
 	// hubLookup resolves a configured hub name, and hubRetry is the least
 	// time between two attempts to recover a lost link; tests replace them.
 	hubLookup func(ctx context.Context, host string) ([]string, error)
+	// hubTunnel names the tunnel interface the route to host uses, or "".
+	hubTunnel func(host string) string
 	hubRetry  time.Duration
 	// hubMu is held while a probing round writes; the rest is under mu. A
 	// round is due again by its own last start, and hubDown counts the down
@@ -91,6 +93,15 @@ type Supervisor struct {
 	hubBusy, hubStopped        bool
 	hubDown                    int
 	hubCollected, hubRecovered time.Time
+	// Under mu: hubKeySeen is the key the last reading saw; noPath is the
+	// line bus status shows while there is no path, and noPathSaid that its
+	// event went out and the end is owed.
+	hubKeySeen string
+	noPath     string
+	noPathSaid bool
+	// Under mu: one retry of an owed reload at a time, and when the last began.
+	settling  bool
+	settledAt time.Time
 	// Under hubMu: a list written that the broker has not answered a reload
 	// of, and the new addresses not yet reported.
 	hubOwed       bool
@@ -341,6 +352,7 @@ func NewSupervisor(mgr *Manager, runDir, logDir string, ring *events.Ring) (*Sup
 		adoptProvisionWait: defaultAdoptProvisionWait,
 		leafPoll:           defaultLeafPoll,
 		hubLookup:          net.DefaultResolver.LookupHost,
+		hubTunnel:          func(host string) string { return routeTunnel(host, mgr.bus.HubHostKeyPort) },
 		hubRetry:           defaultHubRetry,
 		leafRepeatEvery:    defaultLeafDownRepeat,
 		now:                time.Now,
@@ -433,8 +445,14 @@ func (s *Supervisor) Start(ctx context.Context) error {
 			// are the ones the broker knows. Connected clients are kept.
 			// A refusal is reported and the broker is still adopted: it
 			// serves what it already had.
-			if _, err := s.signalReload(v.child, v.pid); err != nil {
+			read, err := s.signalReload(v.child, v.pid)
+			if err != nil {
 				log.Printf("bus: reload adopted nats-server pid %d: %v", v.pid, err)
+			}
+			// A hub list the broker may not have taken is asked again;
+			// nothing else would, the conf being already written.
+			if (err != nil || !read) && s.mgr.bus.HubURL != "" {
+				s.mgr.hubs.oweReload()
 			}
 			return proc.Adopt(ctx, v.child)
 		}

@@ -13,6 +13,7 @@ const (
 	MethodBrokerToken       = "broker.token"
 	MethodBusAudit          = "bus.audit"
 	MethodBusBeat           = "bus.beat"
+	MethodBusHubKey         = "bus.hubkey"
 	MethodBusLeafConnect    = "bus.leaf.connect"
 	MethodBusLeafDisconnect = "bus.leaf.disconnect"
 	MethodBusStatus         = "bus.status"

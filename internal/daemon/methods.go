@@ -108,6 +108,12 @@ func init() {
 		// on the principal model (aae-orc-bs3x). They are the leaf lifecycle's
 		// operational verbs, not credential reads, so they converge on the operator or
 		// supervisor principal when bs3x lands (aae-orc-ct0l4).
+		// bus.hubkey reads, sets and clears the approved hub fingerprint. It is
+		// admin only: the value decides which computer marvel reconnects to.
+		daemonrpc.MethodBusHubKey: {
+			Record: recordYes,
+			Handle: func(d *Daemon, p json.RawMessage, _ caller) daemonrpc.Response { return d.handleBusHubKey(p) },
+		},
 		daemonrpc.MethodBusLeafConnect: {
 			Record:         recordYes,
 			Handle:         func(d *Daemon, p json.RawMessage, _ caller) daemonrpc.Response { return d.handleBusLeafConnect() },

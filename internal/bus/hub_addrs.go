@@ -65,7 +65,12 @@ type hubStore struct {
 	mu   sync.Mutex
 	path string
 	book hubBook
-	key  string // the approved fingerprint
+	// key is the approved fingerprint, "" when none is: then nothing is
+	// probed, remembered or given.
+	key string
+	// owed counts reloads the broker must take that no change of the conf
+	// would ask for again; taken is the last one it took.
+	owed, taken uint64
 }
 
 // zoneRE bounds an IPv6 zone, which netip takes as any text at all.
@@ -139,17 +144,23 @@ func readHubBook(path string) (hubBook, error) {
 	return book, nil
 }
 
+// writeHubBook writes book to path, whole or not at all.
+func writeHubBook(path string, book hubBook) error {
+	body, err := json.Marshal(book)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, body, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
 // saveLocked writes the book, whole or not at all. The caller holds h.mu.
 func (h *hubStore) saveLocked() {
 	h.book.Key = h.key
-	body, err := json.Marshal(h.book)
-	if err == nil {
-		tmp := h.path + ".tmp"
-		if err = os.WriteFile(tmp, body, 0o600); err == nil {
-			err = os.Rename(tmp, h.path)
-		}
-	}
-	if err != nil {
+	if err := writeHubBook(h.path, h.book); err != nil {
 		log.Printf("bus: write %s: %v", h.path, err)
 	}
 }
@@ -177,11 +188,61 @@ func routed(a hubAddr) bool {
 	return err == nil && !ip.IsLinkLocalUnicast() && !ip.IsLoopback()
 }
 
-// record applies one round of probes: proven addresses are kept, ones that
-// showed another key are dropped, and the book is pruned and written.
-func (h *hubStore) record(proven, wrong []string, now time.Time) {
+func (h *hubStore) approved() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.key
+}
+
+// setKey changes the approved fingerprint and forgets what the old one
+// proved. It reports whether the value changed.
+func (h *hubStore) setKey(key string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if key == h.key {
+		return false
+	}
+	h.key = key
+	// A broker holding an address the old key proved is owed a reload.
+	if len(h.book.Given) > 0 {
+		h.owed++
+	}
+	if len(h.book.Addrs) > 0 || len(h.book.Given) > 0 {
+		h.book = hubBook{}
+		h.saveLocked()
+	}
+	return true
+}
+
+func (h *hubStore) oweReload() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.owed++
+}
+
+// pendingReload reports whether a reload is owed, and which.
+func (h *hubStore) pendingReload() (uint64, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.owed, h.owed > h.taken
+}
+
+// reloadTaken settles the reloads owed up to which. One owed since stays.
+func (h *hubStore) reloadTaken(which uint64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.taken = max(h.taken, which)
+}
+
+// record applies one round of probes made against key: proven addresses are
+// kept, ones that showed another key are dropped, and the book is pruned and
+// written. A round against a key no longer approved is ignored.
+func (h *hubStore) record(key string, proven, wrong []string, now time.Time) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if key != h.key {
+		return false
+	}
 	for _, host := range proven {
 		if i := slices.IndexFunc(h.book.Addrs, func(a hubAddr) bool { return a.Host == host }); i >= 0 {
 			h.book.Addrs[i].LastProven = now
@@ -192,6 +253,7 @@ func (h *hubStore) record(proven, wrong []string, now time.Time) {
 	h.book.Addrs = slices.DeleteFunc(h.book.Addrs, func(a hubAddr) bool { return slices.Contains(wrong, a.Host) })
 	h.book.Addrs = pruneAddrs(h.book.Addrs, now)
 	h.saveLocked()
+	return true
 }
 
 // hosts is every remembered address that is not too old.
@@ -234,10 +296,14 @@ func (h *hubStore) wanted(proven []string) (next, added []string) {
 	return next, added
 }
 
+// setGiven records the list given to the broker. An address forgotten since
+// the list was made is left out.
 func (h *hubStore) setGiven(hosts []string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.book.Given = slices.Clone(hosts)
+	h.book.Given = slices.DeleteFunc(slices.Clone(hosts), func(host string) bool {
+		return !slices.ContainsFunc(h.book.Addrs, func(a hubAddr) bool { return a.Host == host })
+	})
 	h.saveLocked()
 }
 
@@ -247,6 +313,9 @@ func (h *hubStore) lines() []string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	var out []string
+	if h.key == "" {
+		return nil
+	}
 	for _, a := range h.book.Addrs {
 		held := "not in the broker's list"
 		if slices.Contains(h.book.Given, a.Host) {
@@ -285,31 +354,32 @@ func hubURLsWith(configured, hosts []string) []string {
 type hubProbe struct {
 	proven, wrong []string
 	shown         map[string]string // the fingerprint each wrong address showed
+	failed        map[string]error  // why an address showed no key
 }
 
 // probeHub asks each address for its SSH host key, all at once. No
 // credential is sent.
 func probeHub(hosts []string, port int, approved string) hubProbe {
 	keys := make([]ssh.PublicKey, len(hosts))
+	errs := make([]error, len(hosts))
 	var wg sync.WaitGroup
 	for i, host := range hosts {
 		hostport := net.JoinHostPort(host, strconv.Itoa(port))
-		if checkDial(hostport) != nil {
+		if errs[i] = checkDial(hostport); errs[i] != nil {
 			continue
 		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if k, err := knownhosts.Probe(hostport); err == nil {
-				keys[i] = k
-			}
+			keys[i], errs[i] = knownhosts.Probe(hostport)
 		}()
 	}
 	wg.Wait()
-	out := hubProbe{shown: map[string]string{}}
+	out := hubProbe{shown: map[string]string{}, failed: map[string]error{}}
 	for i, k := range keys {
 		switch {
 		case k == nil:
+			out.failed[hosts[i]] = errs[i]
 		case ssh.FingerprintSHA256(k) == approved:
 			out.proven = append(out.proven, hosts[i])
 		default:
@@ -324,12 +394,33 @@ func probeHub(hosts []string, port int, approved string) hubProbe {
 // one round at a time: with the link up it remembers addresses, and with the
 // link down for two readings it gives the proven ones to the broker.
 func (s *Supervisor) tendHubAddrs(up bool, farEnds []string) {
-	if s.mgr.hubs == nil || !s.mgr.leafEnrolled() || !s.mgr.LeafAttached() {
+	// First, and with the link up too: the reload may be what ends it.
+	s.settleOwedReload()
+	key := s.mgr.HubKey()
+	if key == "" || !s.mgr.leafEnrolled() || !s.mgr.LeafAttached() {
+		s.mu.Lock()
+		s.noPath, s.noPathSaid = "", false
+		s.mu.Unlock()
 		return
 	}
 	now := s.now()
+	back := false
+	defer func() {
+		if back {
+			s.emit(events.KindBusHubPathBack, events.SeverityInfo, "the path to the hub is back: the leaf link is up")
+		}
+	}()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A new key makes both kinds of round due at once.
+	if key != s.hubKeySeen {
+		s.hubKeySeen = key
+		s.hubCollected, s.hubRecovered = time.Time{}, time.Time{}
+	}
+	if up {
+		back = s.noPathSaid
+		s.noPath, s.noPathSaid = "", false
+	}
 	// A change of state makes the other kind of round due at once, and it
 	// stays due while a round already running holds this one off.
 	if up {
@@ -366,6 +457,36 @@ func (s *Supervisor) tendHubAddrs(up bool, farEnds []string) {
 	}()
 }
 
+// settleOwedReload asks the broker again for a reload it has not taken, off the
+// loop, one at a time.
+func (s *Supervisor) settleOwedReload() {
+	if _, owed := s.mgr.hubs.pendingReload(); !owed {
+		return
+	}
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.settling || s.hubStopped || (!s.settledAt.IsZero() && now.Sub(s.settledAt) < s.hubRetry) {
+		return
+	}
+	s.settling, s.settledAt = true, now
+	go func() {
+		defer func() {
+			s.mu.Lock()
+			s.settling = false
+			s.mu.Unlock()
+		}()
+		s.hubMu.Lock()
+		defer s.hubMu.Unlock()
+		if s.hubIsStopped() {
+			return
+		}
+		if err := s.mgr.settleHubReload(); err != nil {
+			s.emit(events.KindBusHubAddressNotTaken, events.SeverityWarning, fmt.Sprintf("the broker has not taken the changed hub list (%v); trying again", err))
+		}
+	}()
+}
+
 // collectHubAddrs remembers, of the link's far end and every address the
 // configured names resolve to, those that show the approved key.
 func (s *Supervisor) collectHubAddrs(farEnds []string) {
@@ -382,30 +503,69 @@ func (s *Supervisor) collectHubAddrs(farEnds []string) {
 			candidates = append(candidates, found...)
 		}
 	}
-	var hosts []string
+	s.probeAndRecord(hubHosts(nil, candidates))
+}
+
+// hubHosts appends to hosts each candidate that is an address and not yet in
+// it, up to the bound of one round.
+func hubHosts(hosts, candidates []string) []string {
 	for _, c := range candidates {
 		if h, ok := hubHost(c); ok && !slices.Contains(hosts, h) && len(hosts) < 2*hubAddrsMax {
 			hosts = append(hosts, h)
 		}
 	}
-	s.probeAndRecord(hosts)
+	return hosts
 }
 
 // probeAndRecord probes hosts, writes what it found, and warns of each that
 // showed another key.
 func (s *Supervisor) probeAndRecord(hosts []string) []string {
-	approved := s.mgr.bus.HubHostKey
-	found := probeHub(hosts, s.mgr.bus.HubHostKeyPort, approved)
+	key := s.mgr.HubKey()
+	found := probeHub(hosts, s.mgr.bus.HubHostKeyPort, key)
+	return s.recordProbe(key, found)
+}
+
+// recordProbe writes one round made against key and returns what it proved.
+func (s *Supervisor) recordProbe(key string, found hubProbe) []string {
 	s.hubMu.Lock()
 	defer s.hubMu.Unlock()
-	if s.hubIsStopped() {
+	if s.hubIsStopped() || !s.mgr.hubs.record(key, found.proven, found.wrong, s.now()) {
 		return nil
 	}
-	s.mgr.hubs.record(found.proven, found.wrong, s.now())
 	for _, host := range found.wrong {
-		s.emit(events.KindBusHubAddressWrongKey, events.SeverityWarning, fmt.Sprintf("hub address %s showed host key %s, not the approved %s; dropped", host, found.shown[host], approved))
+		s.emit(events.KindBusHubAddressWrongKey, events.SeverityWarning, fmt.Sprintf("hub address %s showed host key %s, not the approved %s; dropped", host, found.shown[host], key))
 	}
 	return found.proven
+}
+
+// probeForRecovery probes the remembered addresses and, to tell whether there
+// is any path at all, what the configured names resolve to. Only remembered
+// addresses are recorded. It returns those proven.
+func (s *Supervisor) probeForRecovery() []string {
+	key := s.mgr.HubKey()
+	remembered := s.mgr.hubs.hosts(s.now())
+	hosts := slices.Clone(remembered)
+	var unresolved []string
+	for _, raw := range s.mgr.bus.HubURLs {
+		u, err := url.Parse(raw)
+		if err != nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), hubLookupTimeout)
+		found, err := s.hubLookup(ctx, u.Hostname())
+		cancel()
+		if err != nil {
+			unresolved = append(unresolved, u.Hostname()+" (name not found)")
+			continue
+		}
+		hosts = hubHosts(hosts, found)
+	}
+	found := probeHub(hosts, s.mgr.bus.HubHostKeyPort, key)
+	s.noteHubPath(hosts, unresolved, found)
+	unremembered := func(h string) bool { return !slices.Contains(remembered, h) }
+	found.proven = slices.DeleteFunc(found.proven, unremembered)
+	found.wrong = slices.DeleteFunc(found.wrong, unremembered)
+	return s.recordProbe(key, found)
 }
 
 // recoverHubLink gives the broker the remembered addresses that showed the
@@ -414,7 +574,7 @@ func (s *Supervisor) probeAndRecord(hosts []string) []string {
 // address that has since shown another key stays in the broker's list until
 // then. A list the broker has not taken is tried again in the next round.
 func (s *Supervisor) recoverHubLink() {
-	proven := s.probeAndRecord(s.mgr.hubs.hosts(s.now()))
+	proven := s.probeForRecovery()
 	s.hubMu.Lock()
 	defer s.hubMu.Unlock()
 	if s.hubIsStopped() {

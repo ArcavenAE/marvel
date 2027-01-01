@@ -25,5 +25,6 @@ change, and holds new sessions while it is down. A cluster with
 
 * [marvel](marvel.md)	 - Agent orchestration control plane
 * [marvel bus audit](marvel_bus_audit.md)	 - Read one record from the broker's audit log by number
+* [marvel bus hub-key](marvel_bus_hub-key.md)	 - Read, set or clear the approved host key of the bus hub
 * [marvel bus leaf](marvel_bus_leaf.md)	 - Connect or disconnect the local broker's leaf link to the hub
 * [marvel bus status](marvel_bus_status.md)	 - Show the broker: pid, listener, readiness, hub leaf link
