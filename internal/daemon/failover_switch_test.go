@@ -59,6 +59,11 @@ func proposing(t *testing.T, config string) (*Daemon, string) {
 	d := evalDaemon(t, nil, dir)
 	switchTeam(t, d.store)
 	d.teamCtrl = team.NewController(d.store, nil)
+	// A move starts only over roles with a live seat.
+	f := &fakeStep{t: t, store: d.store, now: foT0.Add(-time.Hour)}
+	for _, role := range []string{"supervisor", "builder"} {
+		f.seat(role, role+"-g1-0", "/logins/a")
+	}
 	foPolicy(t, d, func(p *api.Failover) {
 		p.Mode, p.Roles = api.FailoverModeEnabled, []string{"supervisor", "builder"}
 	})
