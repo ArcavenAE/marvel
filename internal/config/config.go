@@ -1609,7 +1609,19 @@ type Companies struct {
 	Tools    map[string]string `yaml:"tools,omitempty"`
 	Vars     map[string]string `yaml:"vars,omitempty"`
 	SpawnLog string            `yaml:"spawn_log,omitempty"`
-	Extra    map[string]any    `yaml:",inline"`
+	// Checks lists the programs a recipe's pre-flight may run, and
+	// CheckTimeoutMax the longest limit a recipe may name.
+	Checks          []AllowedCheck `yaml:"checks,omitempty"`
+	CheckTimeoutMax string         `yaml:"check_timeout_max,omitempty"`
+	Extra           map[string]any `yaml:",inline"`
+}
+
+// AllowedCheck is one program a pre-flight may run, by absolute path, with the
+// names it may take from the recipe's and the role's environment.
+type AllowedCheck struct {
+	Path  string         `yaml:"path"`
+	Env   []string       `yaml:"env,omitempty"`
+	Extra map[string]any `yaml:",inline"`
 }
 
 // AcceptedLibrary is one entry of the accepted list.
