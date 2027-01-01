@@ -58,7 +58,8 @@ func TestRunThatStopsEarlySettlesItsFiring(t *testing.T) {
 	if n := len(r.status().History); n != 1 || liveCount(r.sessions()) != 0 {
 		t.Fatalf("a settled firing ran again: %d records, sessions %v", n, summarize(r.sessions()))
 	}
-	r.clock.Advance(24 * time.Hour)
+	// To the next due time: a later step would count the firing as missed.
+	r.clock.Advance(23*time.Hour + 50*time.Minute)
 	r.settle(t, "the next firing runs", func() bool { return len(r.status().History) == 2 })
 }
 
