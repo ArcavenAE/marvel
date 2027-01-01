@@ -23,6 +23,10 @@ import "fmt"
 // be the same set or the overlay cannot make the attach deterministic.
 var backendCompetitorSelectors = backendFlagVars
 
+// BackendSelector is the one selector a backend turns on, and false for the
+// selector-less modes.
+func BackendSelector(mode Backend) (string, bool) { return backendSelectorFor(mode) }
+
 // backendSelectorFor names the single selector a mode turns ON, or "" for the
 // selector-less modes (subscription, default), which are distinguished by intent
 // rather than by a selector.

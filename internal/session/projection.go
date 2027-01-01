@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -34,7 +36,7 @@ import (
 // bad between that check and this read, and for a projection that cannot be
 // written.
 func (m *Manager) projectForLaunch(lctx *runtime.LaunchContext, adapter runtime.Adapter) error {
-	target, wrote, _, shadowed, err := m.projectPolicy(lctx, adapter)
+	target, wrote, _, shadowed, err := m.projectPolicy(lctx, adapter, true)
 	if err != nil {
 		// A directory that is not private is refused, never downgraded to a
 		// launch without the file.
@@ -103,11 +105,17 @@ func (m *Manager) reproject(fileBackedOnly bool, detail string) int {
 		if !ok {
 			continue
 		}
+		// A seat still launching has no recorded file yet, so a pass could not
+		// tell it was handed its backend and would write the file without it.
+		// A policy edit made in that moment waits until the next apply.
+		if sess.State == api.SessionPending && backendOverlayEnabled(sess.Runtime.Backend) {
+			continue
+		}
 		if fileBackedOnly && !m.policyReadsFile(lctx) {
 			continue
 		}
 		before := projectedPermissions(adapter.ProjectionFor(lctx, m.ProjectionDir).Path)
-		target, wrote, changed, shadowed, err := m.projectPolicy(lctx, adapter)
+		target, wrote, changed, shadowed, err := m.projectPolicy(lctx, adapter, false)
 		if err != nil {
 			if !m.reportSettingsFileFailure(lctx.Session, err) {
 				log.Printf("session %s: re-projection failed: %v", sess.Key(), err)
@@ -191,7 +199,7 @@ func (m *Manager) reprojectContext(sess api.Session) (*runtime.LaunchContext, ru
 // already on disk, and the feed keys the policy shadowed (empty unless a
 // policy declared a key the context feed also wanted).
 //
-// A role with no policy and no context feed yields wrote=false, no error.
+// A role with no policy, context feed or backend yields wrote=false, no error.
 // An adapter with no settings surface logs the policy as advisory and
 // yields wrote=false. A referenced policy that is not in the store is an
 // error, and so is a projection path outside the projection directory
@@ -204,9 +212,20 @@ func (m *Manager) reprojectContext(sess api.Session) (*runtime.LaunchContext, ru
 // where the policy does not define them (policy wins). A key the policy
 // shadows is reported to the caller so the merge is not silent. See
 // finding-011 and aae-orc-g698.
-func (m *Manager) projectPolicy(lctx *runtime.LaunchContext, adapter runtime.Adapter) (runtime.ProjectionTarget, bool, bool, []string, error) {
+//
+// A declared backend is the exception: its env and top-level keys are laid over
+// the policy's (layOver), so a policy cannot move the seat off its backend.
+func (m *Manager) projectPolicy(lctx *runtime.LaunchContext, adapter runtime.Adapter, launch bool) (runtime.ProjectionTarget, bool, bool, []string, error) {
 	feed := lctx.Session.Runtime.ContextFeed == api.ContextFeedStatusline
-	if m.ProjectionDir == "" || (lctx.Role.Policy == "" && !feed) {
+	// A re-projection writes the backend only into the file of a seat that was
+	// handed it at launch.
+	backend := backendOverlayEnabled(lctx.Session.Runtime.Backend) && (launch || passedAtLaunch(lctx.Session))
+	if m.ProjectionDir == "" || (lctx.Role.Policy == "" && !feed && !backend) {
+		return runtime.ProjectionTarget{}, false, false, nil, nil
+	}
+	// A backend in a container is refused by applyBackendOverlay, and nothing
+	// is written for a launch that will not happen.
+	if backend && m.containerSeat(lctx.Session) {
 		return runtime.ProjectionTarget{}, false, false, nil, nil
 	}
 
@@ -242,7 +261,15 @@ func (m *Manager) projectPolicy(lctx *runtime.LaunchContext, adapter runtime.Ada
 			settings[k] = v
 		}
 	}
-	policyEmpty := len(settings) == 0
+	// A declared backend goes into the same file, because the harness keeps
+	// one --settings. It is merged here so a re-projection keeps it.
+	if backend {
+		if err := m.mergeBackendOverlay(settings, lctx.Session, launch); err != nil {
+			return target, false, false, nil, err
+		}
+	}
+	// With a backend the file may not be dropped: the seat would run without it.
+	policyEmpty := len(settings) == 0 && !backend
 	var shadowed []string
 	if feed {
 		shadowed = injectStatuslineFeed(settings, adapter, lctx.Session.Key(), lctx.Role.Policy)
@@ -260,6 +287,98 @@ func (m *Manager) projectPolicy(lctx *runtime.LaunchContext, adapter runtime.Ada
 		return target, false, false, nil, err
 	}
 	return target, true, changed, shadowed, nil
+}
+
+// lostOverlayError is a re-projection that cannot use the overlay a seat was
+// launched with.
+type lostOverlayError struct{ err error }
+
+func (e *lostOverlayError) Error() string { return e.err.Error() }
+func (e *lostOverlayError) Unwrap() error { return e.err }
+
+// mergeBackendOverlay lays the session's backend over settings. At the launch
+// it is built from the role, and applyBackendOverlay then lays the account's
+// values over it. A later re-projection reads the overlay that launch wrote, so
+// it keeps the launch's values and not those of an override set since.
+func (m *Manager) mergeBackendOverlay(settings map[string]any, sess *api.Session, launch bool) error {
+	var overlay map[string]any
+	var err error
+	if !launch {
+		if overlay, err = readBackendOverlay(m.backendOverlayPath(sess.Key())); err != nil {
+			return &lostOverlayError{fmt.Errorf("read the overlay this seat was launched with: %w", err)}
+		}
+		// Anything else would rewrite the running seat's file without its
+		// backend.
+		if env, ok := overlay["env"].(map[string]any); !ok || !namesSelector(env, api.Backend(sess.Runtime.Backend)) {
+			return &lostOverlayError{errors.New("the overlay this seat was launched with does not set its backend")}
+		}
+		// A value that is not a string is not one the launch wrote.
+		env, _ := overlay["env"].(map[string]any)
+		// Sorted, so two bad values report the same one each time.
+		for _, k := range slices.Sorted(maps.Keys(env)) {
+			if _, ok := env[k].(string); !ok {
+				return &lostOverlayError{fmt.Errorf("the overlay this seat was launched with has a value for %s that is not a string", k)}
+			}
+		}
+	} else if overlay, err = api.BuildBackendOverlay(backendOverlayFor(sess)); err != nil {
+		return err
+	}
+	return layOver(settings, overlay)
+}
+
+// namesSelector reports whether env sets the backend's own selector, or, for a
+// mode that has none, any selector, since every overlay pins them all.
+func namesSelector(env map[string]any, backend api.Backend) bool {
+	if selector, ok := api.BackendSelector(backend); ok {
+		_, set := env[selector]
+		return set
+	}
+	for k := range env {
+		if strings.HasPrefix(k, backendSelectorPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// passedAtLaunch reports whether the session's record names the projected file
+// its harness was handed, which only a launch that passed the backend does.
+func passedAtLaunch(sess *api.Session) bool {
+	return strings.HasSuffix(sess.BackendOverlayPath, ".settings.json")
+}
+
+// layOver lays overlay over settings. The overlay wins wherever both set a
+// value, the env block key by key, so a policy cannot move a seat off the
+// backend its role declares. An env block that is not an object cannot be
+// merged, and is refused rather than replaced.
+func layOver(settings, overlay map[string]any) error {
+	env := map[string]any{}
+	value, present := settings["env"]
+	switch have := value.(type) {
+	case nil:
+		if present {
+			return fmt.Errorf("the settings env is null, not an object, so the backend cannot be merged into it")
+		}
+	case map[string]any:
+		maps.Copy(env, have)
+	default:
+		return fmt.Errorf("the settings env is not an object, so the backend cannot be merged into it")
+	}
+	for k, v := range overlay {
+		if k != "env" {
+			settings[k] = v
+		}
+	}
+	switch add := overlay["env"].(type) {
+	case map[string]string:
+		for k, v := range add {
+			env[k] = v
+		}
+	case map[string]any:
+		maps.Copy(env, add)
+	}
+	settings["env"] = env
+	return nil
 }
 
 // shellQuote wraps s for a POSIX shell. The statusline value is handed to
@@ -509,11 +628,12 @@ type settingsFileFailures struct {
 // session. It reports whether err was a settings file failure.
 func (m *Manager) reportSettingsFileFailure(sess *api.Session, err error) bool {
 	var sfe *settingsFileError
-	if !errors.As(err, &sfe) {
+	var lost *lostOverlayError
+	if !errors.As(err, &sfe) && !errors.As(err, &lost) {
 		return false
 	}
 	m.emitSettingsFileFailure(sess.Key(), sess,
-		fmt.Sprintf("%s; the session keeps whatever settings file it already has", sfe))
+		fmt.Sprintf("%s; the session keeps whatever settings file it already has", err))
 	return true
 }
 
