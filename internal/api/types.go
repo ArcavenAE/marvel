@@ -326,6 +326,9 @@ type Session struct {
 	// means a record written before this field existed, which is never
 	// guessed at.
 	SettingSourcesDelivery string `toml:"setting_sources_delivery,omitempty"`
+	// UncarriedEvents counts the listed vendor kinds read from this session's
+	// stream and kept out of the event ring. Set by describe, never stored.
+	UncarriedEvents map[string]int `json:"uncarried_events,omitempty" toml:"-"`
 	// FirstPromptSha256 and SystemPromptSha256 are the hex sha256 of the first
 	// message and of the --append-system-prompt text this launch passed, the
 	// same values marvel stamps into the harness's telemetry as
@@ -375,6 +378,13 @@ type Session struct {
 	PaneID        string       `toml:"-"`
 	PID           int          `toml:"-"`
 	LastHeartbeat time.Time    `toml:"-"`
+	// HeartbeatArrivedAt is when the last beat came. No pause moves it, as one
+	// moves LastHeartbeat for the health checks. Zero means none is recorded.
+	HeartbeatArrivedAt time.Time `json:"heartbeat_arrived_at,omitzero" toml:"-"`
+	// ArrivalUptime is Uptime when that beat came. It is never stored or sent,
+	// so only the daemon that received the beat holds one: zero means this one
+	// did not, and ArrivalUnreadable that the clock could not be read.
+	ArrivalUptime time.Duration `json:"-" toml:"-"`
 	// EndedAt is when the controller first saw the row finished. Rows already
 	// finished at an upgrade take that first sight, not their real end.
 	EndedAt time.Time `json:"ended_at,omitzero" toml:"-"`
@@ -1116,6 +1126,10 @@ const ShiftTriggerMaxAge = "max-age"
 // seat on its marker and starts no successor.
 const HandoffCauseHibernate = "hibernate"
 
+// HandoffCauseFailover is the cause of a handoff request made ahead of an
+// account move. Its marker records the handoff and shifts nothing.
+const HandoffCauseFailover = "failover"
+
 // HandoffCauseManual is the cause of a handoff request made by a manual shift
 // of a role that declares a handoff (marvel#1447).
 const HandoffCauseManual = "manual"
@@ -1294,6 +1308,12 @@ const (
 	HandoffPathEnv = "MARVEL_HANDOFF_PATH"
 )
 
+// HandoffFile identifies one version of a handoff file.
+type HandoffFile struct {
+	Dev, Ino      uint64
+	Size, ModNano int64
+}
+
 // ShiftRequest is a pending handoff request on one role: marvel asked a seat
 // past its max age for a handoff and is waiting for the marker (design D5).
 // It is per seat: Team.ShiftRequests is keyed by the session key, and a role
@@ -1333,6 +1353,16 @@ type ShiftRequest struct {
 	// refused instead of followed (docs/design/read-only-seat-handoff.md,
 	// section 2).
 	DirDev, DirIno uint64
+	// HandoffWritten is set on a failover request once its marker was read.
+	HandoffWritten bool `json:",omitempty"`
+	// AskedHandoff and AskedMarker are the declaration a failover request was
+	// asked under, and AskedOver the file already at its path then, zero for
+	// none. Superseded is set once the declaration changes: the request is
+	// then answered by nothing until the seat is asked again.
+	AskedHandoff string      `json:",omitempty"`
+	AskedMarker  string      `json:",omitempty"`
+	AskedOver    HandoffFile `json:",omitzero"`
+	Superseded   bool        `json:",omitempty"`
 	// PutAt is when the daemon wrote the seat's handoff for a handoff.put, zero
 	// until then. The daemon's receipt, not a seat's report, is what it records.
 	PutAt time.Time

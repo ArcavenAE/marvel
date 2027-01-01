@@ -626,6 +626,11 @@ func (c *Controller) ClearRoleHealthForRole(workspace, team, role string) bool {
 // Reaps dead sessions first so the reconciler sees accurate state.
 func (c *Controller) ReconcileOnce() {
 	c.noteAlive()
+	// Before anything that can end the pass early: an unused pre-flight pass
+	// holds a password file, whatever the teams are doing.
+	if c.sessMgr != nil {
+		c.sessMgr.ExpirePasses()
+	}
 	start := time.Now()
 	pruned := c.reconcileOnceLocked()
 	c.Timing.Record(timing.SiteReconcilePass, time.Since(start))
@@ -2477,6 +2482,13 @@ func (c *Controller) InitiateShift(teamKey, role string) error {
 // which already holds it. Splitting the lock out is what lets the trigger fire
 // a shift without the non-reentrant mu deadlocking.
 func (c *Controller) initiateShiftLocked(teamKey, role string) error {
+	return c.initiateShiftIfLocked(teamKey, role, nil)
+}
+
+// initiateShiftIfLocked is initiateShiftLocked with a last check, nil for
+// none, run on the team inside the store update that starts the shift. It must
+// not change the team.
+func (c *Controller) initiateShiftIfLocked(teamKey, role string, check func(*api.Team) error) error {
 	t, err := c.store.GetTeam(teamKey)
 	if err != nil {
 		return fmt.Errorf("get team %s: %w", teamKey, err)
@@ -2552,6 +2564,11 @@ func (c *Controller) initiateShiftLocked(teamKey, role string) error {
 		// a shift between our snapshot and this mutation.
 		if live.Shift.Phase != api.ShiftNone {
 			return fmt.Errorf("team %s: shift already in progress (phase: %s)", teamKey, live.Shift.Phase)
+		}
+		if check != nil {
+			if err := check(live); err != nil {
+				return err
+			}
 		}
 		live.Generation = newGen
 		live.Shift = api.ShiftState{
@@ -2674,9 +2691,12 @@ roles:
 				continue
 			}
 			// A request no condition asked for (askedWithoutCondition) is kept
-			// whatever the policy declares, and advanced on a role that declares
-			// no automatic trigger at all (marvel#1447).
-			if !askedWithoutCondition(req.Cause) && !hasCondition(conds, req.Cause) {
+			// whatever conditions the policy declares, and advanced on a role
+			// that declares no automatic trigger at all (marvel#1447).
+			// With no shift block there is nothing to shift by, whoever asked.
+			// A failover request stays: its advance marks the seat missing.
+			blockGone := role.Shift == nil && req.Cause != api.HandoffCauseFailover
+			if blockGone || (!askedWithoutCondition(req.Cause) && !hasCondition(conds, req.Cause)) {
 				// The policy that asked no longer declares the cause.
 				c.dropShiftRequest(t, key, holdReasonPolicyRemoved)
 				continue
@@ -2684,6 +2704,12 @@ roles:
 			if c.advanceShiftRequest(t, role, req, now) {
 				return // a role shift started, and a team starts one at a time
 			}
+		}
+		// A role being asked ahead of a move takes no trigger: an automatic
+		// request would replace the one seat asked, and a standing replacement
+		// blocks the role's shift.
+		if len(stepRequests(t, role.Name)) > 0 {
+			continue
 		}
 		for _, cond := range conds {
 			switch cond.On {
@@ -2734,14 +2760,14 @@ roles:
 // credential was repaired (docs/design/bus-credential-reports.md). A policy
 // cannot have removed such a cause.
 func askedWithoutCondition(cause string) bool {
-	return cause == api.HandoffCauseManual || cause == api.HandoffCauseBusRepaired
+	return cause == api.HandoffCauseManual || cause == api.HandoffCauseBusRepaired || cause == api.HandoffCauseFailover
 }
 
 // shiftsRole reports whether a request's marker shifts the whole role rather
 // than replacing the one seat asked: a manual role shift, or a repaired bus
-// credential.
+// credential. A failover request's marker shifts nothing.
 func shiftsRole(req api.ShiftRequest) bool {
-	return !req.Replace && askedWithoutCondition(req.Cause)
+	return !req.Replace && askedWithoutCondition(req.Cause) && req.Cause != api.HandoffCauseFailover
 }
 
 func hasCondition(conds []api.ShiftCondition, on string) bool {

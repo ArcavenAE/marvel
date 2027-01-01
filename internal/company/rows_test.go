@@ -11,8 +11,8 @@ import (
 // dropped is a decision made in this test and not a side effect.
 func TestRegistryHoldsTheRowsOfThisLink(t *testing.T) {
 	t.Parallel()
-	if len(rows) != 48 {
-		t.Fatalf("registry holds %d rows, want 48", len(rows))
+	if len(rows) != 47 {
+		t.Fatalf("registry holds %d rows, want 47", len(rows))
 	}
 	if rows[0].id != "1" || rows[0].doc != `company <name>@<version>: <file>: unknown key "<key>"` {
 		t.Fatalf("first row = %+v, want spec row 1", rows[0])
@@ -85,8 +85,8 @@ func TestEveryRowHasADocRow(t *testing.T) {
 		msg = strings.TrimSuffix(strings.TrimPrefix(msg, "`"), "`")
 		docs = append(docs, msg)
 	}
-	if len(docs) != 50 {
-		t.Fatalf("the spec's refusal table holds %d rows, want 50 (23 spec rows, the 12 rows of the decoders, the 7 rows of the resolver, the required-parameter row and the 7 rows of the renderer)", len(docs))
+	if len(docs) != 49 {
+		t.Fatalf("the spec's refusal table holds %d rows, want 49 (23 spec rows, the 12 rows of the decoders, the 7 rows of the resolver, the required-parameter row and the 6 rows of the renderer)", len(docs))
 	}
 	have := map[string]bool{}
 	for _, d := range docs {

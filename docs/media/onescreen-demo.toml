@@ -1,0 +1,26 @@
+# This file starts three agents. Each one is a plain shell program.
+[workspace]
+name = "demo-desk"
+
+[[team]]
+name = "desk"
+
+  [[team.role]]
+  name = "writer"
+  replicas = 1
+  [team.role.runtime]
+  command = "sh"
+  args = ['-c', 'while true; do echo "writer working $(date +%T)"; sleep 2; done']
+
+  [[team.role]]
+  name = "tester"
+  replicas = 1
+  [team.role.runtime]
+  command = "sh"
+  args = ['-c', 'while true; do echo "tester working $(date +%T)"; sleep 2; done']
+
+  [[team.role]]
+  name = "shell"
+  replicas = 1
+  [team.role.runtime]
+  command = "sh"

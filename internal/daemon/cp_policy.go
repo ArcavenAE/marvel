@@ -30,6 +30,7 @@ import (
 //	directions = ["put"]
 //	put_prefixes = ["in"]           # optional; empty: the whole jail
 //	get_prefixes = ["out"]
+//	replace = false                 # true: a put may replace a file (O2)
 type cpPolicy struct {
 	Enabled    bool                         `toml:"enabled"`
 	Workspaces map[string]cpWorkspacePolicy `toml:"workspaces"`
@@ -48,6 +49,7 @@ type cpCallerPolicy struct {
 	Directions  []string `toml:"directions"`
 	PutPrefixes []string `toml:"put_prefixes"`
 	GetPrefixes []string `toml:"get_prefixes"`
+	Replace     bool     `toml:"replace"`
 }
 
 // decodeCPPolicy reads a policy strictly (A1): an unknown key anywhere refuses
@@ -98,6 +100,7 @@ var (
 	cpLeafKey    = &cpKeyNode{}
 	cpCallerKeys = &cpKeyNode{fields: map[string]*cpKeyNode{
 		"id": cpLeafKey, "directions": cpLeafKey, "put_prefixes": cpLeafKey, "get_prefixes": cpLeafKey,
+		"replace": cpLeafKey,
 	}}
 	cpWorkspaceKeys = &cpKeyNode{fields: map[string]*cpKeyNode{
 		"jail": cpLeafKey, "directions": cpLeafKey, "refuse_roots": cpLeafKey, "daily_bytes": cpLeafKey,

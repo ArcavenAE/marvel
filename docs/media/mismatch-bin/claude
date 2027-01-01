@@ -1,0 +1,4 @@
+#!/bin/sh
+# A stand-in for Claude Code, so the recording needs no sign-in and no model.
+echo "stand-in for claude: no model is called"
+exec sleep 600

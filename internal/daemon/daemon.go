@@ -120,9 +120,12 @@ type Daemon struct {
 	watchCode string
 	// watcherReader, watcherNow and watcherInterval are seams a test sets;
 	// openJS dials the managed broker.
-	watcherReader   mail.MailReader
-	watchConn       *busMail
-	watcherNow      func() time.Time
+	watcherReader mail.MailReader
+	watchConn     *busMail
+	watcherNow    func() time.Time
+	// uptimeNow is the time since the host booted, sleep included. A test sets
+	// it to let real time pass while the wall clock says otherwise.
+	uptimeNow       func() time.Duration
 	watcherInterval time.Duration
 	openJS          func(ctx context.Context, url, user, password string) (bus.JetStream, func(), error)
 	// scheduleHistoryMax is the cluster's ceiling on a scheduled role's
@@ -743,7 +746,7 @@ func (d *Daemon) notifyHandoff(sess api.Session, text, origin string) error {
 // records: the max-age and context-pressure asks are handoff requests,
 // anything else is a notice.
 func noticeNoun(origin string) string {
-	if origin == team.NoticeMaxAge || origin == team.NoticeContextPressure || origin == team.NoticeRetire || origin == team.NoticeManual {
+	if origin == team.NoticeMaxAge || origin == team.NoticeContextPressure || origin == team.NoticeRetire || origin == team.NoticeManual || origin == team.NoticeFailover {
 		return "handoff"
 	}
 	return "notice"
@@ -1237,6 +1240,11 @@ func (d *Daemon) shutdown(teardown bool) {
 		_ = d.listener.Close()
 	}
 	d.wg.Wait()
+	// A check runs in its own process group and its limit is held here, so one
+	// left running would never be ended.
+	if d.sessMgr != nil {
+		d.sessMgr.StopChecks()
+	}
 
 	// The daemon's loops are done, but a request handler is not under d.wg and
 	// can still reach the keeper. Close marks it closed, so no prepared build
@@ -2113,6 +2121,8 @@ func (d *Daemon) handleDescribe(params json.RawMessage) daemonrpc.Response {
 			if one[0].Reason == "" {
 				one[0].Reason = api.ConfigErrorReason(one[0])
 			}
+			// Set on this copy only, like the note above.
+			one[0].UncarriedEvents = d.sessMgr.UncarriedEvents(one[0].Key())
 			result = describedSession{Session: one[0], Register: d.registerRowFor(one[0])}
 		}
 	case "team":

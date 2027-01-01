@@ -26,6 +26,15 @@ const (
 	perDurableNote = "per durable"
 )
 
+// instanceShape is a seat consumer's name after "<prefix><agent id>_": director's
+// 26-character instance and an optional suffix it knows (cmd/director-mcp,
+// localinherit.go, seatDurableInstance and seatSuffix).
+var instanceShape = regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}(-role|-inherit|-[ao][0-9]+)?$`)
+
+// inboxNames names a seat's local subjects in the order localFilters gives
+// them, for the note that says which one has no reader.
+var inboxNames = []string{"own", "role"}
+
 // subjectToken is the address schema's character class for one subject
 // segment. A name outside it could carry a wildcard or a separator into a
 // filter, so it is refused.
@@ -158,20 +167,6 @@ func localFilters(seat api.Session) ([]string, error) {
 	return out, nil
 }
 
-// durableID is the agent id of a durable name under prefix: the text before
-// its last underscore. ok is false for a name that is not of that form.
-func durableID(name, prefix string) (string, bool) {
-	rest, ok := strings.CutPrefix(name, prefix)
-	if !ok {
-		return "", false
-	}
-	i := strings.LastIndex(rest, "_")
-	if i <= 0 {
-		return "", false
-	}
-	return rest[:i], true
-}
-
 func sameSet(a, b []string) bool {
 	a, b = slices.Clone(a), slices.Clone(b)
 	slices.Sort(a)
@@ -190,49 +185,168 @@ func (s *SeatMail) readTier(ctx context.Context, which Tier, stream, prefix, id 
 		at, note = s.now(), readersClock
 	}
 
-	var live, departed []Durable
+	// A seat's reader is one consumer over all its subjects, or one consumer
+	// for each (director's shape: testdata/director_durables.json). A consumer
+	// on any other subject, such as one inherited with another seat's inbox, is
+	// not this seat's reader.
+	var mine []Durable
 	for _, d := range ds.List {
-		did, ok := durableID(d.Name, prefix)
-		if !ok || did != id || !sameSet(d.Filters, filters) {
+		rest, ok := strings.CutPrefix(d.Name, prefix+id+"_")
+		// Another underscore means a longer id that starts with this one.
+		if !ok || strings.Contains(rest, "_") {
 			continue
 		}
-		if d.Live {
-			live = append(live, d)
-		} else {
-			departed = append(departed, d)
+		shape := instanceShape.FindStringSubmatch(rest)
+		if shape == nil {
+			return tier{}, fmt.Errorf("consumer %q claims seat %q and is not a seat consumer's name", d.Name, id)
+		}
+		// The plain name reads the own inbox or all of them, and "-role" the
+		// role inbox. A consumer director makes to take over old mail owes a
+		// fixed set of messages, so its count is not the seat's unread.
+		switch shape[1] {
+		case "":
+			if sameSet(d.Filters, filters) || sameSet(d.Filters, filters[:1]) {
+				mine = append(mine, d)
+			}
+		case "-role":
+			if len(filters) > 1 && sameSet(d.Filters, filters[1:]) {
+				mine = append(mine, d)
+			}
 		}
 	}
 
-	switch {
-	case len(live) > 0:
-		return s.readDurables(ctx, which, stream, filters, at, note, live)
-	case len(departed) > 0:
-		// A successor resumes where its predecessor left off, so the departed
-		// durable that acked furthest holds the floor and supplies the counts.
-		best := departed[0]
-		for _, d := range departed[1:] {
-			if d.AckFloor > best.AckFloor || (d.AckFloor == best.AckFloor && d.LastAck.After(best.LastAck)) {
-				best = d
+	var chosen []Durable
+	var departed, missing []int
+	taken := map[string]bool{}
+	heldBy := map[int]string{} // subject index to the departed durable chosen
+	for i, subject := range filters {
+		var live, gone []Durable
+		for _, d := range mine {
+			switch {
+			case !slices.Contains(d.Filters, subject):
+			case d.Live:
+				live = append(live, d)
+			default:
+				gone = append(gone, d)
 			}
 		}
-		return s.readDurables(ctx, which, stream, filters, at, join(note, noLiveNote), []Durable{best})
-	default:
+		switch {
+		case len(live) > 0:
+		case len(gone) > 0:
+			// A successor resumes where its predecessor left off, so the
+			// departed durable that acked furthest holds the floor and supplies
+			// the counts.
+			best := gone[0]
+			for _, d := range gone[1:] {
+				if d.AckFloor > best.AckFloor || (d.AckFloor == best.AckFloor && d.LastAck.After(best.LastAck)) {
+					best = d
+				}
+			}
+			live = []Durable{best}
+			departed = append(departed, i)
+			heldBy[i] = best.Name
+		default:
+			missing = append(missing, i)
+		}
+		for _, d := range live {
+			if !taken[d.Name] {
+				taken[d.Name] = true
+				chosen = append(chosen, d)
+			}
+		}
+	}
+
+	if len(chosen) == 0 {
 		// No durable at all: a successor would read everything the inbox holds
 		// on the seat's subjects, from floor 0.
-		n, err := s.Queue.Count(ctx, stream, filters)
+		row, err := s.readUnheld(ctx, which, stream, filters)
 		if err != nil {
 			return tier{}, err
-		}
-		row := DurableRow{Tier: which, Pending: n}
-		first, found, err := s.Queue.Oldest(ctx, stream, 0, filters)
-		if err != nil {
-			return tier{}, err
-		}
-		if found {
-			row.OldestSeq, row.OldestStored = first.Seq, first.Stored
 		}
 		return tier{rows: []DurableRow{row}, at: at, note: join(note, noDurableNote)}, nil
 	}
+
+	// A departed durable of both inboxes stands only for the inbox it was
+	// chosen for: what the other inbox's reader acked since is not unread.
+	for i, d := range chosen {
+		if d.Live || len(d.Filters) < 2 {
+			continue
+		}
+		var covers []int
+		for _, j := range departed {
+			if heldBy[j] == d.Name {
+				covers = append(covers, j)
+			}
+		}
+		if len(covers) == len(filters) {
+			continue
+		}
+		subject := filters[covers[0]]
+		n, err := s.Queue.Count(ctx, stream, []string{subject})
+		if err != nil {
+			return tier{}, err
+		}
+		// The durable's counts are over both inboxes and the stream's over all
+		// it holds on one, so the smaller bounds the depth, and with nothing on
+		// this one above its floor there is nothing unread.
+		n = min(n, d.Pending+d.AckPending)
+		above := d.AckFloor
+		if d.Start > 0 {
+			above = max(above, d.Start-1)
+		}
+		_, found, err := s.Queue.Oldest(ctx, stream, above, []string{subject})
+		if err != nil {
+			return tier{}, err
+		}
+		if !found {
+			n = 0
+		}
+		chosen[i].Filters = []string{subject}
+		chosen[i].AckPending = min(n, d.AckPending)
+		chosen[i].Pending = n - chosen[i].AckPending
+	}
+
+	if len(departed) == len(filters) {
+		note = join(note, noLiveNote)
+	} else {
+		for _, i := range departed {
+			note = join(note, noLiveNote+" on the "+inboxNames[i]+" inbox")
+		}
+	}
+	for _, i := range missing {
+		note = join(note, noDurableNote+" on the "+inboxNames[i]+" inbox")
+	}
+	t, err := s.readDurables(ctx, which, stream, filters, at, note, chosen)
+	if err != nil {
+		return tier{}, err
+	}
+	for _, i := range missing {
+		row, err := s.readUnheld(ctx, which, stream, filters[i:i+1])
+		if err != nil {
+			return tier{}, err
+		}
+		row.subject = filters[i]
+		t.rows = append(t.rows, row)
+	}
+	return t, nil
+}
+
+// readUnheld is the row for subjects no durable reads: everything the stream
+// holds on them.
+func (s *SeatMail) readUnheld(ctx context.Context, which Tier, stream string, subjects []string) (DurableRow, error) {
+	n, err := s.Queue.Count(ctx, stream, subjects)
+	if err != nil {
+		return DurableRow{}, err
+	}
+	row := DurableRow{Tier: which, Pending: n}
+	first, found, err := s.Queue.Oldest(ctx, stream, 0, subjects)
+	if err != nil {
+		return DurableRow{}, err
+	}
+	if found {
+		row.OldestSeq, row.OldestStored = first.Seq, first.Stored
+	}
+	return row, nil
 }
 
 // readDurables reads each durable from its own floor and returns a row for
@@ -242,13 +356,24 @@ func (s *SeatMail) readTier(ctx context.Context, which Tier, stream, prefix, id 
 func (s *SeatMail) readDurables(ctx context.Context, which Tier, stream string, filters []string, at time.Time, note string, ds []Durable) (tier, error) {
 	t := tier{at: at, note: note}
 	for _, d := range ds {
-		first, found, err := s.Queue.Oldest(ctx, stream, d.AckFloor, filters)
-		if err != nil {
-			return tier{}, err
-		}
 		row := DurableRow{Tier: which, Name: d.Name, Live: d.Live, Pending: d.Pending, AckPending: d.AckPending, AckFloor: d.AckFloor}
-		if found {
-			row.OldestSeq, row.OldestStored = first.Seq, first.Stored
+		if len(d.Filters) < len(filters) {
+			row.subject = d.Filters[0]
+		}
+		// With nothing pending the stream may still hold mail above the floor
+		// that this durable never delivers, so it has no oldest message.
+		if d.Pending+d.AckPending > 0 {
+			above := d.AckFloor
+			if d.Start > 0 {
+				above = max(above, d.Start-1)
+			}
+			first, found, err := s.Queue.Oldest(ctx, stream, above, d.Filters)
+			if err != nil {
+				return tier{}, err
+			}
+			if found {
+				row.OldestSeq, row.OldestStored = first.Seq, first.Stored
+			}
 		}
 		t.rows = append(t.rows, row)
 		if d.LastAck.After(t.lastAck) {
@@ -273,8 +398,9 @@ func join(a, b string) string {
 }
 
 // aggregate computes the seat's state from the rows of the tiers that were
-// read. Within a tier the depth, the ack-pending count and the oldest age are
-// the maximum over its rows; across tiers the depth and the ack-pending count
+// read. Within a tier the oldest age is the maximum over its rows, and the depth
+// and the ack-pending count are the maximum over the rows that read the same
+// mail, summed across the seat's subjects when each has its own rows; across tiers the depth and the ack-pending count
 // are summed and the oldest age is the maximum. The floor and the oldest
 // sequence belong to one durable, so they carry a value only when exactly one
 // row was read.
@@ -284,23 +410,41 @@ func aggregate(tiers []tier, rows []DurableRow, observed time.Time, note string)
 	var lastAck time.Time
 	for _, t := range tiers {
 		var d, a int64
+		bySubject, ackBySubject := map[string]int64{}, map[string]int64{}
 		for _, r := range t.rows {
-			d = max(d, r.Pending+r.AckPending)
-			a = max(a, r.AckPending)
+			if r.subject == "" {
+				d = max(d, r.Pending+r.AckPending)
+				a = max(a, r.AckPending)
+			} else {
+				bySubject[r.subject] = max(bySubject[r.subject], r.Pending+r.AckPending)
+				ackBySubject[r.subject] = max(ackBySubject[r.subject], r.AckPending)
+			}
 			if r.OldestSeq != 0 {
 				age = max(age, ageAt(t.at, r.OldestStored))
 			}
 		}
-		depth += d
-		ackPending += a
+		var sum, ackSum int64
+		for subject, n := range bySubject {
+			sum += n
+			ackSum += ackBySubject[subject]
+		}
+		depth += max(d, sum)
+		ackPending += max(a, ackSum)
 		if t.lastAck.After(lastAck) {
 			lastAck = t.lastAck
 		}
 	}
+	oldest := DurationOf(age)
+	if slices.ContainsFunc(rows, func(r DurableRow) bool { return r.Pending+r.AckPending > 0 && r.OldestSeq == 0 }) {
+		// A row counts mail and no oldest message was read for it, as after a
+		// purge between the two reads: the seat's age is not known, and another
+		// row's oldest does not stand for it.
+		oldest = Duration{}
+	}
 	st := MailState{
 		Depth:      CountOf(depth),
 		AckPending: CountOf(ackPending),
-		OldestAge:  DurationOf(age),
+		OldestAge:  oldest,
 		LastAckAt:  NeverTime(),
 		ObservedAt: observed,
 		Source:     seatMailTag,

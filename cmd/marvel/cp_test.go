@@ -343,46 +343,25 @@ func TestCpK1PushThatTimesOutPrintsNoDigest(t *testing.T) {
 	}
 }
 
-// U1: the local name counts too, since its digest is the one printed.
+// K4: a local K1 name is refused by the client, and its digest is not printed.
 func TestCpPushOfAK1LocalFilePrintsNoDigest(t *testing.T) {
 	content := []byte("a token\n")
-	newCPDaemon(t, cpPutAnswers(cpSum(content), len(content)))
-	out, err := runCP(cpSource(t, "auth.json", content), "lab:notes.txt")
-	if err != nil {
-		t.Fatalf("push: %v\n%s", err, out)
-	}
-	if !strings.Contains(out, `"outcome":"written"`) {
-		t.Fatalf("no written line:\n%s", out)
-	}
-	if strings.Contains(out, cpSum(content)) {
-		t.Errorf("the client's output holds the digest of a K1 file:\n%s", out)
-	}
+	d := newCPDaemon(t, cpPutAnswers(cpSum(content), len(content)))
+	wantCpSourceRefused(t, d, content, cpSource(t, "auth.json", content), "lab:notes.txt")
 }
 
-// U1: a local K1 name counts on every outcome, not on success alone.
+// K4: the client refuses before the dial, whatever the daemon would have done.
 func TestCpPushOfAK1LocalFileThatFailsPrintsNoDigest(t *testing.T) {
 	content := []byte("a token\n")
-	for name, tc := range map[string]struct {
-		reply   func(daemonrpc.Request) any
-		outcome string
-	}{
-		"refused": {func(daemonrpc.Request) any {
+	for name, reply := range map[string]func(daemonrpc.Request) any{
+		"refused": func(daemonrpc.Request) any {
 			return daemonrpc.Response{Error: "refused: A3 (a detail)"}
-		}, "refused"},
-		"timed out": {nil, "unknown"},
+		},
+		"timed out": nil,
 	} {
 		t.Run(name, func(t *testing.T) {
-			newCPDaemon(t, tc.reply)
-			out, err := runCP(cpSource(t, "auth.json", content), "lab:notes.txt", "--timeout", "300ms")
-			if err == nil {
-				t.Fatalf("the push succeeded:\n%s", out)
-			}
-			if !strings.Contains(out, `"outcome":"`+tc.outcome+`"`) {
-				t.Fatalf("no %s line:\n%s", tc.outcome, out)
-			}
-			if strings.Contains(out, cpSum(content)) {
-				t.Errorf("the client's output holds the digest of a K1 file:\n%s", out)
-			}
+			d := newCPDaemon(t, reply)
+			wantCpSourceRefused(t, d, content, cpSource(t, "auth.json", content), "lab:notes.txt", "--timeout", "300ms")
 		})
 	}
 }
@@ -413,8 +392,8 @@ func TestCpPullOfAK1NamePrintsNoDigest(t *testing.T) {
 	}
 }
 
-// U1: a push reads through a local link, so the file the link resolves to is
-// named too, and a link with an ordinary name prints no digest of a K1 file.
+// K4: a push reads through a local link, so the file the link resolves to is
+// judged too, and a link with an ordinary name to a K1 file is refused.
 func TestCpPushThroughALinkToAK1FilePrintsNoDigest(t *testing.T) {
 	content := []byte("a private key\n")
 	// The subtest name goes into t.TempDir, so it must not be a K1 name itself.
@@ -423,25 +402,16 @@ func TestCpPushThroughALinkToAK1FilePrintsNoDigest(t *testing.T) {
 		"private key":      "id_ed25519",
 		"parent directory": "credentials/token",
 	} {
-		for _, tc := range []struct {
-			name, outcome string
-			reply         func(daemonrpc.Request) any
-		}{
-			{"written", "written", cpPutAnswers(cpSum(content), len(content))},
-			{"refused", "refused", func(daemonrpc.Request) any {
+		for name, reply := range map[string]func(daemonrpc.Request) any{
+			"written": cpPutAnswers(cpSum(content), len(content)),
+			"refused": func(daemonrpc.Request) any {
 				return daemonrpc.Response{Error: "refused: A3 (a detail)"}
-			}},
-			{"timed out", "unknown", nil},
+			},
+			"timed out": nil,
 		} {
-			t.Run(label+" "+tc.name, func(t *testing.T) {
-				newCPDaemon(t, tc.reply)
-				out, _ := runCP(cpLink(t, target, content), "lab:copy.txt", "--timeout", "300ms")
-				if !strings.Contains(out, `"outcome":"`+tc.outcome+`"`) {
-					t.Fatalf("no %s line:\n%s", tc.outcome, out)
-				}
-				if strings.Contains(out, cpSum(content)) {
-					t.Errorf("the client's output holds the digest of the K1 file a link points to:\n%s", out)
-				}
+			t.Run(label+" "+name, func(t *testing.T) {
+				d := newCPDaemon(t, reply)
+				wantCpSourceRefused(t, d, content, cpLink(t, target, content), "lab:copy.txt", "--timeout", "300ms")
 			})
 		}
 	}
@@ -512,7 +482,7 @@ func TestCpDaemonErrorThatIsNotARefusalPrintsAnUnknownLine(t *testing.T) {
 	}
 }
 
-// U1: the link may be a chain, sit in a parent directory, or name its target
+// K4: the link may be a chain, sit in a parent directory, or name its target
 // relatively. The subtest names go into t.TempDir, so none is a K1 name.
 func TestCpPushThroughAnyShapeOfLinkToAK1FilePrintsNoDigest(t *testing.T) {
 	content := []byte("a private key\n")
@@ -535,47 +505,25 @@ func TestCpPushThroughAnyShapeOfLinkToAK1FilePrintsNoDigest(t *testing.T) {
 		},
 	} {
 		t.Run(label, func(t *testing.T) {
-			newCPDaemon(t, cpPutAnswers(cpSum(content), len(content)))
-			out, err := runCP(source(t, t.TempDir()), "lab:copy.txt")
-			if err != nil {
-				t.Fatalf("push: %v\n%s", err, out)
-			}
-			if !strings.Contains(out, `"outcome":"written"`) {
-				t.Fatalf("no written line:\n%s", out)
-			}
-			if strings.Contains(out, cpSum(content)) {
-				t.Errorf("the client's output holds the digest of the K1 file a link points to:\n%s", out)
-			}
+			d := newCPDaemon(t, cpPutAnswers(cpSum(content), len(content)))
+			wantCpSourceRefused(t, d, content, source(t, t.TempDir()), "lab:copy.txt")
 		})
 	}
 }
 
-// U1: a link source keeps its digest out on the other outcomes too.
+// K4: --replace and the daemon's other answers change nothing for a link to a
+// K1 file, which is refused before the dial.
 func TestCpPushThroughALinkPrintsNoDigestOnOtherOutcomes(t *testing.T) {
 	content := []byte("a private key\n")
 	other := cpSum([]byte("as written"))
-	for _, tc := range []struct {
-		name, outcome string
-		reply         any
-	}{
-		{"replaced", "replaced", api.FilePutResult{Bytes: int64(len(content)), SHA256: cpSum(content), Replaced: true}},
-		{"mismatched reply", "failed", api.FilePutResult{Bytes: int64(len(content)), SHA256: other}},
-		{"other daemon error", "unknown", daemonrpc.Response{Error: "the file was placed; the call may have landed"}},
+	for name, reply := range map[string]any{
+		"replaced":           api.FilePutResult{Bytes: int64(len(content)), SHA256: cpSum(content), Replaced: true},
+		"mismatched reply":   api.FilePutResult{Bytes: int64(len(content)), SHA256: other},
+		"other daemon error": daemonrpc.Response{Error: "the file was placed; the call may have landed"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			newCPDaemon(t, func(daemonrpc.Request) any {
-				if resp, ok := tc.reply.(daemonrpc.Response); ok {
-					return resp
-				}
-				return tc.reply
-			})
-			out, _ := runCP(cpLink(t, "auth.json", content), "lab:copy.txt", "--replace")
-			if !strings.Contains(out, `"outcome":"`+tc.outcome+`"`) {
-				t.Fatalf("no %s line:\n%s", tc.outcome, out)
-			}
-			if strings.Contains(out, cpSum(content)) || strings.Contains(out, other) {
-				t.Errorf("the client's output holds a digest for a link to a K1 file:\n%s", out)
-			}
+		t.Run(name, func(t *testing.T) {
+			d := newCPDaemon(t, func(daemonrpc.Request) any { return reply })
+			wantCpSourceRefused(t, d, content, cpLink(t, "auth.json", content), "lab:copy.txt", "--replace")
 		})
 	}
 }
@@ -627,20 +575,24 @@ func cpSymlink(t *testing.T, target, link string) {
 }
 
 // U3: a put reply with another digest still has a client line, and on a K1
-// name neither digest is printed.
+// remote name neither digest is printed. A K1 local name is refused (K4).
 func TestCpPushWithAMismatchedReplyPrintsItsLine(t *testing.T) {
 	content := []byte("to the daemon\n")
 	other := cpSum([]byte("as written"))
 	for _, tc := range []struct {
 		name, local, remote string
-		digest              bool
+		digest, refused     bool
 	}{
-		{"other name", "a.txt", "lab:a.txt", true},
-		{"K1 name", "a.txt", "lab:id_ed25519", false},
-		{"K1 local name", "auth.json", "lab:notes.txt", false},
+		{"other name", "a.txt", "lab:a.txt", true, false},
+		{"K1 name", "a.txt", "lab:id_ed25519", false, false},
+		{"K1 local name", "auth.json", "lab:notes.txt", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			newCPDaemon(t, cpPutAnswers(other, len(content)))
+			d := newCPDaemon(t, cpPutAnswers(other, len(content)))
+			if tc.refused {
+				wantCpSourceRefused(t, d, content, cpSource(t, tc.local, content), tc.remote)
+				return
+			}
 			out, err := runCP(cpSource(t, tc.local, content), tc.remote)
 			if err == nil {
 				t.Fatalf("a mismatched reply succeeded:\n%s", out)

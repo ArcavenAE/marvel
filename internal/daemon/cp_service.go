@@ -249,6 +249,12 @@ func (p *cpPut) run() (api.FilePutResult, error) {
 	if exists && !p.req.Replace {
 		return p.fail(cpRefuse("O1", "the target already exists"))
 	}
+	// Asked under the placement lock, so a file that appeared while the put
+	// waited is covered, and before the old file is read (A3, O2). The detail
+	// says nothing about that file.
+	if exists && !p.adm.Replace {
+		return p.fail(cpRefuseCheck("A3", "replace", "the caller may not replace a file"))
+	}
 	res := api.FilePutResult{Path: p.req.Path, Bytes: int64(len(p.req.Content)), SHA256: sum}
 	if exists {
 		size, oldSum, err := p.readPredecessor(jail)

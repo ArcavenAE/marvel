@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/runtime/events"
@@ -81,7 +82,8 @@ func NewParserWithSeq(cfg Config, seq *events.SeqAssigner) *Parser {
 // lines emit an error{kind:"parse"} event (with the raw line captured)
 // and parsing continues — a single bad line does not poison the stream.
 // Unknown vendor event types emit error{kind:"unmapped"} with the raw
-// vendor JSON preserved, never dropped.
+// vendor JSON preserved, never dropped. What the event ring does with the
+// kinds marvel already knows about is events.Uncarried's list.
 //
 // ctx cancellation is polled between lines; a cancelled context ends
 // the loop and returns ctx.Err().
@@ -494,14 +496,17 @@ func (p *Parser) handleResult(raw json.RawMessage, emit func(events.Event)) {
 		}, raw))
 		return
 	}
+	// An "error_" subtype names a run that stopped early. It fails the run
+	// whatever is_error says, and it is the reason.
+	early := strings.HasPrefix(body.Subtype, "error_")
 	exit := 0
-	if body.IsError {
+	if body.IsError || early {
 		exit = 1
 	}
-	// Reason precedence: explicit stop_reason wins; subtype is the
-	// coarse "success"/"error_max_turns"/… fallback.
+	// Otherwise an explicit stop_reason wins and the subtype is the
+	// coarse fallback.
 	reason := body.StopReason
-	if reason == "" {
+	if early || reason == "" {
 		reason = body.Subtype
 	}
 	cost := body.TotalCostUSD

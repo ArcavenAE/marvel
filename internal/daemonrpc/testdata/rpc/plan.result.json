@@ -63,6 +63,7 @@
           "PaneID": "PaneID",
           "PID": 7,
           "LastHeartbeat": "2026-01-02T03:04:05Z",
+          "heartbeat_arrived_at": "2026-01-02T03:04:05Z",
           "LastBusBeat": "2026-01-02T03:04:05Z",
           "BusRefusedAt": "2026-01-02T03:04:05Z",
           "BusRefusedCause": "BusRefusedCause",

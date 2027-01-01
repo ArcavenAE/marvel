@@ -56,7 +56,9 @@ type ReadingSource interface {
 type FailoverState struct {
 	// Current is the account the scope runs on now; empty is the primary.
 	Current string
-	// LastMoveAt and MovesInWindow count moves away from the primary.
+	// LastMoveAt is the start of the last move in either direction, for the
+	// cooldown. MovesInWindow counts moves away from the primary whose
+	// recorded reset is still ahead.
 	LastMoveAt    time.Time
 	MovesInWindow int
 	// RecordedResetAt is the primary's reset recorded when the scope moved

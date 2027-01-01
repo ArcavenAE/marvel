@@ -45,6 +45,9 @@ type Durable struct {
 	Pending, AckPending int64
 	// AckFloor is the stream sequence it has acked up to.
 	AckFloor uint64
+	// Start is the first sequence it was made to deliver; zero means it was
+	// not given one.
+	Start uint64
 	// LastAck is when it last acked; zero means it never has.
 	LastAck time.Time
 }

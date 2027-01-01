@@ -120,8 +120,9 @@ func (d *Daemon) handleFailoverRelease(params json.RawMessage) daemonrpc.Respons
 	return respond(map[string]string{"state": label + " released"})
 }
 
-// handleFailoverClear removes a policy's override record. It changes no hold,
-// policy or seat, and sends no event: design section 5.3 lists none for it.
+// handleFailoverClear removes a policy's override record and ends a fault of
+// its moves, keeping their records. It does not end a running move, changes no
+// hold, policy or seat, and sends no event: design section 5.3 lists none.
 func (d *Daemon) handleFailoverClear(params json.RawMessage) daemonrpc.Response {
 	p, bad := d.failoverParams("clear", params)
 	if bad != nil {
@@ -131,12 +132,55 @@ func (d *Daemon) handleFailoverClear(params json.RawMessage) daemonrpc.Response 
 	if err != nil {
 		return daemonrpc.Response{Error: err.Error()}
 	}
+	for _, m := range d.store.ListFailoverMoves() {
+		if m.Workspace == ws && m.Policy == name && m.State == api.FailoverMoveRunning {
+			return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s has a move running; clear does not end it", ws, name)}
+		}
+	}
+	if err := d.store.UnknownFailoverMove(ws, name); err != nil {
+		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s: %v", ws, name, err)}
+	}
+	// Read before the override goes. Removed first, ended second: a daemon
+	// stopped between the two leaves the fault, which blocks.
+	declared := d.failoverDeclared(ws, name)
 	was, err := d.store.ClearFailoverOverride(ws, name)
 	if err != nil {
 		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: %v", err)}
 	}
-	if !was {
-		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s has no override", ws, name)}
+	ended, err := d.store.EndFailoverFault(ws, name)
+	if err != nil {
+		gone := ""
+		if was {
+			gone = "the override is already removed, and the fault is not ended: "
+		}
+		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: %s%v", gone, err)}
 	}
-	return respond(map[string]string{"state": fmt.Sprintf("policy %s/%s override cleared", ws, name)})
+	var did []string
+	if was {
+		did = append(did, "override cleared")
+	}
+	if ended {
+		did = append(did, "fault ended")
+	}
+	if len(did) == 0 {
+		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s has no override or fault", ws, name)}
+	}
+	return respond(map[string]string{"state": fmt.Sprintf("policy %s/%s %s%s", ws, name, strings.Join(did, ", "), declared)})
+}
+
+// failoverDeclared says what the policy's override declared, for the reply to
+// the clear that removes it, or "" with none. It looks no seat up and says no
+// account for one.
+func (d *Daemon) failoverDeclared(ws, name string) string {
+	for _, o := range d.store.ListFailoverOverrides() {
+		if o.Workspace != ws || o.Policy != name {
+			continue
+		}
+		roles := "every role"
+		if len(o.Roles) > 0 {
+			roles = "roles " + strings.Join(o.Roles, ", ")
+		}
+		return fmt.Sprintf("; the removed override put %s of team %s on %s in place of %s; a seat's next start uses the configuration in force then", roles, o.Team, o.To, o.From)
+	}
+	return ""
 }

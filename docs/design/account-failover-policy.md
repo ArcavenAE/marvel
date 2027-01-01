@@ -181,6 +181,8 @@ Never: act on a stale or missing reading of a metered account; start a move on i
 
 A hold (section 2.1) is checked before every other row: a held policy shows `hold: held` with who set it, and an account hold makes that account ineligible, so a scope whose only target is held shows `hold: no-target`.
 
+The `relogin` executor is narrower than this table: it refuses every unmetered target, because no move goes onto an Enterprise login until a reading source for it is measured.
+
 ### 4.1 How dry-run proposals surface
 
 - **`marvel get failovers`**: one line per policy, with `POLICY`, `SCOPE`, `MODE` (`disabled`, `dry-run` or `enabled`), `HOLD`, `ON` (the account the scope runs on now), `DECISION`, `READING` (percent and age), `PROPOSED` (since when, or `-`) and `MOVES` (moves carried out by hand under `dry-run` that completed with no fault, the count the guidance in "Why" asks for).

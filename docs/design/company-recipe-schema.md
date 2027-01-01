@@ -154,7 +154,7 @@ command = "tool:bus-shim"
 strict = true
 
 [preflight]
-command = ["tool:bus-shim", "--preflight"]
+command = ["tool:bus-shim", "--preflight", "--own-login"]
 timeout = "20s"
 
 [when.cue]
@@ -167,6 +167,8 @@ env = { BUS_GLOBAL_DOMAIN = "{var:bus.global_domain}" }
 [when.global.non_holder]
 unset = ["BUS_GLOBAL_DOMAIN", "BUS_GLOBAL_ROLE"]
 ```
+
+`--own-login` matters in the pre-flight command: without it `director-mcp` may pass on a login that is not the seat's own. The flag arrives with director#958.
 
 The names in the example are placeholders for the shape; a recipe names whatever tools and variables its owner has.
 
@@ -205,9 +207,9 @@ A recipe and a role never compete for a key. If a recipe's `env` or `unset` (a b
 
 ### Pre-flight
 
-The command runs under the session's environment before the harness starts, in its own process group. A nonzero exit fails the launch, and the failure carries the command's output. On timeout marvel kills the process group and fails the launch, naming the command and the elapsed time.
+The command runs before the harness starts, in its own process group, and only if the host lists its program. What it is given and what its exit status means are in [companies.md](companies.md), "Pre-flight checks". Its output is discarded. On timeout marvel kills the process group and fails the launch, naming the command and the elapsed time.
 
-`timeout` is optional. marvel holds a default for when it is absent and a ceiling that a recipe may not exceed (a larger value is refused at read). The two numbers are not set here: they are fields the build fills from a measurement of the real pre-flight on each host, so none is guessed in a design.
+`timeout` is optional. Absent, it is 30s, or the host's ceiling when that is lower. A value over the ceiling (`check_timeout_max`, 5m when unset) is refused.
 
 ## Rendering a launch
 
@@ -219,7 +221,7 @@ marvel writes these names itself, and a recipe may still set or remove them; eac
 - The definition goes in byte for byte. Placeholders in it stay as written.
 - Templates and recipe values expand the placeholders of "Values", once: a value that holds braces is not expanded again.
 - A parameter the recipe does not declare, a `bool` parameter other than `true` or `false`, and a placeholder naming a parameter the role did not set are refused.
-- `notes`, `[preflight]` and any adapter but `claude` are refused, because this marvel does not apply them.
+- `notes` and any adapter but `claude` are refused, because this marvel does not apply them. A `[preflight]` with no `command` is refused.
 
 ## Refusal messages
 
@@ -249,8 +251,8 @@ Fixed text, so the tests and the admin guide quote one wording. Angle brackets a
 | the recipe's schema differs | `recipe <name>: schema = <n>, but the library's recipe_schema is <m>` |
 | timeout over the ceiling | `recipe <name>: preflight timeout <timeout> is over the ceiling <ceiling>` |
 | a proposal without the flag | `team <team> role <role>: definition <id> is a proposal (<status or identity_status>) and the role does not set allow_proposal` |
-| pre-flight failed | `pre-flight <command> exited <code>: <output>` |
-| pre-flight timed out | `pre-flight <command> exceeded <timeout> (elapsed <duration>); process group killed` |
+| pre-flight failed | `pre-flight check exited <code> after <duration>; run it by hand: <command>` |
+| pre-flight timed out | `pre-flight check timed out after <duration>; run it by hand: <command>` |
 | a credential key in a recipe | `recipe <name>: <block>: key <KEY> is a credential and may not be named in a recipe` |
 | a key marvel sets, in a recipe | `recipe <name>: <block>: key <KEY> is set by marvel and may not be named in a recipe` |
 | a parameter named `global` | `recipe <name>: params.global: parameter name "global" is reserved` |
@@ -273,7 +275,6 @@ Fixed text, so the tests and the admin guide quote one wording. Angle brackets a
 | a recipe lists notes (draft) | `recipe <name>: prompt lists notes, which this marvel does not apply yet` |
 | a prompt leaves out the definition (draft) | `recipe <name>: prompt does not list definition, and a role does not start without the text it names` |
 | identity listed and none carried (draft) | `recipe <name>: prompt lists identity, but definition <id> carries no identity` |
-| a recipe sets a pre-flight (draft) | `recipe <name>: preflight is set, and this marvel does not run a pre-flight yet` |
 | an adapter marvel does not apply (draft) | `recipe <name>: adapter "<adapter>" is not applied by this marvel (applies <list>)` |
 | params and no recipe (draft) | `team <team> role <role>: params are set but the role names no recipe` |
 | a bool parameter that is neither (draft) | `team <team> role <role>: parameter <name> must be true or false` |
@@ -293,6 +294,5 @@ marvel renders whatever tools a recipe names and knows nothing about the project
 ## Not in this document
 
 - The code, and the tests for it; they belong to the build.
-- The two pre-flight numbers (above).
 - The spawn log line and its `prompt=` hash.
 - Which files a definitions library builds from its sources; that stays with its owner.
