@@ -214,3 +214,46 @@ func TestDeliveredAndUnackedMailCountsOnBothConsumers(t *testing.T) {
 		t.Errorf("AckPending = %d, want 3", v)
 	}
 }
+
+// Mail is pending and the read of its oldest finds nothing, as after a purge
+// between the two reads: the age is not known, and is never a zero.
+func TestPendingMailWithNoOldestHasNoKnownAge(t *testing.T) {
+	f := newFixture(t)
+	n, s := directorNames(t)
+	f.q.AddDurable(stream, mailtest.DurableSpec{Name: n["own"], Live: true, AckPending: 2, Filters: []string{s["own"]}})
+	f.durable(n["role"], true, 0, s["role"])
+
+	got := read(t, f.reader(nil))
+
+	if v := need[int64](t, "Depth", got.Depth); v != 2 {
+		t.Errorf("Depth = %d, want 2", v)
+	}
+	if v, ok := got.OldestAge.Value(); ok {
+		t.Errorf("OldestAge = %v with no oldest message read, want unknown", v)
+	}
+}
+
+// A departed consumer of both inboxes stands only for the inbox that has no
+// live one: what the live one acked is not unread again.
+func TestADepartedCombinedReaderCountsOnlyTheInboxWithNoLiveReader(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		role  []uint64
+		depth int64
+		age   time.Duration
+	}{
+		{"nothing on the role inbox", nil, 0, 0},
+		{"mail on the role inbox", []uint64{4, 5}, 2, 56 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.publish(inbox, 1, 2, 3)
+			f.publish(roleInbox, tc.role...)
+			n, s := directorNames(t)
+			f.durable("mcp_builder-0_old", false, 0, s["own"], s["role"])
+			f.durable(n["own"], true, 3, s["own"])
+
+			wantMail(t, f, tc.depth, tc.age, []string{"no live durable on the role inbox"}, "no durable")
+		})
+	}
+}

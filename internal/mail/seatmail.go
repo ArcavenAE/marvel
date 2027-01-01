@@ -212,6 +212,7 @@ func (s *SeatMail) readTier(ctx context.Context, which Tier, stream, prefix, id 
 	var chosen []Durable
 	var departed, missing []int
 	taken := map[string]bool{}
+	heldBy := map[int]string{} // subject index to the departed durable chosen
 	for i, subject := range filters {
 		var live, gone []Durable
 		for _, d := range mine {
@@ -237,6 +238,7 @@ func (s *SeatMail) readTier(ctx context.Context, which Tier, stream, prefix, id 
 			}
 			live = []Durable{best}
 			departed = append(departed, i)
+			heldBy[i] = best.Name
 		default:
 			missing = append(missing, i)
 		}
@@ -256,6 +258,34 @@ func (s *SeatMail) readTier(ctx context.Context, which Tier, stream, prefix, id 
 			return tier{}, err
 		}
 		return tier{rows: []DurableRow{row}, at: at, note: join(note, noDurableNote)}, nil
+	}
+
+	// A departed durable of both inboxes stands only for the inbox it was
+	// chosen for: what the other inbox's reader acked since is not unread.
+	for i, d := range chosen {
+		if d.Live || len(d.Filters) < 2 {
+			continue
+		}
+		var covers []int
+		for _, j := range departed {
+			if heldBy[j] == d.Name {
+				covers = append(covers, j)
+			}
+		}
+		if len(covers) == len(filters) {
+			continue
+		}
+		subject := filters[covers[0]]
+		n, err := s.Queue.Count(ctx, stream, []string{subject})
+		if err != nil {
+			return tier{}, err
+		}
+		// The durable's counts are over both inboxes and the stream's over all
+		// it holds on one, so the smaller bounds the depth.
+		n = min(n, d.Pending+d.AckPending)
+		chosen[i].Filters = []string{subject}
+		chosen[i].AckPending = min(n, d.AckPending)
+		chosen[i].Pending = n - chosen[i].AckPending
 	}
 
 	if len(departed) == len(filters) {
@@ -386,10 +416,16 @@ func aggregate(tiers []tier, rows []DurableRow, observed time.Time, note string)
 			lastAck = t.lastAck
 		}
 	}
+	oldest := DurationOf(age)
+	if depth > 0 && !slices.ContainsFunc(rows, func(r DurableRow) bool { return r.OldestSeq != 0 }) {
+		// Mail was counted and no oldest message was read, as after a purge
+		// between the two reads: its age is not known, never zero.
+		oldest = Duration{}
+	}
 	st := MailState{
 		Depth:      CountOf(depth),
 		AckPending: CountOf(ackPending),
-		OldestAge:  DurationOf(age),
+		OldestAge:  oldest,
 		LastAckAt:  NeverTime(),
 		ObservedAt: observed,
 		Source:     seatMailTag,
