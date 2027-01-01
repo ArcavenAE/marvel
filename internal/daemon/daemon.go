@@ -358,6 +358,9 @@ type Daemon struct {
 	// columns. Only tests set it, so the tick and a query can run without tmux.
 	paneOverride composerPane
 	hostLocation *time.Location
+	// paneListBad is true while the register's pane listing is unusable, so
+	// the log says when that starts and stops and not on each read.
+	paneListBad atomic.Bool
 
 	// metricsWarn keeps a sampler that cannot read the process table
 	// from writing the same line every interval for the life of the
