@@ -2,6 +2,8 @@ package api
 
 import (
 	"fmt"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -198,4 +200,86 @@ func TestAnEmptyScopeIsRefused(t *testing.T) {
 	s, p := applied(t, movable+movePolicy)
 	editTeam(t, s, func(tm *Team) { tm.Roles = nil })
 	refused(t, s, p, "one", "two", "no role")
+}
+
+// The rows ListFailoverMoves returns are the caller's own: writing to one
+// changes neither what the store refuses nor what it has on disk.
+func TestAListedMoveIsACopyOfTheStoredOne(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "state.db")
+	s := NewStore()
+	if err := s.OpenBolt(path); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	m, err := ParseManifestBytes([]byte(twoRoles + movePolicy))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if err := m.Apply(s); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	p := s.ListFailovers()[0]
+	p.Roles = []string{"builder"}
+	q := p
+	q.Name = "q"
+	for _, f := range []*Failover{&p, &q} {
+		if err := s.PutFailover(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.PutFailoverMove(&FailoverMove{Workspace: "demo", Policy: "p", From: "one", To: "two", State: FailoverMoveRunning, StartedAt: time.Now().UTC(), ResetAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+
+	s.ListFailoverMoves()[0].Roles[0] = "helper"
+
+	if got := s.ListFailoverMoves()[0].Roles; !slices.Equal(got, []string{"builder"}) {
+		t.Errorf("a fresh list has roles %v, want [builder]", got)
+	}
+	if st := s.FailoverStateFor(q); !st.Busy {
+		t.Errorf("state of the other policy over builder = %+v, want busy", st)
+	}
+	if err := s.FailoverMoveRefusal(q, "one", "two"); err == nil {
+		t.Error("another policy over builder may move")
+	}
+	if err := s.CloseBolt(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := NewStore()
+	if err := reopened.OpenBolt(path); err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer func() { _ = reopened.CloseBolt() }()
+	if got := reopened.ListFailoverMoves(); len(got) != 1 || !slices.Equal(got[0].Roles, []string{"builder"}) {
+		t.Errorf("moves after a reopen = %+v, want one over builder", got)
+	}
+}
+
+// A running record replaces only a running one, so a finished move is not
+// opened again under its own key.
+func TestARunningRecordReplacesOnlyARunningOne(t *testing.T) {
+	t.Parallel()
+	for _, state := range []string{FailoverMoveDone, FailoverMoveStopped, FailoverMoveRunning} {
+		s, _ := applied(t, movable+movePolicy)
+		m := FailoverMove{Workspace: "demo", Policy: "p", From: "one", To: "two", State: state, StartedAt: time.Now().UTC(), ResetAt: time.Now().Add(time.Hour)}
+		if err := s.PutFailoverMove(&m); err != nil {
+			t.Fatal(err)
+		}
+		again := m
+		again.State, again.Detail = FailoverMoveRunning, "again"
+		err := s.PutFailoverMove(&again)
+		got := s.ListFailoverMoves()
+		if state == FailoverMoveRunning {
+			if err != nil || len(got) != 1 || got[0].Detail != "again" {
+				t.Errorf("running over running: err = %v, moves = %+v, want it replaced", err, got)
+			}
+			continue
+		}
+		if err == nil {
+			t.Errorf("%s: a running record replaced it", state)
+		}
+		if len(got) != 1 || got[0].State != state || got[0].Detail != "" {
+			t.Errorf("%s: moves = %+v, want the stored record unchanged", state, got)
+		}
+	}
 }
