@@ -106,15 +106,19 @@ func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, re
 				candidates, why = unmarked, "carry no key, so any could be its own"
 			}
 			var kill []string
+			reap := ""
 			for _, pane := range candidates {
 				if recordedByPane[pane] == "" {
 					held[pane] = true
 					kill = append(kill, "`"+killPaneCommand(pane)+"`")
 				}
 			}
+			if len(kill) > 0 {
+				reap = ". `marvel reap` does not know a held row and kills these panes"
+			}
 			m.reportHeld(actor, row, fmt.Sprintf(
-				"these panes %s: %s. To free it, look at the pane first, then run %s and `marvel delete session %s`",
-				why, strings.Join(candidates, ", "), strings.Join(kill, ", "), key))
+				"these panes %s: %s. To free it, look at the pane first, then run %s and `marvel delete session %s`%s",
+				why, strings.Join(candidates, ", "), strings.Join(kill, ", "), key, reap))
 		default:
 			if err := m.dropSession(row, "session removed at start: no pane was recorded and none is running for it"); err != nil {
 				log.Printf("session %s: remove row with no pane: %v", key, err)

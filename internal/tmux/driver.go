@@ -738,15 +738,7 @@ func (d *Driver) NewPaneStamped(session, command, title, dir, key string, envs m
 		if !strings.HasPrefix(paneID, "%") {
 			return "", fmt.Errorf("new-pane in %s: %s %s: %w", session, out, rest, err)
 		}
-		// Set both marks again by the pane's id, so it is not left unmarked.
-		if key != "" {
-			merr := d.cmd("set-option", "-p", "-t", paneID, PaneMarker, paneMarkerValue).Run()
-			serr := d.cmd("set-option", "-p", "-t", paneID, PaneSessionMarker, key).Run()
-			if again := errors.Join(merr, serr); again != nil {
-				log.Printf("new-pane in %s: pane %s made, marking it failed: %s: %v; again by id: %v",
-					session, paneID, rest, err, again)
-			}
-		}
+		log.Printf("new-pane in %s: pane %s made, marking it failed: %s: %v", session, paneID, rest, err)
 	}
 
 	// Set pane title for identification.
@@ -771,13 +763,19 @@ func (d *Driver) NewPaneStamped(session, command, title, dir, key string, envs m
 		_ = d.cmd("run-shell", "-b", d.earlyExitSwitchScript(paneID)).Run()
 	}
 
-	// Mark the pane as marvel's. Every destructive path checks this, so a
-	// pane marvel did not create is never a candidate. The mark lives in
-	// tmux rather than in marvel's store on purpose: it has to survive a
-	// daemon restart, and tmux is the thing that outlives the daemon. A
-	// stamped pane already has it.
-	if key == "" {
-		_ = d.cmd("set-option", "-p", "-t", paneID, PaneMarker, paneMarkerValue).Run()
+	// Mark the pane as marvel's, by its id. Every destructive path checks
+	// this, so a pane marvel did not create is never a candidate. The mark
+	// lives in tmux rather than in marvel's store on purpose: it has to
+	// survive a daemon restart, and tmux is the thing that outlives the daemon.
+	// A stamped pane is marked a second time here: the marks in the window call
+	// can fail, or land on a window a tmux hook opened in between, which then
+	// shares the key and makes a restart hold the row.
+	mark := []string{"set-option", "-p", "-t", paneID, PaneMarker, paneMarkerValue}
+	if key != "" {
+		mark = append(mark, ";", "set-option", "-p", "-t", paneID, PaneSessionMarker, key)
+	}
+	if out, merr := d.cmd(mark...).CombinedOutput(); merr != nil && key != "" {
+		log.Printf("new-pane in %s: mark pane %s: %s: %v", session, paneID, out, merr)
 	}
 
 	return paneID, nil
