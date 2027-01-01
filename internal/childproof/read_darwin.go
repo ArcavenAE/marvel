@@ -3,8 +3,6 @@
 package childproof
 
 import (
-	"fmt"
-
 	"golang.org/x/sys/unix"
 
 	"github.com/arcavenae/marvel/internal/procargs"
@@ -22,7 +20,7 @@ func readIdentity(pid int) (Identity, error) {
 		return Identity{}, err
 	}
 	t := ki.Proc.P_starttime
-	start := fmt.Sprintf("darwin:%d.%06d", t.Sec, t.Usec)
+	start := DarwinStart(t.Sec, t.Usec)
 	exe, err := procargs.ExecPath(pid)
 	if err != nil {
 		return Identity{Start: start}, err

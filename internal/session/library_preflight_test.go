@@ -72,10 +72,15 @@ func preflightTable(program, timeout string) string {
 	return table
 }
 
-// tried asks for the builder until its check has answered.
+// loadedStartLimit is the limit for a check whose test is not about the limit:
+// on a loaded host a real start can take more than 5 s (aae-orc-fhx11).
+const loadedStartLimit = "30s"
+
+// tried asks for the builder until its check has answered. It waits longer than
+// loadedStartLimit, so the check's own limit is what ends a slow one.
 func tried(t *testing.T, mgr *Manager) error {
 	t.Helper()
-	deadline := time.Now().Add(8 * time.Second)
+	deadline := time.Now().Add(45 * time.Second)
 	for {
 		err := mgr.Create(builderSession())
 		if err == nil || !strings.Contains(err.Error(), checking) || time.Now().After(deadline) {
@@ -117,7 +122,7 @@ func (f *preFixture) env(t *testing.T) map[string]string {
 func TestPreflightListedCommandRunsAndTheRoleStarts(t *testing.T) {
 	for name, link := range map[string]bool{"a file": false, "a link": true} {
 		t.Run(name, func(t *testing.T) {
-			f := preflightFixture(t, "exit 0", "5s")
+			f := preflightFixture(t, "exit 0", loadedStartLimit)
 			if link {
 				l := filepath.Join(t.TempDir(), "check-link")
 				if err := os.Symlink(f.stub, l); err != nil {
@@ -146,7 +151,7 @@ func TestPreflightUnlistedCommandIsRefusedAndNotRun(t *testing.T) {
 	}
 	for name, breakIt := range cases {
 		t.Run(name, func(t *testing.T) {
-			f := preflightFixture(t, "exit 0", "5s")
+			f := preflightFixture(t, "exit 0", loadedStartLimit)
 			breakIt(t, f)
 			err := tried(t, f.mgr)
 			if name == "relative" {
@@ -161,7 +166,7 @@ func TestPreflightUnlistedCommandIsRefusedAndNotRun(t *testing.T) {
 
 // A program another user could replace is not run, listed or not.
 func TestPreflightUnsafeFileIsRefused(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	if err := os.Chmod(f.stub, 0o777); err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +178,7 @@ func TestPreflightUnsafeFileIsRefused(t *testing.T) {
 // and nothing of the daemon's own environment.
 func TestPreflightGetsTheSessionAndBusSettings(t *testing.T) {
 	t.Setenv("DAEMON_ONLY_MARKER", "daemon-env-91")
-	f := preflightFixture(t, `[ -n "$MARVEL_SESSION" ] && [ -n "$NATS_URL" ] || exit 2`, "5s")
+	f := preflightFixture(t, `[ -n "$MARVEL_SESSION" ] && [ -n "$NATS_URL" ] || exit 2`, loadedStartLimit)
 	f.mgr.Bus = preBus{}
 	f.mgr.SocketPath = "/tmp/marvel-preflight.sock"
 	mustStart(t, tried(t, f.mgr))
@@ -201,8 +206,8 @@ func TestPreflightGetsTheSessionAndBusSettings(t *testing.T) {
 // From the recipe and the role a command gets only the names listed for it. A
 // name that was not passed is named in a refusal, never its value.
 func TestPreflightUnlistedEnvNameIsNotPassedAndIsNamed(t *testing.T) {
-	f := preflightFixture(t, "exit 1", "5s")
-	rerecipe(t, f.host.libHost, recipeWith(t, "[env]\n", "[env]\nDIRECTOR_ROLE = \"builder\"\n")+preflightTable("tool:check", "5s"))
+	f := preflightFixture(t, "exit 1", loadedStartLimit)
+	rerecipe(t, f.host.libHost, recipeWith(t, "[env]\n", "[env]\nDIRECTOR_ROLE = \"builder\"\n")+preflightTable("tool:check", loadedStartLimit))
 	// A name that says it holds a secret is not passed, listed or not.
 	// A name that only looks like one of those words still passes.
 	plain := []string{"MONKEY_MODE", "PASSIVE_MODE", "KEYBOARD", "PASSAGE"}
@@ -239,7 +244,7 @@ func TestPreflightUnlistedEnvNameIsNotPassedAndIsNamed(t *testing.T) {
 func TestPreflightListedLoaderNameRefusesTheList(t *testing.T) {
 	for _, name := range []string{"DYLD_INSERT_LIBRARIES", "LD_PRELOAD", "PATH", "HOME", "BASH_ENV", "ENV"} {
 		t.Run(name, func(t *testing.T) {
-			f := preflightFixture(t, "exit 0", "5s")
+			f := preflightFixture(t, "exit 0", loadedStartLimit)
 			f.host.checks = append(f.host.checks, config.AllowedCheck{Path: "/opt/acme/bin/other", Env: []string{name}})
 			wantRefused(t, tried(t, f.mgr), "allowed checks", name)
 			f.notRun(t)
@@ -250,7 +255,7 @@ func TestPreflightListedLoaderNameRefusesTheList(t *testing.T) {
 // No secret value reaches a command, also when the host lists its name.
 func TestPreflightSecretNeverReachesTheCommand(t *testing.T) {
 	const marker = "secret-marker-7d2"
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	f.mgr.Bus = preBus{}
 	f.mgr.SocketPath = "/tmp/marvel-preflight.sock"
 	names := []string{
@@ -277,7 +282,7 @@ func TestPreflightSecretNeverReachesTheCommand(t *testing.T) {
 func TestPreflightExit75IsRetriedAndOtherExitsHold(t *testing.T) {
 	for code, holds := range map[int]int{1: 1, 2: 1, 75: 0} {
 		t.Run(strconv.Itoa(code), func(t *testing.T) {
-			f := preflightFixture(t, fmt.Sprintf("exit %d", code), "5s")
+			f := preflightFixture(t, fmt.Sprintf("exit %d", code), loadedStartLimit)
 			wantRefused(t, tried(t, f.mgr), fmt.Sprintf("exited %d", code))
 			if got := len(f.mgr.LibraryHolds()); got != holds {
 				t.Errorf("exit %d left %d holds, want %d", code, got, holds)
@@ -289,7 +294,7 @@ func TestPreflightExit75IsRetriedAndOtherExitsHold(t *testing.T) {
 // childPID waits for the pid the stub wrote of a program it started.
 func (f *preFixture) childPID(t *testing.T) int {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(45 * time.Second)
 	for {
 		data, err := os.ReadFile(filepath.Join(f.out, "child"))
 		if pid, perr := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && perr == nil && pid > 1 {
@@ -341,8 +346,8 @@ func TestPreflightTimeLimitKillsTheGroupAndIsRetried(t *testing.T) {
 
 // A program the leader leaves in its group dies with the group.
 func TestPreflightEndsWhatTheCommandLeavesBehind(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
-	writeStub(t, f.stub, f.out, fmt.Sprintf("/bin/sleep 30 &\necho $! > '%s/child'\nexit 0", f.out))
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
+	writeStub(t, f.stub, f.out, fmt.Sprintf("/bin/sleep 120 &\necho $! > '%s/child'\nexit 0", f.out))
 	mustStart(t, tried(t, f.mgr))
 	wantGone(t, f.childPID(t))
 }
@@ -364,7 +369,7 @@ func TestPreflightMayRunLongerThanTheLibraryCheckLimit(t *testing.T) {
 	gate := filepath.Join(f.out, "gate")
 	writeStub(t, f.stub, f.out, fmt.Sprintf("i=0\nwhile [ ! -f '%s' ] && [ $i -lt 500 ]; do /bin/sleep 0.02; i=$((i+1)); done", gate))
 	_ = f.mgr.Create(builderSession())
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(45 * time.Second)
 	for {
 		if _, err := os.Stat(filepath.Join(f.out, "args")); err == nil {
 			break
@@ -400,7 +405,7 @@ func TestPreflightStopChecksEndsARunningCheck(t *testing.T) {
 // no event, hold or log.
 func TestPreflightArgumentValuesStayOutOfEventsHoldsAndLogs(t *testing.T) {
 	logs := captureLog(t)
-	f := preflightFixture(t, "echo \"$2\"; echo \"$2\" >&2; exit 1", "5s")
+	f := preflightFixture(t, "echo \"$2\"; echo \"$2\" >&2; exit 1", loadedStartLimit)
 	err := tried(t, f.mgr)
 	wantRefused(t, err, f.stub, "{param:scope}", "exited 1")
 	if got := f.read(t, "args"); !strings.Contains(got, scopeValue) {
@@ -430,7 +435,7 @@ func TestPreflightTimeoutOverTheHostCeilingIsRefused(t *testing.T) {
 
 // A pass answers for the session that asked: another name does not take it.
 func TestPreflightPassBelongsToTheSessionThatAsked(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	_ = f.mgr.Create(builderSession())
 	checkEnded(t, f.mgr)
 	other := builderSession()
@@ -446,7 +451,7 @@ func TestPreflightPassBelongsToTheSessionThatAsked(t *testing.T) {
 
 // A role held by a marvel that ran no pre-flight is checked again by this one.
 func TestPreflightChangesTheInputsOfARoleWithARecipe(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	_, inputs, _, err := f.mgr.libraryRequestFor(builderSession())
 	if err != nil {
 		t.Fatal(err)
