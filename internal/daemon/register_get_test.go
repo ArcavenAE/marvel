@@ -28,6 +28,9 @@ func registerFixture(t *testing.T, d *Daemon) []*api.Session {
 			{Name: "plain", Replicas: 1},
 		},
 	}
+	// The host cell carries the time it was read, which differs from one read
+	// to the next; register_identity_test.go covers it.
+	d.readHostName = nil
 	if err := d.store.CreateTeam(team); err != nil {
 		t.Fatalf("create team: %v", err)
 	}
