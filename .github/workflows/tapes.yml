@@ -89,10 +89,10 @@ jobs:
         if: matrix.tape == 'onescreen3'
         run: |
           set -euo pipefail
-          for ext in mp4 gif; do
-            ffmpeg -v error -i "out/onescreen3.$ext" -vf "crop=iw:ih-230:0:230" "out/cropped.$ext"
-            mv "out/cropped.$ext" "out/onescreen3.$ext"
-          done
+          ffmpeg -v error -i out/onescreen3.mp4 -vf "crop=iw:ih-222:0:222" out/cropped.mp4
+          mv out/cropped.mp4 out/onescreen3.mp4
+          # The GIF is made again from the cropped video, with its own palette.
+          ffmpeg -v error -y -i out/onescreen3.mp4 -vf "fps=12,split[a][b];[a]palettegen[p];[b][p]paletteuse" out/onescreen3.gif
 
       - name: Cut the first frames out of the render
         # VHS does not wait for the shell, so setup typed between Hide and Show
@@ -122,6 +122,22 @@ jobs:
         with:
           name: frames-${{ matrix.tape }}
           path: out/frames-${{ matrix.tape }}/
+          if-no-files-found: error
+
+      - name: Make a contact sheet
+        # One picture every two seconds, so a reviewer reads the whole recording
+        # at a glance, not only its first frames.
+        env:
+          TAPE: ${{ matrix.tape }}
+        run: |
+          set -euo pipefail
+          ffmpeg -v error -i "out/${TAPE}.mp4" -vf "fps=1/2,scale=440:-1,tile=3x6" -frames:v 1 "out/sheet-${TAPE}.png"
+
+      - name: Keep the contact sheet
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sheet-${{ matrix.tape }}
+          path: out/sheet-${{ matrix.tape }}.png
           if-no-files-found: error
 
       - name: Check the first frames for hidden setup
