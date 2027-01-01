@@ -597,3 +597,33 @@ func TestARecordLineTooLongToReadIsNotMeasurable(t *testing.T) {
 	}
 	r.wantNoCause()
 }
+
+// A record not read to its end yet says nothing about the cause that stands.
+func TestACauseStandsWhileAReplacedRecordIsReadAgain(t *testing.T) {
+	r := followRig(t)
+	path := r.write("-proj", txSession, recCall(r.ago(25*time.Minute), "c1", "Bash"), recRefused(r.ago(24*time.Minute), "c1", "Deploy"))
+	r.pass()
+	r.wantCause("c1")
+
+	filler := recDone(r.ago(20*time.Minute), strings.Repeat("f", 1<<19))
+	body := strings.Repeat(filler+"\n", 20) +
+		recCall(r.ago(10*time.Minute), "c2", "Read") + "\n" + recRefused(r.ago(9*time.Minute), "c2", "Deploy") + "\n"
+	next := path + ".next"
+	if err := os.WriteFile(next, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(next, path); err != nil {
+		t.Fatal(err)
+	}
+	r.w.Once()
+	if r.recordFed() {
+		t.Fatal("fed before the end of the new record was read")
+	}
+	r.wantCause("c1")
+	r.wantEdges(1, 0)
+	for range 3 {
+		r.w.Once()
+	}
+	r.wantCause("c2")
+	r.wantEdges(1, 0)
+}
