@@ -132,6 +132,20 @@ func (s *Store) AccountEnvForSeat(workspace, team, role string) map[string]strin
 	return maps.Clone(a.Env)
 }
 
+// AccountNameForSeat is the name of the account whose env AccountEnvForSeat
+// gives for the seat, or "" when no override covers it.
+func (s *Store) AccountNameForSeat(workspace, team, role string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	first, name := "", ""
+	for k, o := range s.failoverOverrides {
+		if o.covers(workspace, team, role) && (first == "" || k < first) {
+			first, name = k, o.To
+		}
+	}
+	return name
+}
+
 // HoldFailover stores a hold and reports whether it was new. A hold already
 // held keeps its first holder and time.
 func (s *Store) HoldFailover(h FailoverHold) (bool, error) {

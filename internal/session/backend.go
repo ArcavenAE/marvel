@@ -97,6 +97,7 @@ func (m *Manager) applyBackendOverlay(sess *api.Session, plan *launchPlan) (map[
 	if err != nil {
 		return nil, err
 	}
+	m.logMovedBackend(sess, settings)
 	path := m.backendOverlayPath(sess.Key())
 	if m.BackendOverlayDir != "" {
 		if why := m.requirePrivateDir(m.BackendOverlayDir); why != "" {
@@ -221,6 +222,22 @@ func selectsBackend(env map[string]string) bool {
 		}
 	}
 	return false
+}
+
+// logMovedBackend says in one line that a failover account leaves the seat on
+// another backend than its role declares. That is allowed, an account overrides
+// a role, but not in silence. It names no value from the account env.
+func (m *Manager) logMovedBackend(sess *api.Session, settings map[string]any) {
+	if m.store == nil {
+		return
+	}
+	account := m.store.AccountNameForSeat(sess.Workspace, sess.Team, sess.Role)
+	declared := api.Backend(sess.Runtime.Backend)
+	resolved := api.ClassifySettingsBackend(settings)
+	if account == "" || api.BackendMatches(declared, resolved) {
+		return
+	}
+	log.Printf("session %s: declares backend %s, and with account %s it resolves to %s", sess.Key(), declared, account, resolved)
 }
 
 // layOverFile lays overlay over the settings file at path and writes it back.
