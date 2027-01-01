@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -88,7 +90,10 @@ func (m *Manager) applyBackendOverlay(sess *api.Session, plan *launchPlan) (map[
 	if !backendOverlayEnabled(sess.Runtime.Backend) {
 		return nil, nil
 	}
-	settings, err := api.BuildBackendOverlay(backendOverlayFor(sess))
+	if m.containerSeat(sess) {
+		return nil, fmt.Errorf("backend %s: a seat in a container placement cannot read the settings file that selects it; remove the backend or the container placement", sess.Runtime.Backend)
+	}
+	settings, err := m.launchOverlay(sess, plan.env)
 	if err != nil {
 		return nil, err
 	}
@@ -104,6 +109,11 @@ func (m *Manager) applyBackendOverlay(sess *api.Session, plan *launchPlan) (map[
 	}
 	if _, err := writeProjectionFile(path, settings); err != nil {
 		return nil, fmt.Errorf("write backend overlay %s: %w", path, err)
+	}
+	if passed != "" {
+		if err := layOverFile(passed, settings); err != nil {
+			return nil, fmt.Errorf("write backend into %s: %w", passed, err)
+		}
 	}
 	if plan.env == nil {
 		plan.env = map[string]string{}
@@ -127,6 +137,64 @@ func (m *Manager) applyBackendOverlay(sess *api.Session, plan *launchPlan) (map[
 	return nil, nil
 }
 
+// containerSeat reports whether the session is placed in a container, where the
+// directories the settings files live in are not mounted.
+func (m *Manager) containerSeat(sess *api.Session) bool {
+	if m.store == nil || m.adapters == nil {
+		return false
+	}
+	var explicit api.Placement
+	if ws, err := m.store.GetWorkspace(sess.Workspace); err == nil {
+		explicit = ws.Placement
+	}
+	placement, err := api.ResolvePlacement(explicit, m.adapters.RecommendedPlacement(sess.Runtime.Name))
+	return err == nil && placement == api.PlacementContainer
+}
+
+// launchOverlay builds the overlay of a launch so that it agrees with the pane
+// for every key a failover account set: the account's value is laid over the
+// role's, and over the overlay's own pins, since the file outranks the pane.
+func (m *Manager) launchOverlay(sess *api.Session, pane map[string]string) (map[string]any, error) {
+	account := map[string]string{}
+	if m.store != nil {
+		for k := range m.store.AccountEnvForSeat(sess.Workspace, sess.Team, sess.Role) {
+			// A key the account env was refused is not in the pane.
+			if v, ok := pane[k]; ok {
+				account[k] = v
+			}
+		}
+	}
+	with := *sess
+	with.Runtime.Env = map[string]string{}
+	maps.Copy(with.Runtime.Env, sess.Runtime.Env)
+	maps.Copy(with.Runtime.Env, account)
+	settings, err := api.BuildBackendOverlay(backendOverlayFor(&with))
+	if err != nil {
+		return nil, err
+	}
+	if env, ok := settings["env"].(map[string]string); ok {
+		for k, v := range account {
+			if !backendReserved(k) {
+				env[k] = v
+			}
+		}
+	}
+	return settings, nil
+}
+
+// layOverFile lays overlay over the settings file at path and writes it back.
+func layOverFile(path string, overlay map[string]any) error {
+	settings, err := readBackendOverlay(path)
+	if err != nil {
+		return err
+	}
+	if err := layOver(settings, overlay); err != nil {
+		return err
+	}
+	_, err = writeProjectionFile(path, settings)
+	return err
+}
+
 // passedSettings returns the settings file command hands the harness, which
 // carries the backend (projectPolicy). It refuses a launch that would start
 // without it: an adapter with no settings surface, a command that lacks the
@@ -136,9 +204,12 @@ func (m *Manager) passedSettings(sess *api.Session, command string) (string, err
 	if command == "" {
 		return "", nil
 	}
-	own := append(strings.Fields(sess.Runtime.Command), sess.Runtime.Args...)
+	own := slices.Clone(sess.Runtime.Args)
+	for _, word := range strings.Fields(sess.Runtime.Command) {
+		own = append(own, strings.Trim(word, `'"`))
+	}
 	for _, word := range own {
-		if strings.Contains(word, "--settings") {
+		if word == "--settings" || strings.HasPrefix(word, "--settings=") {
 			return "", fmt.Errorf("backend %s: the role passes its own --settings, and the harness keeps one; remove it or drop the backend", sess.Runtime.Backend)
 		}
 	}

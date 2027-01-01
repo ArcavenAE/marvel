@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -210,6 +211,11 @@ func (m *Manager) projectPolicy(lctx *runtime.LaunchContext, adapter runtime.Ada
 	if m.ProjectionDir == "" || (lctx.Role.Policy == "" && !feed && !backend) {
 		return runtime.ProjectionTarget{}, false, false, nil, nil
 	}
+	// A backend in a container is refused by applyBackendOverlay, and nothing
+	// is written for a launch that will not happen.
+	if backend && m.containerSeat(lctx.Session) {
+		return runtime.ProjectionTarget{}, false, false, nil, nil
+	}
 
 	target := adapter.ProjectionFor(lctx, m.ProjectionDir)
 	if !target.Supported {
@@ -246,7 +252,7 @@ func (m *Manager) projectPolicy(lctx *runtime.LaunchContext, adapter runtime.Ada
 	// A declared backend goes into the same file, because the harness keeps
 	// one --settings. It is merged here so a re-projection keeps it.
 	if backend {
-		if err := mergeBackendOverlay(settings, lctx.Session); err != nil {
+		if err := m.mergeBackendOverlay(settings, lctx.Session); err != nil {
 			return target, false, false, nil, err
 		}
 	}
@@ -271,29 +277,54 @@ func (m *Manager) projectPolicy(lctx *runtime.LaunchContext, adapter runtime.Ada
 	return target, true, changed, shadowed, nil
 }
 
-// mergeBackendOverlay lays the session's backend overlay over settings. The
-// overlay wins wherever both set a value, the env block key by key, so a
-// policy cannot move a seat off the backend its role declares.
-func mergeBackendOverlay(settings map[string]any, sess *api.Session) error {
-	overlay, err := api.BuildBackendOverlay(backendOverlayFor(sess))
-	if err != nil {
+// mergeBackendOverlay lays the session's backend over settings. At the launch
+// it is built from the role, and applyBackendOverlay then lays the account's
+// values over it. A later re-projection reads the overlay that launch wrote, so
+// it keeps the launch's values and not those of an override set since.
+func (m *Manager) mergeBackendOverlay(settings map[string]any, sess *api.Session) error {
+	var overlay map[string]any
+	var err error
+	if passedAtLaunch(sess) {
+		if overlay, err = readBackendOverlay(m.backendOverlayPath(sess.Key())); err != nil {
+			return fmt.Errorf("read the overlay this seat was launched with: %w", err)
+		}
+	} else if overlay, err = api.BuildBackendOverlay(backendOverlayFor(sess)); err != nil {
 		return err
 	}
+	return layOver(settings, overlay)
+}
+
+// passedAtLaunch reports whether the session's record names the projected file
+// its harness was handed, which only a launch that passed the backend does.
+func passedAtLaunch(sess *api.Session) bool {
+	return strings.HasSuffix(sess.BackendOverlayPath, ".settings.json")
+}
+
+// layOver lays overlay over settings. The overlay wins wherever both set a
+// value, the env block key by key, so a policy cannot move a seat off the
+// backend its role declares. An env block that is not an object cannot be
+// merged, and is refused rather than replaced.
+func layOver(settings, overlay map[string]any) error {
 	env := map[string]any{}
-	if have, ok := settings["env"].(map[string]any); ok {
-		for k, v := range have {
-			env[k] = v
-		}
+	switch have := settings["env"].(type) {
+	case nil:
+	case map[string]any:
+		maps.Copy(env, have)
+	default:
+		return fmt.Errorf("the settings env is not an object, so the backend cannot be merged into it")
 	}
 	for k, v := range overlay {
 		if k != "env" {
 			settings[k] = v
 		}
 	}
-	if add, ok := overlay["env"].(map[string]string); ok {
+	switch add := overlay["env"].(type) {
+	case map[string]string:
 		for k, v := range add {
 			env[k] = v
 		}
+	case map[string]any:
+		maps.Copy(env, add)
 	}
 	settings["env"] = env
 	return nil
