@@ -355,6 +355,7 @@ func TestAnUnwritableSpawnLogIsRetriedBeforeItHolds(t *testing.T) {
 	host, _ := newHost(t, "ratified")
 	host.spawnLog = t.TempDir()
 	mgr := libManager(t, host, libName)
+	mgr.driver = again{mgr.driver}
 	pass := clock(mgr)
 	wantRefused(t, settled(t, mgr), "spawn log")
 	noHold(t, mgr)
@@ -363,6 +364,15 @@ func TestAnUnwritableSpawnLogIsRetriedBeforeItHolds(t *testing.T) {
 		wantRefused(t, settled(t, mgr), "spawn log")
 	}
 	wantRefused(t, start(mgr, "builder"), "held until")
+}
+
+// again asks for a tmux session that is there already without complaint, as
+// the real driver does.
+type again struct{ TmuxDriver }
+
+func (d again) NewSession(name string) error {
+	_ = d.TmuxDriver.NewSession(name)
+	return nil
 }
 
 var testPathError = fs.PathError{Op: "read", Path: "config.yaml", Err: errors.New("input/output error")}

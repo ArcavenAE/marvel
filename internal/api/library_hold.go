@@ -12,7 +12,9 @@ type LibraryHold struct {
 }
 
 // PutLibraryHold records a hold. The hold stands in memory even when the write
-// to disk fails, so a full disk does not let the role be tried again.
+// to disk fails, so a full disk does not let the role be tried again. Such a
+// hold is gone after a restart: the role is then checked again before anything
+// starts, never started unchecked.
 func (s *Store) PutLibraryHold(h LibraryHold) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

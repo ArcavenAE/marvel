@@ -126,6 +126,23 @@ type runDescription struct {
 	Duration string `json:"duration"`
 }
 
+// libraryHoldConditions lists the team's held roles that shown does not
+// already report: a role that wants no seat has no standing refusal.
+func (d *Daemon) libraryHoldConditions(t api.Team, shown []roleCondition) []roleCondition {
+	var out []roleCondition
+	for _, h := range d.store.LibraryHolds() {
+		role, ok := strings.CutPrefix(h.Key, t.Workspace+"/"+t.Name+"/")
+		if !ok || slices.ContainsFunc(shown, func(c roleCondition) bool {
+			return c.Role == role && strings.Contains(c.Message, h.Reason)
+		}) {
+			continue
+		}
+		out = append(out, roleCondition{Role: role, Type: "LibraryHeld", Status: "True", Message: h.Reason})
+	}
+	slices.SortFunc(out, func(a, b roleCondition) int { return strings.Compare(a.Role, b.Role) })
+	return out
+}
+
 func (d *Daemon) describeTeam(key string) (teamDescription, error) {
 	t, err := d.store.GetTeam(key)
 	if err != nil {
@@ -139,6 +156,7 @@ func (d *Daemon) describeTeam(key string) (teamDescription, error) {
 			})
 		}
 	}
+	out.Conditions = append(out.Conditions, d.libraryHoldConditions(t, out.Conditions)...)
 	out.Conditions = append(out.Conditions, d.exposureConditions(t)...)
 	out.Conditions = append(out.Conditions, scheduleRefusedConditions(t)...)
 	out.Conditions = append(out.Conditions, d.spawnLogConditions(t)...)
