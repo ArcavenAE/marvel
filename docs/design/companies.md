@@ -136,10 +136,13 @@ companies:
   tools: {director-mcp: /absolute/path/to/director-mcp}
   vars: {bus.global_domain: hub}
   spawn_log: ~/.local/state/wardrobe/spawn.log
+  checks:
+    - {path: /absolute/path/to/director-mcp, env: [DIRECTOR_GLOBAL_DOMAIN]}
+  check_timeout_max: 5m
 ```
 
 - `recipe`, `params` and `allow_proposal` on a role with no `definition` are refused at parse. `recipe = ""` and `allow_proposal = false` count as not set.
-- A check that has not finished after one minute is a refusal that says so, until it answers. An answer that comes later than that is dropped.
+- A check that has not finished after one minute (plus its pre-flight's limit, when it runs one) is a refusal that says so, until it answers. An answer that comes later than that is dropped.
 - A library is accepted when its name, version and tree hash are one entry. No list refuses every library, and the refusal names the hash it read.
 - The check runs in the background, one per role at a time. The first pass says the libraries are still being checked. A check still running is not replaced on its own.
 - A role refused for what its library, definition, recipe or the accepted list say is held: no check is made again until `marvel reset-health <workspace>/<team> --role <role>`, or an apply that changes what the check read (the libraries pinned, the role's definition, recipe, parameters, env, runtime or run mode, or the workspace's placement). The hold and its reason are kept over a restart. A hold that could not be written to disk is gone after a restart; the role is then checked again before anything starts. A headless or scheduled role is never held; its refusal stands for one minute. What fails about the runtime of a one-off `marvel run` never holds the role; a refusal of the role's libraries does, whoever asked. That hold stands even when enough seats of the role are running, because the role's next start would be refused the same way. A start already past its check when the hold is reset may still start, and writes no hold or count.
@@ -151,11 +154,30 @@ companies:
 - A recipe's args, env and params show on the command line or in the seat's environment, so they are no place for a secret.
 - The prompt and the MCP servers go in files only the daemon's user reads, removed with the session.
 - With `spawn_log` set, each start appends one line in wardrobe's form; a line that cannot be written, or a `spawn_log` that is not a regular file, refuses the start. The line means a start was asked for: tmux may still refuse it. Unset, the role starts, the record is kept on the session, and `marvel describe team` says no spawn log is set.
-- Refused, never left out: `[preflight]`, `notes`, a container placement, a runtime `backend`, any adapter but `claude`, a wrapper or shell-text command, and a role or recipe that passes a flag marvel writes (`--append-system-prompt`, `--system-prompt`, `--settings`, `--mcp-config`, `--strict-mcp-config`) or `--`, a recipe that sets `DIRECTOR_GLOBAL_DOMAIN` for a role that does not hold the global tier, a scheduled run that skips permission checks, and a schedule with `concurrency = "replace"`.
+- Refused, never left out: `notes`, a container placement, a runtime `backend`, any adapter but `claude`, a wrapper or shell-text command, and a role or recipe that passes a flag marvel writes (`--append-system-prompt`, `--system-prompt`, `--settings`, `--mcp-config`, `--strict-mcp-config`) or `--`, a recipe that sets `DIRECTOR_GLOBAL_DOMAIN` for a role that does not hold the global tier, a scheduled run that skips permission checks, and a schedule with `concurrency = "replace"`.
 - An apply waits for a launch that is past its last check; the seat it then meets is a running one, and stays. A slow launch therefore delays an apply, and a waiting apply delays every other launch; a launch can make four tmux calls of up to 10 s each.
 - A health restart of an interactive definition role is a standing replacement with the cause `health-restart`: the new seat starts beside the old one, which is ended only once the new one is ready. Admission is not asked, since the seat count ends where it began. A held posture, the bus gate, a hibernate, an exposure hold, a prune or a shift holds the start of the restart and the making of the new seat. Once the new seat is ready, the old one is ended whatever they say. One replacement stands per role, so a second unhealthy seat waits. A restart is counted when the old seat has been ended for a ready new one. A start that is refused, and a new seat still not ready at the shift timeout, count nothing: the old seat stays and is asked for again. A new seat that crashes is made again only after the role's backoff window, and `max_restarts` stops new tries with the old seat kept. A kill of the old seat that fails is tried again. For every cause of a definition role's replacement, an old seat marked failed, with no failed kill recorded on it, is kept until the new one is ready, and past the shift timeout it stays. One whose kill has already failed is still ended. A headless or scheduled definition role runs tasks, not a standing seat, and restarts as a role with no definition does: the run is ended first, and its successor waits out the backoff and needs a new library check, which may refuse it. A shift and a replacement also start the new seat first.
 - Not checked: that a library's files are read-only, and, for a recipes library the role does not use, anything beyond its hash and its place on the accepted list.
 - A team with no `company` is refused: the builtin company is not built.
+
+### Pre-flight checks
+
+A recipe's `[preflight]` is a command that has to exit 0 before the role is started. A library picks its arguments and marvel runs it outside any session's sandbox, so the host says which programs may run. `companies.checks` lists them, each an absolute `path` and an optional `env` list of names. There is no verb for it: edit the config by hand. With no list, every pre-flight is refused.
+
+A listed program must be safe with any arguments, so never list a shell or an interpreter. The program, and every folder above it on both the link's path and its target's, must belong to root or to the daemon's user and must not be writable by everyone (a sticky folder excepted). The list allows a path, not bytes, and it does not guard against another process of the same user.
+
+The environment is built from nothing:
+
+- `HOME`, `USER`, `LOGNAME` and `PATH=/usr/bin:/bin:/usr/sbin:/sbin`.
+- The seat's names and bus settings as the launch builds them: `MARVEL_SESSION`, `MARVEL_TEAM`, `MARVEL_ROLE`, `MARVEL_WORKSPACE`, `NATS_URL` (without any user or password), `DIRECTOR_AGENT_ID`, `DIRECTOR_TEAM`, `DIRECTOR_WORKSPACE`, `DIRECTOR_CLUSTER`, `DIRECTOR_GLOBAL_ROLE`, `DIRECTOR_NATS_USER`.
+- `DIRECTOR_NATS_PASS_FILE`, the path of the seat's own bus password file, when it has one. The seat that starts uses the same file. It is removed when the check does not pass, when the launch is refused, and when a pass is put out of date or left unused for 30 seconds. One case is left: a daemon killed between writing and removing it leaves a file that the start-up sweep removes only under the sweep's own conditions.
+- From the recipe's and the role's env, only the names the host lists for that program. Others are not passed, and a refusal names them without values. No password, token or credential name passes, listed or not, and a list that names a loader or lookup variable (`PATH`, `HOME`, `LD_*`, `DYLD_*` and the like) allows nothing.
+
+The command runs in `/` with no input, and its output is discarded. It must not print a secret anyway. Do not pass a secret as an argument: other users can read arguments with `ps`.
+
+Exit 0 starts the seat. Exit 75, a run past its time limit, death by a signal, or a start the OS refuses is retried on the schedule above. Any other status holds the role. The refusal gives the command as the recipe writes it, with `{param:}` and `{var:}` unfilled, to run by hand. Until `director-mcp` exits 75 when it cannot reach the bus, a dead bus holds the role.
+
+Marvel kills the whole process group at the limit, and again after the command exits and before it is reaped. A program that leaves the group is not followed. Stopping or re-executing the daemon ends running checks.
 
 ## Verbs marvel owns
 

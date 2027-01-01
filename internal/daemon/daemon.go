@@ -1237,6 +1237,11 @@ func (d *Daemon) shutdown(teardown bool) {
 		_ = d.listener.Close()
 	}
 	d.wg.Wait()
+	// A check runs in its own process group and its limit is held here, so one
+	// left running would never be ended.
+	if d.sessMgr != nil {
+		d.sessMgr.StopChecks()
+	}
 
 	// The daemon's loops are done, but a request handler is not under d.wg and
 	// can still reach the keeper. Close marks it closed, so no prepared build

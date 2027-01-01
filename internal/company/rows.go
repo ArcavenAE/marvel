@@ -71,7 +71,6 @@ var rows = []row{
 	{"N28", `recipe <name>: prompt lists notes, which this marvel does not apply yet`},
 	{"N29", `recipe <name>: prompt does not list definition, and a role does not start without the text it names`},
 	{"N30", `recipe <name>: prompt lists identity, but definition <id> carries no identity`},
-	{"N31", `recipe <name>: preflight is set, and this marvel does not run a pre-flight yet`},
 	{"N32", `recipe <name>: adapter "<adapter>" is not applied by this marvel (applies <list>)`},
 	{"N33", `team <team> role <role>: params are set but the role names no recipe`},
 	{"N34", `team <team> role <role>: parameter <name> must be true or false`},

@@ -91,6 +91,8 @@ type libraryCheck struct {
 	retry               time.Duration
 	// stale is set when the check was put out of date while it ran.
 	stale bool
+	// limit is the time limit of a pre-flight command this check runs.
+	limit time.Duration
 }
 
 // mendable marks a refusal after a passed check that waiting may mend.
@@ -153,6 +155,8 @@ type libraryRequest struct {
 	team   api.Team
 	role   api.Role
 	holder bool
+	// session is the one that asked, which a pre-flight check answers for.
+	session api.Session
 }
 
 // passedCheck is one passing check: the bytes a launch may start, and what
@@ -170,6 +174,10 @@ type passedCheck struct {
 	at time.Time
 	// mark is the role's epoch when the pass was handed out.
 	mark int
+	// session is set for a pass that ran a pre-flight check, which answers only
+	// for it, and passFile is the password file written for it.
+	session  api.Session
+	passFile string
 	// otherRuntime is set for a launch that runs something else than the role.
 	otherRuntime bool
 }
@@ -204,6 +212,7 @@ func (m *Manager) libraryRequestFor(sess *api.Session) (req libraryRequest, inpu
 		return req, "", false, nil
 	}
 	req = libraryRequest{team: team, role: team.Roles[i]}
+	req.session = api.Session{Workspace: sess.Workspace, Team: sess.Team, Role: sess.Role, Name: sess.Name, Predecessor: sess.Predecessor}
 	req.holder = m.Bus != nil && m.Bus.GlobalRole(req.role) != ""
 	// The check runs beside the store, so it gets maps of its own.
 	req.role.Params = maps.Clone(req.role.Params)
@@ -218,6 +227,10 @@ func (m *Manager) libraryRequestFor(sess *api.Session) (req libraryRequest, inpu
 	inputs = fmt.Sprintf("%q %q %q %q %v %#v %#v %v %q %q %q %q %q %v", team.Company, team.Recipes, req.role.Definition,
 		req.role.Recipe, req.role.AllowProposal, req.role.Params, run.Env, req.holder, run.Name, run.Command, run.Args, run.Backend,
 		placement, isRun(req.role))
+	// A role held by a marvel that ran no pre-flight is checked again.
+	if req.role.Recipe != "" {
+		inputs += " checks-v1"
+	}
 	return req, inputs, true, nil
 }
 
@@ -266,7 +279,17 @@ func (m *Manager) libraryPass(sess *api.Session) (*passedCheck, error) {
 	}
 	if !c.running {
 		age := m.now().Sub(c.at)
-		if pass := c.passed; pass != nil {
+		pass := c.passed
+		// A pass that ran a pre-flight check answers for its own session, and
+		// waits for it while it is fresh.
+		if pass != nil && pass.session.Name != "" && pass.session.Name != sess.Name && m.now().Sub(pass.at) < libraryPassFresh {
+			return nil, fmt.Errorf("refuse to start session %s: %s: %w", sess.Key(), libraryChecking, ErrPlacementRefused)
+		}
+		if pass != nil && pass.session.Name != "" && pass.session.Name != sess.Name {
+			m.dropPass(pass)
+			c.passed, pass = nil, nil
+		}
+		if pass != nil {
 			c.passed = nil
 			pass.mark = m.libraryEpoch[roleKey]
 			if m.now().Sub(pass.at) < libraryPassFresh {
@@ -275,9 +298,11 @@ func (m *Manager) libraryPass(sess *api.Session) (*passedCheck, error) {
 				case why == "":
 					return pass, nil
 				case !mend:
+					m.dropPass(pass)
 					c.verdict, c.at, c.pause = why, m.now(), libraryRecheckAfter
 					return nil, m.refusePassLocked(sess, pass, why)
 				}
+				m.dropPass(pass)
 				c.verdict, c.at = why, m.now()
 				if isRun(req.role) {
 					c.pause = libraryRecheckAfter
@@ -286,6 +311,7 @@ func (m *Manager) libraryPass(sess *api.Session) (*passedCheck, error) {
 				}
 				return nil, m.refuseLibrary(sess, why)
 			}
+			m.dropPass(pass)
 		} else if c.verdict != "" && age < c.pause {
 			return nil, m.refuseLibrary(sess, c.verdict)
 		}
@@ -295,21 +321,21 @@ func (m *Manager) libraryPass(sess *api.Session) (*passedCheck, error) {
 		if !c.firstFail.IsZero() && m.now().Sub(c.lastFail) > 2*libraryRetryMax {
 			c.firstFail, c.pause = time.Time{}, 0
 		}
-		c.running, c.verdict, c.passed, c.started = true, "", nil, m.now()
+		c.running, c.verdict, c.passed, c.started, c.limit = true, "", nil, m.now(), 0
 		go m.runLibraryCheck(c, req, inputs)
 	}
-	if now := m.now(); now.Sub(c.started) > libraryCheckLimit {
+	if now := m.now(); now.Sub(c.started) > libraryCheckLimit+c.limit {
 		// The time is measured here, apart from the check, which may never end.
 		since := c.firstFail
 		if since.IsZero() {
 			since = c.started.Add(libraryCheckLimit)
 		}
 		if !isRun(req.role) && now.Sub(since) >= libraryHoldAfter {
-			why := m.holdLibrary(roleKey, inputs, libraryTooSlow)
+			why := m.holdLibrary(roleKey, inputs, withCheckLimit(libraryTooSlow, c.limit))
 			m.abandonCheck(roleKey)
 			return nil, m.refuseLibrary(sess, why)
 		}
-		return nil, m.refuseLibrary(sess, libraryStuck)
+		return nil, m.refuseLibrary(sess, withCheckLimit(libraryStuck, c.limit))
 	}
 	// The normal first step: no standing record and no event.
 	return nil, fmt.Errorf("refuse to start session %s: %s: %w", sess.Key(), libraryChecking, ErrPlacementRefused)
@@ -324,6 +350,10 @@ func (m *Manager) abandonCheck(roleKey string) {
 			m.libraryStale = map[string]int{}
 		}
 		m.libraryStale[roleKey]++
+	}
+	if c := m.libraryChecks[roleKey]; c != nil {
+		m.dropPass(c.passed)
+		c.passed = nil
 	}
 	delete(m.libraryChecks, roleKey)
 	// A pass already handed out is out of date too.
@@ -410,7 +440,7 @@ func (m *Manager) runLibraryCheck(c *libraryCheck, req libraryRequest, inputs st
 				log.Printf("session: a library check of %s/%s panicked\n%s", req.team.Key(), req.role.Name, debug.Stack())
 			}
 		}()
-		pass, verdict, mend = m.libraryVerdict(req)
+		pass, verdict, mend = m.libraryVerdict(c, req)
 		if pass != nil {
 			pass.inputs = inputs
 		}
@@ -419,12 +449,20 @@ func (m *Manager) runLibraryCheck(c *libraryCheck, req libraryRequest, inputs st
 	defer m.libraryMu.Unlock()
 	roleKey := req.team.Key() + "/" + req.role.Name
 	if c.stale {
+		m.dropPass(pass)
 		m.libraryStale[roleKey]--
 		return
 	}
 	now := m.now()
-	if !c.started.IsZero() && now.Sub(c.started) > libraryCheckLimit {
-		pass, verdict, mend = nil, libraryTooSlow, true
+	if verdict == preflightStopped || (m.checksStopped && pass != nil) {
+		// A stop is no answer about the role: nothing is held or counted.
+		m.dropPass(pass)
+		c.running, c.verdict, c.passed, c.at, c.pause = false, preflightStopped, nil, now, libraryRecheckAfter
+		return
+	}
+	if !c.started.IsZero() && now.Sub(c.started) > libraryCheckLimit+c.limit {
+		m.dropPass(pass)
+		pass, verdict, mend = nil, withCheckLimit(libraryTooSlow, c.limit), true
 	}
 	c.running, c.verdict, c.passed, c.at = false, verdict, pass, now
 	if pass != nil {
@@ -433,6 +471,7 @@ func (m *Manager) runLibraryCheck(c *libraryCheck, req libraryRequest, inputs st
 	// A check that ends after its role is gone leaves nothing behind.
 	team, err := m.store.GetTeam(req.team.Key())
 	if err != nil || !slices.ContainsFunc(team.Roles, func(r api.Role) bool { return r.Name == req.role.Name }) {
+		m.dropPass(pass)
 		delete(m.libraryChecks, roleKey)
 		return
 	}
@@ -475,6 +514,15 @@ func (m *Manager) holdLibrary(roleKey, inputs, why string) string {
 	return why
 }
 
+// withCheckLimit adds a pre-flight command's limit to a text that names the
+// one minute a check has without one.
+func withCheckLimit(text string, extra time.Duration) string {
+	if extra == 0 {
+		return text
+	}
+	return strings.Replace(text, "1m", "1m and the "+extra.String()+" of its pre-flight", 1)
+}
+
 // ReleaseLibraryHold forgets a role's hold and its retry record, and puts a
 // running check out of date, so the next spawn checks the libraries again.
 // released says there was something to forget. A hold that could not be deleted
@@ -488,7 +536,7 @@ func (m *Manager) ReleaseLibraryHold(workspace, team, role string) (released boo
 		return false, err
 	}
 	if c := m.libraryChecks[key]; c != nil {
-		released = released || !c.firstFail.IsZero() || (c.running && m.now().Sub(c.started) > libraryCheckLimit)
+		released = released || !c.firstFail.IsZero() || (c.running && m.now().Sub(c.started) > libraryCheckLimit+c.limit)
 	}
 	m.abandonCheck(key)
 	return released, nil
@@ -535,7 +583,7 @@ func (m *Manager) holdVerdict(sess *api.Session, pass *passedCheck, failed error
 
 // libraryVerdict is the passed check, or why the role is not started. mend is
 // set when waiting may change the answer.
-func (m *Manager) libraryVerdict(req libraryRequest) (_ *passedCheck, why string, mend bool) {
+func (m *Manager) libraryVerdict(c *libraryCheck, req libraryRequest) (_ *passedCheck, why string, mend bool) {
 	host, team, role := m.Libraries, req.team, req.role
 	if host == nil {
 		return nil, "this daemon reads no libraries", false
@@ -601,6 +649,14 @@ func (m *Manager) libraryVerdict(req libraryRequest) (_ *passedCheck, why string
 			check.Params[k] = v
 		}
 	}
+	// A host that says nothing about checks allows none.
+	var checks []config.AllowedCheck
+	var ceiling time.Duration
+	var checksErr error
+	if ch, ok := host.(CheckHost); ok {
+		checks, ceiling, checksErr = ch.Checks()
+		check.Pred.PreflightCeiling = ceiling
+	}
 	res, err := company.Check(host, check)
 	if err != nil {
 		return nil, err.Error(), localFault(err)
@@ -609,10 +665,20 @@ func (m *Manager) libraryVerdict(req libraryRequest) (_ *passedCheck, why string
 	if res.CompanyHash != hashes["company"] || (check.Recipe != "" && res.RecipesHash != hashes["recipes"]) {
 		return nil, "a library changed while it was being checked", true
 	}
-	return &passedCheck{
+	pass := &passedCheck{
 		team: team, role: role, holder: req.holder,
 		company: libs["company"], recipes: check.Recipes, params: check.Params, result: res,
-	}, "", false
+	}
+	if res.Recipe != nil && res.Recipe.Preflight != nil {
+		if checksErr != nil {
+			return nil, fmt.Sprintf("read the allowed checks: %v", checksErr), localFault(checksErr)
+		}
+		pass.session = req.session
+		if out := m.preflight(c, req, pass, checks, ceiling); out.why != "" {
+			return nil, out.why, out.mend
+		}
+	}
+	return pass, "", false
 }
 
 // unlisted is the refusal of a library whose name, version and hash are not one

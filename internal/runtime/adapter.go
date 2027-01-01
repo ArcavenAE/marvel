@@ -579,6 +579,12 @@ func allDigits(s string) bool {
 	return true
 }
 
+// SeatEnv is the environment marvel itself constructs for a seat, for a caller
+// that needs the seat's names and bus settings before its launch.
+func SeatEnv(ctx *LaunchContext) map[string]string {
+	return constructedEnvQuiet(ctx, true)
+}
+
 func constructedEnv(ctx *LaunchContext) map[string]string {
 	return constructedEnvQuiet(ctx, false)
 }

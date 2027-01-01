@@ -107,7 +107,7 @@ func TestRenderRefusesWhatItCannotApply(t *testing.T) {
 		{"notes", withRecipe(Recipe{Adapter: "claude", Prompt: []string{"definition", "notes"}}), []string{"notes", "does not apply"}},
 		{"a prompt without definition", withRecipe(Recipe{Adapter: "claude", Prompt: []string{"template:cast"}}), []string{"does not list definition"}},
 		{"identity with none", withRecipe(Recipe{Adapter: "claude", Prompt: []string{"definition", "identity"}}), []string{"carries no identity"}},
-		{"preflight", withRecipe(Recipe{Adapter: "claude", Prompt: def, Preflight: &Preflight{Command: []string{"true"}}}), []string{"preflight", "does not run"}},
+		{"preflight with no command", withRecipe(Recipe{Adapter: "claude", Prompt: def, Preflight: &Preflight{}}), []string{"preflight.command", "non-empty list"}},
 		{"another adapter", withRecipe(Recipe{Adapter: "codex", Prompt: def}), []string{"codex", "claude"}},
 		{"a parameter nobody declares", withRecipe(Recipe{Adapter: "claude"}), []string{"scope", "not declared"}},
 		{"a bool that is neither", withRecipe(Recipe{Adapter: "claude", Params: map[string]Param{"scope": {Type: "bool"}}}), []string{"scope", "true or false"}},

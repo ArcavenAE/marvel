@@ -49,6 +49,12 @@ type Manager struct {
 	// PreflightHook, when set, is told of each ExpirePasses and StopChecks,
 	// so the daemon's and the controller's calls can be checked.
 	PreflightHook func(call string)
+	// checkStop ends running pre-flight checks, checksStopped says none may
+	// start, and checksRunning counts those not yet reaped. All but the last
+	// are under libraryMu.
+	checkStop     chan struct{}
+	checksStopped bool
+	checksRunning sync.WaitGroup
 	// BearerReader says whether a bearer variable is set in the tmux
 	// environment a session's pane inherits; nil means the driver. A test sets
 	// it to make tmux unable to answer.
@@ -1612,6 +1618,17 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 			sess.Runtime.Name = "claude"
 		}
 	}
+	// The password file written for the check is this launch's from here: used
+	// by the seat, or removed with the start that did not happen.
+	var checkFile string
+	if pass != nil && pass.passFile != "" {
+		checkFile, pass.passFile = pass.passFile, ""
+		defer func() {
+			if err != nil {
+				m.removeFile(sess.Key(), checkFile)
+			}
+		}()
+	}
 	image, inContainer, err := m.containerPlacement(sess)
 	if err != nil {
 		return err
@@ -1646,6 +1663,9 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	sess.HeartbeatTokenHash = hash
 	if err := m.recordSecretPaths(sess); err != nil {
 		return fmt.Errorf("create session %s: %w", sess.Key(), err)
+	}
+	if checkFile != "" {
+		sess.PassPath = checkFile
 	}
 
 	if err := m.store.CreateSession(sess); err != nil {
@@ -3921,6 +3941,7 @@ func (m *Manager) ClearPlacementRefusal(workspace, team, role string) {
 	m.libraryMu.Lock()
 	defer m.libraryMu.Unlock()
 	if c := m.libraryChecks[key]; c != nil && !c.running && c.firstFail.IsZero() {
+		m.dropPass(c.passed)
 		delete(m.libraryChecks, key)
 	}
 }
