@@ -135,14 +135,14 @@ func TestPreflightWhatIsHeldAndWhatIsRetried(t *testing.T) {
 		"a signal": {"kill -TERM $$; /bin/sleep 5", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := preflightFixture(t, c.body, "5s")
+			f := preflightFixture(t, c.body, loadedStartLimit)
 			wantRefused(t, tried(t, f.mgr))
 			f.read(t, "args")
 			f.wantHolds(t, c.holds)
 		})
 	}
 	t.Run("a failed start", func(t *testing.T) {
-		f := preflightFixture(t, "exit 0", "5s")
+		f := preflightFixture(t, "exit 0", loadedStartLimit)
 		if err := os.WriteFile(f.stub, []byte("#!/nonexistent/interpreter\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
