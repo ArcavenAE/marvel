@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -116,5 +118,39 @@ func TestResetHealthReleasesAHeldRole(t *testing.T) {
 	}
 	if got := runHeld(t, d); strings.Contains(got.Error, "is not installed in any root") {
 		t.Fatalf("after reset-health the role is still refused for the old reason: %q", got.Error)
+	}
+}
+
+func resetBuilder(t *testing.T, d *Daemon) daemonrpc.Response {
+	t.Helper()
+	return d.handleResetHealth(mustMarshal(t, daemonrpc.ResetHealthParams{TeamKey: "held/squad", Role: "builder"}))
+}
+
+// A hold that was the only thing to release is not "nothing to clear".
+func TestResetHealthSaysItReleasedAHold(t *testing.T) {
+	d, _ := heldDaemon(t)
+	runHeld(t, d)
+	resp := resetBuilder(t, d)
+	var res struct {
+		Cleared bool `json:"cleared"`
+	}
+	if err := json.Unmarshal(resp.Result, &res); err != nil {
+		t.Fatalf("reset-health: %q: %v", resp.Error, err)
+	}
+	if !res.Cleared {
+		t.Errorf("cleared = false after releasing a hold, want true")
+	}
+}
+
+// A hold that could not be released is reported, and stays.
+func TestResetHealthReportsAFailedRelease(t *testing.T) {
+	d, _ := heldDaemon(t)
+	runHeld(t, d)
+	d.store.LibraryHoldDeleteFault = func() error { return errors.New("disk full") }
+	if resp := resetBuilder(t, d); !strings.Contains(resp.Error, "disk full") {
+		t.Errorf("reset-health with a failing delete answered %q %s, want the error", resp.Error, resp.Result)
+	}
+	if _, held := d.store.LibraryHold("held/squad/builder"); !held {
+		t.Errorf("the hold is gone after a failed delete")
 	}
 }

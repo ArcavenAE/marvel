@@ -79,7 +79,7 @@ type libraryCheck struct {
 // so that the one report names the command that releases it.
 func (m *Manager) refusePass(sess *api.Session, pass *passedCheck, why string) error {
 	if !isRun(pass.role) {
-		why = m.holdLibrary(sess.Workspace+"/"+sess.Team+"/"+sess.Role, pass.role, pass.inputs, why)
+		why = m.holdLibrary(sess.Workspace+"/"+sess.Team+"/"+sess.Role, pass.inputs, why)
 	}
 	return m.refuseLibrary(sess, why)
 }
@@ -174,8 +174,11 @@ func (m *Manager) libraryPass(sess *api.Session) (*passedCheck, error) {
 		if hold.Inputs == inputsHash(inputs) {
 			return nil, m.refuseLibrary(sess, hold.Reason)
 		}
-		// An apply changed what the check read.
-		m.dropLibraryHold(roleKey)
+		// An apply changed what the check read. A delete that fails leaves a
+		// row that no longer matches, and the next hold writes over it.
+		if err := m.store.DeleteLibraryHold(roleKey); err != nil {
+			log.Printf("session: %v", err)
+		}
 	}
 	c := m.libraryChecks[roleKey]
 	if c == nil {
@@ -288,7 +291,7 @@ func (m *Manager) runLibraryCheck(c *libraryCheck, req libraryRequest, inputs st
 		c.pause = libraryRecheckAfter
 	case !slow:
 		// Waiting cannot mend it.
-		m.holdLibrary(roleKey, req.role, inputs, verdict)
+		m.holdLibrary(roleKey, inputs, verdict)
 		c.pause, c.firstTimeout = 0, time.Time{}
 	default:
 		if c.firstTimeout.IsZero() {
@@ -297,7 +300,7 @@ func (m *Manager) runLibraryCheck(c *libraryCheck, req libraryRequest, inputs st
 			c.pause = min(2*c.pause, libraryRetryMax)
 		}
 		if now.Sub(c.firstTimeout) >= libraryHoldAfter {
-			m.holdLibrary(roleKey, req.role, inputs, verdict)
+			m.holdLibrary(roleKey, inputs, verdict)
 		}
 	}
 }
@@ -313,14 +316,9 @@ func inputsHash(inputs string) string {
 }
 
 // holdLibrary records that the role is held for why, and returns the reason as
-// stored. A parameter's value is taken out of why first.
-func (m *Manager) holdLibrary(roleKey string, role api.Role, inputs, why string) string {
-	for _, v := range role.Params {
-		// A very short value would blank unrelated words.
-		if s, ok := v.(string); ok && len(s) >= 4 {
-			why = strings.ReplaceAll(why, s, "(parameter)")
-		}
-	}
+// stored. why names parameters and never quotes a value: a refusal that did
+// would store it.
+func (m *Manager) holdLibrary(roleKey, inputs, why string) string {
 	at := strings.LastIndex(roleKey, "/")
 	why += fmt.Sprintf("; held until `marvel reset-health %s --role %s`", roleKey[:at], roleKey[at+1:])
 	if err := m.store.PutLibraryHold(api.LibraryHold{Key: roleKey, Inputs: inputsHash(inputs), Reason: why}); err != nil {
@@ -329,27 +327,29 @@ func (m *Manager) holdLibrary(roleKey string, role api.Role, inputs, why string)
 	return why
 }
 
-func (m *Manager) dropLibraryHold(roleKey string) {
-	if err := m.store.DeleteLibraryHold(roleKey); err != nil {
-		log.Printf("session: %v", err)
-	}
-}
-
 // ReleaseLibraryHold forgets a role's hold and its retry record, so the next
-// spawn checks the libraries again.
-func (m *Manager) ReleaseLibraryHold(workspace, team, role string) {
+// spawn checks the libraries again. released says there was either. A hold that
+// could not be deleted stands, and is the error.
+func (m *Manager) ReleaseLibraryHold(workspace, team, role string) (released bool, err error) {
 	key := workspace + "/" + team + "/" + role
 	m.libraryMu.Lock()
 	defer m.libraryMu.Unlock()
-	m.dropLibraryHold(key)
-	switch c := m.libraryChecks[key]; {
-	case c == nil:
-	case c.running:
+	_, released = m.store.LibraryHold(key)
+	if err := m.store.DeleteLibraryHold(key); err != nil {
+		return false, err
+	}
+	c := m.libraryChecks[key]
+	if c == nil {
+		return released, nil
+	}
+	released = released || !c.firstTimeout.IsZero()
+	if c.running {
 		// The entry stays, so a role has one check at a time.
 		c.pause, c.firstTimeout = 0, time.Time{}
-	default:
+	} else {
 		delete(m.libraryChecks, key)
 	}
+	return released, nil
 }
 
 // LibraryHolds lists the held roles.

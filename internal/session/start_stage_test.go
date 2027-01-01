@@ -246,3 +246,34 @@ func TestTimeoutRetriesPauseLonger(t *testing.T) {
 		t.Errorf("the last pause is %v after %d checks, want 5m", last, len(host.checks))
 	}
 }
+
+// A run is never held: it is checked again after a minute, and no row is kept.
+func TestAHeadlessOrScheduledRoleIsNotHeld(t *testing.T) {
+	for name, mark := range map[string]func(*api.Role){
+		"headless":  func(r *api.Role) { r.Runtime.Mode = api.RuntimeModeHeadless },
+		"scheduled": func(r *api.Role) { r.Schedule = &api.SchedulePolicy{} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			host, _ := newHost(t, "ratified")
+			listed := host.accepted
+			host.accepted = nil
+			mgr := libManager(t, host, libName)
+			if err := mgr.store.UpdateTeam("acme/squad", func(team *api.Team) error {
+				mark(&team.Roles[0])
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			mgr.Clock = func() time.Time { return now }
+			wantRefused(t, settled(t, mgr), "accepted list")
+			if holds := mgr.store.LibraryHolds(); len(holds) != 0 {
+				t.Fatalf("a run is held: %v", holds)
+			}
+			host.accepted = listed
+			wantRefused(t, settled(t, mgr), "accepted list")
+			now = now.Add(61 * time.Second)
+			mustStart(t, settled(t, mgr))
+		})
+	}
+}

@@ -46,6 +46,11 @@ func (s *Store) DeleteLibraryHold(key string) error {
 	if _, ok := s.libraryHolds[key]; !ok {
 		return nil
 	}
+	if s.LibraryHoldDeleteFault != nil {
+		if err := s.LibraryHoldDeleteFault(); err != nil {
+			return fmt.Errorf("delete library hold %s: %w", key, err)
+		}
+	}
 	if err := s.persistDelete(bucketLibraryHolds, key); err != nil {
 		return fmt.Errorf("delete library hold %s: %w", key, err)
 	}

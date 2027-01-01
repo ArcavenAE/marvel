@@ -693,6 +693,14 @@ func (c *Controller) reconcileOnceLocked() []string {
 	return c.prunedThisTick
 }
 
+// releaseLibraryHold drops the hold of a role that no longer wants a seat. A
+// failed delete is logged and tried again on a later pass.
+func (c *Controller) releaseLibraryHold(workspace, team, role string) {
+	if _, err := c.sessMgr.ReleaseLibraryHold(workspace, team, role); err != nil {
+		log.Printf("warning: %v", err)
+	}
+}
+
 // dropStaleRefusals clears the standing placement refusal of a role whose team
 // or role no longer exists. A role that still exists is cleared by
 // applyRolePlan when it stops wanting a spawn.
@@ -727,7 +735,7 @@ func (c *Controller) dropStaleRefusals(teams []api.Team) {
 			return t.Workspace == parts[0] && t.Name == parts[1] &&
 				slices.ContainsFunc(t.Roles, func(r api.Role) bool { return r.Name == parts[2] })
 		}) {
-			c.sessMgr.ReleaseLibraryHold(parts[0], parts[1], parts[2])
+			c.releaseLibraryHold(parts[0], parts[1], parts[2])
 		}
 	}
 }
@@ -1677,7 +1685,7 @@ func (c *Controller) applyRolePlan(t *api.Team, role *api.Role, plan RolePlan) {
 			c.sessMgr.ClearPlacementRefusal(t.Workspace, t.Name, plan.Role)
 		}
 		if role.Replicas == 0 {
-			c.sessMgr.ReleaseLibraryHold(t.Workspace, t.Name, plan.Role)
+			c.releaseLibraryHold(t.Workspace, t.Name, plan.Role)
 		}
 		c.dropCrashPending(t, plan.Role, plan.Generation)
 	}
