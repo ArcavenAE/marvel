@@ -223,13 +223,13 @@ func TestALateMarkerStaysMissing(t *testing.T) {
 func TestAMarkerFromBeforeTheAskIsNotAHandoff(t *testing.T) {
 	t.Parallel()
 	f := newStepFixture(t, "test-step-stale")
-	f.write(0)
 	f.write(1)
 	old := f.clock.Now().Add(-time.Hour)
 	if err := os.Chtimes(filepath.Join(f.dir, "squad-"+f.role+"-g1-1.md"), old, old); err != nil {
 		t.Fatal(err)
 	}
 	f.ask()
+	f.write(0)
 	f.tick()
 	if st := f.ctrl.RoleHandoffsOf(f.teamKey, f.role); !slices.Equal(st.Waiting, f.seats[1:]) {
 		t.Errorf("handoffs = %+v, want the second waiting: its file is older than the ask", st)
