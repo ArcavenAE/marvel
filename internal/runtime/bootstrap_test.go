@@ -86,6 +86,10 @@ func TestBootstrapSettlesWhatAnAdapterReports(t *testing.T) {
 		{"an error alone", BootstrapResult{}, broke, OutcomeDegraded, false, "config is locked"},
 		{"no outcome at all", BootstrapResult{}, nil, OutcomeDegraded, false, "no outcome"},
 		{"done", BootstrapResult{Outcome: OutcomeDone}, nil, OutcomeDone, false, ""},
+		{"degraded stays degraded", BootstrapResult{Outcome: OutcomeDegraded, Lost: []string{"hooks"}}, nil, OutcomeDegraded, false, "hooks"},
+		{"none stays none", BootstrapResult{Outcome: OutcomeNone}, nil, OutcomeNone, false, ""},
+		{"elsewhere stays elsewhere", BootstrapResult{Outcome: OutcomeElsewhere}, nil, OutcomeElsewhere, false, ""},
+		{"an outcome nobody defined", BootstrapResult{Outcome: "fine"}, nil, OutcomeDegraded, false, "fine"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -97,10 +101,33 @@ func TestBootstrapSettlesWhatAnAdapterReports(t *testing.T) {
 			if (refused != nil) != tc.refused {
 				t.Errorf("refusal = %v, want refused=%v", refused, tc.refused)
 			}
+			// The adapter's own refusal is handed on; one marvel makes for it
+			// still says which step refused and why.
+			if refused != nil && errors.Is(tc.err, refusal) && refused != refusal {
+				t.Errorf("refusal = %+v, want the adapter's %+v", refused, refusal)
+			}
+			if refused != nil && (refused.Step == "" || refused.Reason == "") {
+				t.Errorf("refusal = %+v, want a step and a reason", refused)
+			}
 			if tc.lost != "" && !strings.Contains(strings.Join(res.Lost, "; "), tc.lost) {
 				t.Errorf("lost = %q, want it to mention %q", res.Lost, tc.lost)
 			}
 		})
+	}
+}
+
+// The adapter's steps and losses reach the caller, beside an error too.
+func TestBootstrapKeepsTheAdaptersAccount(t *testing.T) {
+	t.Parallel()
+	steps := []Step{{Name: "trust", Lever: "file", Target: "/d", Outcome: OutcomeDegraded, Reason: "locked", Wrote: true}}
+	for _, err := range []error{nil, errors.New("config is locked"), &BootstrapRefusal{Step: "trust", Reason: "cannot be set"}} {
+		res, _ := Bootstrap(fakeBootstrapper{Adapter: &Generic{}, res: BootstrapResult{Outcome: OutcomeDegraded, Steps: steps, Lost: []string{"hooks"}}, err: err}, &LaunchContext{}, "/d")
+		if !reflect.DeepEqual(res.Steps, steps) {
+			t.Errorf("with error %v: steps = %+v, want %+v", err, res.Steps, steps)
+		}
+		if len(res.Lost) == 0 || res.Lost[0] != "hooks" {
+			t.Errorf("with error %v: lost = %q, want the adapter's first", err, res.Lost)
+		}
 	}
 }
 

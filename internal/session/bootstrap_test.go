@@ -2,6 +2,7 @@ package session
 
 import (
 	"errors"
+	"os"
 	"testing"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -89,6 +90,24 @@ func TestPlanLaunchRunsTheBootstrapInTheSessionDirectory(t *testing.T) {
 	}
 }
 
+// A session with no directory starts where the daemon runs, and that is the
+// directory the bootstrap is given.
+func TestPlanLaunchGivesTheBootstrapTheResolvedDirectory(t *testing.T) {
+	t.Parallel()
+	spy := &bootSpy{res: runtime.BootstrapResult{Outcome: runtime.OutcomeDone}}
+	mgr, sess := bootManager(t, spy)
+	sess.WorkDir = ""
+	here, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mgr.planLaunch(sess)
+	if len(spy.dirs) != 1 || spy.dirs[0] != here {
+		t.Errorf("bootstrap ran for %q, want once for %q", spy.dirs, here)
+	}
+}
+
 // Create refuses the spawn: no session record, one standing refusal. This needs
 // tmux.
 func TestCreateRefusesWhenTheBootstrapRefuses(t *testing.T) {
@@ -107,5 +126,14 @@ func TestCreateRefusesWhenTheBootstrapRefuses(t *testing.T) {
 	standing := r.mgr.PlacementRefusals()
 	if len(standing) != 1 || standing[0].Reason != RefusalBootstrap || standing[0].Role != "seat" {
 		t.Fatalf("standing refusals = %+v, want one with reason %q for role seat", standing, RefusalBootstrap)
+	}
+
+	// The refusal is dropped once a bootstrap lets the spawn through.
+	spy.err, spy.res = nil, runtime.BootstrapResult{Outcome: runtime.OutcomeDone}
+	if err := r.mgr.Create(r.session("bootspy")); err != nil {
+		t.Fatalf("Create after the cause is gone: %v", err)
+	}
+	if standing := r.mgr.PlacementRefusals(); len(standing) != 0 {
+		t.Errorf("standing refusals = %+v, want none after a spawn", standing)
 	}
 }
