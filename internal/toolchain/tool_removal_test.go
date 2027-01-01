@@ -365,9 +365,11 @@ func TestToolRemovalProofNeedsTheFilterToFindTheControlsEvent(t *testing.T) {
 func TestToolRemovalProofDoesNotPassWhenItsOwnReadingFails(t *testing.T) {
 	prove(t, "oddshape", "codex").expect(t, 2, "removed: NOT-SHOWN the event filter failed")
 	prove(t, "oddshape", "claude").expect(t, 2, "removed: NOT-SHOWN the event filter failed")
+}
+
+func TestToolRemovalProofDoesNotPassWhenItsMarkerSearchFails(t *testing.T) {
 	if os.Geteuid() == 0 {
-		t.Log("root reads a file of mode 000, so the search cannot be made to fail")
-		return
+		t.Skip("root reads a file of mode 000, so the search cannot be made to fail")
 	}
 	prove(t, "unreadable", "codex").expect(t, 2, "removed: NOT-SHOWN the marker search failed")
 }
