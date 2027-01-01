@@ -24,6 +24,14 @@ type startDriver struct {
 	reads    int
 	moveFrom int // from this PanePID call on, the pane answers another pid
 	blankPID bool
+	noStatus bool // the pane's state cannot be read
+}
+
+func (d *startDriver) PaneStatus(p string) (tmux.PaneStatus, error) {
+	if d.noStatus {
+		return tmux.PaneStatus{}, errors.New("pane state not read")
+	}
+	return d.Driver.PaneStatus(p)
 }
 
 func (d *startDriver) PanePID(p string) (int, error) {
@@ -271,6 +279,14 @@ func TestALaunchThatSavesNoPaneStartSaysSo(t *testing.T) {
 	logs := captureLog(t)
 
 	got := created(t, mgr, store, startSession())
+	// A launch that saves its start writes no such line.
+	quiet, _, quietStore := startManager(t)
+	if s := created(t, quiet, quietStore, &api.Session{
+		Name: "saved-0", Workspace: startWS, Team: "agents", Role: "worker",
+		Runtime: api.Runtime{Name: "sleep", Command: "sleep", Args: []string{"300"}},
+	}); s.PanePIDStart == "" || strings.Contains(logs.String(), s.Key()+": pane start not saved") {
+		t.Errorf("a launch that saved %q wrote the line", s.PanePIDStart)
+	}
 
 	var said []string
 	for _, line := range strings.Split(logs.String(), "\n") {
@@ -283,5 +299,59 @@ func TestALaunchThatSavesNoPaneStartSaysSo(t *testing.T) {
 	}
 	if strings.Contains(said[0], "refused-7c") || strings.Contains(said[0], strconv.Itoa(got.PID)) {
 		t.Errorf("the line holds a value: %q", said[0])
+	}
+}
+
+// A saved start belongs to the pid it was saved with. A row with another pid,
+// or none, is read afresh while the pane is alive and gets nothing once dead.
+func TestAdoptionDoesNotKeepAStartSavedForAnotherPID(t *testing.T) {
+	for name, storedPID := range map[string]func(pid int) int{
+		"another pid": func(pid int) int { return pid + 100 },
+		"no pid":      func(int) int { return 0 },
+	} {
+		for state, dead := range map[string]bool{"live": false, "dead": true} {
+			t.Run(name+", "+state, func(t *testing.T) {
+				mgr, d, store := startManager(t)
+				got := created(t, mgr, store, startSession())
+				if err := store.UpdateSession(got.Key(), func(s *api.Session) error {
+					s.PID, s.PanePIDStart = storedPID(got.PID), "saved"
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if dead {
+					d.Exit(got.PaneID, "0")
+				}
+				mgr.startOf = func(int) (string, error) { return "another", nil }
+
+				if _, _, err := mgr.AdoptOrLeave(); err != nil {
+					t.Fatal(err)
+				}
+
+				want := "another"
+				if dead {
+					want = ""
+				}
+				if s := stored(t, store, got.Key()); s.PID != got.PID || s.PanePIDStart != want {
+					t.Errorf("pid %d start %q, want pid %d start %q", s.PID, s.PanePIDStart, got.PID, want)
+				}
+			})
+		}
+	}
+}
+
+// A pane whose state cannot be read gets no start it did not have.
+func TestAdoptionSavesNoStartWhereThePaneStateIsUnread(t *testing.T) {
+	mgr, d, store := startManager(t)
+	got := created(t, mgr, store, startSession())
+	setStart(t, store, got.Key(), "")
+	d.noStatus = true
+
+	if _, _, err := mgr.AdoptOrLeave(); err != nil {
+		t.Fatal(err)
+	}
+
+	if s := stored(t, store, got.Key()); s.PanePIDStart != "" {
+		t.Errorf("PanePIDStart = %q with the pane state unread", s.PanePIDStart)
 	}
 }
