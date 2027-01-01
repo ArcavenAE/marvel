@@ -1,12 +1,15 @@
 package mail_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/arcavenae/marvel/internal/mail"
 	"github.com/arcavenae/marvel/internal/mail/mailtest"
 )
 
@@ -212,5 +215,85 @@ func TestDeliveredAndUnackedMailCountsOnBothConsumers(t *testing.T) {
 	wantMail(t, f, 4, 58*time.Minute, nil, noReaderNotes...)
 	if v := need[int64](t, "AckPending", read(t, f.reader(nil)).AckPending); v != 3 {
 		t.Errorf("AckPending = %d, want 3", v)
+	}
+}
+
+// Mail is pending and the read of its oldest finds nothing, as after a purge
+// between the two reads: the age is not known, and is never a zero.
+func TestPendingMailWithNoOldestHasNoKnownAge(t *testing.T) {
+	f := newFixture(t)
+	n, s := directorNames(t)
+	f.q.AddDurable(stream, mailtest.DurableSpec{Name: n["own"], Live: true, AckPending: 2, Filters: []string{s["own"]}})
+	f.durable(n["role"], true, 0, s["role"])
+
+	got := read(t, f.reader(nil))
+
+	if v := need[int64](t, "Depth", got.Depth); v != 2 {
+		t.Errorf("Depth = %d, want 2", v)
+	}
+	if v, ok := got.OldestAge.Value(); ok {
+		t.Errorf("OldestAge = %v with no oldest message read, want unknown", v)
+	}
+}
+
+// A departed consumer of both inboxes stands only for the inbox that has no
+// live one: what the live one acked is not unread again.
+func TestADepartedCombinedReaderCountsOnlyTheInboxWithNoLiveReader(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		role  []uint64
+		depth int64
+		age   time.Duration
+	}{
+		{"nothing on the role inbox", nil, 0, 0},
+		{"mail on the role inbox", []uint64{4, 5}, 2, 56 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.publish(inbox, 1, 2, 3)
+			f.publish(roleInbox, tc.role...)
+			n, s := directorNames(t)
+			f.durable("mcp_builder-0_old", false, 0, s["own"], s["role"])
+			f.durable(n["own"], true, 3, s["own"])
+
+			wantMail(t, f, tc.depth, tc.age, []string{"no live durable on the role inbox"}, "no durable")
+		})
+	}
+}
+
+// failOldestOn fails the read of the oldest message on one subject.
+type failOldestOn struct {
+	mail.Queue
+	subject string
+}
+
+func (q failOldestOn) Oldest(ctx context.Context, stream string, above uint64, subjects []string) (mail.Msg, bool, error) {
+	if len(subjects) == 1 && subjects[0] == q.subject {
+		return mail.Msg{}, false, errors.New("oldest read failed")
+	}
+	return q.Queue.Oldest(ctx, stream, above, subjects)
+}
+
+// The departed consumer of both inboxes acked the role mail, and its count is
+// of own mail the live consumer has since acked: nothing is unread. A read that
+// fails is unknown, never nothing.
+func TestANarrowedDepartedReaderWithNothingAboveItsFloorCountsNothing(t *testing.T) {
+	f := newFixture(t)
+	f.publish(roleInbox, 1, 2)
+	f.publish(inbox, 6, 7, 8)
+	n, s := directorNames(t)
+	f.durable("mcp_builder-0_old", false, 5, s["own"], s["role"])
+	f.durable(n["own"], true, 8, s["own"])
+
+	wantMail(t, f, 0, 0, []string{"no live durable on the role inbox"}, "no durable")
+
+	r := f.reader(nil)
+	r.Queue = failOldestOn{Queue: f.q, subject: roleInbox}
+	got, err := r.Read(context.Background(), seat)
+	if err == nil {
+		t.Error("Read gave no error when the oldest message could not be read")
+	}
+	if v, ok := got.Depth.Value(); ok {
+		t.Errorf("Depth = %d after a failed read, want unknown", v)
 	}
 }
