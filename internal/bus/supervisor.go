@@ -91,6 +91,10 @@ type Supervisor struct {
 	hubBusy, hubStopped        bool
 	hubDown                    int
 	hubCollected, hubRecovered time.Time
+	// Under hubMu: a list written that the broker has not answered a reload
+	// of, and the new addresses not yet reported.
+	hubOwed       bool
+	hubUnreported []string
 	// leafRepeatEvery is how long an enrolled leaf stays down before the
 	// event is repeated, and how often after that (defaultLeafDownRepeat).
 	leafRepeatEvery time.Duration
@@ -217,10 +221,9 @@ type Status struct {
 	// Pidfile is what the bus pidfile proved at the last start: proven, stale
 	// (removed, nothing signalled), legacy (no identity record) or none.
 	Pidfile string `json:"pidfile,omitempty"`
-	// HubStatus also holds a line for each remembered hub address when
-	// hub.host_key is set. Otherwise it
-	// is the hub's leaf list as diagnostic lines, empty when no
-	// hub_monitor is configured (aae-orc-stqn9).
+	// HubStatus is the hub's leaf list as diagnostic lines, empty when no
+	// hub_monitor is configured (aae-orc-stqn9). It also holds a line for
+	// each remembered hub address when hub.host_key is set.
 	HubStatus []string `json:"hub_status,omitempty"`
 	// Seat is "<workspace>/<team>" when a director seat is declared; the
 	// user is always director and its password sits at SeatPassFile.

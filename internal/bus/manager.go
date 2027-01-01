@@ -414,6 +414,30 @@ func (m *Manager) regenerate() (changed, read bool, err error) {
 	return changed, read, nil
 }
 
+// reloadRendered renders and asks the broker to reload even when the files did
+// not change, for a list written earlier that the broker has not taken. taken
+// is true when the broker answered the reload, or when the reloader cannot
+// say and returned no error.
+func (m *Manager) reloadRendered() (taken bool, err error) {
+	if _, err := m.Render(); err != nil {
+		return false, err
+	}
+	switch r := m.Reloader.(type) {
+	case nil:
+		return false, errors.New("no broker to reload")
+	case readingReloader:
+		taken, err = r.ReloadRead()
+	default:
+		err = r.Reload()
+		taken = err == nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("reload broker after rewrite: %w", err)
+	}
+	m.confirmAsync()
+	return taken, nil
+}
+
 // omitServerName reports whether the conf leaves server_name out: when a broker
 // is running and does not already hold the cluster's name, or when its name
 // cannot be read. With no broker running the next start reads the conf, so the

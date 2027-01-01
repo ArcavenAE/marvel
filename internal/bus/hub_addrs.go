@@ -21,7 +21,6 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -348,6 +347,7 @@ func (s *Supervisor) tendHubAddrs(up bool, farEnds []string) {
 			s.mu.Unlock()
 		}()
 		if up {
+			s.hubLinkCameUp(farEnds)
 			s.collectHubAddrs(farEnds)
 		} else {
 			s.recoverHubLink()
@@ -397,9 +397,11 @@ func (s *Supervisor) probeAndRecord(hosts []string) []string {
 	return found.proven
 }
 
-// recoverHubLink gives the broker the remembered addresses that still show the
-// approved key. It changes the list only when the link still reads down, since
-// a change drops a link.
+// recoverHubLink gives the broker the remembered addresses that showed the
+// approved key when probed in this round or an earlier one. It changes the
+// list only when the link still reads down, since a change drops a link: an
+// address that has since shown another key stays in the broker's list until
+// then. A list the broker has not taken is tried again in the next round.
 func (s *Supervisor) recoverHubLink() {
 	proven := s.probeAndRecord(s.mgr.hubs.hosts(s.now()))
 	s.hubMu.Lock()
@@ -408,19 +410,59 @@ func (s *Supervisor) recoverHubLink() {
 		return
 	}
 	next, added := s.mgr.hubs.wanted(proven)
-	if slices.Equal(next, s.mgr.hubs.given()) {
+	changed := !slices.Equal(next, s.mgr.hubs.given())
+	if !changed && !s.hubOwed {
 		return
 	}
 	if n, _, ok := s.readLeafz(); !ok || n > 0 {
 		return
 	}
-	s.mgr.hubs.setGiven(next)
-	if _, err := s.mgr.Regenerate(); err != nil {
-		log.Printf("bus: give the broker the hub address(es) %s: %v", strings.Join(added, ", "), err)
-		return
+	if changed {
+		s.mgr.hubs.setGiven(next)
+		s.hubOwed = true
 	}
 	for _, host := range added {
-		s.emit(events.KindBusHubAddressUsed, events.SeverityInfo, fmt.Sprintf("leaf link is down; hub address %s shows the approved host key and was given to the broker", host))
+		if !slices.Contains(s.hubUnreported, host) {
+			s.hubUnreported = append(s.hubUnreported, host)
+		}
+	}
+	s.hubUnreported = slices.DeleteFunc(s.hubUnreported, func(h string) bool { return !slices.Contains(next, h) })
+	taken, err := s.mgr.reloadRendered()
+	if err != nil || !taken {
+		why := "no answer to the reload was read"
+		if err != nil {
+			why = err.Error()
+		}
+		s.emit(events.KindBusHubAddressNotTaken, events.SeverityWarning, fmt.Sprintf("the broker has not taken the new hub list (%s); trying again", why))
+		return
+	}
+	s.hubOwed = false
+	s.reportHubAddrsLocked(s.hubUnreported)
+}
+
+// reportHubAddrsLocked says each of hosts is now in use, once. The caller
+// holds s.hubMu.
+func (s *Supervisor) reportHubAddrsLocked(hosts []string) {
+	for _, host := range slices.Clone(hosts) {
+		s.emit(events.KindBusHubAddressUsed, events.SeverityInfo, fmt.Sprintf("leaf link was down; hub address %s showed the approved host key and was given to the broker", host))
+		s.hubUnreported = slices.DeleteFunc(s.hubUnreported, func(h string) bool { return h == host })
+	}
+}
+
+// hubLinkCameUp takes a link whose far end is an address not yet reported as
+// proof the broker took the list, whatever the reload said.
+func (s *Supervisor) hubLinkCameUp(farEnds []string) {
+	s.hubMu.Lock()
+	defer s.hubMu.Unlock()
+	var through []string
+	for _, f := range farEnds {
+		if h, ok := hubHost(f); ok && slices.Contains(s.hubUnreported, h) {
+			through = append(through, h)
+		}
+	}
+	if len(through) > 0 {
+		s.hubOwed = false
+		s.reportHubAddrsLocked(through)
 	}
 }
 
