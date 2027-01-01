@@ -171,7 +171,8 @@ func (m *Manager) takeOver(actor string, row api.Session, pane string, recordedB
 }
 
 // paneHomes is the harness homes the panes of marvel's tmux sessions carry. No
-// tmux server means no panes; an error means it is not known what runs.
+// tmux server means no panes; an error means not every running seat's home is
+// known.
 func (m *Manager) paneHomes() ([]string, error) {
 	if m.driver == nil {
 		return nil, nil
@@ -192,6 +193,9 @@ func (m *Manager) paneHomes() ([]string, error) {
 		for _, p := range panes {
 			switch {
 			case p.Dead:
+			case p.Stamp == "" && len(p.Window) == launchIDLen:
+				// Named for a launch and never marked: nothing says its home.
+				return nil, fmt.Errorf("pane %s in %s runs a launch that was never marked", p.ID, name)
 			case p.Home != "":
 				homes = append(homes, p.Home)
 			case p.Stamp != "":

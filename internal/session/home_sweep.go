@@ -132,7 +132,7 @@ type homeSweeper struct {
 func (m *Manager) SweepHomes(confirm bool) HomeSweep {
 	out := m.homeSweeper().sweep(confirm)
 	if _, err := m.paneHomes(); err != nil {
-		out.Notes = append(out.Notes, fmt.Sprintf("panes not listed, so every home is kept: %v", err))
+		out.Notes = append(out.Notes, fmt.Sprintf("not every running pane's home is known, so every home is kept: %v", err))
 	}
 	return out
 }
@@ -152,7 +152,8 @@ func (m *Manager) homeSweeper() homeSweeper {
 		s.bases = append(s.bases, legacy)
 	}
 	// A live pane's home counts as recorded, whether or not a row still names
-	// it. Where panes cannot be listed, every home does, so nothing is removed.
+	// it. Where a running pane's home is not known, every home does, so nothing
+	// is removed.
 	s.recordedNow = func() []string {
 		var out []string
 		for _, sess := range m.store.ListSessions() {
@@ -162,7 +163,7 @@ func (m *Manager) homeSweeper() homeSweeper {
 		}
 		homes, err := m.paneHomes()
 		if err != nil {
-			log.Printf("harness homes: panes not listed, so every home is kept: %v", err)
+			log.Printf("harness homes: not every running pane's home is known, so every home is kept: %v", err)
 			for _, base := range s.bases {
 				entries, _ := os.ReadDir(base)
 				for _, e := range entries {
