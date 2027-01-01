@@ -93,6 +93,8 @@ type Manager struct {
 	libraryChecks map[string]*libraryCheck
 	// libraryStale counts a role's out-of-date checks that are still running.
 	libraryStale map[string]int
+	// libraryEpoch counts, per role, the times its check was put out of date.
+	libraryEpoch map[string]int
 	// holdReported is each held role's last reported refusal, under refusedMu.
 	holdReported map[string]string
 
@@ -1597,7 +1599,7 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 			case err != nil:
 				m.holdVerdict(sess, pass, err)
 			case !pass.otherRuntime:
-				m.launchedFromPass(sess.Workspace + "/" + sess.Team + "/" + sess.Role)
+				m.launchedFromPass(sess, pass)
 			}
 		}()
 		if sess.Runtime.Command == "" {

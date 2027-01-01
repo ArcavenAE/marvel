@@ -3,10 +3,12 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 
 	"github.com/arcavenae/marvel/internal/buildversion"
 	"github.com/arcavenae/marvel/internal/config"
+	"github.com/arcavenae/marvel/internal/paths"
 	"github.com/arcavenae/marvel/internal/session"
 )
 
@@ -17,6 +19,16 @@ type libraryHost struct{}
 
 func (libraryHost) companies() (config.Companies, error) {
 	cfg, err := config.Load()
+	var path *fs.PathError
+	if err != nil && !configLoadUsable(err) && !errors.As(err, &path) {
+		// A parser's message can quote the file, and this one is kept in a
+		// hold. A file half written fails the same way, so it is a read error.
+		layout, lerr := paths.Default()
+		if lerr != nil {
+			return config.Companies{}, errors.New("the client config cannot be parsed")
+		}
+		return config.Companies{}, &fs.PathError{Op: "parse", Path: layout.Config(), Err: errors.New("the client config cannot be parsed")}
+	}
 	if !configLoadUsable(err) || cfg == nil {
 		return config.Companies{}, errors.Join(errors.New("the client config cannot be read"), err)
 	}

@@ -10,6 +10,7 @@ import (
 	"log"
 	"maps"
 	"os"
+	"runtime/debug"
 	"slices"
 	"sort"
 	"strconv"
@@ -59,7 +60,7 @@ const (
 	// libraryStaleMax is how many out-of-date checks of one role may still be
 	// running before no other is started.
 	libraryStaleMax     = 3
-	libraryEarlierStuck = "earlier library checks of this role are stuck; marvel must be restarted"
+	libraryEarlierStuck = "three earlier library checks of this role are still running; restart marvel if they do not end"
 
 	libraryChecking = "libraries are still being checked"
 	// A check still running after libraryRecheckAfter is no longer a first
@@ -84,8 +85,10 @@ type libraryCheck struct {
 	// pause is how long verdict stands before the next check.
 	pause time.Duration
 	// firstFail and lastFail bound the current run of failures that waiting
-	// may mend. firstFail is zero when there is none.
+	// may mend. firstFail is zero when there is none. retry is its last pause,
+	// kept apart from pause, which other failures also set.
 	firstFail, lastFail time.Time
+	retry               time.Duration
 	// stale is set when the check was put out of date while it ran.
 	stale bool
 }
@@ -105,7 +108,8 @@ func localFault(err error) bool {
 }
 
 // ownRuntime reports a session that runs what its role declares. A one-off
-// `marvel run` names its own, and what fails about it says nothing of the role.
+// `marvel run` names its own: what fails about that runtime never holds the
+// role. A refusal of the role's libraries does, whoever asked.
 func ownRuntime(run, role api.Runtime) bool {
 	or := func(v string) string { return cmp.Or(v, "claude") }
 	return or(run.Name) == or(role.Name) && or(run.Command) == or(role.Command) &&
@@ -119,10 +123,29 @@ func (m *Manager) refusePass(sess *api.Session, pass *passedCheck, why string, m
 	if mend {
 		return mendable{m.refuseLibrary(sess, why)}
 	}
-	if !isRun(pass.role) && !pass.otherRuntime {
+	// An apply since the check makes the pass out of date as a reset does.
+	_, inputs, ok, err := m.libraryRequestFor(sess)
+	m.libraryMu.Lock()
+	defer m.libraryMu.Unlock()
+	if err != nil || !ok || inputs != pass.inputs {
+		return m.refuseLibrary(sess, why)
+	}
+	return m.refusePassLocked(sess, pass, why)
+}
+
+// refusePassLocked is refusePass for a lasting refusal, under libraryMu. A pass
+// put out of date since it was handed out is refused and leaves no hold.
+func (m *Manager) refusePassLocked(sess *api.Session, pass *passedCheck, why string) error {
+	if m.passCurrent(sess, pass) && !isRun(pass.role) && !pass.otherRuntime {
 		why = m.holdLibrary(sess.Workspace+"/"+sess.Team+"/"+sess.Role, pass.inputs, why)
 	}
 	return m.refuseLibrary(sess, why)
+}
+
+// passCurrent reports that nothing has put the pass out of date since it was
+// handed out. The caller holds libraryMu.
+func (m *Manager) passCurrent(sess *api.Session, pass *passedCheck) bool {
+	return m.libraryEpoch[sess.Workspace+"/"+sess.Team+"/"+sess.Role] == pass.mark
 }
 
 // libraryRequest is what one check reads, copied out of the store.
@@ -145,6 +168,8 @@ type passedCheck struct {
 	result  *company.Result
 	// at is when the check ended.
 	at time.Time
+	// mark is the role's epoch when the pass was handed out.
+	mark int
 	// otherRuntime is set for a launch that runs something else than the role.
 	otherRuntime bool
 }
@@ -243,6 +268,7 @@ func (m *Manager) libraryPass(sess *api.Session) (*passedCheck, error) {
 		age := m.now().Sub(c.at)
 		if pass := c.passed; pass != nil {
 			c.passed = nil
+			pass.mark = m.libraryEpoch[roleKey]
 			if m.now().Sub(pass.at) < libraryPassFresh {
 				why, mend := m.stillAccepted(pass)
 				switch {
@@ -250,10 +276,12 @@ func (m *Manager) libraryPass(sess *api.Session) (*passedCheck, error) {
 					return pass, nil
 				case !mend:
 					c.verdict, c.at, c.pause = why, m.now(), libraryRecheckAfter
-					return nil, m.refusePass(sess, pass, why, false)
+					return nil, m.refusePassLocked(sess, pass, why)
 				}
-				c.verdict, c.at, c.pause = why, m.now(), libraryRecheckAfter
-				if !isRun(req.role) {
+				c.verdict, c.at = why, m.now()
+				if isRun(req.role) {
+					c.pause = libraryRecheckAfter
+				} else {
 					m.countFailure(roleKey, c, inputs, why)
 				}
 				return nil, m.refuseLibrary(sess, why)
@@ -298,6 +326,11 @@ func (m *Manager) abandonCheck(roleKey string) {
 		m.libraryStale[roleKey]++
 	}
 	delete(m.libraryChecks, roleKey)
+	// A pass already handed out is out of date too.
+	if m.libraryEpoch == nil {
+		m.libraryEpoch = map[string]int{}
+	}
+	m.libraryEpoch[roleKey]++
 }
 
 // countFailure adds one failure that waiting may mend, and holds the role when
@@ -305,10 +338,11 @@ func (m *Manager) abandonCheck(roleKey string) {
 func (m *Manager) countFailure(roleKey string, c *libraryCheck, inputs, why string) {
 	now := m.now()
 	if c.firstFail.IsZero() {
-		c.firstFail, c.pause = now, libraryRetryFirst
+		c.firstFail, c.retry = now, libraryRetryFirst
 	} else {
-		c.pause = min(2*c.pause, libraryRetryMax)
+		c.retry = min(2*c.retry, libraryRetryMax)
 	}
+	c.pause = c.retry
 	c.lastFail = now
 	if now.Sub(c.firstFail) >= libraryHoldAfter {
 		m.holdLibrary(roleKey, inputs, why)
@@ -316,10 +350,10 @@ func (m *Manager) countFailure(roleKey string, c *libraryCheck, inputs, why stri
 }
 
 // launchedFromPass ends a role's run of failures: a seat was started.
-func (m *Manager) launchedFromPass(roleKey string) {
+func (m *Manager) launchedFromPass(sess *api.Session, pass *passedCheck) {
 	m.libraryMu.Lock()
 	defer m.libraryMu.Unlock()
-	if c := m.libraryChecks[roleKey]; c != nil {
+	if c := m.libraryChecks[sess.Workspace+"/"+sess.Team+"/"+sess.Role]; c != nil && m.passCurrent(sess, pass) {
 		c.firstFail, c.pause = time.Time{}, 0
 	}
 }
@@ -354,7 +388,10 @@ func (m *Manager) confirmLibraries(sess *api.Session, pass *passedCheck) error {
 		return fmt.Errorf("refuse to start session %s: the role changed while it was being started: %w", sess.Key(), ErrPlacementRefused)
 	}
 	if why, mend := m.stillAccepted(pass); why != "" {
-		return m.refusePass(sess, pass, why, mend)
+		// About the role's libraries, so a one-off's refusal counts too.
+		libraries := *pass
+		libraries.otherRuntime = false
+		return m.refusePass(sess, &libraries, why, mend)
 	}
 	return nil
 }
@@ -367,7 +404,10 @@ func (m *Manager) runLibraryCheck(c *libraryCheck, req libraryRequest, inputs st
 		// This goroutine has no caller, so a panic here would end the daemon.
 		defer func() {
 			if p := recover(); p != nil {
-				verdict = fmt.Sprintf("the library check failed: %v", p)
+				// The panic's own text can carry anything, so it goes
+				// nowhere. The stack shows arguments as words, not text.
+				verdict = "the library check failed: it panicked; the daemon log has the stack"
+				log.Printf("session: a library check of %s/%s panicked\n%s", req.team.Key(), req.role.Name, debug.Stack())
 			}
 		}()
 		pass, verdict, mend = m.libraryVerdict(req)
@@ -483,7 +523,7 @@ func (m *Manager) holdVerdict(sess *api.Session, pass *passedCheck, failed error
 	m.libraryMu.Lock()
 	defer m.libraryMu.Unlock()
 	c := m.libraryChecks[sess.Workspace+"/"+sess.Team+"/"+sess.Role]
-	if c == nil || c.running || c.inputs != pass.inputs || !c.at.Equal(pass.at) {
+	if c == nil || c.running || c.inputs != pass.inputs || !c.at.Equal(pass.at) || !m.passCurrent(sess, pass) {
 		return
 	}
 	c.passed, c.verdict, c.at, c.pause = nil, why, m.now(), libraryRecheckAfter

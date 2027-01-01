@@ -179,7 +179,7 @@ func TestAFourthStuckCheckIsNotStarted(t *testing.T) {
 		h.checks(t, n)
 		release(t, mgr)
 	}
-	wantRefused(t, start(mgr, "builder"), "marvel must be restarted")
+	wantRefused(t, start(mgr, "builder"), "still running; restart marvel if they do not end")
 	h.checks(t, 3)
 }
 
