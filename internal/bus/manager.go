@@ -250,7 +250,7 @@ func NewManager(dir, domain string, rb config.ResolvedBus, teams TeamLister, has
 	}
 	m.leafAttached.Store(readLeafAttached(filepath.Join(dir, LeafStateName)))
 	if rb.HubHostKey != "" {
-		m.hubs = openHubStore(dir)
+		m.hubs = openHubStore(dir, rb.HubHostKey)
 	}
 	return m, nil
 }

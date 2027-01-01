@@ -51,8 +51,10 @@ type hubAddr struct {
 	LastProven time.Time `json:"last_proven"`
 }
 
-// hubBook is the file: every proven address, and those given to the broker.
+// hubBook is the file: the host key fingerprint the addresses were proven
+// under, every proven address, and those given to the broker.
 type hubBook struct {
+	Key   string    `json:"key"`
 	Addrs []hubAddr `json:"addrs"`
 	Given []string  `json:"given"`
 }
@@ -63,6 +65,7 @@ type hubStore struct {
 	mu   sync.Mutex
 	path string
 	book hubBook
+	key  string // the approved fingerprint
 }
 
 // zoneRE bounds an IPv6 zone, which netip takes as any text at all.
@@ -84,13 +87,20 @@ func hubHost(s string) (string, bool) {
 	return a.Unmap().String(), true
 }
 
-// openHubStore reads the book in dir. A file that cannot be read whole, or
-// that holds anything but addresses, is read as empty with a warning.
-func openHubStore(dir string) *hubStore {
-	h := &hubStore{path: filepath.Join(dir, hubAddrsName)}
+// openHubStore reads the book in dir for the approved key. A file that cannot
+// be read whole, that holds anything but addresses, or whose addresses were not
+// proven under key is read as empty with a warning.
+func openHubStore(dir, key string) *hubStore {
+	h := &hubStore{path: filepath.Join(dir, hubAddrsName), key: key}
 	book, err := readHubBook(h.path)
 	if err != nil {
 		log.Printf("bus: %s is not usable and is read as empty: %v", h.path, err)
+		return h
+	}
+	if book.Key != key {
+		if len(book.Addrs) > 0 || len(book.Given) > 0 {
+			log.Printf("bus: %s was proven under another host key, or names none, and is read as empty", h.path)
+		}
 		return h
 	}
 	h.book = book
@@ -131,6 +141,7 @@ func readHubBook(path string) (hubBook, error) {
 
 // saveLocked writes the book, whole or not at all. The caller holds h.mu.
 func (h *hubStore) saveLocked() {
+	h.book.Key = h.key
 	body, err := json.Marshal(h.book)
 	if err == nil {
 		tmp := h.path + ".tmp"
