@@ -1907,6 +1907,7 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	}
 	seatUp = true
 	settle()
+	m.preflightCalled("attach")
 	paneID := inst.PaneID()
 	m.attachInstance(sess, inst)
 

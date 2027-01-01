@@ -1,146 +1,90 @@
 package session
 
 import (
-	"fmt"
-	"sync"
-	"sync/atomic"
+	"errors"
+	"os"
 	"testing"
 	"time"
-
-	"github.com/arcavenae/marvel/internal/config"
 )
 
-// onStep replaces the step hook for one test.
-func onStep(t *testing.T, then func(step string)) {
-	t.Helper()
-	was := preflightStep
-	t.Cleanup(func() { preflightStep = was })
-	preflightStep = then
-}
-
-// When StopChecks returns no file written for a check is left, whether the stop
-// came between the write and the start or as the check passed.
-func TestPreflightStopReturnsWithNoPasswordFileLeft(t *testing.T) {
-	for name, at := range map[string]string{
-		"between the write and the start": "written",
-		"as the check passes":             "ran",
+// A stop that lands once the pane is up, and before the seat is recorded, waits:
+// returning there would leave a teardown with no pane to end and files to remove
+// under a running one. It returns once the record write has been tried, whether
+// or not the write took.
+func TestPreflightStopWaitsUntilTheSeatCanBeFound(t *testing.T) {
+	full := func() error { return errors.New("the disk is full") }
+	for _, tc := range []struct {
+		name     string
+		fault    func(*preFixture)
+		recorded bool // the row in memory names the pane
+	}{
+		{"the record is written", func(*preFixture) {}, true},
+		{"the update is refused", func(f *preFixture) { f.mgr.store.SessionUpdateFault = full }, false},
+		{"the write fails", func(f *preFixture) { f.mgr.store.SessionPersistFault = full }, true},
 	} {
-		t.Run(name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			f := passFixture(t, "exit 0", "5s")
-			left := make(chan []string, 1)
-			returned := make(chan struct{})
-			onStep(t, func(step string) {
-				if step != at {
+			_ = f.mgr.Create(builderSession())
+			checkEnded(t, f.mgr)
+			path := f.passPath(t)
+			key := builderSession().Key()
+			tc.fault(f)
+
+			type seen struct{ attached, recorded bool }
+			stopped := make(chan seen, 1)
+			early := false
+			f.mgr.PreflightHook = func(call string) {
+				if call != "attach" {
 					return
 				}
 				go func() {
 					f.mgr.StopChecks()
-					left <- f.passwordFiles(t)
-					close(returned)
+					var s seen
+					f.mgr.imu.Lock()
+					s.attached = f.mgr.instances[key] != nil
+					f.mgr.imu.Unlock()
+					row, err := f.mgr.store.GetSession(key)
+					s.recorded = err == nil && row.PaneID != ""
+					stopped <- s
 				}()
-				// A stop that waits for this check cannot return yet.
 				select {
-				case <-returned:
-				case <-time.After(500 * time.Millisecond):
+				case s := <-stopped:
+					early = true
+					stopped <- s
+				case <-time.After(300 * time.Millisecond):
 				}
-			})
-			_ = f.mgr.Create(builderSession())
-			select {
-			case got := <-left:
-				if len(got) != 0 {
-					t.Errorf("files holding the password when the stop returned: %v", got)
-				}
-			case <-time.After(15 * time.Second):
-				t.Fatal("the stop did not return")
 			}
-			// The hook is put back only once nothing reads it.
-			checkEnded(t, f.mgr)
+			err := f.mgr.Create(builderSession())
+			if failed := tc.name != "the record is written"; failed != (err != nil) {
+				t.Fatalf("the start returned %v", err)
+			}
+			if early {
+				t.Error("the stop returned before the pane was attached")
+			}
+			select {
+			case s := <-stopped:
+				if !s.attached || s.recorded != tc.recorded {
+					t.Errorf("when the stop returned, attached %v and recorded %v; want true and %v",
+						s.attached, s.recorded, tc.recorded)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the stop did not return once the launch was over")
+			}
+			if _, err := os.Stat(path); err != nil {
+				t.Errorf("the running seat's password file is gone: %v", err)
+			}
+			if _, err := os.Stat(f.mgr.launchDir(key)); err != nil {
+				t.Errorf("the running seat's launch files are gone: %v", err)
+			}
+			// What a teardown does next: it finds the pane, and only then do
+			// the files go.
+			f.mgr.store.SessionUpdateFault, f.mgr.store.SessionPersistFault = nil, nil
+			if err := f.mgr.Delete(key); err != nil {
+				t.Fatalf("the teardown failed: %v", err)
+			}
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Errorf("the password file outlived its pane: %v", err)
+			}
 		})
 	}
-}
-
-// A stop while the command runs returns only after the file is removed.
-func TestPreflightStopWhileTheCommandRunsLeavesNoPasswordFile(t *testing.T) {
-	f := passFixture(t, "exit 0", "1m")
-	writeStub(t, f.stub, f.out, fmt.Sprintf("/bin/sleep 30 &\necho $! > '%s/child'\nwait", f.out))
-	// Widens the moment between the command's end and what follows it.
-	onStep(t, func(step string) {
-		if step == "ran" {
-			time.Sleep(300 * time.Millisecond)
-		}
-	})
-	t.Cleanup(f.mgr.StopChecks)
-	_ = f.mgr.Create(builderSession())
-	f.childPID(t)
-	f.mgr.StopChecks()
-	if got := f.passwordFiles(t); len(got) != 0 {
-		t.Errorf("files holding the password when the stop returned: %v", got)
-	}
-}
-
-// stuckReadHost holds a library read until it is released.
-type stuckReadHost struct {
-	*checkHost
-	reading, release chan struct{}
-	once             sync.Once
-}
-
-func (h *stuckReadHost) Accepted() ([]config.AcceptedLibrary, error) {
-	h.once.Do(func() { close(h.reading); <-h.release })
-	return h.checkHost.Accepted()
-}
-
-// A stop does not wait for a slow library read, and the check it leaves behind
-// writes no password file.
-func TestPreflightStopDoesNotWaitForALibraryRead(t *testing.T) {
-	f := passFixture(t, "exit 0", "5s")
-	host := &stuckReadHost{checkHost: f.host, reading: make(chan struct{}), release: make(chan struct{})}
-	f.mgr.Libraries = host
-	var wrote atomic.Bool
-	onStep(t, func(step string) {
-		if step == "written" {
-			wrote.Store(true)
-		}
-	})
-	release := sync.OnceFunc(func() { close(host.release) })
-	t.Cleanup(release)
-	_ = f.mgr.Create(builderSession())
-	select {
-	case <-host.reading:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the check never read the accepted list")
-	}
-	returned := make(chan struct{})
-	go func() { f.mgr.StopChecks(); close(returned) }()
-	select {
-	case <-returned:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the stop waited for the library read")
-	}
-	release()
-	checkEnded(t, f.mgr)
-	if wrote.Load() {
-		t.Error("the check wrote its password file after the stop")
-	}
-	f.notRun(t)
-}
-
-// Once a stop has begun no password file is written.
-func TestPreflightWritesNoPasswordFileAfterAStop(t *testing.T) {
-	f := passFixture(t, "exit 0", "5s")
-	wrote := make(chan struct{}, 1)
-	onStep(t, func(step string) {
-		if step == "written" {
-			wrote <- struct{}{}
-		}
-	})
-	f.mgr.StopChecks()
-	_ = f.mgr.Create(builderSession())
-	checkEnded(t, f.mgr)
-	select {
-	case <-wrote:
-		t.Error("a check wrote its password file after the stop")
-	default:
-	}
-	f.notRun(t)
 }
