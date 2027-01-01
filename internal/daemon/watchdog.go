@@ -101,6 +101,10 @@ type watchdog struct {
 	// tx holds, per session key, where the transcript reader left off.
 	tx map[string]*transcriptTail
 
+	// recordRead is the session-record follower's reader, apart from the login
+	// reader's so that each one's reads can be counted.
+	recordRead func(path string, from int64) ([]byte, error)
+
 	// rec holds, per session key, the session-record follower's place.
 	rec map[string]*recordFollow
 
@@ -137,7 +141,7 @@ func newWatchdog(store *api.Store, ring *events.Ring, sets []panestate.Pattern, 
 		lastCapture: map[string]time.Time{}, rolled: map[string]string{}, failed: map[string]bool{},
 		uncovered: map[string]int{},
 		tailRead:  readTranscriptTail, tx: map[string]*transcriptTail{},
-		rec: map[string]*recordFollow{},
+		recordRead: readTranscriptTail, rec: map[string]*recordFollow{},
 	}
 }
 

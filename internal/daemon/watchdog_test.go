@@ -415,6 +415,7 @@ func TestWatchdogFieldTypesArePinned(t *testing.T) {
 		"tailRead":    "func(string, int64) ([]uint8, error)",
 		"tx":          "map[string]*daemon.transcriptTail",
 		"rec":         "map[string]*daemon.recordFollow",
+		"recordRead":  "func(string, int64) ([]uint8, error)",
 		"answer":      "*devchan.Answerer", // hands a parked dev-channels verdict to internal/devchan, which sends one Enter through limitwiring's inventoried sender
 	}
 	typ := reflect.TypeOf(watchdog{})

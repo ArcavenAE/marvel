@@ -147,7 +147,7 @@ func (w *watchdog) readRecord(f *recordFollow, info os.FileInfo, created time.Ti
 	var rest []byte
 	start, read := f.offset, 0
 	for read < recordPassBytes {
-		data, err := w.tailRead(f.path, f.offset+int64(len(rest)))
+		data, err := w.recordRead(f.path, f.offset+int64(len(rest)))
 		if err != nil {
 			f.caughtUp = false
 			return false

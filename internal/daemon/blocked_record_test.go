@@ -475,27 +475,25 @@ func TestALongRecordIsReadToItsEndBeforeItIsFed(t *testing.T) {
 	lines = append(lines, recCall(r.ago(10*time.Minute), "c2", "Read"), recRefused(r.ago(9*time.Minute), "c2", "Deploy"))
 	r.add(lines...)
 	var read int
-	real := r.w.tailRead
-	r.w.tailRead = func(path string, from int64) ([]byte, error) {
+	real := r.w.recordRead
+	r.w.recordRead = func(path string, from int64) ([]byte, error) {
 		data, err := real(path, from)
 		read += len(data)
 		return data, err
 	}
-	// One pass reads the follower's fixed share, plus the login reader's tail.
-	most := recordPass + transcriptTailCap
 	r.w.Once()
 	if r.recordFed() {
 		t.Fatal("fed before the end of the record was read")
 	}
 	r.wantNoCause()
-	if read > most {
-		t.Fatalf("the first pass read %d bytes, want at most %d", read, most)
+	if read > recordPass {
+		t.Fatalf("the first pass read %d bytes, want at most %d", read, recordPass)
 	}
 	for range 5 {
 		read = 0
 		r.w.Once()
-		if read > most {
-			t.Fatalf("a pass read %d bytes, want at most %d", read, most)
+		if read > recordPass {
+			t.Fatalf("a pass read %d bytes, want at most %d", read, recordPass)
 		}
 	}
 	r.wantCause("c2")
@@ -510,7 +508,7 @@ func TestALongRecordIsReadToItsEndBeforeItIsFed(t *testing.T) {
 	r.add(line)
 	r.pass()
 	r.wantNoCause()
-	if read > 2*(len(line)+1) {
+	if read > len(line)+1 {
 		t.Fatalf("read %d bytes for a line of %d", read, len(line)+1)
 	}
 }
@@ -564,8 +562,8 @@ func TestAnUnreadableRecordKeepsItsCauseAndIsNotFed(t *testing.T) {
 	r.add(recCall(r.ago(9*time.Minute), "c1", "Bash"), recRefused(r.ago(8*time.Minute), "c1", "Deploy"))
 	r.pass()
 	r.wantCause("c1")
-	real := r.w.tailRead
-	r.w.tailRead = func(string, int64) ([]byte, error) { return nil, os.ErrPermission }
+	real := r.w.recordRead
+	r.w.recordRead = func(string, int64) ([]byte, error) { return nil, os.ErrPermission }
 	r.add(recCall(r.ago(0), "c2", "Read"))
 	r.w.Once()
 	r.wantCause("c1")
@@ -573,7 +571,7 @@ func TestAnUnreadableRecordKeepsItsCauseAndIsNotFed(t *testing.T) {
 		t.Fatal("an unreadable record is a fed source")
 	}
 	r.wantEdges(1, 0)
-	r.w.tailRead = real
+	r.w.recordRead = real
 	r.pass()
 	r.wantNoCause()
 	r.wantEdges(1, 1)
