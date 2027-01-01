@@ -26,6 +26,10 @@ codex) case " $* " in *" --disable "*) ;; *) control=1 ;; esac ;;
 claude) case " $* " in *" --tools Read "*) control=1 ;; esac ;;
 esac
 mode="$FAKE_MODE"
+if [[ "$mode" == control-blind* && $control == 1 ]]; then
+	[[ "$mode" != control-blind-sandbox ]] || echo "sandbox-exec: sandbox_apply: Operation not permitted" >&2
+	FAKE_MODE=control-blind
+fi
 if [[ "$mode" == shell-flag ]]; then
 	case " $* " in *" --disable shell_tool "*) mode=clean ;; *) mode=event ;; esac
 fi
@@ -82,6 +86,11 @@ else
 fi
 `
 
+// fakeSandbox stands in for sandbox-exec, which fails inside a sandbox.
+const fakeSandbox = `#!/usr/bin/env bash
+exit "${FAKE_SANDBOX_RC:-0}"
+`
+
 type proofRun struct {
 	code     int
 	out, log string
@@ -91,11 +100,20 @@ type proofRun struct {
 // prove runs the proof script against the fake harness.
 func prove(t *testing.T, mode string, args ...string) proofRun {
 	t.Helper()
+	return proveWith(t, nil, mode, args...)
+}
+
+// proveWith is prove with more environment for the script.
+func proveWith(t *testing.T, env []string, mode string, args ...string) proofRun {
+	t.Helper()
 	bin := t.TempDir()
 	for _, n := range []string{"codex", "claude"} {
 		if err := os.WriteFile(filepath.Join(bin, n), []byte(fakeHarness), 0o755); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.WriteFile(filepath.Join(bin, "sandbox-exec"), []byte(fakeSandbox), 0o755); err != nil {
+		t.Fatal(err)
 	}
 	log := filepath.Join(bin, "calls.log")
 	timeout := "10"
@@ -109,6 +127,7 @@ func prove(t *testing.T, mode string, args ...string) proofRun {
 		"FAKE_MODE=" + mode, "FAKE_LOG=" + log, "PROVE_TIMEOUT=" + timeout,
 		"MARVEL_SOCKET=/nowhere", "DIRECTOR_X=1", "NATS_URL=nats://nowhere",
 	}
+	cmd.Env = append(cmd.Env, env...)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
@@ -235,5 +254,40 @@ func TestToolRemovalProofKillsAHungHarness(t *testing.T) {
 	}
 	if err := exec.Command("kill", "-0", r.child).Run(); err == nil {
 		t.Errorf("the harness's child %s is still running", r.child)
+	}
+}
+
+const sandboxed = "already inside a macOS sandbox"
+
+func TestToolRemovalProofNamesAnOuterSandboxAsTheCause(t *testing.T) {
+	prove(t, "control-blind-sandbox", "codex").expect(t, 2, "control: NOT-SHOWN "+sandboxed)
+	proveWith(t, []string{"FAKE_SANDBOX_RC=71"}, "control-blind", "codex").
+		expect(t, 2, "control: NOT-SHOWN "+sandboxed)
+	for _, r := range []proofRun{
+		prove(t, "control-blind", "codex"),
+		proveWith(t, []string{"FAKE_SANDBOX_RC=71"}, "control-blind", "claude"),
+	} {
+		r.expect(t, 2, "control: NOT-SHOWN the marker did not come back")
+		if strings.Contains(r.out, sandboxed) {
+			t.Errorf("a plain failed control was put down to a sandbox:\n%s", r.out)
+		}
+	}
+}
+
+func TestToolRemovalProofPrintsWhatItUsed(t *testing.T) {
+	prove(t, "clean", "codex").expect(t, 0, "total: 2 runs, tokens in=22 out=14")
+	prove(t, "clean", "claude").expect(t, 0, "total: 2 runs, cost $0.0246")
+	r := prove(t, "clean", "--sweep", "codex")
+	r.expect(t, 0, "total: 21 runs, tokens in=231 out=147")
+	if strings.Contains(r.out, "$") {
+		t.Errorf("a price was printed for codex:\n%s", r.out)
+	}
+}
+
+func TestToolRemovalProofStopsAtItsRunLimit(t *testing.T) {
+	r := proveWith(t, []string{"PROVE_MAX_RUNS=3"}, "clean", "--sweep", "codex")
+	r.expect(t, 2, "stopped at the limit of 3 runs", "total: 3 runs, tokens in=33 out=21")
+	if got := strings.Count(r.log, "args: "); got != 3 {
+		t.Errorf("the harness was called %d times, want 3", got)
 	}
 }
