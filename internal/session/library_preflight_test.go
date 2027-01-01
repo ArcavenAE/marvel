@@ -203,10 +203,15 @@ func TestPreflightGetsTheSessionAndBusSettings(t *testing.T) {
 func TestPreflightUnlistedEnvNameIsNotPassedAndIsNamed(t *testing.T) {
 	f := preflightFixture(t, "exit 1", "5s")
 	rerecipe(t, f.host.libHost, recipeWith(t, "[env]\n", "[env]\nDIRECTOR_ROLE = \"builder\"\n")+preflightTable("tool:check", "5s"))
-	f.host.checks[0].Env = []string{"DIRECTOR_ROLE"}
+	// A name that says it holds a secret is not passed, listed or not.
+	f.host.checks[0].Env = []string{"DIRECTOR_ROLE", "GITHUB_TOKEN"}
+	editBuilder(t, f.mgr, func(r *api.Role) { r.Runtime.Env = map[string]string{"GITHUB_TOKEN": scopeValue} })
 	err := tried(t, f.mgr)
-	wantRefused(t, err, "SEAT_SCOPE")
+	wantRefused(t, err, "SEAT_SCOPE", "GITHUB_TOKEN")
 	env := f.env(t)
+	if _, ok := env["GITHUB_TOKEN"]; ok {
+		t.Error("a listed secret name was passed: GITHUB_TOKEN")
+	}
 	if env["DIRECTOR_ROLE"] != "builder" {
 		t.Errorf("a listed name was not passed: DIRECTOR_ROLE = %q", env["DIRECTOR_ROLE"])
 	}
@@ -236,7 +241,10 @@ func TestPreflightSecretNeverReachesTheCommand(t *testing.T) {
 	f := preflightFixture(t, "exit 0", "5s")
 	f.mgr.Bus = preBus{}
 	f.mgr.SocketPath = "/tmp/marvel-preflight.sock"
-	names := []string{"DIRECTOR_NATS_PASS", "DIRECTOR_NATS_CREDS", "MARVEL_HEARTBEAT_TOKEN"}
+	names := []string{
+		"DIRECTOR_NATS_PASS", "DIRECTOR_NATS_CREDS", "MARVEL_HEARTBEAT_TOKEN",
+		"GITHUB_TOKEN", "DB_PASSWORD", "ACME_PASSWD", "api_secret", "Aws_Credentials", "DEPLOY_KEY", "smtp_pass", "Token",
+	}
 	f.host.checks[0].Env = names
 	editBuilder(t, f.mgr, func(r *api.Role) {
 		r.Runtime.Env = map[string]string{}

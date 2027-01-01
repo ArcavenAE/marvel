@@ -58,6 +58,10 @@ var (
 	// preflightBeforeReap is told of a check's leader after it has exited and
 	// before it is reaped. A test replaces it.
 	preflightBeforeReap = func(int) {}
+	// preflightStep is told when a check's environment and password file are
+	// made ("written") and when its command has been run ("ran"). A test
+	// replaces it.
+	preflightStep = func(string) {}
 )
 
 // StopChecks ends every pre-flight check still running, so none outlives the
@@ -161,6 +165,7 @@ func (m *Manager) preflight(c *libraryCheck, req libraryRequest, pass *passedChe
 		return preflightResult{why: fmt.Sprintf("prepare the pre-flight check: %v", err), mend: true}
 	}
 	pass.passFile = passFile
+	preflightStep("written")
 
 	limit := rec.Preflight.Timeout
 	if limit == 0 {
@@ -170,6 +175,7 @@ func (m *Manager) preflight(c *libraryCheck, req libraryRequest, pass *passedChe
 		}
 	}
 	res := m.runPreflight(c, argv, env, limit)
+	preflightStep("ran")
 	if res.why == "" {
 		return res
 	}
