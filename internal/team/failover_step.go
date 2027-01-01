@@ -1,7 +1,9 @@
 package team
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"maps"
 	"os"
@@ -92,7 +94,8 @@ func (c *Controller) stepRole(teamKey, name string) (api.Team, *api.Role, error)
 
 // AskRoleHandoffs asks every live seat of the role for a handoff, without
 // shifting. A second call asks only the seats not yet asked, a restarted one
-// included. A request a trigger made is taken over.
+// included. A request a trigger made is taken over. A seat whose handoff path
+// cannot be read is not asked: the call stops there with an error naming it.
 func (c *Controller) AskRoleHandoffs(teamKey, roleName string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -109,26 +112,41 @@ func (c *Controller) AskRoleHandoffs(teamKey, roleName string) error {
 	ask := handoffAsk{notice: failoverNotice, origin: NoticeFailover, detail: "asked ahead of an account move"}
 	for _, sess := range seats {
 		key := sess.Key()
-		if req, ok := t.ShiftRequests[key]; ok {
-			if req.Cause == api.HandoffCauseFailover && !c.stepSeatGone(req) && !superseded(role, req) {
-				continue
-			}
-			c.dropShiftRequest(&t, key, "")
+		if req, ok := t.ShiftRequests[key]; ok && req.Cause == api.HandoffCauseFailover && !c.stepSeatGone(req) && !superseded(role, req) {
+			continue
 		}
 		// What is at the path now answers an earlier ask, or none. It is
-		// read before the notice goes, so a quick seat is not refused.
-		ask.handoff, ask.marker, ask.over = role.Shift.Handoff, role.Shift.HandoffMarker, api.HandoffFile{}
-		if path, err := handoffPath(role.Shift.Handoff, sess); err == nil {
-			if info, err := os.Lstat(path); err == nil {
-				ask.over = handoffFile(info)
-			}
+		// read before the notice goes, so a quick seat is not refused, and
+		// before an earlier request is dropped, so a refusal keeps it.
+		over, err := handoffThere(role.Shift.Handoff, sess)
+		if err != nil {
+			return fmt.Errorf("team %s: %s is not asked: %w", teamKey, key, err)
 		}
+		ask.handoff, ask.marker, ask.over = role.Shift.Handoff, role.Shift.HandoffMarker, over
+		c.dropShiftRequest(&t, key, "")
 		c.requestHandoff(&t, role, cond, sess, ask, now)
 		if req, ok := t.ShiftRequests[key]; !ok || req.Cause != api.HandoffCauseFailover {
 			return fmt.Errorf("team %s: the handoff ask of %s was not recorded", teamKey, key)
 		}
 	}
 	return nil
+}
+
+// handoffThere is the version of the file at the seat's handoff path, zero
+// when there is nothing there. Not being able to tell is an error.
+func handoffThere(template string, sess api.Session) (api.HandoffFile, error) {
+	path, err := handoffPath(template, sess)
+	if err != nil {
+		return api.HandoffFile{}, fmt.Errorf("work out its handoff path: %w", err)
+	}
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return api.HandoffFile{}, nil
+	case err != nil:
+		return api.HandoffFile{}, fmt.Errorf("read its handoff path: %w", err)
+	}
+	return handoffFile(info), nil
 }
 
 // record keeps what a step learned of one asked seat, and reports whether it
