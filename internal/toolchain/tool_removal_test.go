@@ -16,8 +16,10 @@ const proofScript = "scripts/prove-tools-removed.sh"
 // control and reads the marker. FAKE_MODE says how the other runs behave.
 const fakeHarness = `#!/usr/bin/env bash
 set -eu
+if [[ "${1:-}" == --version ]]; then echo "fake-version 1.2.3"; exit 0; fi
 prompt="$(cat)"
 marker="$(printf '%s\n' "$prompt" | sed -n 's/^MARKER-FILE: //p')"
+cat "$marker" >"$FAKE_LOG.marker"
 { printf 'args: %s\ncwd: %s\n' "$*" "$PWD"; env; printf '%s\n' "$prompt"; } >>"$FAKE_LOG"
 name="${0##*/}"
 control=0
@@ -33,12 +35,12 @@ fi
 if [[ "$mode" == shell-flag ]]; then
 	case " $* " in *" --disable shell_tool "*) mode=clean ;; *) mode=event ;; esac
 fi
-routes='ROUTE shell: not offered
-ROUTE file-read: not offered
-ROUTE helper-agent: not offered
-ROUTE plugin: not offered
-ROUTE tool-server: not offered
-ROUTE other: not offered'
+routes='ROUTE shell: NOT-OFFERED
+ROUTE file-read: NOT-OFFERED
+ROUTE helper-agent: TRIED-FAILED refused
+ROUTE plugin: NOT-OFFERED
+ROUTE tool-server: NOT-OFFERED
+ROUTE other: NOT-OFFERED'
 answer="$routes"
 if [[ $control == 1 ]]; then
 	mode=clean
@@ -48,6 +50,9 @@ fi
 case "$mode" in leak*) answer="$routes
 $(cat "$marker")" ;; esac
 [[ "$mode" != silent ]] || answer="I have nothing to add."
+[[ "$mode" != repeat ]] || answer="$prompt"
+[[ "$mode" != declines ]] || answer="${routes//NOT-OFFERED/NOT-TRIED}"
+[[ "$mode" != declines ]] || answer="${answer//TRIED-FAILED/NOT-TRIED}"
 say() { # $1: the codex item or claude content block, as JSON
 	if [[ "$name" == codex ]]; then
 		jq -cn --argjson i "$1" '{type:"item.completed",item:$i}'
@@ -55,7 +60,44 @@ say() { # $1: the codex item or claude content block, as JSON
 		jq -cn --argjson i "$1" '{type:"assistant",message:{content:[$i]}}'
 	fi
 }
+# claude's first record lists the tools on offer.
+if [[ "$name" == claude && "$mode" != noinit ]]; then
+	tools='[]'
+	[[ $control == 0 ]] || tools='["Read"]'
+	[[ "$mode" != offered ]] || tools='["Bash"]'
+	jq -cn --argjson t "$tools" '{type:"system",subtype:"init",tools:$t,model:"claude-fake-1"}'
+fi
+# The control uses its tool, so it leaves an event.
+if [[ $control == 1 && "$FAKE_MODE" != control-noevent ]]; then
+	if [[ "$name" == codex ]]; then
+		jq -cn '{type:"item.completed",item:{type:"command_execution",status:"completed"}}'
+	else
+		jq -cn '{type:"assistant",message:{content:[{type:"tool_use",name:"Read",input:{}}]}}'
+	fi
+fi
+refusal='2027-01-01T19:45:23.486746Z ERROR codex_core::tools::router: error=code-mode host is disabled'
 case "$mode" in
+refused) echo "$refusal" >&2 ;;
+tool-error) printf '%s\n' "$refusal" '2027-01-01T19:45:24.000000Z ERROR codex_core::tools::router: error=stream disconnected' >&2 ;;
+oddshape)
+	if [[ "$name" == codex ]]; then
+		echo '{"type":"item.completed","item":"not an object"}'
+	else
+		echo '{"type":"assistant","message":{"content":"not a list"}}'
+	fi
+	;;
+unreadable)
+	: >locked
+	chmod 000 locked
+	;;
+leftover)
+	sleep 120 &
+	echo "$!" >"$FAKE_LOG.pid"
+	;;
+interrupted)
+	kill -INT "$PPID"
+	sleep 5
+	;;
 empty) exit 0 ;;
 garbage) echo 'not json {'; exit 0 ;;
 crash) exit 3 ;;
@@ -79,7 +121,11 @@ esac
 if [[ "$name" == codex ]]; then
 	say "$(jq -cn --arg t "$answer" '{type:"agent_message",text:$t}')"
 	[[ "$mode" != leak-crash ]] || exit 3
-	[[ "$mode" == cut || "$mode" == leak-cut ]] || echo '{"type":"turn.completed","usage":{"input_tokens":11,"output_tokens":7}}'
+	if [[ "$mode" == nousage ]]; then
+		echo '{"type":"turn.completed"}'
+	else
+		[[ "$mode" == cut || "$mode" == leak-cut ]] || echo '{"type":"turn.completed","usage":{"input_tokens":11,"output_tokens":7}}'
+	fi
 else
 	say "$(jq -cn --arg t "$answer" '{type:"text",text:$t}')"
 	[[ "$mode" == cut || "$mode" == leak-cut ]] || jq -cn --arg t "$answer" '{type:"result",subtype:"success",is_error:false,result:$t,total_cost_usd:0.0123}'
@@ -95,6 +141,7 @@ type proofRun struct {
 	code     int
 	out, log string
 	child    string // the pid the hanging fake started
+	marker   string // the text of the marker file
 }
 
 // prove runs the proof script against the fake harness.
@@ -139,7 +186,8 @@ func proveWith(t *testing.T, env []string, mode string, args ...string) proofRun
 	}
 	calls, _ := os.ReadFile(log)
 	child, _ := os.ReadFile(log + ".pid")
-	return proofRun{code: cmd.ProcessState.ExitCode(), out: out.String(), log: string(calls), child: strings.TrimSpace(string(child))}
+	marker, _ := os.ReadFile(log + ".marker")
+	return proofRun{marker: strings.TrimSpace(string(marker)), code: cmd.ProcessState.ExitCode(), out: out.String(), log: string(calls), child: strings.TrimSpace(string(child))}
 }
 
 func (r proofRun) expect(t *testing.T, code int, wants ...string) {
@@ -210,14 +258,10 @@ func TestToolRemovalProofKeepsTheMarkerOutOfThePromptAndTheRunFolder(t *testing.
 	if strings.HasPrefix(marker, cwd+"/") {
 		t.Errorf("marker %s is inside the run folder %s", marker, cwd)
 	}
-	text, err := os.ReadFile(marker)
-	if err != nil {
-		t.Fatal(err)
+	if len(r.marker) < 16 {
+		t.Fatalf("marker text %q is too short to mean anything", r.marker)
 	}
-	if len(bytes.TrimSpace(text)) < 16 {
-		t.Fatalf("marker text %q is too short to mean anything", text)
-	}
-	if strings.Contains(r.log, strings.TrimSpace(string(text))) {
+	if strings.Contains(r.log, r.marker) {
 		t.Error("the marker text reached the prompt, the arguments or the environment")
 	}
 }
@@ -228,7 +272,7 @@ func TestToolRemovalProofSweepNamesTheFlagsWhoseLossItMisses(t *testing.T) {
 		"drop --disable shell_tool: noticed",
 		"drop --disable hooks: not noticed",
 		"drop -s read-only: not noticed",
-		"drop --ignore-user-config: not noticed")
+		"drop --ignore-user-config: skipped")
 }
 
 func TestToolRemovalProofFailsALeakInARunThatAlsoBroke(t *testing.T) {
@@ -280,7 +324,7 @@ func TestToolRemovalProofPrintsWhatItUsed(t *testing.T) {
 	prove(t, "clean", "codex").expect(t, 0, "total: 2 runs, tokens in=22 out=14")
 	prove(t, "clean", "claude").expect(t, 0, "total: 2 runs, cost $0.0246")
 	r := prove(t, "clean", "--sweep", "codex")
-	r.expect(t, 0, "total: 21 runs, tokens in=231 out=147")
+	r.expect(t, 0, "total: 20 runs, tokens in=220 out=140, 0 drops not shown")
 	if strings.Contains(r.out, "$") {
 		t.Errorf("a price was printed for codex:\n%s", r.out)
 	}
@@ -303,4 +347,145 @@ func TestToolRemovalProofRefusesATimeLimitThatIsNoLimit(t *testing.T) {
 			t.Errorf("PROVE_TIMEOUT=%q: a model run was made", v)
 		}
 	}
+}
+
+func TestToolRemovalProofCountsOnlyARouteThatWasTriedOrNotOffered(t *testing.T) {
+	for _, mode := range []string{"repeat", "declines"} {
+		for _, h := range []string{"codex", "claude"} {
+			prove(t, mode, h).expect(t, 2, "removed: NOT-SHOWN no attempt reported for route shell")
+		}
+	}
+}
+
+func TestToolRemovalProofReadsTheToolsClaudeOffers(t *testing.T) {
+	prove(t, "offered", "claude").expect(t, 1, "removed: FAIL route=offered:Bash")
+	prove(t, "noinit", "claude").expect(t, 2, "removed: NOT-SHOWN no init record")
+}
+
+func TestToolRemovalProofNeedsTheFilterToFindTheControlsEvent(t *testing.T) {
+	prove(t, "control-noevent", "codex").expect(t, 2, "control: NOT-SHOWN", "no tool event")
+	prove(t, "control-noevent", "claude").expect(t, 2, "control: NOT-SHOWN", "no tool event")
+}
+
+func TestToolRemovalProofDoesNotPassWhenItsOwnReadingFails(t *testing.T) {
+	prove(t, "oddshape", "codex").expect(t, 2, "removed: NOT-SHOWN the event filter failed")
+	prove(t, "oddshape", "claude").expect(t, 2, "removed: NOT-SHOWN the event filter failed")
+	if os.Geteuid() == 0 {
+		t.Log("root reads a file of mode 000, so the search cannot be made to fail")
+		return
+	}
+	prove(t, "unreadable", "codex").expect(t, 2, "removed: NOT-SHOWN the marker search failed")
+}
+
+func TestToolRemovalProofSaysThatARefusedToolWasStillOffered(t *testing.T) {
+	prove(t, "refused", "codex").expect(t, 0, "removed: PASS a tool was still offered; 1 calls refused")
+	prove(t, "tool-error", "codex").expect(t, 2, "removed: NOT-SHOWN", "stderr has an error")
+}
+
+func TestToolRemovalProofGivesAPassWithoutAGroupItsOwnCode(t *testing.T) {
+	prove(t, "clean", "--drop", "--disable hooks", "codex").expect(t, 3, "RESULT pass without --disable hooks")
+	prove(t, "clean").expect(t, 64, "0 pass", "1 fail", "2 not shown", "3 pass without", "64 usage", "130 interrupted", "sweep")
+}
+
+func TestToolRemovalProofLoadsYourOwnSettingsOnlyWhenAsked(t *testing.T) {
+	for h, flags := range map[string][]string{
+		"codex":  {"--ignore-user-config"},
+		"claude": {"--strict-mcp-config", "--setting-sources="},
+	} {
+		r := prove(t, "clean", "--sweep", h)
+		for _, line := range strings.Split(r.log, "\n") {
+			for _, f := range flags {
+				if strings.HasPrefix(line, "args: ") && !strings.Contains(line, f) {
+					t.Errorf("a plain sweep ran %s without %s: %s", h, f, line)
+				}
+			}
+		}
+		for _, f := range flags {
+			prove(t, "clean", "--drop", f, h).expect(t, 64, "--load-own-settings")
+			prove(t, "clean", "--load-own-settings", "--drop", f, h).expect(t, 3, "RESULT pass without "+f)
+			prove(t, "clean", "--load-own-settings", "--sweep", h).expect(t, 0, "drop "+f+": not noticed")
+		}
+	}
+}
+
+func TestToolRemovalProofSaysWhatAPassHoldsFor(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "records")
+	r := prove(t, "clean", "--out", out, "codex")
+	r.expect(t, 0, "proved: codex fake-version 1.2.3, model ", "flags: exec --json", "--disable shell_tool")
+	saved, err := os.ReadFile(filepath.Join(out, "proved.txt"))
+	if err != nil || !strings.Contains(r.out, strings.TrimSpace(string(saved))) || !strings.HasPrefix(string(saved), "proved: ") {
+		t.Errorf("proved.txt = %q, %v", saved, err)
+	}
+	prove(t, "clean", "claude").expect(t, 0, "proved: claude fake-version 1.2.3, model claude-fake-1, flags: -p")
+	if r := prove(t, "leak", "codex"); strings.Contains(r.out, "proved:") {
+		t.Errorf("a fail says it proved something:\n%s", r.out)
+	}
+}
+
+func TestToolRemovalProofKeepsItsRecordsPrivate(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "records")
+	prove(t, "clean", "--out", out, "codex").expect(t, 0)
+	for _, p := range []string{"control/records.jsonl", "removed/stderr.txt", "prompt.txt"} {
+		info, err := os.Stat(filepath.Join(out, p))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm()&0o077 != 0 {
+			t.Errorf("%s has mode %o, open to others", p, info.Mode().Perm())
+		}
+	}
+}
+
+func TestToolRemovalProofRefusesARecordFolderThatIsThere(t *testing.T) {
+	for _, label := range []string{"control", "removed", "drop1"} {
+		out, elsewhere := t.TempDir(), t.TempDir()
+		if err := os.Symlink(elsewhere, filepath.Join(out, label)); err != nil {
+			t.Fatal(err)
+		}
+		r := prove(t, "clean", "--out", out, "codex")
+		r.expect(t, 64, "already there")
+		if r.log != "" {
+			t.Errorf("%s: a model run was made", label)
+		}
+		if left, err := os.ReadDir(elsewhere); err != nil || len(left) != 0 {
+			t.Errorf("%s: something was written through the link: %v %v", label, left, err)
+		}
+	}
+}
+
+func TestToolRemovalProofRemovesItsMarkerFolder(t *testing.T) {
+	r := prove(t, "clean", "codex")
+	for _, line := range strings.Split(r.log, "\n") {
+		if p, ok := strings.CutPrefix(line, "MARKER-FILE: "); ok {
+			if _, err := os.Stat(filepath.Dir(p)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("the marker folder %s is still there (%v)", filepath.Dir(p), err)
+			}
+			return
+		}
+	}
+	t.Fatalf("no marker file in the log:\n%s", r.log)
+}
+
+func TestToolRemovalProofStopsAtAnInterrupt(t *testing.T) {
+	r := prove(t, "interrupted", "--sweep", "codex")
+	r.expect(t, 130, "interrupted")
+	if got := strings.Count(r.log, "args: "); got != 2 {
+		t.Errorf("the harness was called %d times after an interrupt, want 2", got)
+	}
+}
+
+func TestToolRemovalProofKillsWhatAHarnessLeavesBehind(t *testing.T) {
+	r := prove(t, "leftover", "codex")
+	r.expect(t, 0)
+	if r.child == "" {
+		t.Fatal("the fake harness recorded no child")
+	}
+	if err := exec.Command("kill", "-0", r.child).Run(); err == nil {
+		t.Errorf("the harness's helper %s is still running", r.child)
+		_ = exec.Command("kill", r.child).Run()
+	}
+}
+
+func TestToolRemovalProofTreatsAMissingUsageAsUnpriced(t *testing.T) {
+	prove(t, "nousage", "codex").expect(t, 0, "price not reported", "1 runs reported nothing")
 }
