@@ -252,6 +252,7 @@ type Manager struct {
 	imu       sync.Mutex
 	instances map[string]*runtime.TmuxInstance
 	drains    map[string]*usageDrain
+	uncarried uncarriedCounts
 
 	// killPane kills a pane that has no instance (an adopted session). It
 	// is the driver's KillPane; a field so a test can make the kill fail
@@ -3046,6 +3047,7 @@ func (m *Manager) attachInstance(sess *api.Session, inst *runtime.TmuxInstance) 
 		Team:      sess.Team,
 		Role:      sess.Role,
 		Session:   sess.Key(),
+		Born:      sess.CreatedAt,
 	}
 	uc := usage.Coords{
 		AgentID:   sess.Key(),
@@ -3069,7 +3071,7 @@ func (m *Manager) attachInstance(sess *api.Session, inst *runtime.TmuxInstance) 
 		for ev := range inst.Events() {
 			drain.note(ev)
 			drain.observe(m.Usage, uc, ev)
-			events.Emit(m.Events, bridgeEvent(c, ev))
+			m.forwardStreamEvent(c, ev)
 		}
 	}()
 }

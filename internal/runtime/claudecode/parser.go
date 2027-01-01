@@ -81,7 +81,8 @@ func NewParserWithSeq(cfg Config, seq *events.SeqAssigner) *Parser {
 // lines emit an error{kind:"parse"} event (with the raw line captured)
 // and parsing continues — a single bad line does not poison the stream.
 // Unknown vendor event types emit error{kind:"unmapped"} with the raw
-// vendor JSON preserved, never dropped.
+// vendor JSON preserved, never dropped. What the event ring does with the
+// kinds marvel already knows about is events.Uncarried's list.
 //
 // ctx cancellation is polled between lines; a cancelled context ends
 // the loop and returns ctx.Err().

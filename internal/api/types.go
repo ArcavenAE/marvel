@@ -326,6 +326,9 @@ type Session struct {
 	// means a record written before this field existed, which is never
 	// guessed at.
 	SettingSourcesDelivery string `toml:"setting_sources_delivery,omitempty"`
+	// UncarriedEvents counts the listed vendor kinds read from this session's
+	// stream and kept out of the event ring. Set by describe, never stored.
+	UncarriedEvents map[string]int `json:"uncarried_events,omitempty" toml:"-"`
 	// FirstPromptSha256 and SystemPromptSha256 are the hex sha256 of the first
 	// message and of the --append-system-prompt text this launch passed, the
 	// same values marvel stamps into the harness's telemetry as
