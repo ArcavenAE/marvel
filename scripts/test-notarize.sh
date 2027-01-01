@@ -106,5 +106,29 @@ done
 
 check "every notarizing step was found" "$steps" "${EXPECTED_STEPS:-2}"
 
+# The release job in ci.yml runs when signing succeeded, or when it was skipped
+# because signing is switched off. A failed signing job publishes nothing.
+cond="$(yq -r '.jobs.release.if' "$root/.github/workflows/ci.yml" | tr '\n' ' ')"
+releases() { # releases <build result> <sign result> <SIGNING_ENABLED> [event]: 1 or 0
+  python3 -I -c '
+import re, sys
+e, build, sign, enabled, event = sys.argv[1:6]
+e = e.replace("!cancelled()", "True").replace("github.event_name", repr(event))
+e = e.replace("needs.build-binaries.result", repr(build)).replace("needs.sign-and-notarize.result", repr(sign))
+e = e.replace("vars.SIGNING_ENABLED", repr(enabled)).replace("&&", " and ").replace("||", " or ")
+if not re.fullmatch(r"(\s|True|False|and|or|\(|\)|==|!=|\x27[\w-]*\x27)*", e):
+    sys.exit("refused expression: " + e)
+print(1 if eval(e, {"__builtins__": {}}, {}) else 0)
+' "$cond" "$1" "$2" "$3" "${4:-push}"
+}
+check "release: signing succeeded" "$(releases success success true push)" 1
+check "release: signing switched off" "$(releases success skipped '' push)" 1
+check "release: signing set to false" "$(releases success skipped false push)" 1
+check "release: signing failed" "$(releases success failure true push)" 0
+check "release: signing cancelled" "$(releases success cancelled true push)" 0
+check "release: signing skipped while switched on" "$(releases success skipped true push)" 0
+check "release: build failed" "$(releases failure skipped true push)" 0
+check "release: not a push" "$(releases success success true pull_request)" 0
+
 [[ "$fails" -eq 0 ]] || { echo "$fails check(s) failed" >&2; exit 1; }
 echo "all notarize checks passed"
