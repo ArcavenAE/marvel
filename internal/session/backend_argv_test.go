@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ import (
 
 // launchStandIn starts one interactive seat whose harness is a stand-in that
 // writes its arguments down, and returns them. err is what Create answered.
-func launchStandIn(t *testing.T, ws, harness, backend string, feed string) (m *Manager, sess *api.Session, args []string, err error) {
+func launchStandIn(t *testing.T, ws, harness, backend string, feed string, own ...string) (m *Manager, sess *api.Session, args []string, err error) {
 	t.Helper()
 	skipIfNoTmux(t)
 	dir := t.TempDir()
@@ -36,7 +37,7 @@ func launchStandIn(t *testing.T, ws, harness, backend string, feed string) (m *M
 	m.ProjectionDir = filepath.Join(dir, "projection")
 	t.Cleanup(func() { _ = m.CleanupWorkspace(ws) })
 
-	rt := api.Runtime{Name: harness, Command: stand, Backend: backend, ContextFeed: feed}
+	rt := api.Runtime{Name: harness, Command: stand, Args: own, Backend: backend, ContextFeed: feed}
 	if cerr := store.CreateWorkspace(&api.Workspace{Name: ws}); cerr != nil {
 		t.Fatalf("create workspace: %v", cerr)
 	}
@@ -74,9 +75,9 @@ func settingsPassed(args []string) []string {
 	return files
 }
 
-// A role with a non-default backend either starts with that backend in the one
-// --settings file its harness keeps, or is not started.
-func TestBackendRoleStartsWithItsSettingsOrIsRefused(t *testing.T) {
+// A claude or forestage role with a non-default backend starts with that
+// backend in the one --settings file its harness keeps.
+func TestBackendRoleStartsWithItsSettings(t *testing.T) {
 	tests := []struct {
 		name    string
 		ws      string
@@ -91,10 +92,7 @@ func TestBackendRoleStartsWithItsSettingsOrIsRefused(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m, sess, args, err := launchStandIn(t, tc.ws, tc.harness, "bedrock", tc.feed)
 			if err != nil {
-				if !strings.Contains(err.Error(), "backend") {
-					t.Fatalf("create failed for another reason: %v", err)
-				}
-				return
+				t.Fatalf("create: %v", err)
 			}
 			files := settingsPassed(args)
 			if len(files) != 1 {
@@ -122,6 +120,85 @@ func TestBackendRoleStartsWithItsSettingsOrIsRefused(t *testing.T) {
 				t.Errorf("the settings passed lost the statusline feed: %s", raw)
 			}
 		})
+	}
+}
+
+// An adapter with no settings surface cannot be given the backend, so the
+// seat is not started.
+func TestBackendRoleWithNoSettingsSurfaceIsRefused(t *testing.T) {
+	_, _, args, err := launchStandIn(t, "test-backend-generic", "otherharness", "bedrock", "")
+	if err == nil || !strings.Contains(err.Error(), "backend") {
+		t.Fatalf("create = %v with args %q, want a refusal that names the backend", err, args)
+	}
+}
+
+// claude keeps one --settings, so a role that passes its own beside a backend
+// is refused.
+func TestBackendRoleWithItsOwnSettingsIsRefused(t *testing.T) {
+	for i, own := range [][]string{{"--settings", "/nonexistent.json"}, {"--settings=/nonexistent.json"}} {
+		ws := fmt.Sprintf("test-backend-own-%d", i)
+		_, _, args, err := launchStandIn(t, ws, "claude", "bedrock", "", own...)
+		if err == nil || !strings.Contains(err.Error(), "--settings") {
+			t.Errorf("create = %v with args %q, want a refusal that names --settings", err, args)
+		}
+	}
+}
+
+// A re-projection writes the file again, backend included.
+func TestReprojectKeepsTheBackend(t *testing.T) {
+	m, _, args, err := launchStandIn(t, "test-backend-reproject", "claude", "bedrock", api.ContextFeedStatusline)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	files := settingsPassed(args)
+	if len(files) != 1 {
+		t.Fatalf("--settings passed %d times, want once: %q", len(files), args)
+	}
+	if werr := os.WriteFile(files[0], []byte("{}"), 0o600); werr != nil {
+		t.Fatalf("empty the file: %v", werr)
+	}
+	m.Reproject()
+	raw, rerr := os.ReadFile(files[0])
+	if rerr != nil {
+		t.Fatalf("read: %v", rerr)
+	}
+	if !strings.Contains(string(raw), `"CLAUDE_CODE_USE_BEDROCK": "1"`) && !strings.Contains(string(raw), `"CLAUDE_CODE_USE_BEDROCK":"1"`) {
+		t.Errorf("the re-projected file lost the backend: %s", raw)
+	}
+}
+
+// A seat recorded with a file it was never passed is not ok.
+func TestVerifyReportsAFileThatWasNotPassed(t *testing.T) {
+	m := &Manager{BackendOverlayDir: t.TempDir(), ProjectionDir: t.TempDir()}
+	sess := newBackendTestSession("bedrock", nil)
+	if _, err := m.applyBackendOverlay(sess, &launchPlan{env: map[string]string{}}); err != nil {
+		t.Fatalf("overlay: %v", err)
+	}
+	sess.BackendIntended, sess.BackendResolved = api.BackendBedrock, api.BackendBedrock
+	if v := m.VerifyBackend(*sess); v.OK {
+		t.Errorf("verify = ok for a file no harness was passed: %+v", v)
+	}
+}
+
+// A default backend changes nothing in the arguments. Holds before and after.
+func TestDefaultBackendArgumentsAreUnchanged(t *testing.T) {
+	for i, backend := range []string{"", "default"} {
+		ws := fmt.Sprintf("test-backend-default-%d", i)
+		_, _, args, err := launchStandIn(t, ws, "claude", backend, "")
+		if err != nil {
+			t.Fatalf("create: %v", err)
+		}
+		want := []string{
+			"--session-id", "", "--append-system-prompt",
+			"You are squad-worker-g1-0 (role: worker, team: squad, workspace: " + ws + ").",
+			"--setting-sources", "user,project,local",
+		}
+		if len(args) == len(want) {
+			want[1] = args[1]
+		}
+		if !slices.Equal(args, want) {
+			t.Errorf("backend %q: args = %q, want %q", backend, args, want)
+		}
 	}
 }
 
