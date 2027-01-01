@@ -9,6 +9,7 @@ import (
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/config"
+	"github.com/arcavenae/marvel/internal/daemonrpc"
 )
 
 // teamDescription is describe team's result: the stored team, with its
@@ -250,7 +251,7 @@ func (d *Daemon) joinScheduleStatus(t api.Team, role api.Role) (scheduleDescript
 // reboot: held, or roles withheld at boot, and the resume-on-boot setting. A
 // converging team with nothing withheld and the setting on gets none.
 func (d *Daemon) postureConditions(t api.Team) []roleCondition {
-	lift := "`marvel converge " + t.Key() + "`"
+	lift := d.liftCommand(t)
 	var out []roleCondition
 	held := t.Posture() == api.PostureHold
 	if held {
@@ -260,7 +261,7 @@ func (d *Daemon) postureConditions(t api.Team) []roleCondition {
 		}
 		out = append(out, roleCondition{
 			Type: "Held", Status: "True", Since: t.PostureSetAt,
-			Message: "the team does not converge, " + postureSetter(t.PostureSource) + ", " + since + "; " + lift + " lifts it",
+			Message: "with no live seat, nothing starts; " + postureSetter(t.PostureSource) + ", " + since + "; " + lift + " lifts it",
 		})
 	}
 	for _, role := range t.BootWithheld {
@@ -274,6 +275,22 @@ func (d *Daemon) postureConditions(t api.Team) []roleCondition {
 		out = append(out, resume)
 	}
 	return out
+}
+
+// liftCommand is what an operator runs to end a team's hold or release its
+// withheld roles. Converge refuses a hibernated team, which takes wake. A
+// daemon that started suspended refuses both until resume, and this asks the
+// same state the refusal does.
+func (d *Daemon) liftCommand(t api.Team) string {
+	verb, method := "converge", daemonrpc.MethodConverge
+	if t.Hibernate != nil && t.Hibernate.State == api.HibernateHibernated {
+		verb, method = "wake", daemonrpc.MethodTeamWake
+	}
+	lift := "`marvel " + verb + " " + t.Key() + "`"
+	if d.suspendHeld.Load() && !startingAllows(daemonrpc.Request{Method: method}) {
+		lift = "`marvel resume`, then " + lift
+	}
+	return lift
 }
 
 // postureSetter names the writer of a posture. A value it does not know is not
@@ -313,19 +330,24 @@ func resumeOnBootCondition(t api.Team, cluster *config.Cluster) roleCondition {
 		}
 	}
 	status := "True"
-	if len(stay) > 0 || (len(t.Roles) == 0 && !teamOn) {
+	if len(stay) > 0 || len(t.Roles) == 0 {
 		status = "False"
 	}
 	msg := onOff(teamOn) + ", from " + from
 	if (teamOn && len(stay) > 0) || (!teamOn && len(resume) > 0) {
 		if len(resume) > 0 {
-			msg += "; resumes: " + strings.Join(resume, ", ")
+			msg += "; on for: " + strings.Join(resume, ", ")
 		}
 		if len(stay) > 0 {
-			msg += "; does not resume: " + strings.Join(stay, ", ")
+			msg += "; off for: " + strings.Join(stay, ", ")
 		}
 	}
-	return roleCondition{Type: "ResumeOnBoot", Status: status, Message: msg + "; applies at the next boot"}
+	if len(t.Roles) == 0 {
+		msg += "; no roles, so nothing resumes"
+	}
+	msg += "; this is the setting only: a team held by an operator, hibernated or not recently running stays held" +
+		"; the cluster value is the one read at daemon start"
+	return roleCondition{Type: "ResumeOnBoot", Status: status, Message: msg}
 }
 
 func onOff(on bool) string {
