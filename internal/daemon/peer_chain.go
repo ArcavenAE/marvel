@@ -28,6 +28,7 @@ type peerTrace struct {
 	chain       []procInfo
 	claim       string // the caller's MARVEL_SESSION: what it says, never trusted
 	claimUnread bool   // the environment could not be read, so claim says nothing
+	claimEmpty  bool   // it was unread because it held nothing
 	why         string
 }
 
@@ -47,8 +48,9 @@ type peerProbe struct {
 var probe = peerProbe{
 	pid:    peerPID,
 	proc:   readProc,
-	marker: procargs.ReadMarker,
+	marker: procargs.ReadMarkerStrict,
 	line:   writeRecordLine,
+	now:    startClockNow,
 }
 
 // peerPID is the pid the kernel holds for the other end of a unix socket.
@@ -74,13 +76,16 @@ func peerPID(conn net.Conn) (int, error) {
 
 // tracePeer reads the caller's chain once, at accept. It runs before the
 // request is read, outside the request's recovery, so it holds its own: a
-// fault here leaves the caller unknown and the request served.
+// fault here leaves the caller unknown and the request served. Its reads have
+// no time limit: they are kernel reads of one process each.
 func tracePeer(conn net.Conn) (t peerTrace) {
 	defer func() {
 		if r := recover(); r != nil {
 			t = peerTrace{why: "reader panicked"}
 		}
 	}()
+	// Read before any process: one that started after this is not the caller.
+	accepted := probe.now()
 	pid, err := probe.pid(conn)
 	if err != nil {
 		return peerTrace{why: "peer pid unreadable"}
@@ -90,6 +95,10 @@ func tracePeer(conn net.Conn) (t peerTrace) {
 		p, err := probe.proc(next)
 		if err != nil {
 			t.why = "process unreadable"
+			break
+		}
+		if len(t.chain) == 0 && p.mark > accepted {
+			t.why = "caller started after the connection"
 			break
 		}
 		// A parent that started after its child is a pid used again.
@@ -116,6 +125,7 @@ func tracePeer(conn net.Conn) (t peerTrace) {
 		m, err := probe.marker(pid)
 		if err != nil {
 			t.claimUnread = true
+			t.claimEmpty = errors.Is(err, procargs.ErrEnvEmpty)
 		}
 		t.claim = m.Session
 	}

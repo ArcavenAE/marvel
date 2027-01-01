@@ -1,8 +1,10 @@
 package session
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -202,7 +204,7 @@ func TestAFinishedSessionGetsNoSecretFilesBack(t *testing.T) {
 }
 
 // adoptDriver is a tmux with one marvel workspace session and the given panes.
-// Nothing else is reached by an adopt pass over a recorded pane.
+// An adopt pass over a recorded pane also reads the pane's pid again.
 type adoptDriver struct {
 	TmuxDriver
 	panes []tmux.PaneInfo
@@ -211,6 +213,15 @@ type adoptDriver struct {
 func (adoptDriver) ListSessions() ([]string, error) { return []string{"marvel-acme"}, nil }
 
 func (d adoptDriver) ListPanes(string) ([]tmux.PaneInfo, error) { return d.panes, nil }
+
+func (d adoptDriver) PanePID(id string) (int, error) {
+	for _, p := range d.panes {
+		if p.ID == id {
+			return strconv.Atoi(p.PID)
+		}
+	}
+	return 0, fmt.Errorf("no pane %s", id)
+}
 
 // switchingBus names the team user until the role user is confirmed, then the
 // role user, as bus.Manager.Credential does; PasswordFor answers for either.

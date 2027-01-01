@@ -124,7 +124,7 @@ func init() {
 			Starting: true,
 		},
 		daemonrpc.MethodCapture: {
-			Record: recordNo,
+			Record: recordYes,
 			Handle: func(d *Daemon, p json.RawMessage, _ caller) daemonrpc.Response { return d.handleCapture(p) },
 		},
 		daemonrpc.MethodConverge: {
@@ -243,7 +243,7 @@ func init() {
 		// file.get reads one regular file from the owner's jail, under the same
 		// policy and the same scopes as file.put.
 		daemonrpc.MethodFileGet: {
-			Record:  recordNo,
+			Record:  recordYes,
 			Handle:  func(d *Daemon, p json.RawMessage, c caller) daemonrpc.Response { return d.handleFileGet(p, c) },
 			FileKey: true,
 		},
@@ -257,7 +257,7 @@ func init() {
 			Handle: func(d *Daemon, p json.RawMessage, c caller) daemonrpc.Response { return d.handleInjectAs(p, c) },
 		},
 		daemonrpc.MethodLogs: {
-			Record:   recordNo,
+			Record:   recordYes,
 			Handle:   func(d *Daemon, p json.RawMessage, _ caller) daemonrpc.Response { return d.handleLogs(p) },
 			Starting: true,
 		},

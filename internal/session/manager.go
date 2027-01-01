@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/childproof"
 	"github.com/arcavenae/marvel/internal/events"
 	"github.com/arcavenae/marvel/internal/paths"
 	"github.com/arcavenae/marvel/internal/runtime"
@@ -1409,7 +1410,7 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 			// property this whole path exists to preserve.
 			if sessKey, ok := recordedByPane[p.ID]; ok {
 				adopted++
-				m.recordPanePID(sessKey, p.PID)
+				m.recordPanePID(sessKey, p.ID, p.PID)
 				if rec, gerr := m.store.GetSession(sessKey); gerr == nil {
 					m.restoreSecretFilesFor(rec)
 				}
@@ -1555,13 +1556,18 @@ func (m *Manager) actorID() string {
 // ListPanes already carries it; before this it was parsed and dropped,
 // which left Session.PID zero for every session marvel adopted across a
 // daemon restart and the process sampler with nothing to walk.
-func (m *Manager) recordPanePID(sessKey, panePID string) {
+func (m *Manager) recordPanePID(sessKey, paneID, panePID string) {
 	pid, err := strconv.Atoi(strings.TrimSpace(panePID))
-	if err != nil || pid <= 0 {
-		return
+	read := err == nil && pid > 0
+	start := ""
+	if read {
+		start = m.startBeside(paneID, pid)
 	}
 	if err := m.store.UpdateSession(sessKey, func(live *api.Session) error {
-		live.PID = pid
+		if read {
+			live.PID = pid
+		}
+		live.PanePIDStart = start
 		return nil
 	}); err != nil {
 		log.Printf("AdoptOrKill: record pid %d for %s: %v", pid, sessKey, err)
@@ -1921,6 +1927,10 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	if perr != nil {
 		log.Printf("session %s: pane pid unavailable: %v", sess.Key(), perr)
 	}
+	sess.PanePIDStart = ""
+	if perr == nil {
+		sess.PanePIDStart = m.startBeside(paneID, pid)
+	}
 
 	// Commit PaneID + PID + State=Running to the live session under the
 	// store lock. Also update the caller's *api.Session so returning
@@ -1953,7 +1963,23 @@ func (m *Manager) paneStart(pid int) (string, error) {
 	if m.startOf != nil {
 		return m.startOf(pid)
 	}
-	return "", nil
+	// Identify reports the start even where it cannot read the rest.
+	id, err := childproof.New().Identify(pid)
+	if id.Start != "" {
+		return id.Start, nil
+	}
+	return "", err
+}
+
+// startBeside is the start to save with a pane's pid, and empty where it was
+// not read or the pane's pid changed around the read.
+func (m *Manager) startBeside(paneID string, pid int) string {
+	start, err := m.paneStart(pid)
+	again, againErr := m.driver.PanePID(paneID)
+	if err != nil || againErr != nil || again != pid {
+		return ""
+	}
+	return start
 }
 
 // commitLaunchRecord copies what a launch settled onto the stored session.
@@ -1963,6 +1989,7 @@ func commitLaunchRecord(live, sess *api.Session, paneID string, pid int) {
 	live.PaneID = paneID
 	live.Library = sess.Library
 	live.PID = pid
+	live.PanePIDStart = sess.PanePIDStart
 	live.State = api.SessionRunning
 	live.BackendRedirection = sess.BackendRedirection
 	live.BackendIntended = sess.BackendIntended
@@ -3600,6 +3627,7 @@ func (m *Manager) ReapDead() []ReapedSession {
 			if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
 				live.State = api.SessionSucceeded
 				live.PaneID = ""
+				live.PanePIDStart = ""
 				live.ExitStatus = st.ExitStatus
 				// No process, no liveness verdict: a finished job is
 				// neither healthy nor unhealthy, and the restart path keys
@@ -3630,6 +3658,7 @@ func (m *Manager) ReapDead() []ReapedSession {
 			if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
 				live.State = api.SessionFailed
 				live.PaneID = ""
+				live.PanePIDStart = ""
 				live.ExitStatus = st.ExitStatus
 				// Not unhealthy: the restart path keys on HealthUnhealthy, and
 				// a relaunch only repeats the refusal (ADR-010 Amendment 2).
@@ -3661,6 +3690,7 @@ func (m *Manager) ReapDead() []ReapedSession {
 		if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
 			live.State = api.SessionCrashed
 			live.PaneID = ""
+			live.PanePIDStart = ""
 			live.ExitStatus = st.ExitStatus
 			// The absence of the pane IS the process-alive verdict
 			// (the health path defers to this one for that check), so

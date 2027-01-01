@@ -10,8 +10,10 @@ import (
 )
 
 // The caller record: one daemon log line, written before the handler runs, for
-// each local or tunnelled call of a method that changes state or returns a
-// secret or a message body. It refuses nothing and stores nothing.
+// each local or tunnelled call that reaches a handler whose method table row
+// says recordYes. Those are the methods that change state, except heartbeat,
+// bus.beat and account.limits, and six that only read: broker.token,
+// credential.reveal, bus.audit, capture, logs and file.get. It refuses nothing.
 
 // recordDecision is a method's answer to "is a call written to the log". The
 // zero value is no answer, which the table test refuses.
@@ -23,7 +25,8 @@ const (
 	recordNo
 )
 
-// The classes of caller. "outside" means no pane, no daemon and no marker were
+// The classes of caller. A pane or the daemon is looked for at the caller and
+// at each parent of it. "outside" means no pane, no daemon and no marker were
 // found on a whole chain. It does not say who the caller is.
 const (
 	classSeat        = "seat"
@@ -66,33 +69,56 @@ func (d *Daemon) callerFields(c caller) string {
 	if !c.local {
 		return "class=" + classTunnel + " key=" + safeValue(c.fingerprint)
 	}
-	panes := map[int]string{}
+	// A pid can be used again, so a row may be stale and hold the same pid as
+	// a live one. noPID holds the names of sessions that cannot be matched.
+	type pane struct{ key, start string }
+	panes, noPID := map[int][]pane{}, map[string]bool{}
 	for _, s := range d.store.ListSessions() {
-		if s.PaneID != "" && s.PID > 1 {
-			panes[s.PID] = s.Key()
+		switch {
+		case s.PID <= 1:
+			noPID[s.Name] = true
+		case s.PaneID != "":
+			panes[s.PID] = append(panes[s.PID], pane{s.Key(), s.PanePIDStart})
 		}
 	}
 	t := c.peer
+	unknown := func(reason string) string {
+		claim := ""
+		if t.claim != "" {
+			claim = " claim=" + safeValue(t.claim)
+		}
+		return fmt.Sprintf("class=%s reason=%q%s%s", classUnknown, reason, claim, processFields(t.chain))
+	}
+	// A daemon that is pid 1, as in a container, is on every whole chain, so
+	// every caller below no pane is its child.
 	self := os.Getpid()
 	for _, p := range t.chain {
 		if p.pid == self {
 			return "class=" + classDaemonChild + processFields(t.chain)
 		}
-		if key, ok := panes[p.pid]; ok {
-			return fmt.Sprintf("class=%s session=%s pane_pid=%d pane_start=%s%s",
-				classSeat, safeValue(key), p.pid, stamp(p.start), processFields(t.chain))
+		rows, ok := panes[p.pid]
+		if !ok {
+			continue
 		}
-	}
-	unknown := func(reason string) string {
-		return fmt.Sprintf("class=%s reason=%q%s", classUnknown, reason, processFields(t.chain))
+		for _, r := range rows {
+			if r.start != "" && r.start == p.started {
+				return fmt.Sprintf("class=%s session=%s pane_pid=%d pane_start=%s%s",
+					classSeat, safeValue(r.key), p.pid, stamp(p.start), processFields(t.chain))
+			}
+		}
+		return unknown("a pane's process is not the one recorded")
 	}
 	switch {
 	case t.why != "":
 		return unknown(t.why)
 	case len(t.chain) == 0:
 		return unknown("caller not read")
+	case t.claimEmpty:
+		return unknown("environment empty")
 	case t.claimUnread:
 		return unknown("marker unreadable")
+	case t.claim != "" && noPID[t.claim]:
+		return unknown("a session's pane pid is not recorded")
 	case t.claim != "":
 		return "class=" + classDetached + " claim=" + safeValue(t.claim) + processFields(t.chain)
 	}

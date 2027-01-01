@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/arcavenae/marvel/internal/childproof"
 )
 
 // socketPeerPID reads the peer's pid with SO_PEERCRED, fixed when the
@@ -26,6 +28,16 @@ func socketPeerPID(fd int) (int, error) {
 
 // clockTicks is USER_HZ, the unit of the start time in /proc/<pid>/stat.
 const clockTicks = 100
+
+// startClockNow is now on the clock stat start times count on, time since boot.
+// A failed read gives zero, which leaves every caller unknown.
+func startClockNow() time.Duration {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &ts); err != nil {
+		return 0
+	}
+	return time.Duration(ts.Nano())
+}
 
 // ptsMajor is the first of the eight device majors of /dev/pts.
 const ptsMajor, ptsMajors = 136, 8
@@ -66,7 +78,16 @@ func readProc(pid int) (procInfo, error) {
 	if err != nil {
 		return procInfo{}, err
 	}
-	p := procInfo{pid: pid, ppid: ppid, start: booted.Add(time.Duration(ticks) * tick)}
+	bootID, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return procInfo{}, err
+	}
+	since := time.Duration(ticks) * tick
+	p := procInfo{
+		pid: pid, ppid: ppid, start: booted.Add(since),
+		started: childproof.LinuxStart(string(bootID), uint64(ticks)),
+		mark:    since,
+	}
 	if dev != 0 {
 		major, minor := unix.Major(uint64(dev)), unix.Minor(uint64(dev))
 		if major >= ptsMajor && major < ptsMajor+ptsMajors {
@@ -78,7 +99,7 @@ func readProc(pid int) (procInfo, error) {
 	return p, nil
 }
 
-// bootClock holds one reading of the boot time. The kernel derives btime from
+// bootClock holds one reading of the boot time for one run of the daemon. The kernel derives btime from
 // the realtime clock, so it moves when that clock is stepped. Two readings
 // would give a parent and child started close together different bases, and
 // could put the parent after the child. A failed read is not kept.
