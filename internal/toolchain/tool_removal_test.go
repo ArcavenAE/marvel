@@ -291,3 +291,14 @@ func TestToolRemovalProofStopsAtItsRunLimit(t *testing.T) {
 		t.Errorf("the harness was called %d times, want 3", got)
 	}
 }
+
+// A limit that perl reads as 0 is no limit at all on a paid run.
+func TestToolRemovalProofRefusesATimeLimitThatIsNoLimit(t *testing.T) {
+	for _, v := range []string{"abc", "0", " ", "-1", "1.5", "00"} {
+		r := proveWith(t, []string{"PROVE_TIMEOUT=" + v}, "clean", "codex")
+		r.expect(t, 64, "usage:")
+		if r.log != "" {
+			t.Errorf("PROVE_TIMEOUT=%q: a model run was made", v)
+		}
+	}
+}
