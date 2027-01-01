@@ -3,6 +3,7 @@ package session
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,7 @@ func TestPreflightFailedRecordWriteKeepsARunningSeatsPasswordFile(t *testing.T) 
 	_ = f.mgr.Create(builderSession())
 	checkEnded(t, f.mgr)
 	path := f.passPath(t)
+	launchDir := f.mgr.launchDir(builderSession().Key())
 	f.mgr.store.SessionUpdateFault = func() error { return errors.New("the disk is full") }
 	err := f.mgr.Create(builderSession())
 	if err == nil || !strings.Contains(err.Error(), "the disk is full") {
@@ -27,6 +29,13 @@ func TestPreflightFailedRecordWriteKeepsARunningSeatsPasswordFile(t *testing.T) 
 	if data, err := os.ReadFile(path); err != nil || string(data) != seatPassword {
 		t.Errorf("the running seat's password file is gone or changed: %v", err)
 	}
+	if _, err := os.Stat(launchDir); err != nil {
+		t.Errorf("the running seat's launch files are gone: %v", err)
+	}
+	// What the role does next, for the report.
+	other := builderSession()
+	other.Name = "squad-builder-g1-1"
+	t.Logf("next start of the role: %v; holds: %v", f.mgr.Create(other), f.mgr.LibraryHolds())
 }
 
 // linkedLayout is a folder reached by a link, holding a relative link that
@@ -200,4 +209,95 @@ func TestPreflightSlowExitAfterAKillIsLogged(t *testing.T) {
 	if !strings.Contains(logs.String(), "has not ended") {
 		t.Errorf("a slow exit was not logged: %q", logs.String())
 	}
+}
+
+// A stop waits for a launch that has taken the password file and has no pane
+// yet.
+func TestPreflightStopWaitsForALaunchHoldingThePasswordFile(t *testing.T) {
+	f := passFixture(t, "exit 0", "5s")
+	_ = f.mgr.Create(builderSession())
+	checkEnded(t, f.mgr)
+	path := f.passPath(t)
+	reached, release := make(chan struct{}), make(chan struct{})
+	f.mgr.SpawnGate = func() string {
+		close(reached)
+		<-release
+		return ""
+	}
+	started := make(chan error, 1)
+	go func() { started <- f.mgr.Create(builderSession()) }()
+	select {
+	case <-reached:
+	case err := <-started:
+		t.Fatalf("the launch did not reach the gate: %v", err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the launch did not reach the gate")
+	}
+	stopped := make(chan struct{})
+	go func() {
+		f.mgr.StopChecks()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+		t.Error("the stop returned while a launch held the password file")
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	mustStart(t, <-started)
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stop did not return once the pane was up")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("the seat's password file is gone: %v", err)
+	}
+}
+
+// A launch that takes the file after a stop has begun is refused, and the file
+// is removed.
+func TestPreflightLaunchAfterAStopBeganIsRefused(t *testing.T) {
+	f := passFixture(t, "exit 0", "5s")
+	_ = f.mgr.Create(builderSession())
+	checkEnded(t, f.mgr)
+	path := f.passPath(t)
+	f.mgr.PreflightHook = func(call string) {
+		if call == "handover" {
+			f.mgr.StopChecks()
+		}
+	}
+	err := f.mgr.Create(builderSession())
+	if err == nil || !strings.Contains(err.Error(), "stopping") {
+		t.Errorf("a launch after a stop returned %v, want a refusal", err)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Errorf("the password file of a refused launch is still there: %v", err)
+	}
+}
+
+// In a folder with the sticky bit others can add their own links, so the
+// owner of a link counts.
+func TestPreflightAnotherUsersLinkInAStickyFolderIsNotRun(t *testing.T) {
+	f := preflightFixture(t, "exit 0", "5s")
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0o777|os.ModeSticky); err != nil {
+		t.Fatal(err)
+	}
+	theirs := filepath.Join(root, "check-link")
+	link(t, f.stub, theirs)
+	f.list(theirs)
+	was := preflightOwner
+	t.Cleanup(func() { preflightOwner = was })
+	preflightOwner = func(path string, fi fs.FileInfo) (int, bool) {
+		if path == theirs {
+			return os.Getuid() + 1, true
+		}
+		return was(path, fi)
+	}
+	wantRefused(t, tried(t, f.mgr), "owned by neither root nor marvel's user")
+	f.notRun(t)
 }

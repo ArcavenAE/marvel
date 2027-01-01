@@ -1622,6 +1622,7 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	// by the seat, or removed with the start that did not happen.
 	var checkFile string
 	if pass != nil && pass.passFile != "" {
+		m.preflightCalled("handover")
 		checkFile, pass.passFile = pass.passFile, ""
 		defer func() {
 			if err != nil {
