@@ -317,8 +317,10 @@ func TestAReapLeavesAPendingRowWithNoPane(t *testing.T) {
 	}
 }
 
-// A held row has a way out: the report names the row, the pane and the command
-// that removes it, and the next start then settles the row.
+// A held row has a way out on a live daemon: the report says to look at the
+// pane first, and names the row, the command that kills the pane on the socket
+// marvel uses, and the command that frees the row. The next start settles the
+// row too, once the pane is gone.
 func TestAHeldRowSettlesOnceThePersonRemovesItsPane(t *testing.T) {
 	h := newHalfStarted(t, "test-way-out")
 	key := h.row("worker-0", "")
@@ -332,9 +334,17 @@ func TestAHeldRowSettlesOnceThePersonRemovesItsPane(t *testing.T) {
 		}
 	}
 	all := strings.Join(said, "\n")
-	for _, want := range []string{key, "kill-pane -t " + pane} {
+	socket, err := tmux.SocketName()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kill := "tmux kill-pane -t " + pane
+	if socket != "" {
+		kill = "tmux -L " + socket + " kill-pane -t " + pane
+	}
+	for _, want := range []string{"look at the pane first", key, kill, "marvel delete session " + key} {
 		if !strings.Contains(all, want) {
-			t.Errorf("the report %q does not name %q", all, want)
+			t.Errorf("the report %q does not say %q", all, want)
 		}
 	}
 	h.tmux("kill-pane", "-t", pane)
