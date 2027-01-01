@@ -11,6 +11,7 @@ import (
 
 	"github.com/arcavenae/marvel/internal/admission"
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/events"
 )
 
 // An answer belongs to the handoff it was asked under, and to that ask.
@@ -305,5 +306,111 @@ func TestASeatWhosePathCannotBeWorkedOutIsNotAsked(t *testing.T) {
 	}
 	if len(f.asked) != 0 || len(f.team().ShiftRequests) != 0 {
 		t.Errorf("notices %v, requests %+v, want neither", f.asked, f.team().ShiftRequests)
+	}
+}
+
+// A missing handoff of a move is reported as one: why the seat was asked, and
+// that the move waits. No shift is offered, since one is refused then.
+func TestAMissingMoveHandoffIsReportedAsWaiting(t *testing.T) {
+	t.Parallel()
+	f := newDeliverFixture(t, "test-step-report", true, true)
+	f.seed(time.Hour, 10*time.Minute, 0, 0)
+	if err := f.ctrl.AskRoleHandoffs(f.teamKey, testShiftRole); err != nil {
+		t.Fatalf("ask: %v", err)
+	}
+	f.clock.Advance(api.DefaultShiftHandoffWindow + time.Second)
+	for range 3 {
+		f.evaluate()
+		f.ctrl.handoffProbes.wait()
+		f.clock.Advance(time.Second)
+	}
+	evs := f.ring.Snapshot(events.Filter{Kind: events.KindShiftHandoffMissing}, 0)
+	sent := f.pub.delivered()
+	if len(evs) == 0 || len(sent) == 0 {
+		t.Fatalf("events %d, envelopes %d, want both", len(evs), len(sent))
+	}
+	for name, got := range map[string]struct{ text, want string }{
+		"event":    {evs[0].Message, "the move waits"},
+		"envelope": {envText(t, sent[0].env), "was asked to write its handoff ahead of an account move"},
+	} {
+		if !strings.Contains(got.text, got.want) {
+			t.Errorf("%s %q does not say %q", name, got.text, got.want)
+		}
+		if strings.Contains(got.text, "marvel shift") || strings.Contains(got.text, "max age") {
+			t.Errorf("%s %q offers a refused shift or names max age", name, got.text)
+		}
+	}
+}
+
+// A file the step refuses is not reported as present.
+func TestARefusedFileIsNotReportedPresent(t *testing.T) {
+	t.Parallel()
+	f := newStepFixture(t, "test-step-repeat")
+	f.clock.Advance(900 * time.Millisecond)
+	f.write(0)
+	f.stamp(0, f.clock.Now().Add(-800*time.Millisecond))
+	f.ask()
+	f.clock.Advance(api.DefaultShiftHandoffWindow + time.Second)
+	f.tick()
+	f.tick()
+	f.clock.Advance(api.DefaultShiftHandoffWindow + time.Second)
+	f.tick()
+	f.tick()
+	for _, ev := range f.ring.Snapshot(events.Filter{Kind: events.KindShiftHandoffMissing}, 0) {
+		if strings.Contains(ev.Message, "now present") {
+			t.Errorf("event %q calls the refused file present", ev.Message)
+		}
+	}
+}
+
+// Only a trigger's request is taken over. An operator's or a bus repair's
+// refuses the step before anyone is asked.
+func TestARequestThatIsNotATriggersRefusesTheStep(t *testing.T) {
+	t.Parallel()
+	for _, cause := range []string{api.HandoffCauseManual, api.HandoffCauseBusRepaired} {
+		f := newStepFixture(t, "test-step-holds-"+cause)
+		held := api.ShiftRequest{Session: f.seats[1], Role: f.role, Cause: cause, RequestedAt: f.clock.Now()}
+		if err := f.store.UpdateTeam(f.teamKey, func(live *api.Team) error {
+			live.ShiftRequests = map[string]api.ShiftRequest{held.Session: held}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		err := f.ctrl.AskRoleHandoffs(f.teamKey, f.role)
+		if err == nil || !strings.Contains(err.Error(), held.Session) || !strings.Contains(err.Error(), cause) {
+			t.Errorf("%s: ask: %v, want a refusal naming the seat and the cause", cause, err)
+		}
+		if got := f.team().ShiftRequests; len(f.asked) != 0 || len(got) != 1 || got[held.Session] != held {
+			t.Errorf("%s: notices %v, requests %+v, want no notice and the request kept", cause, f.asked, got)
+		}
+	}
+}
+
+// A seat's repaired credential is not marked as waiting on a role shift while
+// the step is asked, so a dropped step opens no bus episode.
+func TestABusRecordDuringADroppedStepOpensNoEpisode(t *testing.T) {
+	t.Parallel()
+	f := newStepFixture(t, "test-step-bus")
+	f.ask()
+	seat, err := f.store.GetSession(f.seats[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.goStale(seat)
+	if err := f.finalBeat(seat, api.BusBeatCauseRepaired); err != nil {
+		t.Fatal(err)
+	}
+	f.evalBus()
+	if got, err := f.store.GetSession(seat.Key()); err != nil || got.BusRefusedHeld {
+		t.Errorf("held = %v (%v), want the record not waiting on a role shift", got.BusRefusedHeld, err)
+	}
+	if err := f.store.UpdateSession(seat.Key(), func(live *api.Session) error { live.State = api.SessionFailed; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ctrl.DropRoleHandoffs(f.teamKey, f.role); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.evalBus(); len(got.BusRefusals) != 0 {
+		t.Errorf("bus episodes = %+v, want none", got.BusRefusals)
 	}
 }
