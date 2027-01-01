@@ -66,7 +66,7 @@ func launchedBackendSeat(t *testing.T, mgr *Manager) *api.Session {
 // An overlay file with no env to merge cannot rewrite a running seat's file.
 func TestReprojectLeavesTheFileWhenTheOverlayHasNoEnv(t *testing.T) {
 	t.Parallel()
-	for _, content := range []string{`null`, `{}`, `{"env":"x"}`} {
+	for _, content := range []string{`null`, `{}`, `{"env":"x"}`, `{"env":{"FOO":"x"}}`, `{"env":{"A":1}}`} {
 		t.Run(content, func(t *testing.T) {
 			t.Parallel()
 			mgr := backendManager(t)
@@ -130,5 +130,28 @@ func TestAccountSelectorReplacesTheRolesInTheFile(t *testing.T) {
 	env := passedFileEnv(t, sess)
 	if env["CLAUDE_CODE_USE_VERTEX"] != "1" || env["CLAUDE_CODE_USE_BEDROCK"] != "0" {
 		t.Errorf("file selects vertex=%v bedrock=%v, want the account's vertex alone", env["CLAUDE_CODE_USE_VERTEX"], env["CLAUDE_CODE_USE_BEDROCK"])
+	}
+}
+
+// A selector the account sets to a value marvel reads as off does not turn the
+// role's backend off.
+func TestAccountSelectorThatIsOffKeepsTheRoles(t *testing.T) {
+	t.Parallel()
+	for value, on := range map[string]bool{"false": false, "no": false, "off": false, "true": true} {
+		t.Run(value, func(t *testing.T) {
+			t.Parallel()
+			mgr := backendManager(t)
+			if err := mgr.store.PutAccount(&api.Account{Name: "acct-b", Harness: "claude", Metered: true, Env: map[string]string{"CLAUDE_CODE_USE_VERTEX": value}}); err != nil {
+				t.Fatalf("put account: %v", err)
+			}
+			putOverride(t, mgr)
+			want := "1"
+			if on {
+				want = "0"
+			}
+			if got := passedFileEnv(t, launchedBackendSeat(t, mgr))["CLAUDE_CODE_USE_BEDROCK"]; got != want {
+				t.Errorf("vertex=%q: file bedrock = %v, want %q", value, got, want)
+			}
+		})
 	}
 }
