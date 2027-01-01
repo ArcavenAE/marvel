@@ -33,8 +33,11 @@ what claude actually emits with the sketch in
    The v1 event kinds don't include a thinking event. Per §3.2's
    "MUST emit error{kind:unmapped} with raw" rule, this parser emits
    `error{kind:"unmapped"}` for every thinking block, preserving
-   the vendor line in `raw`. Follow-on: consider promoting to a
-   `message.thinking` first-class kind.
+   the vendor line in `raw`. The event ring does not hold these: the
+   session drain counts them, as it does the `thinking_tokens` system
+   subtype (`events.Uncarried`), and `marvel describe session` shows the
+   counts. Follow-on: consider promoting to a `message.thinking`
+   first-class kind.
 
 3. **`turn.completed` IS emitted; `turn.started` is not.** REVISED. This
    parser previously emitted neither, on the grounds that the `-p` turn

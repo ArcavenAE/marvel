@@ -252,6 +252,7 @@ type Manager struct {
 	imu       sync.Mutex
 	instances map[string]*runtime.TmuxInstance
 	drains    map[string]*usageDrain
+	uncarried uncarriedCounts
 
 	// killPane kills a pane that has no instance (an adopted session). It
 	// is the driver's KillPane; a field so a test can make the kill fail

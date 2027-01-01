@@ -131,6 +131,8 @@ Compares what codex actually emits with the sketch in
    event kind for it, so per the never-drop rule this parser emits
    `error{kind:unmapped}` with the vendor line preserved in `raw`. Not
    observed in the trivial fixtures, but handled and unit-tested.
+   The event ring does not hold it: the session drain counts it
+   (`events.Uncarried`).
 
 7. **Non-command tool items are unmapped, not guessed.** `command_execution`
    is the only tool item verified against a live fixture. `mcp_tool_call`,

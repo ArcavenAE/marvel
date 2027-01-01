@@ -39,7 +39,8 @@ func bridgeEvent(c coords, ev rtevents.Event) events.Event {
 
 // ringKind maps an adapter kind to its ring kind and severity. An
 // unrecognized adapter kind still lands in the ring, tagged as an agent
-// error, rather than disappearing.
+// error, rather than disappearing. The listed kinds of rtevents.Uncarried
+// never get here: forwardStreamEvent counts them instead.
 func ringKind(ev rtevents.Event) (events.Kind, events.Severity) {
 	switch ev.Event {
 	case rtevents.KindSessionStarted:
