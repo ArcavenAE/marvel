@@ -1,0 +1,34 @@
+# Three stand-in agents on marvel's simulator. One stops reporting after ten
+# seconds, and is marked after ten more.
+[workspace]
+name = "demo-desk"
+
+[[team]]
+name = "desk"
+
+  [[team.role]]
+  name = "writer"
+  replicas = 1
+  activity_timeout = "10s"
+  [team.role.runtime]
+  image = "simulator"
+  command = "marvel-simulator"
+  args = ["--tick", "1000"]
+
+  [[team.role]]
+  name = "tester"
+  replicas = 1
+  activity_timeout = "10s"
+  [team.role.runtime]
+  image = "simulator"
+  command = "marvel-simulator"
+  args = ["--tick", "1000", "--script", "freeze.lua"]
+
+  [[team.role]]
+  name = "reviewer"
+  replicas = 1
+  activity_timeout = "10s"
+  [team.role.runtime]
+  image = "simulator"
+  command = "marvel-simulator"
+  args = ["--tick", "1000"]

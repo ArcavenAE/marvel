@@ -53,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tape: [c1, e1, e2, hero, m3, secops1]
+        tape: [c1, e1, e2, hero, m3, secops1, onescreen1, onescreen2, onescreen3, onescreen4, mismatch]
     steps:
       - name: Harden the runner (Audit all outbound calls)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -94,6 +94,17 @@ jobs:
           set -euo pipefail
           mkdir -p "out/frames-${TAPE}"
           ffmpeg -v error -i "out/${TAPE}.mp4" -frames:v 12 "out/frames-${TAPE}/frame-%02d.png"
+
+      - name: Crop the lines that name the computer
+        # onescreen3 records the watch view, whose header names the computer. The
+        # top of every frame is cut off, openly: the page's caption says so.
+        if: matrix.tape == 'onescreen3'
+        run: |
+          set -euo pipefail
+          for ext in mp4 gif; do
+            ffmpeg -v error -i "out/onescreen3.$ext" -vf "crop=iw:ih-290:0:290" "out/cropped.$ext"
+            mv "out/cropped.$ext" "out/onescreen3.$ext"
+          done
 
       - name: Keep the media
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
