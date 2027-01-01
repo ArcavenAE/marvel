@@ -198,8 +198,9 @@ func (s *Supervisor) hubLinesLocked() []string {
 	if s.mgr.bus.HubMonitor != "" {
 		out = HubStatusLines(s.hubReading, s.mgr.bus.HubExpectedLeafs, s.mgr.Domain(), s.now(), hubValidPolls*s.leafPoll)
 	}
-	if s.mgr.hubs != nil {
-		out = append(out, s.mgr.hubs.lines()...)
+	out = append(out, s.mgr.hubs.lines()...)
+	if s.noPath != "" {
+		out = append(out, s.noPath)
 	}
 	return out
 }

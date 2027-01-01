@@ -959,8 +959,8 @@ func ParseStoreSize(s string) (int64, error) {
 // defaultHubHostKeyPort is the port of marvel's SSH listener.
 const defaultHubHostKeyPort = 6785
 
-// wholeFingerprint reports whether s is an SSH SHA256 fingerprint, all of it.
-func wholeFingerprint(s string) bool {
+// WholeFingerprint reports whether s is an SSH SHA256 fingerprint, all of it.
+func WholeFingerprint(s string) bool {
 	rest, ok := strings.CutPrefix(s, "SHA256:")
 	if !ok {
 		return false
@@ -1051,7 +1051,7 @@ func ValidateBus(cluster string, b *Bus) error {
 		if b.Hub.CAFile != "" && !filepath.IsAbs(cleanPath(b.Hub.CAFile)) {
 			errs = append(errs, fmt.Errorf("%w: cluster %q: hub.ca_file %q must be an absolute path (or ~-relative); the broker resolves it, not the daemon", ErrInvalidBus, cluster, b.Hub.CAFile))
 		}
-		if b.Hub.HostKey != "" && !wholeFingerprint(b.Hub.HostKey) {
+		if b.Hub.HostKey != "" && !WholeFingerprint(b.Hub.HostKey) {
 			errs = append(errs, fmt.Errorf("%w: cluster %q: hub.host_key %q is not a whole SHA256 fingerprint, as marvel keys host-fingerprint prints it", ErrInvalidBus, cluster, b.Hub.HostKey))
 		}
 		if b.Hub.HostKeyPort < 0 || b.Hub.HostKeyPort > 65535 {
@@ -1200,11 +1200,11 @@ func (b *Bus) Resolve(stateDir string) ResolvedBus {
 		if b.Hub.CAFile != "" {
 			r.HubCAFile = cleanPath(b.Hub.CAFile)
 		}
-		if b.Hub.HostKey != "" {
-			r.HubHostKey, r.HubHostKeyPort = b.Hub.HostKey, b.Hub.HostKeyPort
-			if r.HubHostKeyPort == 0 {
-				r.HubHostKeyPort = defaultHubHostKeyPort
-			}
+		// The port is filled with no key too: one can be set on a running
+		// daemon.
+		r.HubHostKey, r.HubHostKeyPort = b.Hub.HostKey, b.Hub.HostKeyPort
+		if r.HubHostKeyPort == 0 {
+			r.HubHostKeyPort = defaultHubHostKeyPort
 		}
 	}
 	return r

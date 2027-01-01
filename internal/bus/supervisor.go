@@ -93,6 +93,12 @@ type Supervisor struct {
 	hubBusy, hubStopped        bool
 	hubDown                    int
 	hubCollected, hubRecovered time.Time
+	// Under mu: hubKeySeen is the key the last reading saw; noPath is the
+	// line bus status shows while there is no path, and noPathSaid that its
+	// event went out and the end is owed.
+	hubKeySeen string
+	noPath     string
+	noPathSaid bool
 	// Under hubMu: a list written that the broker has not answered a reload
 	// of, and the new addresses not yet reported.
 	hubOwed       bool
@@ -343,6 +349,7 @@ func NewSupervisor(mgr *Manager, runDir, logDir string, ring *events.Ring) (*Sup
 		adoptProvisionWait: defaultAdoptProvisionWait,
 		leafPoll:           defaultLeafPoll,
 		hubLookup:          net.DefaultResolver.LookupHost,
+		hubTunnel:          func(host string) string { return routeTunnel(host, mgr.bus.HubHostKeyPort) },
 		hubRetry:           defaultHubRetry,
 		leafRepeatEvery:    defaultLeafDownRepeat,
 		now:                time.Now,
@@ -435,8 +442,17 @@ func (s *Supervisor) Start(ctx context.Context) error {
 			// are the ones the broker knows. Connected clients are kept.
 			// A refusal is reported and the broker is still adopted: it
 			// serves what it already had.
-			if _, err := s.signalReload(v.child, v.pid); err != nil {
+			read, err := s.signalReload(v.child, v.pid)
+			if err != nil {
 				log.Printf("bus: reload adopted nats-server pid %d: %v", v.pid, err)
+			}
+			// A hub list the broker may not have taken is asked again
+			// while the link is down; nothing else would, the conf being
+			// already written.
+			if (err != nil || !read) && s.mgr.HubKey() != "" && len(s.mgr.hubs.given()) > 0 {
+				s.hubMu.Lock()
+				s.hubOwed = true
+				s.hubMu.Unlock()
 			}
 			return proc.Adopt(ctx, v.child)
 		}

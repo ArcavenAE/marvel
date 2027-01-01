@@ -72,7 +72,7 @@ type Manager struct {
 	hasLeafSeed func() bool
 	admin       User
 	seat        string            // the director seat's password; empty when no seat is declared
-	hubs        *hubStore         // remembered hub addresses; nil without hub.host_key
+	hubs        *hubStore         // the approved hub key and the addresses it proved
 	passwords   map[string]string // broker user name (a team, or <team>.supervisor) -> password
 
 	// leafAttached is the operator's connect/disconnect decision, persisted
@@ -249,9 +249,8 @@ func NewManager(dir, domain string, rb config.ResolvedBus, teams TeamLister, has
 		log.Printf("bus: recovered %d password(s) from %s; running sessions keep their credentials", n, filepath.Join(dir, AuthName))
 	}
 	m.leafAttached.Store(readLeafAttached(filepath.Join(dir, LeafStateName)))
-	if rb.HubHostKey != "" {
-		m.hubs = openHubStore(dir)
-	}
+	m.hubs = openHubStore(dir)
+	m.hubs.key = rb.HubHostKey
 	return m, nil
 }
 
@@ -285,10 +284,18 @@ func (m *Manager) SeatPassPath() string { return filepath.Join(m.dir, SeatPassNa
 func (m *Manager) Bus() config.ResolvedBus { return m.bus }
 
 // HubKey is the approved hub host key fingerprint, empty when none is set.
-func (m *Manager) HubKey() string { return m.bus.HubHostKey }
+func (m *Manager) HubKey() string { return m.hubs.approved() }
 
-// SetHubKey changes the approved fingerprint of a running manager.
-func (m *Manager) SetHubKey(string) error { return nil }
+// SetHubKey changes the approved fingerprint of a running manager, "" for
+// none. Every address proven under the old value is forgotten, and the broker
+// is reloaded if it held one.
+func (m *Manager) SetHubKey(fp string) error {
+	if !m.hubs.setKey(fp) {
+		return nil
+	}
+	_, err := m.Regenerate()
+	return err
+}
 
 // Dir is the directory holding the rendered files.
 func (m *Manager) Dir() string { return m.dir }
@@ -487,7 +494,7 @@ func (m *Manager) Render() (bool, error) {
 		Admin:        m.admin,
 	}
 	spec.OmitServerName = m.omitServerName()
-	if m.hubs != nil {
+	if m.hubs.approved() != "" {
 		// What was given stays listed across renders and restarts, so a
 		// render for another reason never drops a good link.
 		spec.HubURLs = hubURLsWith(spec.HubURLs, m.hubs.given())
