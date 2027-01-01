@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -136,4 +137,20 @@ func TestNoCellInventsATime(t *testing.T) {
 		})
 		wantCellUnmeasured(t, "harness.version", row.HarnessVersion)
 	})
+}
+
+// A host name that cannot be read, or reads empty, leaves the cell unmeasured.
+func TestNoHostNameLeavesHostUnmeasured(t *testing.T) {
+	for name, read := range map[string]func() (string, error){
+		"error": func() (string, error) { return "node-a", errors.New("no name") },
+		"empty": func() (string, error) { return "", nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newHandlerDaemon(t)
+			registerFixture(t, d)
+			d.readHostName = read
+			rows, _ := getRegister(t, d)
+			wantCellUnmeasured(t, "host", rowFor(t, rows, identitySeat).Host)
+		})
+	}
 }

@@ -18,6 +18,9 @@ type Input struct {
 	// Mail is the watcher's reading of the seat's mail; nil leaves the mail
 	// cells unmeasured.
 	Mail *MailInput
+	// Held is what the daemon holds on the session record and about its own
+	// host. pane.alive has no field: nothing stored says when a pane was seen.
+	Held Held
 }
 
 // Declared is the build-derived values of a row (design section 4): the
@@ -48,6 +51,13 @@ func Build(in Input) Row {
 	if in.Mail != nil {
 		row.MailOldestAge, row.MailLastAckAt, row.MailSource = MailCells(*in.Mail)
 	}
+	h := in.Held
+	row.Role = heldCell(h.Role, h.Since, sourceSessionStore)
+	row.Team = heldCell(h.Team, h.Since, sourceSessionStore)
+	row.Harness = heldCell(h.Harness, h.Since, sourceSessionStore)
+	row.Host = heldCell(h.Host, h.HostAt, sourceDaemonHost)
+	row.HarnessVersion = heldCell(h.Version, h.VersionAt, sourceStatusline)
+	row.Alive = aliveCell(h.Beat, h.DaemonStart)
 	row.HarnessReader = in.Declared.cell(in.Declared.HarnessReader)
 	row.InterruptKey = in.Declared.cell(in.Declared.InterruptKey)
 	row.EmptyCCExits = in.Declared.cell(in.Declared.EmptyCCExits)
