@@ -61,8 +61,7 @@ func (h FailoverHold) Key() string {
 func (s *Store) PutFailoverOverride(o *FailoverOverride) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c := *o
-	c.Roles = slices.Clone(o.Roles)
+	c := cloneFailoverOverride(o)
 	if err := s.persistPut(bucketFailoverOverrides, c.Key(), c); err != nil {
 		return err
 	}
@@ -73,6 +72,7 @@ func (s *Store) PutFailoverOverride(o *FailoverOverride) error {
 func cloneFailoverOverride(o *FailoverOverride) FailoverOverride {
 	out := *o
 	out.Roles = slices.Clone(o.Roles)
+	out.Pending = slices.Clone(o.Pending)
 	return out
 }
 
@@ -114,7 +114,21 @@ func (o *FailoverOverride) covers(workspace, team, role string) bool {
 	if o.Workspace != workspace || o.Team != team {
 		return false
 	}
-	return len(o.Roles) == 0 || slices.Contains(o.Roles, role)
+	// No role named either way means the whole team. With any pending, the
+	// two lists are the scope, though none may have moved yet.
+	if len(o.Roles) == 0 && len(o.Pending) == 0 {
+		return true
+	}
+	return slices.Contains(o.Roles, role) || slices.Contains(o.Pending, role)
+}
+
+// accountOf is the account the override puts a role it covers on, "" for the
+// role's own env.
+func (o *FailoverOverride) accountOf(role string) string {
+	if slices.Contains(o.Pending, role) {
+		return o.Prior
+	}
+	return o.To
 }
 
 // AccountEnvForSeat is the env of the account a seat's role is overridden onto,
@@ -135,7 +149,7 @@ func (s *Store) AccountForSeat(workspace, team, role string) (string, map[string
 	first, name := "", ""
 	for k, o := range s.failoverOverrides {
 		if o.covers(workspace, team, role) && (first == "" || k < first) {
-			first, name = k, o.To
+			first, name = k, o.accountOf(role)
 		}
 	}
 	a, ok := s.accounts[name]

@@ -54,6 +54,14 @@ type FailoverMove struct {
 	Detail    string    `json:"detail,omitempty"`
 	ResetAt   time.Time `json:"reset_at,omitzero"`
 	StartedAt time.Time `json:"started_at"`
+	// Why is the reading that proposed the move. Step is the role in hand,
+	// ShiftedAt when its shift began, Moved the roles on the target, and
+	// Failing why a move whose requests are not yet dropped is ending.
+	Why       string    `json:"why,omitempty"`
+	Step      string    `json:"step,omitempty"`
+	ShiftedAt time.Time `json:"shifted_at,omitzero"`
+	Moved     []string  `json:"moved,omitempty"`
+	Failing   string    `json:"failing,omitempty"`
 }
 
 // Key is the store key of the record.
@@ -188,8 +196,7 @@ func (s *Store) PutFailoverMove(m *FailoverMove) error {
 }
 
 func (s *Store) putMoveLocked(m *FailoverMove) error {
-	c := *m
-	c.Roles = slices.Clone(m.Roles)
+	c := cloneMove(m)
 	prev, replacing := s.failoverMoves[c.Key()]
 	switch {
 	case !replacing && c.Team == "" && len(c.Roles) > 0:
@@ -279,6 +286,13 @@ func (s *Store) ClearFailover(workspace, policy string) (removed *FailoverOverri
 	return removed, fault, err
 }
 
+func cloneMove(m *FailoverMove) FailoverMove {
+	c := *m
+	c.Roles = slices.Clone(m.Roles)
+	c.Moved = slices.Clone(m.Moved)
+	return c
+}
+
 // ListFailoverMoves returns snapshots of the stored move records, sorted by
 // key.
 func (s *Store) ListFailoverMoves() []FailoverMove {
@@ -286,9 +300,7 @@ func (s *Store) ListFailoverMoves() []FailoverMove {
 	defer s.mu.RUnlock()
 	out := make([]FailoverMove, 0, len(s.failoverMoves))
 	for _, m := range s.failoverMoves {
-		c := *m
-		c.Roles = slices.Clone(m.Roles)
-		out = append(out, c)
+		out = append(out, cloneMove(m))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key() < out[j].Key() })
 	return out
@@ -485,7 +497,7 @@ func (s *Store) refusalLocked(p Failover, from, to string) error {
 		// covers it. A move must change that.
 		now := r.Runtime.Env[failoverConfigHome]
 		if override != nil && override.covers(p.Workspace, p.Team, name) {
-			if a, ok := s.accounts[override.To]; ok && a.Env[failoverConfigHome] != "" {
+			if a, ok := s.accounts[override.accountOf(name)]; ok && a.Env[failoverConfigHome] != "" {
 				now = a.Env[failoverConfigHome]
 			}
 		}
@@ -509,8 +521,8 @@ func (s *Store) refusalLocked(p Failover, from, to string) error {
 	// another team or fewer roles than the move holds.
 	for _, name := range roles {
 		on := stored.Accounts[0]
-		if override != nil && override.covers(p.Workspace, p.Team, name) {
-			on = override.To
+		if override != nil && override.covers(p.Workspace, p.Team, name) && override.accountOf(name) != "" {
+			on = override.accountOf(name)
 		}
 		if from == on {
 			continue

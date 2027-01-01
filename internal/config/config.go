@@ -420,7 +420,9 @@ const DefaultLoginExpiry = false
 
 // FailoverMovesOn reports whether this host lets marvel carry out an account
 // move. Off by default; off means proposals only.
-func (c *Cluster) FailoverMovesOn() bool { return false }
+func (c *Cluster) FailoverMovesOn() bool {
+	return c != nil && c.FailoverMoves != nil && *c.FailoverMoves
+}
 
 // LoginExpiryOn resolves the cluster's login expiry switch: the cluster's own
 // setting, else the default. A nil cluster reads the default.

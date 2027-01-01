@@ -1,5 +1,33 @@
 package daemon
 
+import (
+	"fmt"
+
+	"github.com/arcavenae/marvel/internal/api"
+)
+
 // failoverProposals are the policies whose last evaluation stands at
-// "propose: failover", for the executor. A stub.
-func (d *Daemon) failoverProposals() []failoverProposal { return nil }
+// "propose: failover", for the executor. A failback is a person's to carry out.
+func (d *Daemon) failoverProposals() []failoverProposal {
+	e := d.failoverEval
+	if e == nil {
+		return nil
+	}
+	policies := d.store.ListFailovers()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []failoverProposal
+	for _, p := range policies {
+		st, ok := e.policies[p.Key()]
+		if !ok || !p.Enabled || st.evaluation == nil || st.evaluation.Decision != api.DecisionPropose+": failover" {
+			continue
+		}
+		ev := st.evaluation
+		why := ev.Detail
+		if ev.Percent != nil {
+			why = fmt.Sprintf("%s of %s at %.0f percent", p.Window, ev.From, *ev.Percent)
+		}
+		out = append(out, failoverProposal{Policy: p, From: ev.From, To: ev.To, Why: why, ResetsAt: ev.ResetsAt})
+	}
+	return out
+}

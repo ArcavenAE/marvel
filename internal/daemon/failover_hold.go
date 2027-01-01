@@ -162,8 +162,11 @@ func failoverDeclared(o *api.FailoverOverride) string {
 		return ""
 	}
 	roles := "every role"
-	if len(o.Roles) > 0 {
+	switch {
+	case len(o.Roles) > 0:
 		roles = "roles " + strings.Join(o.Roles, ", ")
+	case len(o.Pending) > 0:
+		roles = "no role yet"
 	}
 	return fmt.Sprintf("; the removed override put %s of team %s on %s in place of %s; a seat's next start uses the configuration in force then", roles, o.Team, o.To, o.From)
 }

@@ -1,6 +1,12 @@
 package daemon
 
 import (
+	"fmt"
+	"log"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -24,12 +30,328 @@ type failoverProposal struct {
 	ResetsAt time.Time
 }
 
-// failoverRunner carries out moves. on is the host switch.
+// failoverShiftBound is how long a role's shift may take before the move is
+// given up.
+const failoverShiftBound = 15 * time.Minute
+
+// failoverRunner carries out moves, one role at a time. on is the host switch;
+// off, it starts none and still ends what a stopped daemon left.
 type failoverRunner struct {
 	store  *api.Store
 	teams  roleStepper
 	events *events.Ring
 	on     bool
+
+	mu sync.Mutex
+	// mine are the records this runner began. Any other running record was
+	// left by a daemon that stopped.
+	mine map[string]bool
 }
 
-func (r *failoverRunner) tick(proposals []failoverProposal, now time.Time) {}
+func (r *failoverRunner) tick(proposals []failoverProposal, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.mine == nil {
+		r.mine = map[string]bool{}
+	}
+	for _, m := range r.store.ListFailoverMoves() {
+		if m.State != api.FailoverMoveRunning {
+			continue
+		}
+		if !r.mine[m.Key()] && m.Failing == "" {
+			m.Failing = "the daemon stopped during the move"
+		}
+		r.step(&m, now)
+	}
+	if !r.on {
+		return
+	}
+	for _, p := range proposals {
+		r.start(p, now)
+	}
+}
+
+// start begins a move for a proposal the store allows. The store judges it, so
+// a refusal starts nothing and says nothing: the proposal stands in the view.
+func (r *failoverRunner) start(pr failoverProposal, now time.Time) {
+	p := pr.Policy
+	if !p.Enabled || p.Mode != api.FailoverModeEnabled || p.Action != api.FailoverActionRelogin || len(p.Roles) == 0 {
+		return
+	}
+	team, err := r.store.GetTeam(p.Workspace + "/" + p.Team)
+	if err != nil {
+		return
+	}
+	// Supervising roles go last, so the others have someone to report to.
+	var first, last []string
+	for _, name := range p.Roles {
+		if name == "supervisor" || slices.ContainsFunc(team.Roles, func(x api.Role) bool { return x.Name == name && len(x.Supervises) > 0 }) {
+			last = append(last, name)
+		} else {
+			first = append(first, name)
+		}
+	}
+	p.Roles = append(first, last...)
+	m := api.FailoverMove{
+		Workspace: p.Workspace, Policy: p.Name, From: pr.From, To: pr.To, Why: pr.Why,
+		State: api.FailoverMoveRunning, StartedAt: now, ResetAt: pr.ResetsAt,
+	}
+	if err := r.store.BeginFailoverMove(p, &m); err != nil {
+		return
+	}
+	r.mine[m.Key()] = true
+	m.Team, m.Roles, m.Direction = p.Team, p.Roles, api.FailoverDirectionFailover
+	r.emit(events.KindFailoverStarted, m, "", fmt.Sprintf("moving %s from %s to %s: %s", strings.Join(m.Roles, ", "), m.From, m.To, m.Why))
+	r.step(&m, now)
+}
+
+// save keeps the record, and reports whether it was stored.
+func (r *failoverRunner) save(m *api.FailoverMove) bool {
+	if err := r.store.PutFailoverMove(m); err != nil {
+		log.Printf("failover: %s/%s: %v", m.Workspace, m.Policy, err)
+		return false
+	}
+	return true
+}
+
+func (r *failoverRunner) step(m *api.FailoverMove, now time.Time) {
+	key := m.Workspace + "/" + m.Team
+	switch {
+	case m.Failing != "":
+		r.fail(m, m.Failing)
+	case m.Step == "":
+		r.next(m, key)
+	case m.ShiftedAt.IsZero():
+		h := r.teams.RoleHandoffsOf(key, m.Step)
+		switch {
+		case len(h.Missing) > 0:
+			r.fail(m, "no handoff from "+strings.Join(h.Missing, ", "))
+		case len(h.Waiting) > 0:
+		case len(h.Written) == 0:
+			r.fail(m, "no seat is asked for a handoff any more")
+		default:
+			r.shift(m, key, now)
+		}
+	default:
+		r.landed(m, key, now)
+	}
+}
+
+// next asks the next role for its handoffs, or ends the move. A person's stop
+// is read here, between roles, so a role in hand finishes.
+func (r *failoverRunner) next(m *api.FailoverMove, key string) {
+	i := slices.IndexFunc(m.Roles, func(name string) bool { return !slices.Contains(m.Moved, name) })
+	if i < 0 {
+		m.State = api.FailoverMoveDone
+		if r.save(m) {
+			r.emit(events.KindFailoverCompleted, *m, "", fmt.Sprintf("moved %s from %s to %s", strings.Join(m.Moved, ", "), m.From, m.To))
+		}
+		return
+	}
+	if why := r.stopReason(m); why != "" {
+		m.State, m.Detail = api.FailoverMoveStopped, why+"; "+placed(m)
+		if r.save(m) {
+			r.emit(events.KindFailoverStopped, *m, "", "stopped: "+m.Detail)
+		}
+		return
+	}
+	// The step is stored before the ask, so a restart knows what to drop.
+	m.Step = m.Roles[i]
+	if !r.save(m) {
+		return
+	}
+	if err := r.teams.AskRoleHandoffs(key, m.Step); err != nil {
+		r.fail(m, "the ask was refused: "+err.Error())
+	}
+}
+
+// stopReason is why a person has stopped the move, or "".
+func (r *failoverRunner) stopReason(m *api.FailoverMove) string {
+	i := slices.IndexFunc(r.store.ListFailovers(), func(p api.Failover) bool { return p.Workspace == m.Workspace && p.Name == m.Policy })
+	if i < 0 {
+		return "the policy is gone"
+	}
+	if p := r.store.ListFailovers()[i]; !p.Enabled || p.Mode != api.FailoverModeEnabled {
+		return "the policy is no longer enabled"
+	}
+	for _, h := range r.store.ListFailoverHolds() {
+		switch {
+		case h.Kind == api.FailoverHoldPolicy && h.Workspace == m.Workspace && h.Name == m.Policy:
+			return "the policy is held"
+		case h.Kind == api.FailoverHoldAccount && h.Name == m.To:
+			return "account " + m.To + " is held"
+		}
+	}
+	return ""
+}
+
+// placed says which roles are on which account.
+func placed(m *api.FailoverMove) string {
+	var left []string
+	for _, name := range m.Roles {
+		if !slices.Contains(m.Moved, name) {
+			left = append(left, name)
+		}
+	}
+	return fmt.Sprintf("on %s: %s; on %s: %s", m.To, orNone(m.Moved), m.From, orNone(left))
+}
+
+func orNone(names []string) string {
+	if len(names) == 0 {
+		return "no role"
+	}
+	return strings.Join(names, ", ")
+}
+
+// shift puts the role's account in the override and shifts it. On a refusal
+// the override is put back as it was, so the role stays where it is.
+func (r *failoverRunner) shift(m *api.FailoverMove, key string, now time.Time) {
+	var before *api.FailoverOverride
+	for _, o := range r.store.ListFailoverOverrides() {
+		if o.Workspace == m.Workspace && o.Policy == m.Policy {
+			before = &o
+		}
+	}
+	next := r.overrideFor(m, before)
+	if err := r.store.PutFailoverOverride(&next); err != nil {
+		log.Printf("failover: %s/%s: %v", m.Workspace, m.Policy, err)
+		return
+	}
+	if err := r.teams.ShiftAskedRole(key, m.Step); err != nil {
+		var undo error
+		if before != nil {
+			undo = r.store.PutFailoverOverride(before)
+		} else {
+			_, undo = r.store.ClearFailoverOverride(m.Workspace, m.Policy)
+		}
+		why := "the shift was refused: " + err.Error()
+		if undo != nil {
+			why += "; the override was not put back: " + undo.Error()
+		}
+		r.fail(m, why)
+		return
+	}
+	m.ShiftedAt = now
+	r.save(m)
+}
+
+// overrideFor is the override with the role in hand on the target: the moved
+// roles on it, every other role of the scope still where it was. A scope that
+// is already off its primary keeps the reset recorded when it left it.
+func (r *failoverRunner) overrideFor(m *api.FailoverMove, before *api.FailoverOverride) api.FailoverOverride {
+	o := api.FailoverOverride{
+		Workspace: m.Workspace, Policy: m.Policy, Team: m.Team, From: m.From, To: m.To,
+		ResetAt: m.ResetAt, SetAt: m.StartedAt,
+	}
+	scope := slices.Clone(m.Roles)
+	if before != nil && before.Team == m.Team {
+		for _, name := range append(slices.Clone(before.Roles), before.Pending...) {
+			if !slices.Contains(scope, name) {
+				scope = append(scope, name)
+			}
+		}
+		if !before.ResetAt.IsZero() {
+			o.ResetAt = before.ResetAt
+		}
+	}
+	for _, p := range r.store.ListFailovers() {
+		if p.Workspace == m.Workspace && p.Name == m.Policy && len(p.Accounts) > 0 && m.From != p.Accounts[0] {
+			o.Prior = m.From
+		}
+	}
+	for _, name := range scope {
+		if name == m.Step || slices.Contains(m.Moved, name) {
+			o.Roles = append(o.Roles, name)
+		} else {
+			o.Pending = append(o.Pending, name)
+		}
+	}
+	return o
+}
+
+// landed waits for the role's shift to end, then requires every live seat of
+// the role to be on the target, and one to be there.
+func (r *failoverRunner) landed(m *api.FailoverMove, key string, now time.Time) {
+	team, err := r.store.GetTeam(key)
+	if err != nil {
+		r.fail(m, "the team is gone")
+		return
+	}
+	late := now.Sub(m.ShiftedAt) > failoverShiftBound
+	if team.Shift.Phase != api.ShiftNone {
+		if late {
+			r.fail(m, "the shift did not finish in "+failoverShiftBound.String())
+		}
+		return
+	}
+	target := ""
+	for _, a := range r.store.ListAccounts() {
+		if a.Name == m.To {
+			target = a.Env["CLAUDE_CONFIG_DIR"]
+		}
+	}
+	up := 0
+	for _, s := range r.store.ListSessionsByTeamRole(m.Workspace, m.Team, m.Step) {
+		if _, retiring := team.Retiring[s.Key()]; retiring || !s.State.CountsAsAlive() {
+			continue
+		}
+		switch {
+		case s.State == api.SessionPending:
+			continue
+		case target != "" && (s.HomePath == "" || filepath.Clean(s.HomePath) != filepath.Clean(target)):
+			r.fail(m, fmt.Sprintf("seat %s does not record %s's login", s.Name, m.To))
+			return
+		case target == "" && s.CreatedAt.Before(m.ShiftedAt):
+			r.fail(m, "seat "+s.Name+" was not replaced")
+			return
+		}
+		up++
+	}
+	if up == 0 {
+		if late {
+			r.fail(m, "no seat came up on "+m.To)
+		}
+		return
+	}
+	role := m.Step
+	m.Moved, m.Step, m.ShiftedAt = append(m.Moved, role), "", time.Time{}
+	if r.save(m) {
+		r.emit(events.KindFailoverRoleMoved, *m, role, fmt.Sprintf("role %s moved from %s to %s: %s", role, m.From, m.To, m.Why))
+	}
+}
+
+// fail ends the role step and faults the move. The requests are dropped first,
+// so the role's own triggers are on again; until they are, the record stays
+// running and the drop is tried again.
+func (r *failoverRunner) fail(m *api.FailoverMove, why string) {
+	key := m.Workspace + "/" + m.Team
+	roles := []string{m.Step}
+	if m.Step == "" {
+		roles = m.Roles
+	}
+	var dropErr error
+	for _, role := range roles {
+		if err := r.teams.DropRoleHandoffs(key, role); err != nil {
+			dropErr = err
+		}
+	}
+	if dropErr != nil {
+		log.Printf("failover: %s/%s: drop the asked handoffs: %v", m.Workspace, m.Policy, dropErr)
+		m.Failing = why
+		r.save(m)
+		return
+	}
+	role := m.Step
+	m.State, m.Failing, m.Detail = api.FailoverMoveFault, "", why+"; "+placed(m)
+	if r.save(m) {
+		r.emit(events.KindFailoverFault, *m, role, fmt.Sprintf("role %s: %s; run marvel failover clear %s/%s after looking", orNone(roles), m.Detail, m.Workspace, m.Policy))
+	}
+}
+
+func (r *failoverRunner) emit(kind events.Kind, m api.FailoverMove, role, msg string) {
+	r.events.Emit(events.Event{
+		Kind: kind, Severity: events.SeverityWarning, Workspace: m.Workspace, Team: m.Team, Role: role,
+		Reason:  string(kind),
+		Message: fmt.Sprintf("failover policy %s/%s: %s", m.Workspace, m.Policy, msg),
+	})
+}
