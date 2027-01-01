@@ -149,7 +149,16 @@ func TestProfiledRoleRefusedAtSpawnStartsNothing(t *testing.T) {
 // Create refuses a profiled seat whose workspace vanishes after site 1: the
 // bare harness command planLaunch falls back to never reaches a pane, the
 // session record is gone, and the refusal is recorded under the #sandbox key.
+// A role that declares a backend is refused sooner: that bare command is handed
+// no settings file, so nothing is written and the sandbox guard is not reached.
 func TestCreateRefusesAProfiledSeatWhoseWorkspaceVanishesAfterTheCheck(t *testing.T) {
+	for _, backend := range []string{"", "bedrock"} {
+		t.Run("backend "+backend, func(t *testing.T) { refusedAfterWorkspaceVanishes(t, backend) })
+	}
+}
+
+func refusedAfterWorkspaceVanishes(t *testing.T, backend string) {
+	t.Helper()
 	r := newSandboxSpawnRig(t)
 	reads := 0
 	r.mgr.roleReader = func(s *api.Session) (api.Role, bool) {
@@ -170,16 +179,17 @@ func TestCreateRefusesAProfiledSeatWhoseWorkspaceVanishesAfterTheCheck(t *testin
 		}
 		return api.Role{}, false
 	}
-	// A role that declares a backend has its overlay written before the guard
-	// runs, so the refusal must sweep it as the wrap refusal and the spawn
-	// failure do: a later session with the same key and a different backend
-	// would otherwise read the leftover.
 	overlays := t.TempDir()
 	r.mgr.BackendOverlayDir = overlays
 	sess := r.session()
-	sess.Runtime.Backend = "bedrock"
+	sess.Runtime.Backend = backend
 	err := r.mgr.Create(sess)
-	if !errors.Is(err, ErrPlacementRefused) || !strings.Contains(err.Error(), RefusalSandboxChanged) {
+	switch {
+	case backend != "":
+		if err == nil || !strings.Contains(err.Error(), "backend") {
+			t.Fatalf("Create = %v, want a refusal that names the backend", err)
+		}
+	case !errors.Is(err, ErrPlacementRefused) || !strings.Contains(err.Error(), RefusalSandboxChanged):
 		t.Fatalf("Create = %v, want a placement refusal with reason %q", err, RefusalSandboxChanged)
 	}
 	if r.waitRanBriefly() {
@@ -191,8 +201,7 @@ func TestCreateRefusesAProfiledSeatWhoseWorkspaceVanishesAfterTheCheck(t *testin
 	if left, _ := os.ReadDir(overlays); len(left) != 0 {
 		t.Errorf("the backend overlay was left behind: %d file(s) in %s", len(left), overlays)
 	}
-	evs := r.refusedEvents()
-	if len(evs) != 1 {
+	if evs := r.refusedEvents(); backend == "" && len(evs) != 1 {
 		t.Fatalf("session.sandbox-refused events = %d, want 1", len(evs))
 	}
 }
