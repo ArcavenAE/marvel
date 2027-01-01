@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,7 +28,7 @@ func TestClearKeepsTheFaultsRecordAndStoresItsEnd(t *testing.T) {
 	started := time.Now().UTC()
 	if err := d.store.PutFailoverMove(&api.FailoverMove{
 		Workspace: "demo", Policy: "alpha-off-ultra", From: "ultra-a", To: "ultra-b",
-		State: api.FailoverMoveFault, StartedAt: started,
+		State: api.FailoverMoveFault, StartedAt: started, ResetAt: started.Add(time.Hour),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -61,11 +62,23 @@ func TestClearDoesNotEndARunningMove(t *testing.T) {
 	d := failoverDaemon(t)
 	if err := d.store.PutFailoverMove(&api.FailoverMove{
 		Workspace: "demo", Policy: "alpha-off-ultra", From: "ultra-a", To: "ultra-b",
-		State: api.FailoverMoveRunning, StartedAt: time.Now().UTC(),
+		State: api.FailoverMoveRunning, StartedAt: time.Now().UTC(), ResetAt: time.Now().Add(time.Hour),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	_ = d.handleFailoverClear(mustParams(t, daemonrpc.FailoverParams{Policy: "demo/alpha-off-ultra"}))
+	if err := d.store.PutFailoverOverride(&api.FailoverOverride{Workspace: "demo", Policy: "alpha-off-ultra", Team: "alpha", From: "ultra-a", To: "ultra-b"}); err != nil {
+		t.Fatal(err)
+	}
+	resp := d.handleFailoverClear(mustParams(t, daemonrpc.FailoverParams{Policy: "demo/alpha-off-ultra"}))
+	if !strings.Contains(resp.Error, "running") {
+		t.Errorf("clear: error = %q, want a refusal naming the running move", resp.Error)
+	}
+	if got := d.store.ListFailoverOverrides(); len(got) != 1 || got[0].To != "ultra-b" {
+		t.Errorf("overrides = %+v, want the override unchanged", got)
+	}
+	if got := d.store.ListFailoverMoves(); len(got) != 1 || got[0].State != api.FailoverMoveRunning {
+		t.Errorf("records = %+v, want the running move unchanged", got)
+	}
 	if st := d.store.FailoverStateFor(d.store.ListFailovers()[0]); !st.Busy {
 		t.Errorf("state after clear = %+v, want the running move still busy", st)
 	}

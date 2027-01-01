@@ -106,7 +106,7 @@ func TestAMoveIsRefused(t *testing.T) {
 	}
 	move := func(state string) func(*testing.T, *Store, *Failover, *string, *string) {
 		return func(t *testing.T, s *Store, _ *Failover, _, _ *string) {
-			if err := s.PutFailoverMove(&FailoverMove{Workspace: "demo", Policy: "p", From: "one", To: "two", State: state, StartedAt: time.Now()}); err != nil {
+			if err := s.PutFailoverMove(&FailoverMove{Workspace: "demo", Policy: "p", From: "one", To: "two", State: state, StartedAt: time.Now(), ResetAt: time.Now().Add(time.Hour)}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -219,7 +219,7 @@ func TestAMoveRecordSurvivesARestartAndAStoreWithoutTheBucketOpens(t *testing.T)
 		t.Fatal(err)
 	}
 	s := open()
-	if err := s.PutFailoverMove(&FailoverMove{Workspace: "demo", Policy: "p", From: "one", To: "two", State: FailoverMoveRunning, StartedAt: time.Now().UTC()}); err != nil {
+	if err := s.PutFailoverMove(&FailoverMove{Workspace: "demo", Policy: "p", From: "one", To: "two", State: FailoverMoveRunning, StartedAt: time.Now().UTC(), ResetAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.CloseBolt(); err != nil {

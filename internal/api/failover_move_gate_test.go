@@ -227,14 +227,21 @@ func TestAMoveRecordsStateBelongsToItsPolicyAndCanChange(t *testing.T) {
 		t.Errorf("records = %+v, want the one move, done", got)
 	}
 	allowed(t, s, p, "one", "two")
+	elsewhere := func(s *Store) {
+		if err := s.PutFailover(&Failover{Workspace: "demo", Name: "p2", Team: "elsewhere", Accounts: []string{"one", "two"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	elsewhere(s)
 	if err := s.PutFailoverMove(rec("p2", FailoverMoveRunning)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PutFailoverMove(&FailoverMove{Workspace: "demo", Policy: "p", From: "one", To: "two", State: FailoverMoveRunning, StartedAt: now.Add(time.Second)}); err != nil {
+	if err := s.PutFailoverMove(&FailoverMove{Workspace: "demo", Policy: "p", From: "one", To: "two", State: FailoverMoveRunning, StartedAt: now.Add(time.Second), ResetAt: now.Add(time.Hour)}); err != nil {
 		t.Errorf("another policy's running move stops this one: %v", err)
 	}
 
 	s, p = movableStore(t)
+	elsewhere(s)
 	if err := s.PutFailoverMove(rec("p2", FailoverMoveFault)); err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +334,7 @@ func TestAStoreFromBeforeTheMoveRecordOpensAndAFaultIsKept(t *testing.T) {
 	}
 	p := s.ListFailovers()[0]
 	allowed(t, s, p, "one", "two")
-	if err := s.PutFailoverMove(&FailoverMove{Workspace: "demo", Policy: "p", From: "one", To: "two", State: FailoverMoveFault, StartedAt: time.Now().UTC()}); err != nil {
+	if err := s.PutFailoverMove(&FailoverMove{Workspace: "demo", Policy: "p", From: "one", To: "two", State: FailoverMoveFault, StartedAt: time.Now().UTC(), ResetAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.CloseBolt(); err != nil {

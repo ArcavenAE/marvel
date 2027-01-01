@@ -34,8 +34,8 @@ func TestClearRefusesAnUnknownMoveState(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := db.Update(func(tx *bolt.Tx) error {
-		return tx.Bucket([]byte("failover_moves")).Put([]byte("demo/alpha-off-ultra/1"),
-			[]byte(`{"workspace":"demo","policy":"alpha-off-ultra","from":"ultra-a","to":"ultra-b","state":"asking"}`))
+		return tx.Bucket([]byte("failover_moves")).Put([]byte("demo/alpha-off-ultra/1767225600000000000"),
+			[]byte(`{"workspace":"demo","policy":"alpha-off-ultra","from":"ultra-a","to":"ultra-b","state":"asking","team":"alpha","direction":"failover","started_at":"2026-01-01T00:00:00Z","reset_at":"2026-01-02T00:00:00Z"}`))
 	}); err != nil {
 		t.Fatal(err)
 	}
