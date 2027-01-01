@@ -100,13 +100,20 @@ func (d *Daemon) callerFields(c caller) string {
 		if !ok {
 			continue
 		}
+		var matched []string
 		for _, r := range rows {
 			if r.start != "" && r.start == p.started {
-				return fmt.Sprintf("class=%s session=%s pane_pid=%d pane_start=%s%s",
-					classSeat, safeValue(r.key), p.pid, stamp(p.start), processFields(t.chain))
+				matched = append(matched, r.key)
 			}
 		}
-		return unknown("a pane's process is not the one recorded")
+		switch len(matched) {
+		case 0:
+			return unknown("a pane's process is not the one recorded")
+		case 1:
+			return fmt.Sprintf("class=%s session=%s pane_pid=%d pane_start=%s%s",
+				classSeat, safeValue(matched[0]), p.pid, stamp(p.start), processFields(t.chain))
+		}
+		return unknown("more than one session matches")
 	}
 	switch {
 	case t.why != "":

@@ -214,6 +214,10 @@ func (adoptDriver) ListSessions() ([]string, error) { return []string{"marvel-ac
 
 func (d adoptDriver) ListPanes(string) ([]tmux.PaneInfo, error) { return d.panes, nil }
 
+func (d adoptDriver) PaneStatus(string) (tmux.PaneStatus, error) {
+	return tmux.PaneStatus{Exists: true}, nil
+}
+
 func (d adoptDriver) PanePID(id string) (int, error) {
 	for _, p := range d.panes {
 		if p.ID == id {

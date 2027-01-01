@@ -1561,7 +1561,7 @@ func (m *Manager) recordPanePID(sessKey, paneID, panePID string) {
 	read := err == nil && pid > 0
 	start := ""
 	if read {
-		start = m.startBeside(paneID, pid)
+		start = m.adoptedStart(sessKey, paneID, pid)
 	}
 	if err := m.store.UpdateSession(sessKey, func(live *api.Session) error {
 		if read {
@@ -1929,7 +1929,10 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	}
 	sess.PanePIDStart = ""
 	if perr == nil {
-		sess.PanePIDStart = m.startBeside(paneID, pid)
+		sess.PanePIDStart, _ = m.startBeside(paneID, pid)
+		if sess.PanePIDStart == "" {
+			log.Printf("session %s: pane start not saved, so a caller record will not name this seat", sess.Key())
+		}
 	}
 
 	// Commit PaneID + PID + State=Running to the live session under the
@@ -1971,12 +1974,33 @@ func (m *Manager) paneStart(pid int) (string, error) {
 	return "", err
 }
 
-// startBeside is the start to save with a pane's pid, and empty where it was
-// not read or the pane's pid changed around the read.
-func (m *Manager) startBeside(paneID string, pid int) string {
+// startBeside reads the start to save with a pane's pid. stable is false where
+// the pane's pid could not be read again or had changed, and then there is no
+// start. start is also empty where it could not be read.
+func (m *Manager) startBeside(paneID string, pid int) (start string, stable bool) {
 	start, err := m.paneStart(pid)
 	again, againErr := m.driver.PanePID(paneID)
-	if err != nil || againErr != nil || again != pid {
+	if againErr != nil || again != pid {
+		return "", false
+	}
+	if err != nil {
+		return "", true
+	}
+	return start, true
+}
+
+// adoptedStart is the start an adoption saves. One already saved for the same
+// pid stands. Otherwise it is read, and only for a pane seen alive after the
+// read: a dead pane's pid can belong to another process by now.
+func (m *Manager) adoptedStart(sessKey, paneID string, pid int) string {
+	start, stable := m.startBeside(paneID, pid)
+	if !stable {
+		return ""
+	}
+	if was, err := m.store.GetSession(sessKey); err == nil && was.PID == pid && was.PanePIDStart != "" {
+		return was.PanePIDStart
+	}
+	if st, err := m.driver.PaneStatus(paneID); err != nil || !st.Exists || st.Dead {
 		return ""
 	}
 	return start
