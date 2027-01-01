@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -295,15 +297,69 @@ type driverGuardRun struct {
 	timedOut bool
 }
 
+// A run of the driver makes many processes, and on a loaded host the whole run
+// can take longer than any one of them should. So a run is ended when it has made
+// no new marvel call for driverStall, and in any case after driverCap.
+const (
+	driverStall = 60 * time.Second
+	driverCap   = 5 * time.Minute
+)
+
+// runWhileProgressing is runWithin with a limit that counts from the command's
+// last progress: the command is ended, with everything it started, once progress
+// has not grown for stall, or once limit has passed since it started. A loop that
+// keeps calling is ended by limit.
+func runWhileProgressing(cmd *exec.Cmd, stall, limit time.Duration, progress func() int64) (out []byte, err error, timedOut bool) {
+	var buf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &buf, &buf
+	// Its own process group, as in runWithin.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A process outside the group can hold the output pipe past the kill.
+	cmd.WaitDelay = 5 * time.Second
+	if err := cmd.Start(); err != nil {
+		return nil, err, false
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	began := time.Now()
+	last, moved := progress(), began
+	for {
+		select {
+		case err = <-done:
+			return buf.Bytes(), err, false
+		case now := <-tick.C:
+			if n := progress(); n > last {
+				last, moved = n, now
+			}
+			if now.Sub(moved) < stall && now.Sub(began) < limit {
+				continue
+			}
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			err = <-done
+			return buf.Bytes(), err, true
+		}
+	}
+}
+
 // runDriverGuard lays out a scratch directory and a "real-looking" marvel home
 // outside it, runs `scripts/secops-reel.sh 1` with a stand-in marvel first on
 // PATH, and returns what it did. env is applied over the scratch defaults, and
 // a value of "-" unsets the variable.
 func runDriverGuard(t *testing.T, env func(root string) map[string]string) driverGuardRun {
 	t.Helper()
-	run := runDriverWith(t, "1", 60*time.Second, env)
+	run := runDriverOn(t, "1", func(cmd *exec.Cmd, calls string) ([]byte, error, bool) {
+		return runWhileProgressing(cmd, driverStall, driverCap, func() int64 {
+			info, err := os.Stat(calls)
+			if err != nil {
+				return 0
+			}
+			return info.Size()
+		})
+	}, env)
 	if run.timedOut {
-		t.Fatalf("the driver did not finish in 60s:\n%s", run.out)
+		t.Fatalf("the driver made no new marvel call for %s, or ran for %s:\n%s", driverStall, driverCap, run.out)
 	}
 	return run
 }
@@ -312,6 +368,13 @@ func runDriverGuard(t *testing.T, env func(root string) map[string]string) drive
 // a run that outlasts limit is returned with timedOut set, so a test of a hung
 // call fails on its own assertion and not on a harness fatal.
 func runDriverWith(t *testing.T, reel string, limit time.Duration, env func(root string) map[string]string) driverGuardRun {
+	t.Helper()
+	return runDriverOn(t, reel, func(cmd *exec.Cmd, _ string) ([]byte, error, bool) { return runWithin(cmd, limit) }, env)
+}
+
+// runDriverOn is runDriverWith for any way of bounding the run. wait is given
+// the file the stand-in marvel records its calls in.
+func runDriverOn(t *testing.T, reel string, wait func(cmd *exec.Cmd, calls string) ([]byte, error, bool), env func(root string) map[string]string) driverGuardRun {
 	t.Helper()
 	root := shorttmp.Dir(t)
 	for _, d := range []string{"scripts", "bin", "s/h/.marvel/run", "s/t", "s/sd", "real/.marvel/run", "realhome/.marvel/run", "s2/.marvel/run"} {
@@ -367,7 +430,7 @@ fi
 	for k, v := range base {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	out, err, timedOut := runWithin(cmd, limit)
+	out, err, timedOut := wait(cmd, filepath.Join(root, "calls.log"))
 	status := 0
 	var exit *exec.ExitError
 	switch {
@@ -587,5 +650,39 @@ func TestSecopsDriverDeadlineOnASilentSeat(t *testing.T) {
 		if !leftRunning.MatchString(g.out) {
 			t.Errorf("deadline-teardown-pane: the teardown must end the scratch tmux server's pane pid %d or name it in its \"left running\" line, and it did neither; output:\n%s", pane.Process.Pid, g.out)
 		}
+	}
+}
+
+// The limit on a driver run counts from its last marvel call, so a slow host
+// does not end a run that is still going, while a silent one and an endless one
+// are both ended.
+func TestRunWhileProgressingCountsFromTheLastProgress(t *testing.T) {
+	t.Parallel()
+	const stall = 10 * time.Second
+	cases := []struct {
+		name, script string
+		limit        time.Duration
+		timedOut     bool
+	}{
+		// 14 steps of a second each outlast the stall limit as a whole.
+		{"slow but going", `for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do echo x >>"$0"; sleep 1; done`, 2 * time.Minute, false},
+		{"silent", `echo x >>"$0"; sleep 60`, 2 * time.Minute, true},
+		{"endless", `end=$((SECONDS + 60)); while ((SECONDS < end)); do echo x >>"$0"; sleep 1; done`, 15 * time.Second, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := filepath.Join(t.TempDir(), "calls")
+			out, err, timedOut := runWhileProgressing(exec.Command("bash", "-c", c.script, f), stall, c.limit, func() int64 {
+				info, err := os.Stat(f)
+				if err != nil {
+					return 0
+				}
+				return info.Size()
+			})
+			if timedOut != c.timedOut {
+				t.Errorf("timedOut = %v, want %v (err %v, output %q)", timedOut, c.timedOut, err, out)
+			}
+		})
 	}
 }
