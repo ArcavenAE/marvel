@@ -26,11 +26,15 @@ type Held struct {
 	// Host is the daemon's own host name, read at HostAt.
 	Host   string
 	HostAt time.Time
-	// Version is the harness version a beat carried at VersionAt.
+	// Version is the harness version a beat carried at VersionAt. Its time is
+	// that beat's and it does not expire.
 	Version   string
 	VersionAt time.Time
 	// Beat is the last heartbeat; DaemonStart is when this daemon started.
 	Beat, DaemonStart time.Time
+	// BeatLapsed says Beat is not one this daemon received in the last
+	// BeatValidFor of time since boot, whatever the wall clock says.
+	BeatLapsed bool
 }
 
 // heldCell is a standing cell: a value and its time, with no expiry.
@@ -41,15 +45,15 @@ func heldCell(value string, at time.Time, source string) Cell {
 	return Cell{Value: value, ObservedAt: at, Source: source}
 }
 
-// aliveCell is the last beat, good for BeatValidFor. A beat from before this
-// daemon started was never seen by it, so it is past its time at once.
-func aliveCell(beat, daemonStart time.Time) Cell {
+// aliveCell is the last beat, good for BeatValidFor. A lapsed beat, or one from
+// before this daemon started, is past its time at once.
+func aliveCell(beat, daemonStart time.Time, lapsed bool) Cell {
 	c := heldCell(beatArrived, beat, sourceHeartbeat)
 	if c.Value == "" {
 		return c
 	}
 	c.ValidUntil = beat.Add(BeatValidFor)
-	if beat.Before(daemonStart) {
+	if lapsed || beat.Before(daemonStart) {
 		c.ValidUntil = beat
 	}
 	return c

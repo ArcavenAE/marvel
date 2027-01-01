@@ -3,6 +3,7 @@ package daemon
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/config"
@@ -46,9 +47,14 @@ func (d *Daemon) heldCells(s api.Session) register.Held {
 		Version: s.HarnessVersion, VersionAt: s.HarnessVersionAt,
 		DaemonStart: d.startedAt,
 	}
-	// A stamp after the time of this read is no beat that has arrived.
-	if !s.HeartbeatArrivedAt.After(d.watcherClock()) {
+	// A stamp after the time of this read is no beat that has arrived. The wall
+	// clock can be set back, so the beat's age is also read as time since boot:
+	// with no such clock, now or at the beat, nothing is said.
+	now := d.uptime()
+	if !s.HeartbeatArrivedAt.After(d.watcherClock()) && now > 0 && s.ArrivalUptime != api.ArrivalUnreadable {
 		h.Beat = s.HeartbeatArrivedAt
+		age := now - s.ArrivalUptime
+		h.BeatLapsed = s.ArrivalUptime == 0 || age > register.BeatValidFor
 	}
 	if d.readHostName != nil {
 		if name, err := d.readHostName(); err == nil {
@@ -56,6 +62,14 @@ func (d *Daemon) heldCells(s api.Session) register.Held {
 		}
 	}
 	return h
+}
+
+// uptime is the time since the host booted, or zero when it cannot be read.
+func (d *Daemon) uptime() time.Duration {
+	if d.uptimeNow != nil {
+		return d.uptimeNow()
+	}
+	return api.Uptime()
 }
 
 // observedDuties is the seat's stored duty readings, the duty.<name> family

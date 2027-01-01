@@ -381,6 +381,10 @@ type Session struct {
 	// HeartbeatArrivedAt is when the last beat came. No pause moves it, as one
 	// moves LastHeartbeat for the health checks. Zero means none is recorded.
 	HeartbeatArrivedAt time.Time `json:"heartbeat_arrived_at,omitzero" toml:"-"`
+	// ArrivalUptime is Uptime when that beat came. It is never stored or sent,
+	// so only the daemon that received the beat holds one: zero means this one
+	// did not, and ArrivalUnreadable that the clock could not be read.
+	ArrivalUptime time.Duration `json:"-" toml:"-"`
 	// EndedAt is when the controller first saw the row finished. Rows already
 	// finished at an upgrade take that first sight, not their real end.
 	EndedAt time.Time `json:"ended_at,omitzero" toml:"-"`

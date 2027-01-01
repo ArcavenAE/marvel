@@ -195,3 +195,27 @@ func TestAResumeDoesNotMoveTheVersionTime(t *testing.T) {
 	got := rowFor(t, rows, identitySeat).HarnessVersion
 	wantCell(t, "harness.version", got, "2.1.200", carried, time.Time{}, "statusline")
 }
+
+// With no clock for time since boot, a beat's age cannot be told.
+func TestAnUnreadableUptimeClockReadsUnmeasured(t *testing.T) {
+	d, _ := beatThroughStore(t)
+	d.uptimeNow = func() time.Duration { return 0 }
+	wantCellUnmeasured(t, "alive", aliveRow(t, d))
+}
+
+// A seat made again under the same name has had no beat.
+func TestAReplacedSeatStartsWithNoArrival(t *testing.T) {
+	d, _ := beatThroughStore(t)
+	s, err := d.store.GetSession(identitySeat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := api.Session{Name: s.Name, Workspace: s.Workspace, Team: s.Team, Role: s.Role, CreatedAt: time.Now().UTC()}
+	if err := d.store.DeleteSession(identitySeat); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.store.CreateSession(&next); err != nil {
+		t.Fatal(err)
+	}
+	wantCellUnmeasured(t, "alive", aliveRow(t, d))
+}

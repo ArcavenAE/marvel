@@ -57,7 +57,7 @@ func Build(in Input) Row {
 	row.Harness = heldCell(h.Harness, h.Since, sourceSessionStore)
 	row.Host = heldCell(h.Host, h.HostAt, sourceDaemonHost)
 	row.HarnessVersion = heldCell(h.Version, h.VersionAt, sourceStatusline)
-	row.Alive = aliveCell(h.Beat, h.DaemonStart)
+	row.Alive = aliveCell(h.Beat, h.DaemonStart, h.BeatLapsed)
 	row.HarnessReader = in.Declared.cell(in.Declared.HarnessReader)
 	row.InterruptKey = in.Declared.cell(in.Declared.InterruptKey)
 	row.EmptyCCExits = in.Declared.cell(in.Declared.EmptyCCExits)

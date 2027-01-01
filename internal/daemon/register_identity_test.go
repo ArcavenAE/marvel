@@ -50,6 +50,7 @@ func TestRegisterCarriesTheSessionRecordsCells(t *testing.T) {
 	created, beat, read := now.Add(-time.Hour), now.Add(-5*time.Second), now.Add(-9*time.Second)
 	row := identityRow(t, now.Add(-2*time.Hour), "Node-A.example.net", func(s *api.Session) {
 		s.CreatedAt, s.HeartbeatArrivedAt = created, beat
+		s.ArrivalUptime = api.Uptime() // received by this daemon
 		s.Role, s.Team = "worker", "squad"
 		s.Runtime.Name = "claude"
 		s.HarnessVersion, s.HarnessVersionAt = "2.1.200", read

@@ -1025,6 +1025,7 @@ func (s *Store) UpdateSessionHeartbeat(r HeartbeatRequest) (HeartbeatAuth, error
 		prevTotals := sess.TotalsChangedAt
 		sess.LastHeartbeat = time.Now().UTC()
 		sess.HeartbeatArrivedAt = sess.LastHeartbeat
+		sess.ArrivalUptime = arrivalNow()
 		recordTotals(sess, r, false)
 		recordHarnessVersion(sess, r)
 		// The totals and version are the seat's and follow the beat. The
@@ -1156,6 +1157,7 @@ func (s *Store) UpdateSessionHeartbeat(r HeartbeatRequest) (HeartbeatAuth, error
 	}
 	sess.LastHeartbeat = time.Now().UTC()
 	sess.HeartbeatArrivedAt = sess.LastHeartbeat
+	sess.ArrivalUptime = arrivalNow()
 	recordTotals(sess, r, dropped)
 	recordHarnessVersion(sess, r)
 	// A cooperative reporter that knows its model names it (the

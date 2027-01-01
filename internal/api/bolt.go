@@ -27,7 +27,8 @@ import (
 // Endpoints, RoleHealth, ScheduleStatus. Volatile session fields (LastHeartbeat,
 // HealthState, LastHealthCheck, PID) are persisted with the rest of the
 // struct but treated as may-be-stale on rehydrate; the reconciler
-// refreshes them.
+// refreshes them. HeartbeatArrivedAt is persisted too, but ArrivalUptime is
+// not, so a stored arrival never reads as one this daemon received.
 //
 // A STREAM-DERIVED SessionContext block is the exception: rehydrate zeroes
 // it, because nothing refreshes it after a restart. The FIFO reader is gone
