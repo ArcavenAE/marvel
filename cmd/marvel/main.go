@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1830,12 +1831,58 @@ func planConvergence(filter string) error {
 	if err := json.Unmarshal(resp.Result, &result); err != nil {
 		return fmt.Errorf("parse plan: %w", err)
 	}
-	plans := result.Plans
-	if filter != "" {
-		plans = filterPlans(plans, filter)
+	out, err := planOutput(result.Plans, filter)
+	if err != nil {
+		return err
 	}
-	fmt.Print(renderPlanTable(plans))
+	fmt.Print(out)
 	return nil
+}
+
+// planOutput is what `marvel plan [filter]` prints for the daemon's plans.
+//
+// A filter that matches nothing while the plan has teams is an error: the
+// empty-table sentence would state something false about the cluster. With no
+// teams in the plan at all, the sentence is true and stays.
+func planOutput(plans []team.RolePlan, filter string) (string, error) {
+	if filter != "" && len(plans) > 0 {
+		matched := filterPlans(plans, filter)
+		if len(matched) == 0 {
+			return "", planFilterMiss(plans, filter)
+		}
+		plans = matched
+	}
+	return renderPlanTable(plans), nil
+}
+
+// planFilterMiss names the filter and the teams the plan does have. The
+// daemon's plan leaves out a team in the middle of a shift, so the message
+// cannot say the named team does not exist.
+func planFilterMiss(plans []team.RolePlan, filter string) error {
+	var keys []string
+	for _, p := range plans {
+		keys = append(keys, p.Workspace+"/"+p.Team)
+	}
+	slices.Sort(keys)
+	msg := fmt.Sprintf("no team in the plan matches %q (a team mid-shift is not listed); teams in the plan: %s",
+		filter, strings.Join(slices.Compact(keys), ", "))
+	if looksLikePath(filter) {
+		msg += "\nmarvel plan takes a workspace/team filter, not a file; marvel work <manifest.toml> is the command that takes a manifest"
+	}
+	return errors.New(msg)
+}
+
+// looksLikePath reports whether a plan filter was probably meant as a file. A
+// team key has at most one slash and no leading dot, slash or tilde.
+func looksLikePath(filter string) bool {
+	switch {
+	case strings.HasPrefix(filter, "/"), strings.HasPrefix(filter, "."), strings.HasPrefix(filter, "~"):
+		return true
+	case strings.Count(filter, "/") > 1:
+		return true
+	}
+	ext := filepath.Ext(filter)
+	return ext == ".toml" || ext == ".yaml" || ext == ".yml"
 }
 
 // filterPlans narrows a preview to a single workspace/team key. A key with a
