@@ -87,8 +87,8 @@ func TestAWrongTokenRefusalNeverTriggersARestore(t *testing.T) {
 	if resp.Error == "" {
 		t.Fatal("a heartbeat with a wrong token was accepted, want it refused")
 	}
-	if len(ofKind(d, events.KindHeartbeatRefused)) != 1 {
-		t.Errorf("heartbeat.refused events = %d, want 1", len(ofKind(d, events.KindHeartbeatRefused)))
+	if len(ofKind(d, events.KindHeartbeatStale)) != 1 {
+		t.Errorf("heartbeat.stale events = %d, want 1", len(ofKind(d, events.KindHeartbeatStale)))
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("a refusal wrote the token file (stat err = %v)", err)
