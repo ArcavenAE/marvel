@@ -37,6 +37,9 @@ type methodSpec struct {
 	// Streams is true for a method that answers with many responses on one
 	// connection; handleRWCAs routes it before dispatch.
 	Streams bool
+	// Record says whether a call is written to the log with the process tree
+	// it came from. Every method states one of recordYes and recordNo.
+	Record recordDecision
 }
 
 // methodTable maps a method name to its spec. It is filled once in init, so
@@ -301,5 +304,21 @@ func init() {
 			Handle: func(d *Daemon, p json.RawMessage, _ caller) daemonrpc.Response { return d.handleViewRefresh(p) },
 		},
 	}
+	recordMethods()
 	deriveMethodSets()
+}
+
+// recordMethods puts the caller record in front of each recorded handler.
+func recordMethods() {
+	for name, spec := range methodTable {
+		if spec.Record != recordYes {
+			continue
+		}
+		handle := spec.Handle
+		spec.Handle = func(d *Daemon, p json.RawMessage, c caller) daemonrpc.Response {
+			d.recordCaller(name, c)
+			return handle(d, p, c)
+		}
+		methodTable[name] = spec
+	}
 }
