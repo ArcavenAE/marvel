@@ -35,9 +35,10 @@ clear <workspace/name>   remove the policy's account override record and end its
                          in a state this release does not know; it changes no
                          hold, policy or seat, and moved roles go back at their
                          next start; after a stopped or faulted move, wait until
-                         any shift of the team has ended, clear, and then run
-                         marvel shift <team> --role <role> for each role the
-                         listing names, one at a time: the policy's roles are
+                         the team's shift or seat replacement has ended, copy the
+                         commands the listing shows, then clear, and then run
+                         each marvel shift <team> --role <role> of them, one at a
+                         time: the policy's roles are
                          back on their first login. That shift asks only the
                          oldest live seat of the role for its handoff and ends
                          the others unasked, so save their work first. Then

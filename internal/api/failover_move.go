@@ -431,7 +431,7 @@ func (s *Store) stoppedAdviceLocked(p Failover, err error) error {
 	for i, role := range back {
 		shifts[i] = fmt.Sprintf("marvel shift %s/%s --role %s", p.Workspace, last.Team, role)
 	}
-	return fmt.Errorf("%w; a move stopped after %s: wait until any shift of the team has ended, run marvel failover clear %s, then these one at a time, each after the last has finished: %s; %s. That puts the whole team back on its first login, and marvel can propose the move again after the cooldown and, with the default limit of one move in a window, not before the recorded reset",
+	return fmt.Errorf("%w; a move stopped after %s: wait until the team's shift or seat replacement has ended, run marvel failover clear %s, then these one at a time, each after the last has finished: %s; %s. That puts the policy's roles back on their first login, and marvel can propose the move again after the cooldown and, with the default limit of one move in a window, not before the recorded reset",
 		err, strings.Join(last.Moved, ", "), p.Key(), strings.Join(shifts, ", "), ManualShiftCost)
 }
 

@@ -60,6 +60,9 @@ type failoverRunner struct {
 	// ending is why a move is being ended, kept until its fault is saved: the
 	// stored record may still say running with nothing wrong.
 	ending map[string]string
+	// unshifted marks a role in hand whose shift never began, while the stored
+	// record may still say it did.
+	unshifted map[string]bool
 }
 
 func (r *failoverRunner) tick(proposals []failoverProposal, now time.Time) {
@@ -77,6 +80,9 @@ func (r *failoverRunner) tick(proposals []failoverProposal, now time.Time) {
 		}
 		if why, ok := r.ending[m.Key()]; ok {
 			m.Failing = why
+		}
+		if r.unshifted[m.Key()] {
+			m.ShiftedAt = time.Time{}
 		}
 		r.step(&m, now)
 	}
@@ -238,7 +244,8 @@ func (r *failoverRunner) wayBack(m *api.FailoverMove, fault bool) string {
 	if off && (fault || len(back) > 0) {
 		back = m.Roles
 	}
-	if len(back) == 0 {
+	// A team that is gone has no role to shift.
+	if _, err := r.store.GetTeam(m.Workspace + "/" + m.Team); err != nil || len(back) == 0 {
 		return ""
 	}
 	shifts := make([]string, len(back))
@@ -254,7 +261,7 @@ func (r *failoverRunner) wayBack(m *api.FailoverMove, fault bool) string {
 
 // shiftFirst comes before clear while a shift runs: its later seats would
 // start on the account clear gives back.
-const shiftFirst = "wait until the team's shift has ended"
+const shiftFirst = "wait until the team's shift or seat replacement has ended"
 
 func (r *failoverRunner) shiftRuns(m *api.FailoverMove) bool {
 	tm, err := r.store.GetTeam(m.Workspace + "/" + m.Team)
@@ -416,7 +423,15 @@ func (r *failoverRunner) shift(m *api.FailoverMove, key string, now time.Time) {
 	if err := r.store.PutFailoverOverride(&next); err != nil {
 		log.Printf("failover: %s/%s: %v", m.Workspace, m.Policy, err)
 		m.ShiftedAt = time.Time{}
-		r.save(m)
+		if !r.save(m) {
+			if r.ending == nil {
+				r.ending = map[string]string{}
+			}
+			if r.unshifted == nil {
+				r.unshifted = map[string]bool{}
+			}
+			r.ending[m.Key()], r.unshifted[m.Key()] = "the override was not stored: "+err.Error(), true
+		}
 		return
 	}
 	if err := r.teams.ShiftAskedRole(key, m.Step); err != nil {
@@ -564,6 +579,7 @@ func (r *failoverRunner) fail(m *api.FailoverMove, why string) {
 	m.State, m.EndedAt, m.Failing, m.Detail = api.FailoverMoveFault, time.Now().UTC(), "", why+"; "+m.Placed()+r.wayBack(m, true)
 	if r.save(m) {
 		delete(r.ending, m.Key())
+		delete(r.unshifted, m.Key())
 		r.after(m)
 		then := "run"
 		if r.shiftRuns(m) {
