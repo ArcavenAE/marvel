@@ -250,6 +250,13 @@ func TestARestartTakesOverTheStampedPane(t *testing.T) {
 			if got.PanePIDStart == "" || got.PanePIDStart != start {
 				t.Errorf("row has pane start %q, want %q", got.PanePIDStart, start)
 			}
+			// A person has to know: the launch stopped partway through.
+			told := h.said(key)
+			for _, want := range []string{key, pane, "stopped in the middle of this launch", "first prompt"} {
+				if !strings.Contains(told, want) {
+					t.Errorf("the takeover event %q does not say %q", told, want)
+				}
+			}
 			for _, ev := range h.ring.Snapshot(events.Filter{Kind: events.KindReconcileLeft}, 0) {
 				if strings.Contains(ev.Message, pane) {
 					t.Errorf("the pane taken over is also reported left: %s", ev.Message)
