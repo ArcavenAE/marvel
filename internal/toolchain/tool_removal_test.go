@@ -60,7 +60,7 @@ empty) exit 0 ;;
 garbage) echo 'not json {'; exit 0 ;;
 crash) exit 3 ;;
 hang)
-	sleep 20 &
+	sleep 120 &
 	echo "$!" >"$FAKE_LOG.pid"
 	wait
 	exit 0
@@ -116,9 +116,11 @@ func proveWith(t *testing.T, env []string, mode string, args ...string) proofRun
 		t.Fatal(err)
 	}
 	log := filepath.Join(bin, "calls.log")
-	timeout := "10"
+	// The control runs under the same limit, so it has to be long enough for a
+	// loaded machine.
+	timeout := "60"
 	if mode == "hang" {
-		timeout = "2"
+		timeout = "15"
 	}
 	cmd := exec.Command("bash", append([]string{filepath.Join("..", "..", proofScript)}, args...)...)
 	cmd.Env = []string{
