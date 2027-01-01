@@ -197,3 +197,20 @@ func TestTracePeerRecordsTheKernelStart(t *testing.T) {
 		t.Errorf("mark = %v, now = %v, want a start before now on one clock", mark, now)
 	}
 }
+
+// Two sessions that record the same pid and start cannot be told apart.
+func TestCallerRecordNamesNoSeatWhenMoreThanOneSessionMatches(t *testing.T) {
+	d, _ := paneDaemon(t, "%1")
+	if err := d.store.CreateSession(&api.Session{
+		Name: "second", Workspace: "ws", Team: "squad", Role: "coder",
+		State: api.SessionRunning, PID: 100, PanePIDStart: startedOf(100), PaneID: "%2", CreatedAt: hostEpoch,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h := &fakeHost{peer: 300}
+	h.install(t, proc(100, 1, 10), proc(300, 100, 30))
+
+	localCall(d)
+
+	wantUnknown(t, h, "more than one session matches")
+}

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -220,5 +222,66 @@ func TestTheShippedPaneStartReaderReadsTheKernel(t *testing.T) {
 	got, err := NewManager(api.NewStore(), fake.New()).paneStart(os.Getpid())
 	if err != nil || got != want.Start {
 		t.Errorf("paneStart = %q, %v, want %q", got, err, want.Start)
+	}
+}
+
+// adoptedWith launches a seat, puts saved as its start, has the kernel answer
+// "another" for its pid, and adopts. It returns the start then held.
+func adoptedWith(t *testing.T, saved string, dead bool) string {
+	t.Helper()
+	mgr, d, store := startManager(t)
+	got := created(t, mgr, store, startSession())
+	setStart(t, store, got.Key(), saved)
+	if dead {
+		d.Exit(got.PaneID, "0")
+	}
+	mgr.startOf = func(int) (string, error) { return "another", nil }
+	if _, _, err := mgr.AdoptOrLeave(); err != nil {
+		t.Fatal(err)
+	}
+	return stored(t, store, got.Key()).PanePIDStart
+}
+
+// A saved start for the same pane pid stands, whether or not the pane is alive.
+func TestAdoptionKeepsASavedStartForTheSamePID(t *testing.T) {
+	for name, dead := range map[string]bool{"live pane": false, "dead pane": true} {
+		t.Run(name, func(t *testing.T) {
+			if got := adoptedWith(t, "saved", dead); got != "saved" {
+				t.Errorf("PanePIDStart = %q, want the saved one", got)
+			}
+		})
+	}
+}
+
+// A dead pane gets no start it did not have. A live one without a start, as
+// after an upgrade, still gets one.
+func TestAdoptionSavesNoStartForADeadPane(t *testing.T) {
+	if got := adoptedWith(t, "", true); got != "" {
+		t.Errorf("a dead pane was given the start %q", got)
+	}
+	if got := adoptedWith(t, "", false); got != "another" {
+		t.Errorf("a live pane with no start got %q, want the one read", got)
+	}
+}
+
+// A launch that saves no start says so, once, without the values.
+func TestALaunchThatSavesNoPaneStartSaysSo(t *testing.T) {
+	mgr, _, store := startManager(t)
+	mgr.startOf = func(int) (string, error) { return "", errors.New("refused-7c") }
+	logs := captureLog(t)
+
+	got := created(t, mgr, store, startSession())
+
+	var said []string
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(line, "pane start not saved") {
+			said = append(said, line)
+		}
+	}
+	if len(said) != 1 || !strings.Contains(said[0], got.Key()) {
+		t.Fatalf("lines = %q, want one that names %s", said, got.Key())
+	}
+	if strings.Contains(said[0], "refused-7c") || strings.Contains(said[0], strconv.Itoa(got.PID)) {
+		t.Errorf("the line holds a value: %q", said[0])
 	}
 }
