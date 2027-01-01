@@ -358,9 +358,9 @@ type Daemon struct {
 	// columns. Only tests set it, so the tick and a query can run without tmux.
 	paneOverride composerPane
 	hostLocation *time.Location
-	// listPanes replaces the tmux driver as the pane listing behind the
-	// register's pane.alive cell. Only tests set it.
-	listPanes func(session string) ([]tmux.PaneInfo, error)
+	// paneListBad is true while the register's pane listing is unusable, so
+	// the log says when that starts and stops and not on each read.
+	paneListBad atomic.Bool
 
 	// metricsWarn keeps a sampler that cannot read the process table
 	// from writing the same line every interval for the life of the

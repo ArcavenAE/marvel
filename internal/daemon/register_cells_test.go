@@ -1,7 +1,13 @@
 package daemon
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,26 +17,75 @@ import (
 	"github.com/arcavenae/marvel/internal/tmux"
 )
 
+// fakeTmux is a script in place of tmux behind the daemon's driver, so a test
+// states the exact bytes a listing returns. A listing of the whole server
+// (list-panes -a) prints server; any other listing prints session.
+type fakeTmux struct {
+	t   *testing.T
+	dir string
+}
+
+func newFakeTmux(t *testing.T, d *Daemon, server, session string) *fakeTmux {
+	t.Helper()
+	f := &fakeTmux{t: t, dir: t.TempDir()}
+	f.put("server", server)
+	f.put("session", session)
+	f.put("exit", "0")
+	script := "#!/bin/sh\ncd " + f.dir + " || exit 2\necho call >> calls\n" +
+		"case \" $* \" in *\" -a \"*) /bin/cat server ;; *) /bin/cat session ;; esac\n" +
+		"read -r code < exit\nexit \"$code\"\n"
+	if err := os.WriteFile(filepath.Join(f.dir, "tmux"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", f.dir)
+	driver, err := tmux.NewDriver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.driver = driver
+	return f
+}
+
+func (f *fakeTmux) put(name, body string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(f.dir, name), []byte(body+map[bool]string{true: "\n"}[name == "exit"]), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fakeTmux) calls() int {
+	f.t.Helper()
+	raw, err := os.ReadFile(filepath.Join(f.dir, "calls"))
+	if err != nil && !os.IsNotExist(err) {
+		f.t.Fatal(err)
+	}
+	return strings.Count(string(raw), "\n")
+}
+
+// paneLines is a listing's text for the given pane ids.
+func paneLines(ids ...string) string {
+	var b strings.Builder
+	for _, id := range ids {
+		fmt.Fprintf(&b, "%s\t0\t\t\t1\n", id)
+	}
+	return b.String()
+}
+
 // paneFixture is the register fixture with a pane id on each named seat and a
-// pane listing the test controls. It counts the listings asked for.
-func paneFixture(t *testing.T, panes map[string]string, listed []tmux.PaneInfo, err error) (*Daemon, *[]string) {
+// tmux that lists the given text, across the server and in any one session.
+func paneFixture(t *testing.T, panes map[string]string, listing string) (*Daemon, *fakeTmux) {
 	t.Helper()
 	d := newHandlerDaemon(t)
 	registerFixture(t, d)
 	for seat, pane := range panes {
-		if uerr := d.store.UpdateSession(seat, func(s *api.Session) error {
+		if err := d.store.UpdateSession(seat, func(s *api.Session) error {
 			s.PaneID = pane
 			return nil
-		}); uerr != nil {
-			t.Fatal(uerr)
+		}); err != nil {
+			t.Fatal(err)
 		}
 	}
-	var asked []string
-	d.listPanes = func(session string) ([]tmux.PaneInfo, error) {
-		asked = append(asked, session)
-		return listed, err
-	}
-	return d, &asked
+	return d, newFakeTmux(t, d, listing, listing)
 }
 
 const (
@@ -39,13 +94,13 @@ const (
 	seatPlain   = "regws/squad-plain-g1-0"
 )
 
+var twoSeats = map[string]string{seatWorker0: "%1", seatWorker1: "%2"}
+
 // pane.alive says whether the seat's own pane was in the listing, as of the
-// listing, and holds for 30 seconds. A seat with no pane is not measured, and
-// one tmux session is listed once for all its seats.
+// listing, and holds for 30 seconds. Only the seat's own id counts, not one
+// that shares its start, and a seat with no pane is not measured.
 func TestRegisterPaneAliveComesFromTheListing(t *testing.T) {
-	d, asked := paneFixture(t,
-		map[string]string{seatWorker0: "%1", seatWorker1: "%2"},
-		[]tmux.PaneInfo{{ID: "%1"}, {ID: "%20"}}, nil)
+	d, f := paneFixture(t, twoSeats, paneLines("%1", "%20"))
 	before := time.Now().UTC()
 	rows, _ := getRegister(t, d)
 	after := time.Now().UTC()
@@ -61,40 +116,84 @@ func TestRegisterPaneAliveComesFromTheListing(t *testing.T) {
 		}
 	}
 	wantCellUnmeasured(t, "pane.alive", rowFor(t, rows, seatPlain).PaneAlive)
-	if len(*asked) != 1 || (*asked)[0] != "marvel-regws" {
-		t.Errorf("listed %v, want marvel-regws once", *asked)
+	if f.calls() != 1 {
+		t.Errorf("tmux was asked %d times, want 1", f.calls())
 	}
 }
 
-// A listing that failed says nothing about the pane: not there and not gone.
-func TestRegisterPaneAliveAfterAFailedListingIsNotAReading(t *testing.T) {
-	for name, err := range map[string]error{
-		"an error":  errors.New("list-panes: exit status 1"),
-		"a timeout": tmux.ErrTmuxTimeout,
+// One read of the register lists the server once, for every workspace.
+func TestRegisterListsTheServerOnceForAllWorkspaces(t *testing.T) {
+	d, f := paneFixture(t, map[string]string{seatWorker0: "%1"}, paneLines("%1", "%7"))
+	if err := d.store.CreateSession(&api.Session{Name: "other-g1-0", Workspace: "zzws", State: api.SessionRunning, PaneID: "%7"}); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := getRegister(t, d)
+	for _, seat := range []string{seatWorker0, "zzws/other-g1-0"} {
+		if got := rowFor(t, rows, seat).PaneAlive; got.Value != "pane listed" {
+			t.Errorf("%s pane.alive = %+v, want pane listed", seat, got)
+		}
+	}
+	if f.calls() != 1 {
+		t.Errorf("tmux was asked %d times, want 1", f.calls())
+	}
+}
+
+// A listing that cannot be trusted says nothing about any pane: not there and
+// not gone.
+func TestRegisterPaneAliveAfterAnUnusableListingIsNotAReading(t *testing.T) {
+	for _, tc := range []struct{ name, listing, exit string }{
+		{"a failed command", "lost server\n", "1"},
+		{"an empty listing", "", "0"},
+		{"a blank line", "\n", "0"},
+		{"a damaged row beside a good one", paneLines("%1") + "garbage\t0\t\t\t1\n", "0"},
+		{"an id that is not digits", paneLines("%1", "%2x"), "0"},
+		{"a bare percent sign", paneLines("%1", "%"), "0"},
+		{"a cut last line", paneLines("%1") + "%2\t0", "0"},
 	} {
-		t.Run(name, func(t *testing.T) {
-			d, asked := paneFixture(t, map[string]string{seatWorker0: "%1", seatWorker1: "%2"}, nil, err)
+		t.Run(tc.name, func(t *testing.T) {
+			d, f := paneFixture(t, twoSeats, tc.listing)
+			f.put("exit", tc.exit)
 			rows, _ := getRegister(t, d)
-			for _, seat := range []string{seatWorker0, seatWorker1} {
+			for seat := range twoSeats {
 				wantCell(t, seat+" pane.alive", rowFor(t, rows, seat).PaneAlive, "", time.Time{}, time.Time{}, "tmux-unread")
-			}
-			if len(*asked) != 1 {
-				t.Errorf("listed %d times, want 1", len(*asked))
 			}
 		})
 	}
 }
 
-// After one listing times out the rest of the read does not wait on tmux again.
-func TestRegisterStopsListingPanesAfterATimeout(t *testing.T) {
-	d, asked := paneFixture(t, map[string]string{seatWorker0: "%1"}, nil, tmux.ErrTmuxTimeout)
-	if err := d.store.CreateSession(&api.Session{Name: "other-g1-0", Workspace: "zzws", State: api.SessionRunning, PaneID: "%3"}); err != nil {
-		t.Fatal(err)
-	}
+// A pane moved to another tmux session is still there.
+func TestRegisterPaneAliveFindsAPaneMovedToAnotherSession(t *testing.T) {
+	d, f := paneFixture(t, twoSeats, paneLines("%1", "%2"))
+	f.put("session", paneLines("%1"))
 	rows, _ := getRegister(t, d)
-	wantCell(t, "pane.alive", rowFor(t, rows, "zzws/other-g1-0").PaneAlive, "", time.Time{}, time.Time{}, "tmux-unread")
-	if len(*asked) != 1 {
-		t.Errorf("listed %v, want one listing", *asked)
+	if got := rowFor(t, rows, seatWorker1).PaneAlive; got.Value != "pane listed" {
+		t.Errorf("pane.alive of the moved pane = %+v, want pane listed", got)
+	}
+}
+
+// The log says once that the listing started failing and once that it
+// stopped, not once for each read.
+func TestRegisterLogsAListingFailureOnceForEachRun(t *testing.T) {
+	d, f := paneFixture(t, twoSeats, "")
+	var out bytes.Buffer
+	prev := log.Writer()
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(prev) })
+	read := func() { getRegister(t, d) }
+
+	read()
+	read()
+	f.put("server", paneLines("%1"))
+	read()
+	read()
+	f.put("server", "")
+	read()
+
+	if got := strings.Count(out.String(), "register: tmux pane listing unusable"); got != 2 {
+		t.Errorf("failure lines = %d, want 2\n%s", got, out.String())
+	}
+	if got := strings.Count(out.String(), "register: tmux pane listing usable again"); got != 1 {
+		t.Errorf("recovery lines = %d, want 1\n%s", got, out.String())
 	}
 }
 
@@ -156,55 +255,6 @@ func TestRegisterLoginStateWithoutAReading(t *testing.T) {
 			rows, _ := getRegister(t, d)
 			wantCell(t, "login.state", rowFor(t, rows, seatWorker0).LoginState, "", time.Time{}, time.Time{}, tc.reason)
 		})
-	}
-}
-
-// Each tmux session is listed for its own seats, and only a pane id that is the
-// seat's own counts: neither a longer nor a shorter id that shares its start.
-func TestRegisterPaneAliveIsReadPerWorkspaceByExactPane(t *testing.T) {
-	d, _ := paneFixture(t, map[string]string{seatWorker0: "%2", seatPlain: "%30"}, nil, nil)
-	if err := d.store.CreateSession(&api.Session{Name: "other-g1-0", Workspace: "zzws", State: api.SessionRunning, PaneID: "%7"}); err != nil {
-		t.Fatal(err)
-	}
-	d.listPanes = func(session string) ([]tmux.PaneInfo, error) {
-		if session == "marvel-zzws" {
-			return []tmux.PaneInfo{{ID: "%7"}}, nil
-		}
-		return []tmux.PaneInfo{{ID: "%20"}, {ID: "%3"}}, nil
-	}
-	rows, _ := getRegister(t, d)
-	for seat, want := range map[string]string{seatWorker0: "pane not listed", seatPlain: "pane not listed", "zzws/other-g1-0": "pane listed"} {
-		if got := rowFor(t, rows, seat).PaneAlive; got.Value != want {
-			t.Errorf("%s pane.alive = %+v, want %q", seat, got, want)
-		}
-	}
-}
-
-// A failure that is not a timeout is one tmux session's own: the next one is
-// still listed.
-func TestRegisterListsTheNextWorkspaceAfterAListingError(t *testing.T) {
-	d, _ := paneFixture(t, map[string]string{seatWorker0: "%1"}, nil, nil)
-	if err := d.store.CreateSession(&api.Session{Name: "other-g1-0", Workspace: "zzws", State: api.SessionRunning, PaneID: "%7"}); err != nil {
-		t.Fatal(err)
-	}
-	// Rows are read in no fixed order, so the listing that fails is whichever
-	// is asked first.
-	seats := map[string]string{"marvel-regws": seatWorker0, "marvel-zzws": "zzws/other-g1-0"}
-	var asked []string
-	d.listPanes = func(session string) ([]tmux.PaneInfo, error) {
-		asked = append(asked, session)
-		if len(asked) == 1 {
-			return nil, errors.New("list-panes: exit status 1")
-		}
-		return []tmux.PaneInfo{{ID: "%1"}, {ID: "%7"}}, nil
-	}
-	rows, _ := getRegister(t, d)
-	if len(asked) != 2 {
-		t.Fatalf("listed %v, want both workspaces", asked)
-	}
-	wantCell(t, "pane.alive", rowFor(t, rows, seats[asked[0]]).PaneAlive, "", time.Time{}, time.Time{}, "tmux-unread")
-	if got := rowFor(t, rows, seats[asked[1]]).PaneAlive; got.Value != "pane listed" {
-		t.Errorf("the second workspace's pane.alive = %+v, want pane listed", got)
 	}
 }
 

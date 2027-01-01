@@ -11,7 +11,8 @@ type LoginInput struct {
 	State string
 	// ReadAt is the last read that gave a reading.
 	ReadAt time.Time
-	// ExpiresAt is when the login ends, zero when the harness gave no time.
+	// ExpiresAt is when the login ends. It is zero only for a lapsed login the
+	// harness gave no time for.
 	ExpiresAt time.Time
 	// FailingSince is when the current run of failed reads began, zero while
 	// the last read succeeded.
