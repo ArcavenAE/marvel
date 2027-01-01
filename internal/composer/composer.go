@@ -93,8 +93,9 @@ const menuLine = `(?m)^[^\p{L}\p{N}\n]*`
 // of the installer it starts (measured on codex-cli 0.157.0, marvel#477). The
 // menu's default option runs the vendor's curl | sh installer on one Enter, so
 // a capture that matches one of these lines is refused. Of the numbered forms,
-// the option patterns know "1." and "3.", and under the cursor any one digit
-// and a dot; a menu numbered another way is matched only by its other lines.
+// the option patterns know "1. Update now" and "3. Skip until next version",
+// and under the cursor "Update now" with any one digit and a dot; a menu
+// numbered another way is matched only by its other lines.
 //
 // Each pattern matches a line of the menu or of the installer, not its words
 // wherever they appear: an idle codex screen does not scroll, so refusing on a
