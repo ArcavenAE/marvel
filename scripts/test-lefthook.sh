@@ -246,6 +246,52 @@ check_goroot "(xvii) GOROOT is a link to the selected toolchain"    ran     "$ba
 check_goroot "(xviii) GOROOT is the selected one with a slash"      ran     "$selected/"
 check_goroot "(xix) GOROOT is another folder"                       refused "$base/goroot-other"
 
+# check_no_answer <label> <when: always|own> <how: fail|empty> <GOROOT>: a go
+# whose `env GOROOT` fails or prints nothing, either on every call or only when
+# a GOROOT is set (the hook's second question). The push must be refused.
+realgo=$(command -v go)
+check_no_answer() {
+  local label=$1 when=$2 how=$3 goroot=$4
+  n=$((n + 1))
+  local d out rc=0 code=0 why=""
+  d=$(newrepo "case$n")
+  mkdir "$base/fakego$n"
+  {
+    echo '#!/bin/sh'
+    [[ "$when" == own ]] && printf '[ -n "${GOROOT:-}" ] || exec "%s" "$@"\n' "$realgo"
+    [[ "$how" == fail ]] && code=1
+    echo "echo FAKE-GO-CALLED >&2"
+    echo "exit $code"
+  } >"$base/fakego$n/go"
+  chmod +x "$base/fakego$n/go"
+  out=$(
+    cd "$d"
+    git switch -q -c build/marvel/x
+    commit_file a.go
+    lefthook install >/dev/null 2>&1 </dev/null || echo "LEFTHOOK-INSTALL-FAILED"
+    PATH="$base/fakego$n:$PATH" GOROOT="$goroot" git push origin build/marvel/x 2>&1 </dev/null || echo "PUSH-EXIT-NONZERO"
+  ) || rc=$?
+  if [[ $rc -ne 0 ]]; then why="case setup failed (rc=$rc)"
+  elif grep -q "LEFTHOOK-INSTALL-FAILED" <<<"$out"; then why="lefthook install failed"
+  elif ! grep -q "FAKE-GO-CALLED" <<<"$out"; then why="the fake go was not reached"
+  elif ! grep -q "PUSH-EXIT-NONZERO" <<<"$out"; then why="the push was not refused"
+  elif grep -q "$marker" <<<"$out"; then why="the suite started"
+  elif git -C "$d.git" rev-parse -q --verify refs/heads/build/marvel/x >/dev/null 2>&1; then why="the remote ref was made"
+  elif ! grep -q "test-race: not run, go env GOROOT gave no folder" <<<"$out"; then why="no 'gave no folder' line"
+  fi
+  if [[ -z "$why" ]]; then
+    echo "ok   $label: push refused"
+  else
+    echo "FAIL $label: $why (dir $d)"
+    fails=$((fails + 1))
+  fi
+}
+
+check_no_answer "(xx) go env GOROOT fails"                          always fail  ""
+check_no_answer "(xxi) go env GOROOT prints nothing"                always empty ""
+check_no_answer "(xxii) it fails only with your GOROOT in place"    own    fail  "$base/goroot-link"
+check_no_answer "(xxiii) it is empty only with your GOROOT in place" own   empty "$base/goroot-link"
+
 if ((fails > 0)); then
   echo "$fails of $n cases failed"
   exit 1

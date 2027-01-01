@@ -3,6 +3,8 @@
 # Without -trimpath the source folder is part of the build cache key, so every
 # checkout keeps its own copy of each package. The hooks in lefthook.yml set the
 # same flag: mixed settings would store both copies.
+# Under -trimpath go leaves -ldflags out of a binary's build info, where internal/daemon/reexec_target.go reads an
+# upgrade target's version and channel: a binary built here with version ldflags would show neither to it.
 export GOFLAGS := trim(env_var_or_default("GOFLAGS", "") + " -trimpath")
 
 default:
@@ -20,16 +22,21 @@ build-sim:
     go build -o bin/marvel-simulator ./cmd/simulator/
 
 # Tests that type-check source at run time find the standard library through GOROOT, which -trimpath leaves out of the binary.
-# It is the root of the toolchain go.mod selects; a different GOROOT of yours stops the recipe instead of being replaced.
-with_goroot := 'if ! want=$(env -u GOROOT go env GOROOT) || [ -z "$want" ]; then echo "not run: go env GOROOT gave no folder" >&2; exit 1; fi; if [ -n "${GOROOT:-}" ] && [ "$GOROOT" != "$want" ]; then echo "not run: GOROOT is $GOROOT but go.mod selects the toolchain at $want; unset GOROOT and retry" >&2; exit 1; fi; export GOROOT="$want";'
+# It is the root of the toolchain go.mod selects. A GOROOT of yours is accepted when go, asked with it in place,
+# answers that same folder under any name; any other one stops the recipe instead of being replaced.
+with_goroot := 'if ! want=$(env -u GOROOT go env GOROOT) || [ -z "$want" ]; then echo "not run: go env GOROOT gave no folder" >&2; exit 1; fi; if [ -n "${GOROOT:-}" ]; then if ! have=$(go env GOROOT) || [ -z "$have" ]; then echo "not run: go env GOROOT gave no folder with GOROOT=$GOROOT; run: env -u GOROOT just $recipe" >&2; exit 1; fi; if ! want_dir=$(cd -P -- "$want" && pwd -P) || ! have_dir=$(cd -P -- "$have" && pwd -P) || [ "$want_dir" != "$have_dir" ]; then echo "not run: GOROOT is $GOROOT but go.mod selects the toolchain at $want; run: env -u GOROOT just $recipe" >&2; exit 1; fi; fi; export GOROOT="$want";'
+
+# -count=1 on both test recipes: with -trimpath a test binary is the same in every checkout, so go could answer
+# "ok (cached)" with another checkout's pass. Its test cache does not see what a child process reads, such as the
+# `go list` in internal/layering. Compiled packages are still shared.
 
 # Run all tests
 test:
-    {{ with_goroot }} go test ./... -v
+    recipe=test; {{ with_goroot }} go test ./... -count=1 -v
 
 # Run tests with race detector
 test-race:
-    {{ with_goroot }} go test ./... -race -v
+    recipe=test-race; {{ with_goroot }} go test ./... -race -count=1 -v
 
 # Rewrite docs/reference from the cobra command tree
 reference:
