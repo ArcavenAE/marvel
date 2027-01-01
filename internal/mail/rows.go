@@ -25,4 +25,7 @@ type DurableRow struct {
 	// stored time; both are zero when nothing is unread.
 	OldestSeq    uint64
 	OldestStored time.Time
+	// subject is the one subject the row reads, or empty when it reads all of
+	// the seat's subjects in its tier.
+	subject string
 }

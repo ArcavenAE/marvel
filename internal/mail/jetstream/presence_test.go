@@ -153,3 +153,27 @@ func TestTheLocalTierDoesNotReadAGlobalDurableName(t *testing.T) {
 		t.Error("a mcp_global_ durable was read as live on the local tier")
 	}
 }
+
+// A consumer made to start part way through the stream reports where, so its
+// age never comes from mail before that.
+func TestDurablesReportTheirStartSequence(t *testing.T) {
+	b := newScratchBroker(t)
+	for range 3 {
+		b.publish(subjA)
+	}
+	if _, err := b.js.CreateConsumer(context.Background(), testStream, njs.ConsumerConfig{
+		Durable: "mcp_alpha_i1", FilterSubject: subjA, AckPolicy: njs.AckExplicitPolicy,
+		DeliverPolicy: njs.DeliverByStartSequencePolicy, OptStartSeq: 3,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := NewQueue(b.js, LocalPresence).Durables(context.Background(), testStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := durableByName(t, got, "mcp_alpha_i1")
+	if d.Start != 3 || d.Pending != 1 {
+		t.Errorf("Start = %d and Pending = %d, want 3 and 1", d.Start, d.Pending)
+	}
+}

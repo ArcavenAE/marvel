@@ -176,3 +176,41 @@ func TestAConsumerOnAnotherInboxIsNotCounted(t *testing.T) {
 
 	wantMail(t, f, 0, 0, nil, noReaderNotes...)
 }
+
+// The role inbox is shared: another seat's role consumer reads the same
+// subject and is not this seat's reader.
+func TestAnotherSeatsRoleConsumerIsNotThisSeatsReader(t *testing.T) {
+	f := newFixture(t)
+	f.publish(roleInbox, 1, 2)
+	n, s := directorNames(t)
+	f.durable(n["own"], true, 0, s["own"])
+	f.durable("mcp_builder-1_i1-role", true, 2, s["role"])
+
+	wantMail(t, f, 2, 59*time.Minute, []string{"no durable on the role inbox"}, "no durable")
+}
+
+// A departed consumer on the own inbox is named, and still supplies the floor.
+func TestADepartedOwnReaderIsNamed(t *testing.T) {
+	f := newFixture(t)
+	f.publish(inbox, 1, 2, 3)
+	n, s := directorNames(t)
+	f.durable(n["own"], false, 2, s["own"])
+	f.durable(n["role"], true, 0, s["role"])
+
+	wantMail(t, f, 1, 57*time.Minute, []string{"no live durable on the own inbox"}, "no live durable", "no durable")
+}
+
+// Mail delivered and not acked is unread on each consumer.
+func TestDeliveredAndUnackedMailCountsOnBothConsumers(t *testing.T) {
+	f := newFixture(t)
+	f.publish(inbox, 2, 3)
+	f.publish(roleInbox, 4, 5)
+	n, s := directorNames(t)
+	f.q.AddDurable(stream, mailtest.DurableSpec{Name: n["own"], Live: true, AckPending: 2, Filters: []string{s["own"]}})
+	f.q.AddDurable(stream, mailtest.DurableSpec{Name: n["role"], Live: true, AckPending: 1, Filters: []string{s["role"]}})
+
+	wantMail(t, f, 4, 58*time.Minute, nil, noReaderNotes...)
+	if v := need[int64](t, "AckPending", read(t, f.reader(nil)).AckPending); v != 3 {
+		t.Errorf("AckPending = %d, want 3", v)
+	}
+}

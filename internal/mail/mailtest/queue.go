@@ -141,7 +141,7 @@ func (q *Queue) Durables(ctx context.Context, stream string) (mail.Durables, err
 		pending = max(pending-d.AckPending, 0)
 		out.List = append(out.List, mail.Durable{
 			Name: d.Name, Filters: slices.Clone(d.Filters), Live: d.Live,
-			Pending: pending, AckPending: d.AckPending, AckFloor: d.Floor, LastAck: d.LastAck,
+			Pending: pending, AckPending: d.AckPending, AckFloor: d.Floor, Start: d.Start, LastAck: d.LastAck,
 		})
 	}
 	return out, nil

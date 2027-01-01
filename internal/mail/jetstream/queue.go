@@ -84,6 +84,7 @@ func durableOf(ci *njs.ConsumerInfo) mail.Durable {
 		Pending:    int64(ci.NumPending),
 		AckPending: int64(ci.NumAckPending),
 		AckFloor:   ci.AckFloor.Stream,
+		Start:      ci.Config.OptStartSeq,
 	}
 	if ci.AckFloor.Last != nil {
 		d.LastAck = *ci.AckFloor.Last

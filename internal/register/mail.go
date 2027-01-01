@@ -62,6 +62,11 @@ var keptNotes = map[string]bool{
 	"no live durable":           true,
 	"no durable":                true,
 	"age on the reader's clock": true,
+
+	"no durable on the own inbox":       true,
+	"no durable on the role inbox":      true,
+	"no live durable on the own inbox":  true,
+	"no live durable on the role inbox": true,
 }
 
 const perDurableNote = "per durable"
