@@ -186,6 +186,45 @@ func TestCreateStampsThePaneWithItsSessionKey(t *testing.T) {
 	}
 }
 
+type rowAtSpawn struct {
+	TmuxDriver
+	look func()
+}
+
+func (r rowAtSpawn) NewPaneAt(session, command, title, dir string, envs map[string]string, keep bool) (string, error) {
+	r.look()
+	return r.TmuxDriver.NewPaneAt(session, command, title, dir, envs, keep)
+}
+
+// A takeover has only the row to go on, so what the launch settled is on it
+// before the pane exists.
+func TestTheRowHoldsTheLaunchRecordBeforeItsPane(t *testing.T) {
+	h := newHalfStarted(t, "test-record-first")
+	sess := &api.Session{
+		Name: "worker-0", Workspace: h.ws, Team: "squad", Role: "worker",
+		Runtime: api.Runtime{Name: "sleep", Command: "sleep", Args: []string{"300"}},
+	}
+	var at api.Session
+	real := h.mgr.driver
+	h.mgr.driver = rowAtSpawn{real, func() {
+		got, err := h.store.GetSession(sess.Key())
+		if err != nil {
+			t.Errorf("no row at spawn: %v", err)
+		}
+		at = got
+	}}
+	t.Cleanup(func() { h.mgr.driver = real })
+	if err := h.mgr.Create(sess); err != nil {
+		t.Fatal(err)
+	}
+	if at.BackendCredentialSource == "" || at.BackendCredentialSource != sess.BackendCredentialSource {
+		t.Errorf("at spawn the row has credential source %q, want %q", at.BackendCredentialSource, sess.BackendCredentialSource)
+	}
+	if at.State != api.SessionPending || at.PaneID != "" {
+		t.Errorf("at spawn the row is %s with pane %q, want pending with none", at.State, at.PaneID)
+	}
+}
+
 func TestARestartTakesOverTheStampedPane(t *testing.T) {
 	for name, pass := range startPasses {
 		t.Run(name, func(t *testing.T) {

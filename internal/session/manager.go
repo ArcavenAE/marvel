@@ -1914,6 +1914,16 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		// windows keep closing on exit, as before.
 		KeepOnExit: sess.Runtime.Mode == api.RuntimeModeHeadless,
 	})
+	// What the launch settled is stored before the pane exists, so a pane a
+	// restart takes over has its harness home and session id on its row, and
+	// a home sweep does not read a running seat's home as unused.
+	if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
+		commitLaunchRecord(live, sess, "", 0)
+		live.State = api.SessionPending
+		return nil
+	}); err != nil {
+		log.Printf("session %s: launch record not stored before its pane: %v", sess.Key(), err)
+	}
 	err = inst.Spawn(context.Background())
 	applyAllowed()
 	if err != nil {
