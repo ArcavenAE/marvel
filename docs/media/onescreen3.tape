@@ -38,6 +38,8 @@ Show
 
 Sleep 3s
 Down
+Sleep 1s
+Down
 Sleep 2s
 Enter
 Sleep 5s

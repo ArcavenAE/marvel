@@ -17,6 +17,8 @@ Set TypingSpeed 35ms
 Set Padding 16
 Set WindowBar Colorful
 
+# In a terminal the list has lines above it, and one names the computer. The
+# typed "| cat" leaves them out, in view; no output is edited.
 # Setup, not shown: the guard, a scratch HOME and the daemon. tmux's own status
 # bar shows the computer's name, so its right side is set empty.
 Hide
@@ -34,9 +36,9 @@ Sleep 500ms
 Show
 
 # A window of the reader's own: a separate tmux, not marvel's.
-Type "tmux -L mine new" Enter
+Type "tmux -L mine new bash --norc" Enter
 Sleep 2s
-Type "marvel get sessions --columns name,state,health,age" Enter
+Type "marvel get sessions --columns name,state,health,age | cat" Enter
 Sleep 4s
 # Close that window.
 Ctrl+B
@@ -44,9 +46,9 @@ Type "&"
 Sleep 1s
 Type "y"
 Sleep 3s
-Type "tmux -L mine new" Enter
+Type "tmux -L mine new bash --norc" Enter
 Sleep 2s
-Type "marvel get sessions --columns name,state,health,age" Enter
+Type "marvel get sessions --columns name,state,health,age | cat" Enter
 Sleep 5s
 Hide
 Type "exit" Enter
