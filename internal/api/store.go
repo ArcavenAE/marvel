@@ -47,6 +47,7 @@ type Store struct {
 	// the holds a person set (I-1104 FO5), kept across apply and restart.
 	failoverOverrides map[string]*FailoverOverride
 	failoverHolds     map[string]*FailoverHold
+	failoverMoves     map[string]*FailoverMove
 	codexHomes        map[string]*CodexHome
 	libraryHolds      map[string]LibraryHold
 	// LibraryHoldDeleteFault, set by a test, fails DeleteLibraryHold.
@@ -165,6 +166,7 @@ func NewStore() *Store {
 		failovers:  make(map[string]*Failover),
 
 		failoverOverrides: make(map[string]*FailoverOverride),
+		failoverMoves:     make(map[string]*FailoverMove),
 		failoverHolds:     make(map[string]*FailoverHold),
 		codexHomes:        make(map[string]*CodexHome),
 		libraryHolds:      make(map[string]LibraryHold),

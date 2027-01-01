@@ -52,6 +52,9 @@ type ManifestFailover struct {
 	// MaxMovesPerWindow is moves away from the primary allowed per primary
 	// window. Zero means the default, 1.
 	MaxMovesPerWindow int `toml:"max_moves_per_window,omitempty" yaml:"max_moves_per_window,omitempty"`
+	// AllowNoHandoff lets an enabled relogin policy cover a role that
+	// declares no handoff (design section 5.1).
+	AllowNoHandoff bool `toml:"allow_no_handoff,omitempty" yaml:"allow_no_handoff,omitempty"`
 }
 
 // ManifestFailoverScope is the team a policy moves, optionally narrowed to
@@ -102,7 +105,8 @@ type Failover struct {
 	CreatedAt         time.Time     `json:"created_at"`
 	// Source is the manifest source ("<host>:<path>") that declared the policy;
 	// empty when the apply carried none.
-	Source string `json:"source,omitempty"`
+	Source         string `json:"source,omitempty"`
+	AllowNoHandoff bool   `json:"allow_no_handoff,omitempty"`
 }
 
 // Status is what get failovers shows in its MODE column: disabled, dry-run or
@@ -180,6 +184,7 @@ func resolveFailover(at, workspace string, mf ManifestFailover) (Failover, error
 		FailbackWhen:      mf.Failback.When,
 		FailbackBelow:     mf.Failback.Below,
 		MaxMovesPerWindow: mf.MaxMovesPerWindow,
+		AllowNoHandoff:    mf.AllowNoHandoff,
 	}
 	if f.Mode == "" {
 		f.Mode = FailoverModeDryRun
@@ -403,6 +408,18 @@ func validateFailovers(m *Manifest) error {
 			}
 			if _, ok := teams[f.Mirror]; !ok {
 				return fmt.Errorf("%s.mirror %q is not a team of this manifest", at, f.Mirror)
+			}
+		}
+		// An enabled relogin policy shifts every role in its scope, so each
+		// one needs a handoff unless the policy says otherwise.
+		if f.Enabled && f.Mode == FailoverModeEnabled && f.Action == FailoverActionRelogin && !f.AllowNoHandoff {
+			for _, r := range team.Roles {
+				if len(f.Roles) > 0 && !slices.Contains(f.Roles, r.Name) {
+					continue
+				}
+				if r.Shift == nil || r.Shift.Handoff == "" {
+					return fmt.Errorf("%s: role %q declares no handoff, and an enabled relogin policy would shift it without one; give it shift.handoff, or set allow_no_handoff: true", at, r.Name)
+				}
 			}
 		}
 		for _, prev := range resolved {
