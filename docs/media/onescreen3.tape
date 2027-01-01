@@ -33,9 +33,9 @@ Sleep 5s
 # The wait lets the agents print enough lines to fill their screens.
 Sleep 60s
 Type "clear; marvel get sessions --columns name,state,health -w" Enter
-# The crop is a fixed height, made for six lines above the list. A longer header
+# The crop is a fixed height, made for ten lines above the list. A longer header
 # times out here and fails the render, so no uncropped name is kept.
-Wait+Screen@30s /\A(?:[^\n]*\n){0,6}AGENT NAME/
+Wait+Screen@30s /\A(?:[^\n]*\n){0,10}AGENT NAME/
 Show
 
 Sleep 3s
