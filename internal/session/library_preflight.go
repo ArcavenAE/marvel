@@ -424,6 +424,12 @@ func checkSecretName(k string) bool {
 	return api.BackendBearerEnv(k)
 }
 
+// awaitExit waits for a check that was just killed. after is how long it may
+// take before that is said.
+func awaitExit(exited <-chan error, after time.Duration) error {
+	return <-exited
+}
+
 // runPreflight runs the check in its own process group with nothing to read and
 // nowhere to print, and ends the group at the limit, at a stop, and again
 // before the leader is reaped.
