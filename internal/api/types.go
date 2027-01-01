@@ -372,15 +372,19 @@ type Session struct {
 	Host string `json:"-" toml:"-"`
 	// AskedCluster is the cluster whose address a one-cluster read used,
 	// empty when none chose it. Set by the client; not on the wire.
-	AskedCluster  string       `json:"-" toml:"-"`
-	Team          string       `toml:"team"`
-	Role          string       `toml:"role"`
-	Generation    int64        `toml:"-"`
-	Runtime       Runtime      `toml:"runtime"`
-	State         SessionState `toml:"-"`
-	PaneID        string       `toml:"-"`
-	PID           int          `toml:"-"`
-	LastHeartbeat time.Time    `toml:"-"`
+	AskedCluster string       `json:"-" toml:"-"`
+	Team         string       `toml:"team"`
+	Role         string       `toml:"role"`
+	Generation   int64        `toml:"-"`
+	Runtime      Runtime      `toml:"runtime"`
+	State        SessionState `toml:"-"`
+	PaneID       string       `toml:"-"`
+	PID          int          `toml:"-"`
+	// PanePIDStart is when the process at PID started, as the kernel says it
+	// (childproof.Identity.Start). Empty when it was not read. A pid alone can
+	// be used again, so a match needs both. Stored; an older binary drops it.
+	PanePIDStart  string    `json:"pane_pid_start,omitempty" toml:"-"`
+	LastHeartbeat time.Time `toml:"-"`
 	// HeartbeatArrivedAt is when the last beat came. No pause moves it, as one
 	// moves LastHeartbeat for the health checks. Zero means none is recorded.
 	HeartbeatArrivedAt time.Time `json:"heartbeat_arrived_at,omitzero" toml:"-"`

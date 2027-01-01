@@ -23,7 +23,7 @@ func TestPreflightStopWaitsUntilTheSeatCanBeFound(t *testing.T) {
 		{"the write fails", func(f *preFixture) { f.mgr.store.SessionPersistFault = full }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := passFixture(t, "exit 0", "5s")
+			f := passFixture(t, "exit 0", loadedStartLimit)
 			_ = f.mgr.Create(builderSession())
 			checkEnded(t, f.mgr)
 			path := f.passPath(t)

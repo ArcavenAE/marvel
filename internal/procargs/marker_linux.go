@@ -16,3 +16,12 @@ func ReadMarker(pid int) (Marker, error) {
 	}
 	return ParseEnviron(b), nil
 }
+
+// ReadMarkerStrict is ReadMarker that refuses an empty environment.
+func ReadMarkerStrict(pid int) (Marker, error) {
+	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
+	if err != nil {
+		return Marker{}, err
+	}
+	return ParseEnvironStrict(b)
+}

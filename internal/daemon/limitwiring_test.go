@@ -735,8 +735,11 @@ func TestInjectPathHasOnlyItsInventoriedCallers(t *testing.T) {
 	// use of methodTable by the function it sits in, and every use of a Handle
 	// selector. A second reader of the table, or a second place that calls a
 	// handler out of it, changes a count and fails here. The known readers are
-	// init (which fills it), the dispatcher, deriveMethodSets and FanOutMethods;
-	// the last two read the flags and never call a handler.
+	// init (which fills it), recordMethods, the dispatcher, deriveMethodSets and
+	// FanOutMethods; the last two read the flags and never call a handler.
+	// recordMethods reads each recorded handler once and stores a wrapper in its
+	// place. The wrapper calls that handler only when the wrapper is called, so
+	// the dispatcher stays the one road in.
 	tableUses := map[string]int{}
 	tableTotal, handleTotal := 0, 0
 	p.eachFunc(func(file, fun string, n ast.Node) bool {
@@ -758,16 +761,16 @@ func TestInjectPathHasOnlyItsInventoriedCallers(t *testing.T) {
 		}
 		return true
 	})
-	wantTable := map[string]int{"init": 1, "*Daemon.dispatchUntimed": 1, "deriveMethodSets": 1, "FanOutMethods": 1}
+	wantTable := map[string]int{"init": 1, "recordMethods": 2, "*Daemon.dispatchUntimed": 1, "deriveMethodSets": 1, "FanOutMethods": 1}
 	if !reflect.DeepEqual(tableUses, wantTable) {
 		t.Errorf("methodTable is used in %v, inventoried as %v", tableUses, wantTable)
 	}
 	// The declaration is the one use outside a function.
-	if tableTotal != 5 {
-		t.Errorf("methodTable is named %d times in the package, want 5 (its declaration and the four uses above)", tableTotal)
+	if tableTotal != 7 {
+		t.Errorf("methodTable is named %d times in the package, want 7 (its declaration and the uses above)", tableTotal)
 	}
-	if handleTotal != 1 {
-		t.Errorf("a Handle selector appears %d times in the package, want 1 (the dispatcher's call)", handleTotal)
+	if handleTotal != 3 {
+		t.Errorf("a Handle selector appears %d times in the package, want 3 (the dispatcher's call, and recordMethods' read and write)", handleTotal)
 	}
 	handleCalls := 0
 	p.eachFunc(func(file, fun string, n ast.Node) bool {

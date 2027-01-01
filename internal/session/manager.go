@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/childproof"
 	"github.com/arcavenae/marvel/internal/events"
 	"github.com/arcavenae/marvel/internal/paths"
 	"github.com/arcavenae/marvel/internal/runtime"
@@ -36,6 +37,9 @@ import (
 
 // Manager creates and destroys sessions.
 type Manager struct {
+	// startOf reads a process's start time. Nil reads the kernel.
+	startOf func(pid int) (string, error)
+
 	// refusedMu guards refused: the directory a spawn of each team and role was
 	// last refused for, so the event is emitted once per change and not once per
 	// reconcile tick.
@@ -1406,7 +1410,7 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 			// property this whole path exists to preserve.
 			if sessKey, ok := recordedByPane[p.ID]; ok {
 				adopted++
-				m.recordPanePID(sessKey, p.PID)
+				m.recordPanePID(sessKey, p.ID, p.PID)
 				m.noteAdoptedBootstrap(sessKey)
 				if rec, gerr := m.store.GetSession(sessKey); gerr == nil {
 					m.restoreSecretFilesFor(rec)
@@ -1553,13 +1557,18 @@ func (m *Manager) actorID() string {
 // ListPanes already carries it; before this it was parsed and dropped,
 // which left Session.PID zero for every session marvel adopted across a
 // daemon restart and the process sampler with nothing to walk.
-func (m *Manager) recordPanePID(sessKey, panePID string) {
+func (m *Manager) recordPanePID(sessKey, paneID, panePID string) {
 	pid, err := strconv.Atoi(strings.TrimSpace(panePID))
-	if err != nil || pid <= 0 {
-		return
+	read := err == nil && pid > 0
+	start := ""
+	if read {
+		start = m.adoptedStart(sessKey, paneID, pid)
 	}
 	if err := m.store.UpdateSession(sessKey, func(live *api.Session) error {
-		live.PID = pid
+		if read {
+			live.PID = pid
+		}
+		live.PanePIDStart = start
 		return nil
 	}); err != nil {
 		log.Printf("AdoptOrKill: record pid %d for %s: %v", pid, sessKey, err)
@@ -1925,6 +1934,13 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	if perr != nil {
 		log.Printf("session %s: pane pid unavailable: %v", sess.Key(), perr)
 	}
+	sess.PanePIDStart = ""
+	if perr == nil {
+		sess.PanePIDStart, _ = m.startBeside(paneID, pid)
+		if sess.PanePIDStart == "" {
+			log.Printf("session %s: pane start not saved, so a caller record will not name this seat", sess.Key())
+		}
+	}
 
 	// Commit PaneID + PID + State=Running to the live session under the
 	// store lock. Also update the caller's *api.Session so returning
@@ -1952,6 +1968,51 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	return nil
 }
 
+// paneStart is when the pane process at pid started.
+func (m *Manager) paneStart(pid int) (string, error) {
+	if m.startOf != nil {
+		return m.startOf(pid)
+	}
+	// Identify reports the start even where it cannot read the rest.
+	id, err := childproof.New().Identify(pid)
+	if id.Start != "" {
+		return id.Start, nil
+	}
+	return "", err
+}
+
+// startBeside reads the start to save with a pane's pid. stable is false where
+// the pane's pid could not be read again or had changed, and then there is no
+// start. start is also empty where it could not be read.
+func (m *Manager) startBeside(paneID string, pid int) (start string, stable bool) {
+	start, err := m.paneStart(pid)
+	again, againErr := m.driver.PanePID(paneID)
+	if againErr != nil || again != pid {
+		return "", false
+	}
+	if err != nil {
+		return "", true
+	}
+	return start, true
+}
+
+// adoptedStart is the start an adoption saves. One already saved for the same
+// pid stands. Otherwise it is read, and only for a pane seen alive after the
+// read: a dead pane's pid can belong to another process by now.
+func (m *Manager) adoptedStart(sessKey, paneID string, pid int) string {
+	start, stable := m.startBeside(paneID, pid)
+	if !stable {
+		return ""
+	}
+	if was, err := m.store.GetSession(sessKey); err == nil && was.PID == pid && was.PanePIDStart != "" {
+		return was.PanePIDStart
+	}
+	if st, err := m.driver.PaneStatus(paneID); err != nil || !st.Exists || st.Dead {
+		return ""
+	}
+	return start
+}
+
 // commitLaunchRecord copies what a launch settled onto the stored session.
 // It runs under the store lock, so every field the launch sets and a reader
 // needs after the launch is copied here and nowhere else.
@@ -1959,6 +2020,7 @@ func commitLaunchRecord(live, sess *api.Session, paneID string, pid int) {
 	live.PaneID = paneID
 	live.Library = sess.Library
 	live.PID = pid
+	live.PanePIDStart = sess.PanePIDStart
 	live.State = api.SessionRunning
 	live.BackendRedirection = sess.BackendRedirection
 	live.BackendIntended = sess.BackendIntended
@@ -3612,6 +3674,7 @@ func (m *Manager) ReapDead() []ReapedSession {
 			if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
 				live.State = api.SessionSucceeded
 				live.PaneID = ""
+				live.PanePIDStart = ""
 				live.ExitStatus = st.ExitStatus
 				// No process, no liveness verdict: a finished job is
 				// neither healthy nor unhealthy, and the restart path keys
@@ -3642,6 +3705,7 @@ func (m *Manager) ReapDead() []ReapedSession {
 			if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
 				live.State = api.SessionFailed
 				live.PaneID = ""
+				live.PanePIDStart = ""
 				live.ExitStatus = st.ExitStatus
 				// Not unhealthy: the restart path keys on HealthUnhealthy, and
 				// a relaunch only repeats the refusal (ADR-010 Amendment 2).
@@ -3673,6 +3737,7 @@ func (m *Manager) ReapDead() []ReapedSession {
 		if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
 			live.State = api.SessionCrashed
 			live.PaneID = ""
+			live.PanePIDStart = ""
 			live.ExitStatus = st.ExitStatus
 			// The absence of the pane IS the process-alive verdict
 			// (the health path defers to this one for that check), so
