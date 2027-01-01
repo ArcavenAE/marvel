@@ -285,3 +285,34 @@ func TestAStampedPaneRecordedByAnotherRowHoldsTheRow(t *testing.T) {
 		t.Errorf("pane %s was killed", pane)
 	}
 }
+
+// Control: a row that ended has no pane id either, and is no business of this.
+// Settling one would free a finished run to start again.
+func TestARestartLeavesAnEndedRowWithNoPane(t *testing.T) {
+	for _, state := range []api.SessionState{api.SessionCrashed, api.SessionSucceeded, api.SessionFailed} {
+		t.Run(string(state), func(t *testing.T) {
+			h := newHalfStarted(t, "test-ended-"+string(state))
+			key := h.row("worker-0", "")
+			if err := h.store.UpdateSession(key, func(s *api.Session) error { s.State = state; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			h.restart()
+			got, err := h.store.GetSession(key)
+			if err != nil || got.State != state || got.PaneID != "" {
+				t.Errorf("row %+v (%v), want it left %s with no pane", got.State, err, state)
+			}
+		})
+	}
+}
+
+// Control: `marvel reap` runs AdoptOrKill on a live daemon, where a pending row
+// with no pane is a launch in flight.
+func TestAReapLeavesAPendingRowWithNoPane(t *testing.T) {
+	h := newHalfStarted(t, "test-reap")
+	key := h.row("worker-0", "")
+	h.restart((*Manager).AdoptOrKill)
+	got, err := h.store.GetSession(key)
+	if err != nil || got.State != api.SessionPending || got.PaneID != "" {
+		t.Errorf("row %+v (%v), want it still pending with no pane", got.State, err)
+	}
+}
