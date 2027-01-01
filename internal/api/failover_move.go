@@ -69,6 +69,8 @@ type FailoverMove struct {
 	BlockedSince time.Time `json:"blocked_since,omitzero"`
 	// EndedAt is when the move stopped running.
 	EndedAt time.Time `json:"ended_at,omitzero"`
+	// ClearedAt is when a person ran clear after the move.
+	ClearedAt time.Time `json:"cleared_at,omitzero"`
 }
 
 // Key is the store key of the record.
