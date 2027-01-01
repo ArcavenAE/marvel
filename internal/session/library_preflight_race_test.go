@@ -48,12 +48,30 @@ func (h *midLaunch) SpawnLog() (string, error) {
 // Between taking the pass and starting the pane the file is the launch's: a
 // seat that starts has it, and one that does not leaves none.
 func TestPreflightAResetOrExpiryDuringALaunch(t *testing.T) {
-	for name, then := range map[string]func(f *preFixture) error{
-		"the 30s expiry": func(f *preFixture) error { later(f.mgr); f.mgr.ExpirePasses(); return nil },
-		"a reset": func(f *preFixture) error {
+	for name, c := range map[string]struct {
+		then func(f *preFixture) error
+		// starts says the launch must succeed, and refused what it must say.
+		starts  bool
+		refused string
+	}{
+		// The clock goes back, so only the expiry acts on the launch.
+		"the 30s expiry": {then: func(f *preFixture) error {
+			was := f.mgr.Clock
+			later(f.mgr)
+			f.mgr.ExpirePasses()
+			f.mgr.Clock = was
+			return nil
+		}, starts: true},
+		// The clock stays on, so the pass is too old when the pane is asked for.
+		"a pass that aged past 30s": {then: func(f *preFixture) error {
+			later(f.mgr)
+			f.mgr.ExpirePasses()
+			return nil
+		}, refused: "too old"},
+		"a reset": {then: func(f *preFixture) error {
 			_, err := f.mgr.ReleaseLibraryHold("acme", "squad", "builder")
 			return err
-		},
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := passFixture(t, "exit 0", "5s")
@@ -62,7 +80,7 @@ func TestPreflightAResetOrExpiryDuringALaunch(t *testing.T) {
 			ran := false
 			host.then = func() {
 				ran = true
-				if err := then(f); err != nil {
+				if err := c.then(f); err != nil {
 					t.Error(err)
 				}
 			}
@@ -71,8 +89,11 @@ func TestPreflightAResetOrExpiryDuringALaunch(t *testing.T) {
 			if !ran {
 				t.Fatalf("the launch never got past its pass: %v", err)
 			}
-			if name == "the 30s expiry" {
+			if c.starts {
 				mustStart(t, err)
+			}
+			if c.refused != "" && (err == nil || !strings.Contains(err.Error(), c.refused)) {
+				t.Fatalf("the launch answered %v, want %q", err, c.refused)
 			}
 			if err == nil {
 				wantFile(t, path, name+" during the launch")
