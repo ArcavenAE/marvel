@@ -81,8 +81,11 @@ func TestAMoveIsRefusedForAnUndeclaredOrCodexAccountOnEitherSide(t *testing.T) {
 	t.Parallel()
 	s, p := movableStore(t)
 	p.Accounts = []string{"one", "two", "ghost"}
-	refused(t, s, p, "one", "ghost", "ghost")
-	refused(t, s, p, "ghost", "two", "ghost")
+	if err := s.PutFailover(&p); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, s, p, "one", "ghost", "ghost is not declared")
+	refused(t, s, p, "ghost", "two", "ghost is not declared")
 	if err := s.PutAccount(&Account{Name: "one", Harness: "codex", Metered: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -227,14 +230,21 @@ func TestAMoveRecordsStateBelongsToItsPolicyAndCanChange(t *testing.T) {
 		t.Errorf("records = %+v, want the one move, done", got)
 	}
 	allowed(t, s, p, "one", "two")
+	elsewhere := func(s *Store) {
+		if err := s.PutFailover(&Failover{Workspace: "demo", Name: "p2", Team: "elsewhere", Accounts: []string{"one", "two"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	elsewhere(s)
 	if err := s.PutFailoverMove(rec("p2", FailoverMoveRunning)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.PutFailoverMove(&FailoverMove{Workspace: "demo", Policy: "p", From: "one", To: "two", State: FailoverMoveRunning, StartedAt: now.Add(time.Second)}); err != nil {
+	if err := s.PutFailoverMove(&FailoverMove{Workspace: "demo", Policy: "p", From: "one", To: "two", State: FailoverMoveRunning, StartedAt: now.Add(time.Second), ResetAt: now.Add(time.Hour)}); err != nil {
 		t.Errorf("another policy's running move stops this one: %v", err)
 	}
 
 	s, p = movableStore(t)
+	elsewhere(s)
 	if err := s.PutFailoverMove(rec("p2", FailoverMoveFault)); err != nil {
 		t.Fatal(err)
 	}
@@ -242,10 +252,11 @@ func TestAMoveRecordsStateBelongsToItsPolicyAndCanChange(t *testing.T) {
 
 	// A state this build does not know is not a finished move.
 	s, p = movableStore(t)
-	if err := s.PutFailoverMove(rec("p", "asking")); err == nil {
-		if s.FailoverMoveRefusal(p, "one", "two") == nil {
-			t.Error("a move in a state this build does not know leaves the policy movable, want a refusal")
-		}
+	unknown := rec("p", "asking")
+	unknown.Team = "alpha"
+	s.failoverMoves[unknown.Key()] = unknown
+	if s.FailoverMoveRefusal(p, "one", "two") == nil {
+		t.Error("a move in a state this build does not know leaves the policy movable, want a refusal")
 	}
 }
 
@@ -327,7 +338,7 @@ func TestAStoreFromBeforeTheMoveRecordOpensAndAFaultIsKept(t *testing.T) {
 	}
 	p := s.ListFailovers()[0]
 	allowed(t, s, p, "one", "two")
-	if err := s.PutFailoverMove(&FailoverMove{Workspace: "demo", Policy: "p", From: "one", To: "two", State: FailoverMoveFault, StartedAt: time.Now().UTC()}); err != nil {
+	if err := s.PutFailoverMove(&FailoverMove{Workspace: "demo", Policy: "p", From: "one", To: "two", State: FailoverMoveFault, StartedAt: time.Now().UTC(), ResetAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.CloseBolt(); err != nil {

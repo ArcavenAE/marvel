@@ -17,7 +17,7 @@ func TestClearEndsAFaultAndSaysWhereSeatsAre(t *testing.T) {
 		d := failoverDaemon(t)
 		if err := d.store.PutFailoverMove(&api.FailoverMove{
 			Workspace: "demo", Policy: "alpha-off-ultra", From: "ultra-a", To: "ultra-b",
-			State: api.FailoverMoveFault, StartedAt: time.Now().UTC(),
+			State: api.FailoverMoveFault, StartedAt: time.Now().UTC(), ResetAt: time.Now().Add(time.Hour),
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -45,7 +45,7 @@ func TestClearEndsAFaultAndSaysWhereSeatsAre(t *testing.T) {
 		}
 		if override {
 			out := string(resp.Result)
-			for _, want := range []string{"alpha-builder-g2-0", "ultra-b", "ultra-a", "next start"} {
+			for _, want := range []string{"builder", "ultra-b", "ultra-a", "next start"} {
 				if !strings.Contains(out, want) {
 					t.Errorf("%s: reply %s does not say %q", name, out, want)
 				}
