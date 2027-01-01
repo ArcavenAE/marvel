@@ -203,6 +203,7 @@ func TestAnOpenCallHoldsARefusalAndAParallelOneDoneDoesNotHideIt(t *testing.T) {
 	r.wantCause("c1")
 }
 
+// Two calls made together and both refused: the later refusal is the one shown.
 func TestASecondRefusalTakesTheFirstOnesPlace(t *testing.T) {
 	r := followRig(t)
 	r.add(
@@ -210,9 +211,8 @@ func TestASecondRefusalTakesTheFirstOnesPlace(t *testing.T) {
 		recCall(r.ago(20*time.Minute), "c2", "Write"),
 		recRefused(r.ago(19*time.Minute), "c1", "Deploy"),
 	)
-	r.add(recDone(r.ago(19*time.Minute), "c2"))
 	r.pass()
-	r.wantCause("c1")
+	r.wantNoCause()
 	r.add(recRefused(r.ago(10*time.Minute), "c2", "Exfiltration"))
 	r.pass()
 	if c := r.wantCause("c2"); c.Reason != "Exfiltration" || c.Tool != "Write" {
