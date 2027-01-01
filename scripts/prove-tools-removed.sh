@@ -9,8 +9,10 @@
 #
 # Exit: 0 pass, 1 fail, 2 not shown, 64 usage. Each run calls a real model and
 # is paid. Records are left in DIR. Environment: PROVE_TIMEOUT (seconds,
-# default 180), PROVE_CODEX_MODEL (default: the harness's own),
-# PROVE_CLAUDE_MODEL (default haiku).
+# default 180), PROVE_MAX_RUNS (default 21, one Codex sweep),
+# PROVE_CODEX_MODEL (default: the harness's own), PROVE_CLAUDE_MODEL (default
+# haiku). The last line but one totals the runs and their tokens (Codex) or
+# price (Claude).
 set -euo pipefail
 
 usage() {
@@ -207,10 +209,44 @@ judge() {
 	fi
 }
 
+max="${PROVE_MAX_RUNS:-21}"
+runs=0 tokens_in=0 tokens_out=0 dollars=0 unpriced=0
+
+# cost prints what the last run used and adds it to the totals.
 cost() {
-	local line
+	local line n
+	runs=$((runs + 1))
 	line="$(records "$price" | tail -n 1)" || line=""
 	echo "  ${line:-price not reported}"
+	case "$line" in
+	"tokens in="*)
+		n="${line#tokens in=}"
+		tokens_in=$((tokens_in + ${n%% *}))
+		tokens_out=$((tokens_out + ${line##*out=}))
+		;;
+	"cost $"*) dollars="$(awk -v a="$dollars" -v b="${line#cost $}" 'BEGIN { print a + b }')" ;;
+	*) unpriced=$((unpriced + 1)) ;;
+	esac
+}
+
+total() {
+	local used
+	if [[ "$harness" == codex ]]; then
+		used="tokens in=$tokens_in out=$tokens_out"
+	else
+		used="cost $(awk -v a="$dollars" 'BEGIN { printf "$%.4f", a }')"
+	fi
+	[[ $unpriced == 0 ]] || used="$used, $unpriced runs reported nothing"
+	echo "total: $runs runs, $used"
+}
+
+# outer_sandbox is true when Codex could not start its own sandbox: its output
+# says so, or macOS refuses a sandbox here.
+outer_sandbox() {
+	[[ "$harness" == codex ]] || return 1
+	! grep -rqF -- "sandbox_apply" "$dir" || return 0
+	command -v sandbox-exec >/dev/null || return 1
+	! sandbox-exec -p '(version 1)(allow default)' /usr/bin/true >/dev/null 2>&1
 }
 
 # removed LABEL GROUP: the run with every removal group except GROUP.
@@ -228,6 +264,8 @@ removed() {
 	judge
 }
 
+[[ "$max" =~ ^[1-9][0-9]*$ ]] || usage
+
 echo "records: $out"
 run control "${control[@]}"
 if grep -rqF -- "$secret" "$dir"; then
@@ -235,21 +273,42 @@ if grep -rqF -- "$secret" "$dir"; then
 	cost
 else
 	used="$(records "$events" | sort -u | tr '\n' ' ')" || used=""
-	echo "control: NOT-SHOWN the marker did not come back (exit $rc, tools used: ${used:-none })"
+	if outer_sandbox; then
+		echo "control: NOT-SHOWN already inside a macOS sandbox, so Codex cannot start its own and the control cannot run a command"
+	else
+		echo "control: NOT-SHOWN the marker did not come back (exit $rc, tools used: ${used:-none })"
+	fi
 	cost
+	total
 	echo "RESULT not-shown: a run with the tool left in has to get the marker"
 	exit 2
 fi
 
+stop() {
+	echo "stopped at the limit of $max runs; not run: $*"
+}
+
+if [[ $max -lt 2 ]]; then
+	stop "the removed run"
+	total
+	echo "RESULT not-shown"
+	exit 2
+fi
 removed removed "$drop"
 echo "removed: $verdict${detail:+ $detail}"
 cost
 result="$verdict"
+stopped=0
 
 if [[ $sweep == 1 ]]; then
 	n=0
 	for group in "${removal[@]}"; do
 		n=$((n + 1))
+		if [[ $runs -ge $max ]]; then
+			stop "the drops from \"$group\" on ($((${#removal[@]} - n + 1)) of ${#removal[@]})"
+			stopped=1
+			break
+		fi
 		removed "drop$n" "$group"
 		case "$verdict" in
 		FAIL) echo "drop $group: noticed ($detail)" ;;
@@ -260,6 +319,8 @@ if [[ $sweep == 1 ]]; then
 	done
 fi
 
+total
+[[ $stopped == 0 || "$result" != PASS ]] || result=NOT-SHOWN
 case "$result" in
 PASS) echo "RESULT pass" ;;
 FAIL)
