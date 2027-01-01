@@ -71,4 +71,7 @@ func (d *Daemon) roleOfSession(s api.Session) api.Role {
 type describedSession struct {
 	api.Session
 	Register register.Row `json:"register"`
+	// UncarriedEvents counts the known vendor kinds this daemon read from the
+	// session's stream and kept out of the event ring.
+	UncarriedEvents map[string]int `json:"uncarried_events,omitempty"`
 }
