@@ -102,7 +102,7 @@ const menuLine = `(?m)^[^\p{L}\p{N}\n]*`
 // line cannot be told from the menu and is refused.
 var codexHazards = []*regexp.Regexp{
 	// The header.
-	regexp.MustCompile(menuLine + `Update\s+available[ \t]*(?:$|[·!:→—–-]|v?\d)`),
+	regexp.MustCompile(menuLine + `Update\s+available[ \t]*(?:$|[·!:→\x{2014}\x{2013}-]|v?\d)`),
 	// The first option: with its command, cut after its words, or under the cursor.
 	regexp.MustCompile(menuLine + `(?:1\.\s*)?Update\s+now\s*\(`),
 	regexp.MustCompile(menuLine + `1\.\s*Update\s+now[ \t]*$`),
