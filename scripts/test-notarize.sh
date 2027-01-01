@@ -17,6 +17,7 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$scratch/bin/ditto"
 cp "$scratch/bin/ditto" "$scratch/bin/codesign"
 cat > "$scratch/bin/xcrun" <<'STUB'
 #!/usr/bin/env bash
+if [[ "$1 $2" == "notarytool submit" ]]; then echo s >> "$SUBMITS"; fi
 if [[ "$1" == stapler ]]; then echo stapled >> "$STAPLED"; exit 0; fi
 [[ " $* " == *" --output-format json "* ]] || exit 64
 printf %s "$STUB_OUT"
@@ -40,12 +41,15 @@ run() {
   : > "$work/marvel_1_darwin_arm64/marvel"
   : > "$work/marvel-arm64.pkg"
   : > "$work/marvel-arm64.dmg"
+  : > "$work/marvel-amd64.pkg"
+  : > "$work/marvel-amd64.dmg"
   local s
   for s in create-app create-dmg create-pkg; do
     printf '#!/usr/bin/env bash\nexit 0\n' > "$work/scripts/$s.sh"
   done
   : > "$scratch/stapled"
-  out="$(cd "$work" && env -i PATH="$scratch/bin:$PATH" STAPLED="$scratch/stapled" \
+  : > "$scratch/submits"
+  out="$(cd "$work" && env -i PATH="$scratch/bin:$PATH" STAPLED="$scratch/stapled" SUBMITS="$scratch/submits" \
     STUB_OUT="$2" STUB_RC="$3" VERSION=0.0.0 \
     APPLE_SIGNING_IDENTITY=cred-identity APPLE_INSTALLER_IDENTITY=cred-installer \
     APPLE_NOTARIZATION_APPLE_ID=cred-apple-id APPLE_NOTARIZATION_PASSWORD=cred-password \
@@ -90,6 +94,23 @@ check_step() { # check_step <label> <step script>
   check "$where: a refusal does not print an unexpected id" "$([[ "$got" == *marker* ]] && echo 1 || echo 0)" 0
 }
 
+# The tool's own time limit, times the submissions the step makes, leaves at
+# least five minutes of the job's limit for everything else. Otherwise the job
+# is cut off first and the log holds no answer.
+check_limits() { # check_limits <label> <step script> <job timeout-minutes>
+  local where="$1" script="$2" job_min="$3" n wait_s=0 re='--timeout[ =]([0-9]+)([smh]?)'
+  run "$script" "$(answer Accepted)" 0 >/dev/null
+  n="$(grep -c . "$scratch/submits" || true)"
+  if [[ "$script" =~ $re ]]; then
+    wait_s="${BASH_REMATCH[1]}"
+    case "${BASH_REMATCH[2]}" in m) wait_s=$((wait_s * 60)) ;; h) wait_s=$((wait_s * 3600)) ;; esac
+  fi
+  check "$where: the job has a time limit" "$([[ "$job_min" -gt 0 ]] && echo 1 || echo 0)" 1
+  check "$where: the tool has a time limit" "$([[ "$wait_s" -gt 0 ]] && echo 1 || echo 0)" 1
+  check "$where: $n wait(s) of ${wait_s}s fit in a ${job_min} minute job" \
+    "$([[ "$n" -gt 0 && "$wait_s" -gt 0 && $((n * wait_s + 300)) -le $((job_min * 60)) ]] && echo 1 || echo 0)" 1
+}
+
 steps=0
 for wf in "$root"/.github/workflows/*.yml; do
   while IFS= read -r job; do
@@ -100,6 +121,7 @@ for wf in "$root"/.github/workflows/*.yml; do
       [[ "$script" == *"notarytool submit"* ]] || continue
       steps=$((steps + 1))
       check_step "$(basename "$wf") $job" "$script"
+      check_limits "$(basename "$wf") $job" "$script" "$(yq -r ".jobs.\"$job\".\"timeout-minutes\" // 0" "$wf")"
     done
   done < <(yq -r '.jobs | keys | .[]' "$wf")
 done

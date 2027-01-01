@@ -46,6 +46,8 @@ jobs:
     needs: goreleaser
     if: vars.SIGNING_ENABLED == 'true'
     runs-on: macos-latest
+    # Room for four notary waits of 20 minutes each, and the signing around them.
+    timeout-minutes: 90
     environment: release
     permissions:
       # Re-uploads (--clobber) signed/notarized artifacts onto the release.
@@ -164,7 +166,7 @@ jobs:
               --apple-id "$APPLE_NOTARIZATION_APPLE_ID" \
               --password "$APPLE_NOTARIZATION_PASSWORD" \
               --team-id "$APPLE_NOTARIZATION_TEAM_ID" \
-              --wait --output-format json 2>/dev/null)" || rc=$?
+              --wait --timeout 20m --output-format json 2>/dev/null)" || rc=$?
             id="$(jq -rs 'if length == 1 then (.[0] | objects | .id | strings) else empty end' <<<"$result" 2>/dev/null || true)"
             [[ "$id" =~ ^[A-Za-z0-9-]{1,64}$ ]] || id=unreadable
             if [[ "$rc" -ne 0 ]] || ! jq -es 'length == 1 and (.[0] | type == "object" and .status == "Accepted")' \
