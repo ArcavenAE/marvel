@@ -22,6 +22,11 @@ type FailoverOverride struct {
 	ResetAt    time.Time `json:"reset_at,omitempty"`
 	RecordPath string    `json:"record_path,omitempty"`
 	SetAt      time.Time `json:"set_at"`
+	// Pending are the roles of a move not yet shifted, which stay on Prior
+	// ("" for the role's own env). With any pending, Roles are exactly the
+	// roles already on To.
+	Pending []string `json:"pending,omitempty"`
+	Prior   string   `json:"prior,omitempty"`
 }
 
 // Key is the store key: one override per policy.
