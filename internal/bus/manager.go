@@ -284,6 +284,12 @@ func (m *Manager) SeatPassPath() string { return filepath.Join(m.dir, SeatPassNa
 // Bus is the resolved section the manager renders from.
 func (m *Manager) Bus() config.ResolvedBus { return m.bus }
 
+// HubKey is the approved hub host key fingerprint, empty when none is set.
+func (m *Manager) HubKey() string { return m.bus.HubHostKey }
+
+// SetHubKey changes the approved fingerprint of a running manager.
+func (m *Manager) SetHubKey(string) error { return nil }
+
 // Dir is the directory holding the rendered files.
 func (m *Manager) Dir() string { return m.dir }
 

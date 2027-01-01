@@ -574,7 +574,12 @@ const (
 	// KindBusHubAddressNotTaken reports that the broker has not taken a hub
 	// list with a new address in it; the daemon tries again.
 	KindBusHubAddressNotTaken Kind = "bus.hub-address.not-taken"
-	KindBusLeafUnenrolled     Kind = "bus.leaf.unenrolled"
+	// KindBusHubNoPath reports that the link is down and no known address of
+	// the hub showed the approved host key.
+	KindBusHubNoPath Kind = "bus.hub-path.none"
+	// KindBusHubPathBack ends a KindBusHubNoPath: the link is up again.
+	KindBusHubPathBack    Kind = "bus.hub-path.found"
+	KindBusLeafUnenrolled Kind = "bus.leaf.unenrolled"
 	// KindBusLeafDropped reports a hub leaf credential that did not survive a
 	// daemon change: the running broker was started with a leaf seed and this
 	// daemon's store holds none, or holds a different one. The link is gone or

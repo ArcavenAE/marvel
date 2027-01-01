@@ -83,6 +83,8 @@ type Supervisor struct {
 	// hubLookup resolves a configured hub name, and hubRetry is the least
 	// time between two attempts to recover a lost link; tests replace them.
 	hubLookup func(ctx context.Context, host string) ([]string, error)
+	// hubTunnel names the tunnel interface the route to host uses, or "".
+	hubTunnel func(host string) string
 	hubRetry  time.Duration
 	// hubMu is held while a probing round writes; the rest is under mu. A
 	// round is due again by its own last start, and hubDown counts the down

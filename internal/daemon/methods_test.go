@@ -35,6 +35,7 @@ var declaredSets = map[string]string{
 	daemonrpc.MethodEvents:            "S",
 	daemonrpc.MethodBusStatus:         "S",
 	daemonrpc.MethodBusAudit:          "S",
+	daemonrpc.MethodBusHubKey:         "",
 	daemonrpc.MethodOrphans:           "S",
 	daemonrpc.MethodCredentialList:    "SP",
 	daemonrpc.MethodVersion:           "SF",

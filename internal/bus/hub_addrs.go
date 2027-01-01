@@ -129,16 +129,22 @@ func readHubBook(path string) (hubBook, error) {
 	return book, nil
 }
 
+// writeHubBook writes book to path, whole or not at all.
+func writeHubBook(path string, book hubBook) error {
+	body, err := json.Marshal(book)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, body, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
 // saveLocked writes the book, whole or not at all. The caller holds h.mu.
 func (h *hubStore) saveLocked() {
-	body, err := json.Marshal(h.book)
-	if err == nil {
-		tmp := h.path + ".tmp"
-		if err = os.WriteFile(tmp, body, 0o600); err == nil {
-			err = os.Rename(tmp, h.path)
-		}
-	}
-	if err != nil {
+	if err := writeHubBook(h.path, h.book); err != nil {
 		log.Printf("bus: write %s: %v", h.path, err)
 	}
 }
