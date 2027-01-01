@@ -758,19 +758,24 @@ func TestLaunchedSeatCountsAHalfWrittenLineOnce(t *testing.T) {
 	r.want(1457, false)
 }
 
-// A relaunch in place names a new transcript; the sum carries on as a lower
-// bound, as it did before.
-func TestRelaunchWithANewIdKeepsTheLowerBound(t *testing.T) {
+// A launch always makes a new record. A seat relaunched under the same name
+// between two passes meets a reader that still holds the old seat's place, so
+// the sum carries on as a lower bound.
+func TestRelaunchUnderTheSameNameBetweenPassesKeepsTheLowerBound(t *testing.T) {
 	r := newUsageRig(t)
 	r.launched(time.Minute)
 	r.u.Once() // no file yet
 	r.lines(msg("m1", 100))
 	r.u.Once()
 	const next = "99999999-2222-3333-4444-666666666666"
-	if err := r.store.UpdateSession(r.key, func(s *api.Session) error {
-		s.HarnessSessionID = next
-		return nil
-	}); err != nil {
+	s := r.session()
+	if err := r.store.DeleteSession(r.key); err != nil {
+		t.Fatal(err)
+	}
+	s.HarnessSessionID = next
+	s.SpendOut, s.SpendPromptTokens, s.SpendFresh, s.SpendCacheRead, s.SpendCacheWrite, s.SpendTail = nil, nil, nil, nil, nil, nil
+	s.SpendPartial = false
+	if err := r.store.CreateSession(&s); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(filepath.Dir(r.path()), next+".jsonl")
@@ -788,6 +793,46 @@ func TestLaunchedSeatWithExactlyOneReadIsExact(t *testing.T) {
 	first := msg("m1", 1000) + "\n"
 	const head, tail = `{"type":"user","text":"`, `"}` + "\n"
 	r.append(first + head + strings.Repeat("x", usageReadCap-len(first)-len(head)-len(tail)) + tail)
+	r.u.Once()
+	r.want(1000, false)
+}
+
+// A file that passes one read between the size check and the read is not all
+// read, so its sum is a lower bound.
+func TestFileThatOutgrowsOneReadBeforeItIsReadKeepsTheLowerBound(t *testing.T) {
+	r := newUsageRig(t)
+	r.launched(time.Minute)
+	r.lines(msg("m1", 1000))
+	inner := r.u.tailRead
+	grown := false
+	r.u.tailRead = func(path string, from int64) ([]byte, error) {
+		if !grown {
+			grown = true
+			r.lines(`{"type":"user","text":"`+strings.Repeat("x", usageReadCap)+`"}`, msg("m2", 457))
+		}
+		return inner(path, from)
+	}
+	r.u.Once()
+	r.want(1000, true)
+	// The long record takes a read of its own, so the last reply is two
+	// passes on.
+	r.u.Once()
+	r.u.Once()
+	r.want(1457, true)
+}
+
+// Nothing is published as exact before a read has succeeded.
+func TestFailedFirstReadPublishesNoExactZero(t *testing.T) {
+	r := newUsageRig(t)
+	r.launched(time.Minute)
+	r.lines(msg("m1", 1000))
+	inner := r.u.tailRead
+	r.u.tailRead = func(string, int64) ([]byte, error) { return nil, os.ErrPermission }
+	r.u.Once()
+	if got := r.session().SpendOut; got != nil {
+		t.Errorf("SpendOut = %d after a failed read, want none", *got)
+	}
+	r.u.tailRead = inner
 	r.u.Once()
 	r.want(1000, false)
 }

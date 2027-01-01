@@ -25,9 +25,11 @@ import (
 //     and the sum is exact;
 //   - for any other seat, the first sight of a file with history starts at its
 //     end and marks the sum partial; a shrunk file or a changed inode resets
-//     the offset, never the total, and marks it partial; a daemon restart keeps
-//     the stored sum and marks it partial, because the per-id figures lived in
-//     memory;
+//     the offset, never the total, and marks it partial;
+//   - a daemon restart keeps the stored sum and rebuilds the per-id figures
+//     from the file, so the sum stays as exact as it was while the file and the
+//     stored place still match; a file replaced or shrunk meanwhile, or a sum
+//     stored without a place, is marked partial;
 //   - the main transcript only: subagent transcripts are not counted;
 //   - a client workspace is not read, as the watchdog does not read it.
 //
@@ -75,6 +77,9 @@ type usageTail struct {
 	path    string
 	inode   uint64
 	offset  int64
+	// whole is true while a read from byte 0 is still owed and its sum is to be
+	// published as exact.
+	whole bool
 	// size and mtime are the file's as of the last read, so an unchanged file
 	// is not read again.
 	size  int64
@@ -204,12 +209,20 @@ func (u *txUsage) visit(key string, s api.Session) {
 			// when the file only appeared after the first pass.
 			t.seeded = false
 			u.seed(t, path, ino, fi.Size())
-		} else if first && fi.Size() > 0 && !u.fromStart(s, fi.Size()) {
-			// History already there at first sight: start at its end, so the
-			// sum is a lower bound.
-			t.offset, t.partial = fi.Size(), true
+		} else if first && fi.Size() > 0 {
+			if u.fromStart(s, fi.Size()) {
+				t.whole = true
+			} else {
+				// History already there at first sight: start at its end, so the
+				// sum is a lower bound.
+				t.offset, t.partial = fi.Size(), true
+			}
 		}
-		u.publish(key, t)
+		// A zero nothing has been read for is not published as exact: the
+		// read below publishes it.
+		if t.partial || t.offset > 0 {
+			u.publish(key, t)
+		}
 	case ino != t.inode || path != t.path || fi.Size() < t.offset:
 		// Replaced or truncated: the offset restarts and the sum is a lower
 		// bound from here on. The per-id figures stay, so a re-read adds nothing
@@ -224,6 +237,16 @@ func (u *txUsage) visit(key string, s api.Session) {
 	data, err := u.tailRead(t.path, from)
 	if err != nil {
 		return
+	}
+	if t.whole {
+		t.whole = false
+		// A full read may have stopped short of a file that grew after its
+		// size was taken.
+		if len(data) >= usageReadCap {
+			if after, err := os.Stat(t.path); err != nil || int64(len(data)) < after.Size() {
+				t.partial = true
+			}
+		}
 	}
 	// The size and mtime are recorded only when this read reached the end of
 	// the file, so a read cut at the cap is continued on the next pass.

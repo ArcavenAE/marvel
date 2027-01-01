@@ -205,7 +205,7 @@ TEAM stays reachable through `--columns` and `describe`.
     only the growth. A seat this daemon launched (its record was created after
     the daemon started) is read from the start at first sight and its sum is
     exact, when no sum is stored and the file fits one 8 MiB read. For any other
-    seat, on first sight of a file with history it starts at the end and marks
+    seat with no stored sum, on first sight of a file with history it starts at the end and marks
     the sum `+`. A shrunk file or a changed inode resets the offset, never the
     total, and marks `+`. The per-id figures are rebuilt from the
     transcript when the daemon starts, so a restart does not change the sum. If
