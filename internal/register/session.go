@@ -32,8 +32,8 @@ type Held struct {
 	VersionAt time.Time
 	// Beat is the last heartbeat; DaemonStart is when this daemon started.
 	Beat, DaemonStart time.Time
-	// BeatLapsed says Beat is not one this daemon received in the last
-	// BeatValidFor of time since boot, whatever the wall clock says.
+	// BeatLapsed says the wall clock would read Beat as fresh, but it is not
+	// one this daemon received in the last BeatValidFor of time since boot.
 	BeatLapsed bool
 }
 

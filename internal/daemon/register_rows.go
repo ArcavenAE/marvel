@@ -50,11 +50,13 @@ func (d *Daemon) heldCells(s api.Session) register.Held {
 	// A stamp after the time of this read is no beat that has arrived. The wall
 	// clock can be set back, so the beat's age is also read as time since boot:
 	// with no such clock, now or at the beat, nothing is said.
-	now := d.uptime()
-	if !s.HeartbeatArrivedAt.After(d.watcherClock()) && now > 0 && s.ArrivalUptime != api.ArrivalUnreadable {
+	now, wall := d.uptime(), d.watcherClock()
+	if !s.HeartbeatArrivedAt.After(wall) && now > 0 && s.ArrivalUptime != api.ArrivalUnreadable {
 		h.Beat = s.HeartbeatArrivedAt
-		age := now - s.ArrivalUptime
-		h.BeatLapsed = s.ArrivalUptime == 0 || age > register.BeatValidFor
+		// It says so only where the wall clock would still read the beat as
+		// fresh. Elsewhere the beat has expired by its own time already.
+		lapsed := s.ArrivalUptime == 0 || now-s.ArrivalUptime > register.BeatValidFor
+		h.BeatLapsed = lapsed && !wall.After(h.Beat.Add(register.BeatValidFor))
 	}
 	if d.readHostName != nil {
 		if name, err := d.readHostName(); err == nil {
