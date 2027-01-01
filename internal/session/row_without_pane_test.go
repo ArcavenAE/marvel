@@ -197,40 +197,87 @@ func TestCreateStampsThePaneWithItsSessionKey(t *testing.T) {
 	}
 }
 
-// A hook that opens a window makes that one the last, so the marks in the
-// launch call land on it. The seat's pane still carries its key, and a restart
-// that finds the row without a pane holds it: no seat is started twice.
-func TestAWindowOpenedMidLaunchDoesNotTakeTheKey(t *testing.T) {
-	h := newHalfStarted(t, "test-hooked")
-	h.tmux("set-hook", "-t", "=marvel-"+h.ws+":", "after-new-window", "new-window -d -a -t '{end}' 'sleep 300'")
-	sess := &api.Session{
-		Name: "worker-0", Workspace: h.ws, Team: "squad", Role: "worker",
-		Runtime: api.Runtime{Name: "sleep", Command: "sleep", Args: []string{"300"}},
+// A tmux hook may open a window while marvel makes a seat's pane. Only the
+// pane marvel made ever carries a mark: after an ordinary launch a reclaim
+// leaves the hook's window alone, and after a daemon that stopped before it
+// marked anything, the seat's own pane is the one taken over.
+func TestOnlyThePaneMarvelMadeIsMarked(t *testing.T) {
+	for name, stopped := range map[string]bool{"ordinary launch": false, "stopped before the marks": true} {
+		t.Run(name, func(t *testing.T) {
+			skipIfNoTmux(t)
+			if stopped {
+				refuseMarkingByPaneID(t)
+			}
+			h := newHalfStarted(t, "test-hooked-"+strconv.Itoa(len(name)))
+			h.tmux("set-hook", "-t", "=marvel-"+h.ws+":", "after-new-window", "new-window -d -a -t '{end}' 'sleep 300'")
+			before := h.paneIDs()
+			sess := &api.Session{
+				Name: "worker-0", Workspace: h.ws, Team: "squad", Role: "worker",
+				Runtime: api.Runtime{Name: "sleep", Command: "sleep", Args: []string{"300"}},
+			}
+			if err := h.mgr.Create(sess); err != nil {
+				t.Fatal(err)
+			}
+			var hooked []string
+			for id := range h.paneIDs() {
+				if !before[id] && id != sess.PaneID {
+					hooked = append(hooked, id)
+				}
+			}
+			if len(hooked) == 0 {
+				t.Fatal("the hook opened no window")
+			}
+			if stopped {
+				if err := h.store.UpdateSession(sess.Key(), func(s *api.Session) error {
+					s.PaneID, s.State = "", api.SessionPending
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.restart((*Manager).AdoptOrReclaim)
+			for _, id := range hooked {
+				if marks := h.tmux("display-message", "-p", "-t", id, "#{@marvel_pane}#{"+paneSessionOption+"}#{"+paneLaunchOption+"}#{"+paneHomeOption+"}"); marks != "" {
+					t.Errorf("pane %s, opened by a hook, carries %q", id, marks)
+				}
+				if !h.alive(id) {
+					t.Errorf("pane %s, opened by a hook, was killed", id)
+				}
+			}
+			if got, err := h.store.GetSession(sess.Key()); err != nil || got.PaneID != sess.PaneID {
+				t.Errorf("row has pane %q (%v), want %s", got.PaneID, err, sess.PaneID)
+			}
+		})
 	}
-	if err := h.mgr.Create(sess); err != nil {
-		t.Fatal(err)
-	}
-	if got := h.tmux("display-message", "-p", "-t", sess.PaneID, "#{"+paneSessionOption+"}"); got != sess.Key() {
-		t.Errorf("pane %s carries %q, want %q", sess.PaneID, got, sess.Key())
-	}
-	if err := h.store.UpdateSession(sess.Key(), func(s *api.Session) error {
-		s.PaneID, s.State = "", api.SessionPending
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	h.restart()
-	h.held(sess.Key())
-	// The hook's window may share the key, but marvel does not claim it made it.
+}
+
+func (h *halfStarted) paneIDs() map[string]bool {
+	h.t.Helper()
 	panes, err := h.mgr.driver.ListPanes("marvel-" + h.ws)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	out := make(map[string]bool, len(panes))
+	for _, p := range panes {
+		out[p.ID] = true
+	}
+	return out
+}
+
+// refuseMarkingByPaneID puts a tmux on PATH that runs every call but one that
+// sets an option on a pane by its id, as if the daemon had stopped before it.
+func refuseMarkingByPaneID(t *testing.T) {
+	t.Helper()
+	real, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range panes {
-		if p.ID != sess.PaneID && p.Created {
-			t.Errorf("pane %s, opened by a hook, is marked as marvel's", p.ID)
-		}
+	dir := t.TempDir()
+	script := "#!/bin/sh\ncase \" $* \" in *' set-option -p -t %'*) exit 1;; esac\nexec " + real + " \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
 	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
 // reapWarning is what a report that names panes to kill says about reap.
@@ -909,4 +956,110 @@ func TestCreatePutsTheHomeOnThePane(t *testing.T) {
 	if got := h.tmux("display-message", "-p", "-t", sess.PaneID, "#{"+paneHomeOption+"}"); sess.HarnessHome == "" || got != sess.HarnessHome {
 		t.Errorf("pane %s carries home %q, want %q", sess.PaneID, got, sess.HarnessHome)
 	}
+}
+
+// A pane's title is text anyone can set. Whatever it holds, the listing still
+// says which pane is whose.
+func TestAPaneTitleDoesNotHideItsPane(t *testing.T) {
+	const title = "a\tb\nc\td"
+	t.Run("marked", func(t *testing.T) {
+		h := newHalfStarted(t, "test-title-marked")
+		key := h.row("worker-0", "")
+		pane := h.pane("worker-0", key)
+		h.tmux("select-pane", "-t", pane, "-T", title)
+		h.tmux("rename-window", "-t", pane, title)
+		h.restart()
+		if got, err := h.store.GetSession(key); err != nil || got.PaneID != pane {
+			t.Errorf("row has pane %q (%v), want %s", got.PaneID, err, pane)
+		}
+	})
+	t.Run("unmarked", func(t *testing.T) {
+		h := newHalfStarted(t, "test-title-unmarked")
+		key := h.row("worker-0", "")
+		pane := h.pane("worker-0", "")
+		h.tmux("select-pane", "-t", pane, "-T", title)
+		h.restart()
+		h.held(key)
+	})
+}
+
+// A store on disk whose write fails is left with no pane and nothing that
+// claims one, and reads the same after it is reopened.
+func TestAFailedWriteOnDiskMakesNoPane(t *testing.T) {
+	h := newHalfStarted(t, "test-disk")
+	path := filepath.Join(t.TempDir(), "state.bolt")
+	if err := h.store.OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	h.mgr.SpawnGate = func() string {
+		h.store.SessionPersistFault = func() error { return errors.New("the disk is full") }
+		return ""
+	}
+	sess := &api.Session{
+		Name: "worker-0", Workspace: h.ws, Team: "squad", Role: "worker",
+		Runtime: api.Runtime{Name: "sleep", Command: "sleep", Args: []string{"300"}},
+	}
+	if err := h.mgr.Create(sess); err == nil {
+		t.Error("Create succeeded with its launch record not stored")
+	}
+	h.store.SessionPersistFault = nil
+	panes, err := h.mgr.driver.ListPanes("marvel-" + h.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range panes {
+		if p.Created {
+			t.Errorf("pane %s was made", p.ID)
+		}
+	}
+	if err := h.store.CloseBolt(); err != nil {
+		t.Fatal(err)
+	}
+	again := api.NewStore()
+	if err := again.OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = again.CloseBolt() })
+	if got, err := again.GetSession(sess.Key()); err == nil && (got.PaneID != "" || got.State != api.SessionPending) {
+		t.Errorf("the reopened row is %s with pane %q", got.State, got.PaneID)
+	}
+}
+
+// A window named for a launch was made by that launch, whether or not its
+// marks were ever set. One such pane is taken over, and then marked and given
+// its title back; two are not chosen between.
+func TestAPaneNamedForItsLaunch(t *testing.T) {
+	const launch = "0123456789abcdef0123456789abcdef"
+	named := func(h *halfStarted) (key, pane string) {
+		h.t.Helper()
+		key = h.row("worker-0", "")
+		if err := h.store.UpdateSession(key, func(s *api.Session) error { s.LaunchID = launch; return nil }); err != nil {
+			h.t.Fatal(err)
+		}
+		pane = h.pane(launch, "")
+		h.tmux("set-option", "-p", "-u", "-t", pane, "@marvel_pane")
+		return key, pane
+	}
+	t.Run("one", func(t *testing.T) {
+		h := newHalfStarted(t, "test-named-one")
+		key, pane := named(h)
+		h.restart()
+		if got, err := h.store.GetSession(key); err != nil || got.PaneID != pane {
+			t.Fatalf("row has pane %q (%v), want %s", got.PaneID, err, pane)
+		}
+		got := h.tmux("display-message", "-p", "-t", pane, "#{@marvel_pane} #{"+paneSessionOption+"} #{"+paneLaunchOption+"} #{window_name}")
+		if want := "1 " + key + " " + launch + " worker-0"; got != want {
+			t.Errorf("after the takeover the pane reads %q, want %q", got, want)
+		}
+	})
+	t.Run("two in the window", func(t *testing.T) {
+		h := newHalfStarted(t, "test-named-two")
+		key, pane := named(h)
+		h.tmux("split-window", "-d", "-t", pane, "sleep 300")
+		h.restart((*Manager).AdoptOrReclaim)
+		h.held(key)
+		if !h.alive(pane) {
+			t.Errorf("pane %s was killed", pane)
+		}
+	})
 }

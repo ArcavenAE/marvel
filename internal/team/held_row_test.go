@@ -2,6 +2,7 @@ package team
 
 import (
 	"testing"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/events"
@@ -77,5 +78,49 @@ func TestAHeldRowIsFreedWithoutARestart(t *testing.T) {
 	}
 	if made != 1 {
 		t.Errorf("%d marvel panes, want 1: the role must start exactly once", made)
+	}
+}
+
+// A row removed at start still shows its team was there. The boot decision
+// reads that presence, and a team that was cold for another reason stays held.
+func TestARowRemovedAtStartStillCountsForTheBootDecision(t *testing.T) {
+	requiretool.Path(t, "tmux")
+	store, sessMgr, ctrl, cleanup := setup(t)
+	t.Cleanup(cleanup)
+	ctrl.now = newTestClock(bootReapNow).Now
+	openStampedStore(t, store, bootReapNow.Add(-time.Hour))
+	pending := func(team string, created time.Time) {
+		seedSession(t, store, api.Session{
+			Name: team + "-worker-g1-0", Workspace: planTestWS, Team: team, Role: "worker",
+			Generation: 1, State: api.SessionPending, CreatedAt: created,
+		})
+	}
+	roles := []api.Role{sleepRole("worker", 1)}
+	createPostureTeam(t, store, "crew", api.PostureConverge, roles)
+	createPostureTeam(t, store, "disabled", api.PostureHold, roles)
+	createPostureTeam(t, store, "stale", api.PostureConverge, roles)
+	createPostureTeam(t, store, "empty", api.PostureConverge, roles)
+	recent := bootReapNow.Add(-2 * time.Hour)
+	pending("crew", recent)
+	pending("disabled", recent)
+	pending("stale", bootReapNow.Add(-30*24*time.Hour))
+
+	if _, _, err := sessMgr.AdoptOrLeave(); err != nil {
+		t.Fatal(err)
+	}
+	if left := store.ListSessions(); len(left) != 0 {
+		t.Fatalf("%d rows left, want all removed, for this case to mean anything", len(left))
+	}
+	if err := ctrl.StartCold(bootResumeConfig); err != nil {
+		t.Fatalf("StartCold: %v", err)
+	}
+	for team, want := range map[string]bool{"crew": true, "disabled": false, "stale": false, "empty": false} {
+		got, err := store.GetTeam(planTestWS + "/" + team)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resumed := got.PostureSource == api.PostureSourceBoot; resumed != want {
+			t.Errorf("team %s resumed on boot: %v, want %v", team, resumed, want)
+		}
 	}
 }
