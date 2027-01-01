@@ -3,7 +3,8 @@
 #   1. every open bug has one row in docs/release/<version>-triage.tsv, with a
 #      verdict and its evidence;
 #   2. CHANGELOG.md has a section for the tag that names each row and verdict;
-#   3. every commit a row names is one the tag reaches, and a fixed row names one.
+#   3. every commit a row names is one the tag reaches, and a fixed row names one;
+#   4. the section names its Known reading gaps, and each one is still open.
 #
 #   scripts/check-release-ledger.sh <tag>
 #
@@ -95,5 +96,22 @@ while IFS= read -r n; do
   esac
 done <<<"$(printf '%s' "$bugs" | sort -un)"
 
+# The known reading gaps of this tag: "- #N" lines under the heading, or the
+# one line "None.".
+gaps="$(printf '%s\n' "$section" | awk '
+  /^### / { inside = ($0 == "### Known reading gaps"); next }
+  inside')"
+named=0
+while IFS= read -r line; do
+  [[ "$line" =~ ^-\ \#([0-9]+)([^0-9]|$) ]] || continue
+  n="${BASH_REMATCH[1]}"
+  named=$((named + 1))
+  state="$(gh issue view "$n" --json state --jq .state)" || die "could not read the state of #${n}"
+  [[ "$state" == OPEN ]] || fail "#${n} is listed as a known reading gap and is not open: ${state}"
+done <<<"$gaps"
+if ((named == 0)) && ! printf '%s\n' "$gaps" | grep -x 'None\.' >/dev/null; then
+  fail "the ${tag} section has no Known reading gaps list"
+fi
+
 ((failed == 0)) || exit 1
-echo "the ledger, changelog and commits of ${tag} agree"
+echo "the ledger, changelog, commits and known gaps of ${tag} agree"

@@ -408,6 +408,7 @@ func TestReleaseLedgerNeedsOpenKnownReadingGaps(t *testing.T) {
 		"the gaps are in another section": {
 			changelog: without + "\n## v0.0.1\n" + heading + "\n- #953\n", want: []string{"no Known reading gaps"},
 		},
+		"prose with no issue":   {changelog: without + heading + "\n- TODO\n", want: []string{"no Known reading gaps"}},
 		"a closed issue":        {closed: []int{813}, want: []string{"#813", "is not open"}},
 		"the first one is open": {closed: []int{953}, want: []string{"#953", "is not open"}},
 	} {
@@ -418,6 +419,15 @@ func TestReleaseLedgerNeedsOpenKnownReadingGaps(t *testing.T) {
 			expectRefusal(t, c, tc.want...)
 		})
 	}
+}
+
+// A gap whose state cannot be read is not taken to be open.
+func TestReleaseLedgerFailsWhenAGapCannotBeRead(t *testing.T) {
+	t.Parallel()
+	c := goodLedger()
+	c.gh = `if [[ "$2" == view ]]; then echo 'gh: HTTP 502' >&2; exit 1; fi
+case "$* " in *"--label bug "*) echo 92; echo 317 ;; *) echo 371; echo 372; echo 92 ;; esac`
+	expectRefusal(t, c, "could not read the state of #953")
 }
 
 // A release with no gap to name says so in one line.
@@ -443,7 +453,7 @@ func TestReadmeSaysHealthMeansLiveness(t *testing.T) {
 		t.Fatal("README.md has no Healthchecks section")
 	}
 	section, _, _ := strings.Cut(rest, "\n## ")
-	if !strings.Contains(section, "HEALTH means liveness") {
+	if !strings.Contains(section, "\nHEALTH means liveness.") {
 		t.Error("the Healthchecks section of README.md does not say that HEALTH means liveness")
 	}
 }
