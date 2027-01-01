@@ -215,6 +215,8 @@ func TestCodexReaderRefusesEveryShapeOfTheMenu(t *testing.T) {
 		"a header with a leading mark":        "  ✨ Update available! 0.157.0 -> 0.160.0\n",
 		"below a review naming the installer": "• I reviewed tools/install.sh and found two faults.\n\n" + codexUpdateMenu + "\n",
 		"a menu line quoted on its own line":  "• The menu shows:\n\n    › 1. Update now (runs sh -c ...)\n",
+		"progress line with a version":        "Updating Codex 0.160.0\n",
+		"progress line to a version":          "Updating Codex to 0.160.0\n",
 		"the installer's progress line":       "Updating Codex via `sh -c 'curl -fsSL <vendor install.sh> | sh'`...\n",
 	} {
 		if got := r.Read(capture); got != MenuUnsafe {
