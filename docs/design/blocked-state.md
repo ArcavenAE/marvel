@@ -1,21 +1,21 @@
 # A blocked state for a seat, from every harness
 
-- **Status:** design for review, 2027-01-01. No code lands until this is reviewed. Checked against `origin/main` 98875c66.
+- **Status:** design for review, 2027-01-01. No code lands until this is reviewed. Checked against `origin/main` a9fbb8bc.
 - **Rulings:** three points were ruled by director on 2027-01-01 and are written in as decided (section 5).
 
 ## 1. The problem, verified
 
 A seat that is refused, or that sits at a question, looks the same to marvel as one that is working or done. A supervisor has to read the seat's screen to find out. This design gives marvel one record, "blocked", fed in the same shape by every harness.
 
-Terms: a seat is one agent session, and a harness is the agent program in it. A refusal is one action the harness or its checker would not run. A seat is blocked when it cannot go on without someone else.
+Terms: a seat is one agent session, and a harness is the agent program in it. A refusal is one action the harness or its checker would not run. A seat is blocked when it cannot go on without someone else. A one-off run is a headless launch, which gives marvel a stream to read. A standing seat is an interactive launch, which draws a terminal UI and gives no stream.
 
 What `origin/main` has today:
 
 | What | Where | Limit |
 |---|---|---|
 | Session states: pending, running, succeeded, failed, crashloop-backoff, crashed | `internal/api/types.go` | None means blocked. A refused seat is "running", and a refused one-off run is "succeeded" |
-| A "parked" mark with a reason (trust, permission, update, other), set when the watchdog matches a known screen, with an event when it is set and when it clears | `HarnessState`, `internal/daemon/watchdog.go`, `internal/panestate/patterns` | The shipped patterns cover Claude Code only, and two screens: logged out and the dev-channels prompt. There is no pattern for a permission question or for folder trust, and none for Codex, Freehand or pi |
-| A list of refused calls, each with a tool name and a call id | `PermissionDenial` in `internal/runtime/events`, parsed for Claude Code, Freehand and goose | No reason. Codex's parser has none. A one-off run keeps only the count, and the source says: "A denied call does not fail a run, so this is the only place a denial shows". A standing seat shows `denials=N` in one log line |
+| Two harness states with an event when set and when cleared: "logged-out", set from a matched screen or from the session record's newest entry, and "parked", set from a matched screen, with a reason (trust, permission, update, other) | `HarnessState` in `internal/api/types.go`, `internal/daemon/watchdog.go`, `internal/panestate` | The shipped patterns cover Claude Code only: one logged-out screen and one parked screen, the dev-channels prompt. There is no pattern for a permission question or for folder trust, and none for Codex, Freehand or pi |
+| A list of refused calls, each with a tool name and a call id | `PermissionDenial` in `internal/runtime/events`, parsed for Claude Code, Freehand and goose | No reason. Codex's parser has none. They are read from a stream, and only a headless launch has one (`SupportsStream` in `internal/runtime/claude.go`, `codex.go` and `freehand.go`). A scheduled run keeps only the count, and the source says: "A denied call does not fail a run, so this is the only place a denial shows in the record". The count also shows as `denials=N` on the line for the stream's end. An interactive seat has no stream, so its refusals show nowhere |
 | A seat's own "blocked on" signal | the director bus | It is the seat's word only, and director holds it, not marvel |
 | A count of checker refusals after the fact | a script outside marvel | Read by hand from session records, for Claude Code only |
 
@@ -57,9 +57,9 @@ Each adapter declares which feeders it has. A missing one reads "not measurable"
 
 | Harness | Question on screen | One-off run | Standing seat, refused |
 |---|---|---|---|
-| Claude Code | add patterns for the permission question and for folder trust to the two that exist | keep the reason its result line gives for each refused call, which is dropped today | new: follow the session record and compare each failed tool result with the checker's fixed refusal sentence |
+| Claude Code | add patterns for the permission question and for folder trust beside the one parked pattern that exists | keep the reason its result line gives for each refused call, which is dropped today | new: follow the session record and compare each failed tool result with the checker's fixed refusal sentence |
 | Codex | new patterns; none exist | new: read a declined command from its stream. Not checked against Codex's documents or a live stream | through its app server, when that work lands |
-| Freehand | none; it runs from a wrapper | exists for its command guard; add the result's status | its wrapper must write the record, and the wrapper is not built |
+| Freehand | new patterns; none exist. Its adapter has an interactive launch that draws a terminal UI | exists for its command guard; add the result's status | not measurable today: an interactive launch has no stream, and marvel has no reader for Freehand's own session record. Whether that record names a guard refusal is not checked |
 | pi | none | it has no checker, so only a failed or cut-off run can be read, and a failed model call can still exit 0 | not measurable until it has an adapter |
 
 Claude Code's refusal reason in its result line is taken from the maker's documentation of headless output. It is not checked against a live stream.
@@ -87,4 +87,5 @@ One test per harness: give a seat a task that must call a tool the harness denie
 ## 8. Not checked
 
 - Codex's declined-command marker and Claude Code's refusal reason, against a live stream.
+- Whether Freehand's own session record names a refusal by its command guard.
 - Whether 5 minutes is the right quiet time for a refused standing seat.
