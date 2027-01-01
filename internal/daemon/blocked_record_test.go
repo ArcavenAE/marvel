@@ -257,8 +257,16 @@ func TestAFailedResultWithoutTheSentenceIsNotARefusal(t *testing.T) {
 	r.add(
 		recCall(r.ago(20*time.Minute), "c1", "Bash"),
 		recFailed(r.ago(19*time.Minute), "c1", "Exit code 1: "+refusalSentence+" Reason: [Deploy]"),
+	)
+	r.pass()
+	r.wantNoCause()
+	r.add(
 		recCall(r.ago(18*time.Minute), "c2", "Bash"),
 		recFailed(r.ago(17*time.Minute), "c2", "The checker gave no verdict. Reason: [Deploy]"),
+	)
+	r.pass()
+	r.wantNoCause()
+	r.add(
 		recCall(r.ago(16*time.Minute), "c3", "Bash"),
 		// The sentence in a result that is not marked failed.
 		recEntry("user", r.ago(15*time.Minute), map[string]any{"type": "tool_result", "tool_use_id": "c3", "content": refusalSentence}),
@@ -380,10 +388,12 @@ func TestADialogAndARefusalAnnounceOnceAndClearInEitherOrder(t *testing.T) {
 }
 
 func TestAnEndedSessionReadsNotMeasurable(t *testing.T) {
-	r := followRig(t)
-	r.add(recCall(r.ago(9*time.Minute), "c1", "Bash"), recRefused(r.ago(8*time.Minute), "c1", "Deploy"))
+	r, _ := dialogAndRecordSeat(t)
 	r.pass()
 	r.wantCause("c1")
+	if !r.screenFed() {
+		t.Fatal("the screen is not fed before the session ends")
+	}
 	if err := r.store.UpdateSession("ws/a", func(s *api.Session) error {
 		s.State = api.SessionFailed
 		return nil
