@@ -28,6 +28,9 @@ type runTail struct {
 	// endReason is the reason the harness's end event gave: for a goose run
 	// ended by its watchdog, "watchdog: wall-clock" or "watchdog: idle".
 	endReason string
+	// endFailed is whether the last end event reported failure. A harness can
+	// say so and still exit 0, as freehand does when a run stops early.
+	endFailed bool
 }
 
 // spendReader is the accountant's per-session spend. Optional on the
@@ -51,6 +54,7 @@ func (d *usageDrain) note(ev rtevents.Event) {
 			d.tail.denials = len(data.Metering.PermissionDenials)
 		}
 		d.tail.endReason = data.Reason
+		d.tail.endFailed = data.ExitCode != 0
 	}
 }
 
@@ -111,6 +115,14 @@ func (m *Manager) recordRun(sess api.Session, outcome api.RunOutcome, exitStatus
 		return
 	}
 
+	// The pane's exit status chose the outcome; an end event that reports
+	// failure overrules a success, and the last text is then no result.
+	var endedEarly string
+	if outcome == api.RunSucceeded && tail.endFailed {
+		outcome, tail.result = api.RunFailed, ""
+		endedEarly = "; end event: " + rtevents.TruncateString(orNone(tail.endReason), 64)
+	}
+
 	rec := api.RunRecord{
 		Session:    sess.Key(),
 		StartedAt:  sess.CreatedAt,
@@ -157,7 +169,7 @@ func (m *Manager) recordRun(sess api.Session, outcome api.RunOutcome, exitStatus
 	if rec.Tokens.Metered {
 		tokens = fmt.Sprintf("tokens prompt=%d out=%d", rec.Tokens.Prompt, rec.Tokens.Out)
 	}
-	msg := fmt.Sprintf("%s (exit %s) after %s; %s", outcome, orNone(exitStatus), rec.Duration().Round(time.Second), tokens)
+	msg := fmt.Sprintf("%s (exit %s%s) after %s; %s", outcome, orNone(exitStatus), endedEarly, rec.Duration().Round(time.Second), tokens)
 	if outcome == api.RunCancelled {
 		msg = fmt.Sprintf("cancelled by a kill after %s; %s", rec.Duration().Round(time.Second), tokens)
 	}
@@ -169,6 +181,10 @@ func (m *Manager) recordRun(sess api.Session, outcome api.RunOutcome, exitStatus
 		msg += fmt.Sprintf("; %d permission denials", rec.PermissionDenials)
 	}
 	if froze {
+		why := "with its retries used up"
+		if endedEarly != "" {
+			why = "and takes no retry"
+		}
 		events.Emit(m.Events, events.Event{
 			Kind:      events.KindScheduleFrozen,
 			Severity:  events.SeverityWarning,
@@ -176,7 +192,7 @@ func (m *Manager) recordRun(sess api.Session, outcome api.RunOutcome, exitStatus
 			Team:      sess.Team,
 			Role:      sess.Role,
 			Session:   sess.Key(),
-			Message:   fmt.Sprintf("firing %s failed with its retries used up; on_failure = freeze stops the schedule until reset-health", rec.Firing),
+			Message:   fmt.Sprintf("firing %s failed %s; on_failure = freeze stops the schedule until reset-health", rec.Firing, why),
 		})
 	}
 	events.Emit(m.Events, events.Event{

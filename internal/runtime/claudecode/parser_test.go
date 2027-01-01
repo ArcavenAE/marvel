@@ -485,6 +485,48 @@ func TestParseResultWithoutMeteringLeavesItNil(t *testing.T) {
 	}
 }
 
+// An "error_" subtype names a run that stopped early, whatever is_error
+// says. The lines are built by hand.
+func TestParseResultErrorSubtypeIsAFailure(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		fields string
+		exit   int
+		reason string
+	}{
+		{"error subtype with is_error false", `"subtype":"error_max_turns","is_error":false`, 1, "error_max_turns"},
+		{"error subtype with a stop_reason", `"subtype":"error_max_turns","is_error":true,"stop_reason":"tool_use"`, 1, "error_max_turns"},
+		{"success keeps its stop_reason", `"subtype":"success","is_error":false,"stop_reason":"end_turn"`, 0, "end_turn"},
+		{"is_error without an error subtype", `"subtype":"success","is_error":true,"stop_reason":"stop_sequence"`, 1, "stop_sequence"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			line := `{"type":"result",` + tc.fields + `,"session_id":"s","usage":{"input_tokens":1,"output_tokens":1}}`
+			p := NewParser(Config{Clock: fixedClock()})
+			var got []events.Event
+			if err := p.Parse(context.Background(), strings.NewReader(line+"\n"), func(e events.Event) {
+				got = append(got, e)
+			}); err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			if len(got) != 1 {
+				t.Fatalf("got %d events, want 1", len(got))
+			}
+			ended, ok := got[0].Data.(events.SessionEndedData)
+			if !ok {
+				t.Fatalf("data = %T, want SessionEndedData", got[0].Data)
+			}
+			if ended.ExitCode != tc.exit {
+				t.Errorf("exit code = %d, want %d", ended.ExitCode, tc.exit)
+			}
+			if ended.Reason != tc.reason {
+				t.Errorf("reason = %q, want %q", ended.Reason, tc.reason)
+			}
+		})
+	}
+}
+
 func TestSessionEndedMeteringOmittedFromJSONWhenAbsent(t *testing.T) {
 	t.Parallel()
 	// Metering is additive under schema_version 1, so an event without

@@ -343,3 +343,15 @@ func TestSettleRunExit78TakesNoRetries(t *testing.T) {
 		}
 	}
 }
+
+// A run that failed on a zero exit status stopped early by its own end event.
+// It settles its firing with no retry and still applies on_failure.
+func TestSettleRunZeroExitTakesNoRetries(t *testing.T) {
+	now := time.Date(2026, 10, 1, 6, 20, 0, 0, time.UTC)
+	p := SchedulePolicy{Retries: 2, OnFailure: ScheduleOnFailureFreeze}
+	st := ScheduleStatus{Firing: "f1", FiringDueAt: now.Add(-time.Minute)}
+	froze := st.SettleRun(RunRecord{Outcome: RunFailed, Firing: "f1", ExitStatus: "0"}, p, now)
+	if !st.Settled || !st.RetryAfter.IsZero() || !froze || !st.Frozen {
+		t.Errorf("settled %v retry after %v froze %v, want settled, no retry, frozen", st.Settled, st.RetryAfter, froze)
+	}
+}

@@ -52,6 +52,10 @@ type handoffAsk struct {
 	detail string
 	// replace marks a manual ask whose marker starts a per-seat replacement.
 	replace bool
+	// handoff, marker and over are kept on a failover request: the
+	// declaration asked under and the file that was already there.
+	handoff, marker string
+	over            api.HandoffFile
 }
 
 // maxHandoffTail bounds how much of a handoff file marvel reads to find its
@@ -136,6 +140,7 @@ func (c *Controller) requestHandoff(t *api.Team, role *api.Role, cond api.ShiftC
 	}
 
 	req := api.ShiftRequest{Session: sess.Key(), Role: role.Name, Replace: ask.replace, Cause: cond.On, RequestedAt: now, NoticeUndelivered: undelivered, DirError: dirError, DirDev: dirDev, DirIno: dirIno}
+	req.AskedHandoff, req.AskedMarker, req.AskedOver = ask.handoff, ask.marker, ask.over
 	if err := c.store.UpdateTeam(t.Key(), func(live *api.Team) error {
 		if live.ShiftRequests == nil {
 			live.ShiftRequests = make(map[string]api.ShiftRequest)
@@ -228,6 +233,12 @@ func prepareHandoffNotice(lead, template, marker string, window time.Duration, v
 // gone or replaced, shift on an observed marker, escalate once the window
 // expires. It reports whether a shift started.
 func (c *Controller) advanceShiftRequest(t *api.Team, role *api.Role, req api.ShiftRequest, now time.Time) bool {
+	// A failover request is advanced on its own: a seat that is gone is kept
+	// as missing, and its marker shifts nothing.
+	if req.Cause == api.HandoffCauseFailover {
+		c.advanceStepRequest(t, role, req, now)
+		return false
+	}
 	sess, err := c.store.GetSession(req.Session)
 	if err != nil || !sess.State.CountsAsAlive() || !sess.CreatedAt.Before(req.RequestedAt) {
 		// The seat asked is gone, or a health restart replaced it under the
@@ -425,8 +436,11 @@ func (c *Controller) emitHandoffMissing(t *api.Team, role *api.Role, sess api.Se
 		again = " (repeated: the request is still escalated)"
 	}
 	decision := fmt.Sprintf("the seat keeps running and the team's supervisor decides whether to call the shift (marvel shift %s --role %s)", t.Key(), role.Name)
-	if req.Cause == api.HandoffCauseHibernate {
+	switch req.Cause {
+	case api.HandoffCauseHibernate:
 		decision = fmt.Sprintf("the seat keeps running, and the hibernate waits for it unless the operator ends it (marvel hibernate --end %s)", sess.Key())
+	case api.HandoffCauseFailover:
+		decision = "the seat keeps running and the move waits"
 	}
 	events.Emit(c.Events, events.Event{
 		Kind:       events.KindShiftHandoffMissing,
@@ -457,7 +471,7 @@ func (c *Controller) repeatHandoffMissing(t *api.Team, role *api.Role, sess api.
 	present := false
 	if role.Shift.Handoff != "" {
 		if path, err := handoffPath(role.Shift.Handoff, sess); err == nil {
-			read, ok := c.handoffProbes.complete(sess.Key(), path, role.Shift.HandoffMarker, req.RequestedAt.Truncate(time.Second), now)
+			read, ok := c.handoffProbes.completeOver(sess.Key(), path, role.Shift.HandoffMarker, req.RequestedAt.Truncate(time.Second), req.AskedOver, now)
 			if !due || !ok || !read.startedAt.After(last) {
 				return
 			}
@@ -522,6 +536,12 @@ func handoffComplete(path, marker string) bool {
 // moment than the one the successor needs (marvel#1387). The age is read from
 // the open file, so it belongs to the bytes that were checked.
 func handoffCompleteSince(path, marker string, notBefore time.Time) bool {
+	return handoffCompleteOver(path, marker, notBefore, api.HandoffFile{})
+}
+
+// handoffCompleteOver is handoffCompleteSince for a file that must also not be
+// the version over, which was there before it was asked for.
+func handoffCompleteOver(path, marker string, notBefore time.Time, over api.HandoffFile) bool {
 	before, err := os.Lstat(path)
 	if err != nil || !before.Mode().IsRegular() {
 		return false
@@ -535,7 +555,7 @@ func handoffCompleteSince(path, marker string, notBefore time.Time) bool {
 	if err != nil || !info.Mode().IsRegular() || !os.SameFile(before, info) {
 		return false
 	}
-	if info.ModTime().Before(notBefore) {
+	if info.ModTime().Before(notBefore) || (over != api.HandoffFile{} && handoffFile(info) == over) {
 		return false
 	}
 	off := info.Size() - maxHandoffTail
@@ -560,6 +580,15 @@ func handoffCompleteSince(path, marker string, notBefore time.Time) bool {
 	return hasContentAboveMarker(tail, i)
 }
 
+// handoffFile is the version of the file info describes.
+func handoffFile(info os.FileInfo) api.HandoffFile {
+	v := api.HandoffFile{Size: info.Size(), ModNano: info.ModTime().UnixNano()}
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		v.Dev, v.Ino = uint64(st.Dev), uint64(st.Ino) //nolint:unconvert // the widths differ by platform
+	}
+	return v
+}
+
 // handoffProbes runs the marker read off the controller lock (marvel#444).
 // The tick runs under c.mu, and the handoff file is written by the seat, so a
 // slow filesystem would stall every team for the read. complete starts at most
@@ -579,6 +608,7 @@ type handoffProbes struct {
 type handoffProbeResult struct {
 	path, marker string
 	notBefore    time.Time
+	over         api.HandoffFile
 	complete     bool
 	startedAt    time.Time // when the read began, so a deadline can be checked against it
 }
@@ -590,10 +620,15 @@ type handoffRead struct{ startedAt time.Time }
 // A file older than notBefore does not count as complete; the zero time asks
 // nothing of its age.
 func (p *handoffProbes) complete(key, path, marker string, notBefore, now time.Time) (handoffProbeResult, bool) {
+	return p.completeOver(key, path, marker, notBefore, api.HandoffFile{}, now)
+}
+
+// completeOver is complete for a file that must also not be the version over.
+func (p *handoffProbes) completeOver(key, path, marker string, notBefore time.Time, over api.HandoffFile, now time.Time) (handoffProbeResult, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	last, ok := p.done[key]
-	known := ok && last.path == path && last.marker == marker && last.notBefore.Equal(notBefore)
+	known := ok && last.path == path && last.marker == marker && last.notBefore.Equal(notBefore) && last.over == over
 	if p.inflight[key] == nil {
 		if p.inflight == nil {
 			p.inflight = make(map[string]*handoffRead)
@@ -602,7 +637,7 @@ func (p *handoffProbes) complete(key, path, marker string, notBefore, now time.T
 		p.inflight[key] = token
 		check := p.check
 		if check == nil {
-			check = func(path, marker string) bool { return handoffCompleteSince(path, marker, notBefore) }
+			check = func(path, marker string) bool { return handoffCompleteOver(path, marker, notBefore, over) }
 		}
 		p.wg.Add(1)
 		go func() {
@@ -617,7 +652,7 @@ func (p *handoffProbes) complete(key, path, marker string, notBefore, now time.T
 			if p.done == nil {
 				p.done = make(map[string]handoffProbeResult)
 			}
-			p.done[key] = handoffProbeResult{path: path, marker: marker, notBefore: notBefore, complete: got, startedAt: token.startedAt}
+			p.done[key] = handoffProbeResult{path: path, marker: marker, notBefore: notBefore, over: over, complete: got, startedAt: token.startedAt}
 		}()
 	}
 	return last, known
@@ -664,8 +699,23 @@ func (c *Controller) seatGeneration(t *api.Team, key string) int64 {
 	return t.Generation
 }
 
-// emitHoldReleased says a request stopped holding its role's slot.
+// emitHoldReleased says a request stopped holding its role's slot. No policy
+// declares a manual or a bus-repaired request, so one dropped for the policy
+// lost its whole shift block, and the message says what to do about it.
 func (c *Controller) emitHoldReleased(t *api.Team, role string, req api.ShiftRequest, reason string) {
+	message := fmt.Sprintf("cause=%s: the handoff request for %s, made %s, no longer holds the role's slot (%s)", req.Cause, req.Session, req.RequestedAt.Format(time.RFC3339), reason)
+	if reason == holdReasonPolicyRemoved {
+		command := fmt.Sprintf("marvel shift %s --role %s", t.Key(), role)
+		if req.Replace {
+			command = fmt.Sprintf("marvel shift %s --session %s", t.Key(), req.Session)
+		}
+		switch req.Cause {
+		case api.HandoffCauseManual:
+			message += "; the role no longer declares a shift block, so ask for the shift again: " + command
+		case api.HandoffCauseBusRepaired:
+			message += "; the role no longer declares a shift block, so the credential-repair shift will not happen; run " + command
+		}
+	}
 	events.Emit(c.Events, events.Event{
 		Kind:       events.KindShiftHoldReleased,
 		Severity:   events.SeverityInfo,
@@ -676,7 +726,7 @@ func (c *Controller) emitHoldReleased(t *api.Team, role string, req api.ShiftReq
 		Generation: c.seatGeneration(t, req.Session),
 		Cause:      shiftEventCause(req.Cause),
 		Reason:     reason,
-		Message:    fmt.Sprintf("cause=%s: the handoff request for %s, made %s, no longer holds the role's slot (%s)", req.Cause, req.Session, req.RequestedAt.Format(time.RFC3339), reason),
+		Message:    message,
 	})
 }
 

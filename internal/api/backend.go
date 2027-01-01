@@ -200,6 +200,9 @@ func ClassifyBackendRedirection(lookup func(string) string) BackendRedirection {
 	return BackendDefault
 }
 
+// BackendFlagTruthy is marvel's reading of a boolean backend switch.
+func BackendFlagTruthy(v string) bool { return backendFlagTruthy(v) }
+
 // backendFlagTruthy reports whether a Claude Code boolean backend switch is
 // enabled. Unset, blank, and the explicit falsy spellings are off;
 // everything else (the usual "1"/"true", but also any other non-empty
