@@ -204,13 +204,16 @@ func (s *Store) PutFailoverMove(m *FailoverMove) error {
 	return nil
 }
 
-// ListFailoverMoves returns the stored move records, sorted by key.
+// ListFailoverMoves returns snapshots of the stored move records, sorted by
+// key.
 func (s *Store) ListFailoverMoves() []FailoverMove {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]FailoverMove, 0, len(s.failoverMoves))
 	for _, m := range s.failoverMoves {
-		out = append(out, *m)
+		c := *m
+		c.Roles = slices.Clone(m.Roles)
+		out = append(out, c)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key() < out[j].Key() })
 	return out
