@@ -643,6 +643,12 @@ type Session struct {
 	// Empty means the record predates this field, which is the one case
 	// AuthenticateHeartbeat admits unbound. See its comment.
 	HeartbeatTokenHash string `toml:"-"`
+	// HeartbeatIssuedAt and HeartbeatGeneration say when the current token was
+	// minted and at which session generation. HeartbeatRevoked holds the hashes
+	// of the tokens an operator revoked, newest first.
+	HeartbeatIssuedAt   time.Time      `toml:"-"`
+	HeartbeatGeneration int64          `toml:"-"`
+	HeartbeatRevoked    []RevokedToken `json:",omitempty" toml:"-"`
 	// BusUser is the broker user the seat launched as: the team user, or the
 	// per-role user once the broker had accepted it. It is a name, never a
 	// secret. Restoring a missing bus password file looks the password up by

@@ -456,6 +456,12 @@ const (
 	// and shift readiness, so a forged one keeps a dead peer looking
 	// healthy for as long as it keeps sending.
 	KindHeartbeatRefused Kind = "heartbeat.refused"
+
+	// Revocation outcomes, and a token used after its session ended.
+	KindHeartbeatRevokeIssued Kind = "heartbeat.revoked.issued"
+	KindHeartbeatRevoked      Kind = "heartbeat.revoked"
+	KindHeartbeatStale        Kind = "heartbeat.stale"
+	KindHeartbeatAfterEnd     Kind = "heartbeat.after-end"
 	// KindHeartbeatUnbound records that a heartbeat was admitted against
 	// a session record carrying no token hash: a session spawned before
 	// marvel minted tokens, still beating across the upgrade. Warning

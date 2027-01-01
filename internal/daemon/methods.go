@@ -59,6 +59,10 @@ func init() {
 			},
 			Streams: true,
 		},
+		daemonrpc.MethodSessionRevoke: {
+			Record: recordNo,
+			Handle: func(d *Daemon, p json.RawMessage, c caller) daemonrpc.Response { return d.handleSessionRevoke(p, c) },
+		},
 		daemonrpc.MethodAccountDelta: {
 			Record: recordNo,
 			Handle: func(d *Daemon, p json.RawMessage, _ caller) daemonrpc.Response { return d.handleAccountDelta(p) },

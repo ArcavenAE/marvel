@@ -10,6 +10,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/seatenv"
 )
@@ -265,4 +266,28 @@ func NewHeartbeatRequestWithToken(sessionKey, token string, contextPercent float
 		ContextPercent: contextPercent,
 		Model:          model,
 	}
+}
+
+// MaxRevokedTokens caps the revoked hashes a session record keeps.
+const MaxRevokedTokens = 8
+
+// RevokedToken is one token an operator revoked. Only its hash is kept.
+type RevokedToken struct {
+	Hash      string
+	RevokedAt time.Time
+	By        string
+}
+
+// ErrHeartbeatRevoked and ErrHeartbeatStale tell a refused holder why. Both
+// are still ErrHeartbeatUnauthorized to a caller that does not ask further.
+var (
+	ErrHeartbeatRevoked = fmt.Errorf("heartbeat token was revoked: %w", ErrHeartbeatUnauthorized)
+	ErrHeartbeatStale   = fmt.Errorf("heartbeat token is stale: %w", ErrHeartbeatUnauthorized)
+)
+
+// RevokeHeartbeatToken replaces a session's token hash and keeps the old one
+// as revoked.
+func (s *Store) RevokeHeartbeatToken(key, newHash, by string) (Session, error) {
+	// Not built yet.
+	return s.GetSession(key)
 }

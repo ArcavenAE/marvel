@@ -1,5 +1,7 @@
 package daemonrpc
 
+import "time"
+
 import "github.com/arcavenae/marvel/internal/events"
 
 // The requests the daemon decodes, one type for each method that takes params.
@@ -330,4 +332,27 @@ type FailoverParams struct {
 	Policy  string `json:"policy,omitempty"`
 	Account string `json:"account,omitempty"`
 	By      string `json:"by,omitempty"`
+}
+
+// MethodSessionRevoke revokes one session's heartbeat token.
+const MethodSessionRevoke = "session.revoke"
+
+// Refusal codes carried in Response.Code.
+const (
+	CodeHeartbeatUnauthorized = "unauthorized"
+	CodeHeartbeatRevoked      = "revoked"
+	CodeHeartbeatStale        = "stale"
+)
+
+// SessionRevokeParams names the session whose token is revoked.
+type SessionRevokeParams struct {
+	SessionKey string `json:"session_key"`
+}
+
+// SessionRevokeResult is what a revoke reports. It never carries a token.
+type SessionRevokeResult struct {
+	SessionKey string    `json:"session_key"`
+	Team       string    `json:"team"`
+	IssuedAt   time.Time `json:"issued_at"`
+	Generation int64     `json:"generation"`
 }
