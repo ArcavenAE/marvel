@@ -12,11 +12,15 @@ const identitySeat = "regws/squad-worker-g1-0"
 
 // identityRow is the fixture worker's row after mutate has set what the daemon
 // holds on its session record.
-func identityRow(t *testing.T, started time.Time, mutate func(*api.Session)) register.Row {
+func identityRow(t *testing.T, started time.Time, hostName string, mutate func(*api.Session)) register.Row {
 	t.Helper()
 	d := newHandlerDaemon(t)
 	registerFixture(t, d)
 	d.startedAt = started
+	d.readHostName = nil
+	if hostName != "" {
+		d.readHostName = func() (string, error) { return hostName, nil }
+	}
 	if err := d.store.UpdateSession(identitySeat, func(s *api.Session) error {
 		mutate(s)
 		return nil
@@ -43,9 +47,9 @@ func wantCellUnmeasured(t *testing.T, name string, got register.Cell) {
 func TestRegisterCarriesTheSessionRecordsCells(t *testing.T) {
 	now := time.Now().UTC()
 	created, beat, read := now.Add(-time.Hour), now.Add(-5*time.Second), now.Add(-9*time.Second)
-	row := identityRow(t, now.Add(-2*time.Hour), func(s *api.Session) {
+	row := identityRow(t, now.Add(-2*time.Hour), "Node-A.example.net", func(s *api.Session) {
 		s.CreatedAt, s.LastHeartbeat = created, beat
-		s.Role, s.Team, s.Host = "worker", "squad", "node-a"
+		s.Role, s.Team = "worker", "squad"
 		s.Runtime.Name = "claude"
 		s.HarnessVersion, s.HarnessVersionAt = "2.1.200", read
 		s.PaneID = "%7"
@@ -54,7 +58,11 @@ func TestRegisterCarriesTheSessionRecordsCells(t *testing.T) {
 	wantCell(t, "role", row.Role, "worker", created, never, "session-store")
 	wantCell(t, "team", row.Team, "squad", created, never, "session-store")
 	wantCell(t, "harness", row.Harness, "claude", created, never, "session-store")
-	wantCell(t, "host", row.Host, "node-a", created, never, "session-store")
+	// The host is the daemon's own, read when the row is built.
+	if row.Host.Value != "node-a" || row.Host.Source != "daemon-host" || !row.Host.ValidUntil.IsZero() ||
+		row.Host.ObservedAt.Before(now.Add(-time.Second)) || row.Host.ObservedAt.After(time.Now().Add(time.Second)) {
+		t.Errorf("host = %+v, want node-a from daemon-host, observed now", row.Host)
+	}
 	wantCell(t, "harness.version", row.HarnessVersion, "2.1.200", read, never, "statusline")
 	wantCell(t, "alive", row.Alive, "a heartbeat arrived", beat, beat.Add(45*time.Second), "heartbeat")
 	// A pane id says which pane, not that it was seen at any time.
@@ -64,9 +72,9 @@ func TestRegisterCarriesTheSessionRecordsCells(t *testing.T) {
 // A cell with nothing held stays unmeasured.
 func TestRegisterLeavesUnheldCellsUnmeasured(t *testing.T) {
 	now := time.Now().UTC()
-	row := identityRow(t, now.Add(-time.Hour), func(s *api.Session) {
+	row := identityRow(t, now.Add(-time.Hour), "", func(s *api.Session) {
 		s.CreatedAt = now.Add(-time.Minute)
-		s.LastHeartbeat, s.Host, s.Runtime.Name = time.Time{}, "", ""
+		s.LastHeartbeat, s.Runtime.Name = time.Time{}, ""
 		s.HarnessVersion, s.HarnessVersionAt = "", time.Time{}
 	})
 	for name, c := range map[string]register.Cell{
@@ -85,6 +93,47 @@ func TestRegisterLeavesUnheldCellsUnmeasured(t *testing.T) {
 func TestABeatFromBeforeTheDaemonStartedIsExpired(t *testing.T) {
 	now := time.Now().UTC()
 	beat := now.Add(-10 * time.Second)
-	row := identityRow(t, now.Add(-2*time.Second), func(s *api.Session) { s.LastHeartbeat = beat })
+	row := identityRow(t, now.Add(-2*time.Second), "", func(s *api.Session) { s.LastHeartbeat = beat })
 	wantCell(t, "alive", row.Alive, "a heartbeat arrived", beat, beat, "heartbeat")
+}
+
+// A beat this daemon saw, now more than 45 seconds old, is past its time.
+func TestAnOldBeatIsExpired(t *testing.T) {
+	now := time.Now().UTC()
+	beat := now.Add(-2 * time.Minute)
+	row := identityRow(t, now.Add(-time.Hour), "", func(s *api.Session) { s.LastHeartbeat = beat })
+	wantCell(t, "alive", row.Alive, "a heartbeat arrived", beat, beat.Add(45*time.Second), "heartbeat")
+	if !row.Alive.ValidUntil.Before(now) {
+		t.Errorf("valid_until %v is not past", row.Alive.ValidUntil)
+	}
+}
+
+// No cell gets a time the record does not hold, and no empty value is shown.
+func TestNoCellInventsATime(t *testing.T) {
+	now := time.Now().UTC()
+	t.Run("no creation time", func(t *testing.T) {
+		row := identityRow(t, now.Add(-time.Hour), "", func(s *api.Session) {
+			s.CreatedAt, s.Runtime.Name = time.Time{}, "claude"
+		})
+		wantCellUnmeasured(t, "role", row.Role)
+		wantCellUnmeasured(t, "team", row.Team)
+		wantCellUnmeasured(t, "harness", row.Harness)
+	})
+	t.Run("empty role and team", func(t *testing.T) {
+		row := identityRow(t, now.Add(-time.Hour), "", func(s *api.Session) {
+			s.CreatedAt, s.Runtime.Name = now.Add(-time.Minute), "claude"
+			s.Role, s.Team = "", ""
+		})
+		wantCellUnmeasured(t, "role", row.Role)
+		wantCellUnmeasured(t, "team", row.Team)
+		if row.Harness.Value != "claude" {
+			t.Errorf("harness = %+v, want the record's own", row.Harness)
+		}
+	})
+	t.Run("a version with no read time", func(t *testing.T) {
+		row := identityRow(t, now.Add(-time.Hour), "", func(s *api.Session) {
+			s.HarnessVersion, s.HarnessVersionAt = "2.1.200", time.Time{}
+		})
+		wantCellUnmeasured(t, "harness.version", row.HarnessVersion)
+	})
 }
