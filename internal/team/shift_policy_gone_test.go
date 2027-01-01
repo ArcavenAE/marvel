@@ -189,3 +189,22 @@ func TestAHibernateRequestOutlivesItsShiftBlock(t *testing.T) {
 		t.Fatalf("the hibernate request did not escalate: %+v", got.HibernateRequests[key])
 	}
 }
+
+// Control: a failover request is not dropped. Its advance marks the asked
+// handoff superseded, so the step reports the seat as missing.
+func TestAFailoverRequestOutlivesItsShiftBlock(t *testing.T) {
+	const ws = "test-policy-gone-failover"
+	f, key := policyGone(t, ws, api.ShiftRequest{Cause: api.HandoffCauseFailover})
+	applyWithoutShift(t, f, ws)
+	got := tick(t, f)
+	req, ok := got.ShiftRequests[key]
+	if !ok {
+		t.Fatal("the failover request was dropped, want it kept")
+	}
+	if !req.Superseded {
+		t.Errorf("the request is not marked superseded: %+v", req)
+	}
+	if n := f.count(events.KindShiftHoldReleased); n != 0 {
+		t.Errorf("%d hold-released events, want none", n)
+	}
+}
