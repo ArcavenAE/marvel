@@ -572,7 +572,7 @@ const (
 	// different host key answered; it is dropped.
 	KindBusHubAddressWrongKey Kind = "bus.hub-address.wrong-key"
 	// KindBusHubAddressNotTaken reports that the broker has not taken a hub
-	// list with a new address in it; the daemon tries again.
+	// list the daemon changed; the daemon tries again.
 	KindBusHubAddressNotTaken Kind = "bus.hub-address.not-taken"
 	// KindBusHubNoPath reports that the link is down and no known address of
 	// the hub showed the approved host key.

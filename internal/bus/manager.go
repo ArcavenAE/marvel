@@ -249,8 +249,7 @@ func NewManager(dir, domain string, rb config.ResolvedBus, teams TeamLister, has
 		log.Printf("bus: recovered %d password(s) from %s; running sessions keep their credentials", n, filepath.Join(dir, AuthName))
 	}
 	m.leafAttached.Store(readLeafAttached(filepath.Join(dir, LeafStateName)))
-	m.hubs = openHubStore(dir)
-	m.hubs.key = rb.HubHostKey
+	m.hubs = openHubStore(dir, rb.HubHostKey)
 	return m, nil
 }
 
@@ -288,13 +287,29 @@ func (m *Manager) HubKey() string { return m.hubs.approved() }
 
 // SetHubKey changes the approved fingerprint of a running manager, "" for
 // none. Every address proven under the old value is forgotten, and the broker
-// is reloaded if it held one.
+// is reloaded if it held one. An error means the key is in use and the broker
+// has not taken the change; the same call tries again, as the rounds do.
 func (m *Manager) SetHubKey(fp string) error {
-	if !m.hubs.setKey(fp) {
+	m.hubs.setKey(fp)
+	return m.settleHubReload()
+}
+
+// settleHubReload does a reload the broker is owed, if any. It stays owed
+// until the broker's answer is read.
+func (m *Manager) settleHubReload() error {
+	which, owed := m.hubs.pendingReload()
+	if !owed {
 		return nil
 	}
-	_, err := m.Regenerate()
-	return err
+	taken, err := m.reloadRendered()
+	if err != nil {
+		return err
+	}
+	if !taken {
+		return errors.New("no answer to the reload was read")
+	}
+	m.hubs.reloadTaken(which)
+	return nil
 }
 
 // Dir is the directory holding the rendered files.

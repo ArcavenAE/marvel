@@ -220,7 +220,7 @@ func (r *hubRig) remember(t *testing.T, proven time.Time) {
 	if err := os.MkdirAll(r.dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	b, err := json.Marshal(hubBook{Addrs: []hubAddr{{Host: "::1", LastProven: proven}}})
+	b, err := json.Marshal(hubBook{Key: r.approved, Addrs: []hubAddr{{Host: "::1", LastProven: proven}}})
 	if err != nil {
 		t.Fatal(err)
 	}

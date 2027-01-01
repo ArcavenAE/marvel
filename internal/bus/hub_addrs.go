@@ -51,8 +51,10 @@ type hubAddr struct {
 	LastProven time.Time `json:"last_proven"`
 }
 
-// hubBook is the file: every proven address, and those given to the broker.
+// hubBook is the file: the host key fingerprint the addresses were proven
+// under, every proven address, and those given to the broker.
 type hubBook struct {
+	Key   string    `json:"key"`
 	Addrs []hubAddr `json:"addrs"`
 	Given []string  `json:"given"`
 }
@@ -66,6 +68,9 @@ type hubStore struct {
 	// key is the approved fingerprint, "" when none is: then nothing is
 	// probed, remembered or given.
 	key string
+	// owed counts reloads the broker must take that no change of the conf
+	// would ask for again; taken is the last one it took.
+	owed, taken uint64
 }
 
 // zoneRE bounds an IPv6 zone, which netip takes as any text at all.
@@ -87,13 +92,20 @@ func hubHost(s string) (string, bool) {
 	return a.Unmap().String(), true
 }
 
-// openHubStore reads the book in dir. A file that cannot be read whole, or
-// that holds anything but addresses, is read as empty with a warning.
-func openHubStore(dir string) *hubStore {
-	h := &hubStore{path: filepath.Join(dir, hubAddrsName)}
+// openHubStore reads the book in dir for the approved key. A file that cannot
+// be read whole, that holds anything but addresses, or whose addresses were not
+// proven under key is read as empty with a warning.
+func openHubStore(dir, key string) *hubStore {
+	h := &hubStore{path: filepath.Join(dir, hubAddrsName), key: key}
 	book, err := readHubBook(h.path)
 	if err != nil {
 		log.Printf("bus: %s is not usable and is read as empty: %v", h.path, err)
+		return h
+	}
+	if book.Key != key {
+		if len(book.Addrs) > 0 || len(book.Given) > 0 {
+			log.Printf("bus: %s was proven under another host key, or names none, and is read as empty", h.path)
+		}
 		return h
 	}
 	h.book = book
@@ -147,6 +159,7 @@ func writeHubBook(path string, book hubBook) error {
 
 // saveLocked writes the book, whole or not at all. The caller holds h.mu.
 func (h *hubStore) saveLocked() {
+	h.book.Key = h.key
 	if err := writeHubBook(h.path, h.book); err != nil {
 		log.Printf("bus: write %s: %v", h.path, err)
 	}
@@ -190,11 +203,35 @@ func (h *hubStore) setKey(key string) bool {
 		return false
 	}
 	h.key = key
+	// A broker holding an address the old key proved is owed a reload.
+	if len(h.book.Given) > 0 {
+		h.owed++
+	}
 	if len(h.book.Addrs) > 0 || len(h.book.Given) > 0 {
 		h.book = hubBook{}
 		h.saveLocked()
 	}
 	return true
+}
+
+func (h *hubStore) oweReload() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.owed++
+}
+
+// pendingReload reports whether a reload is owed, and which.
+func (h *hubStore) pendingReload() (uint64, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.owed, h.owed > h.taken
+}
+
+// reloadTaken settles the reloads owed up to which. One owed since stays.
+func (h *hubStore) reloadTaken(which uint64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.taken = max(h.taken, which)
 }
 
 // record applies one round of probes made against key: proven addresses are
@@ -357,6 +394,8 @@ func probeHub(hosts []string, port int, approved string) hubProbe {
 // one round at a time: with the link up it remembers addresses, and with the
 // link down for two readings it gives the proven ones to the broker.
 func (s *Supervisor) tendHubAddrs(up bool, farEnds []string) {
+	// First, and with the link up too: the reload may be what ends it.
+	s.settleOwedReload()
 	key := s.mgr.HubKey()
 	if key == "" || !s.mgr.leafEnrolled() || !s.mgr.LeafAttached() {
 		s.mu.Lock()
@@ -414,6 +453,36 @@ func (s *Supervisor) tendHubAddrs(up bool, farEnds []string) {
 			s.collectHubAddrs(farEnds)
 		} else {
 			s.recoverHubLink()
+		}
+	}()
+}
+
+// settleOwedReload asks the broker again for a reload it has not taken, off the
+// loop, one at a time.
+func (s *Supervisor) settleOwedReload() {
+	if _, owed := s.mgr.hubs.pendingReload(); !owed {
+		return
+	}
+	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.settling || s.hubStopped || (!s.settledAt.IsZero() && now.Sub(s.settledAt) < s.hubRetry) {
+		return
+	}
+	s.settling, s.settledAt = true, now
+	go func() {
+		defer func() {
+			s.mu.Lock()
+			s.settling = false
+			s.mu.Unlock()
+		}()
+		s.hubMu.Lock()
+		defer s.hubMu.Unlock()
+		if s.hubIsStopped() {
+			return
+		}
+		if err := s.mgr.settleHubReload(); err != nil {
+			s.emit(events.KindBusHubAddressNotTaken, events.SeverityWarning, fmt.Sprintf("the broker has not taken the changed hub list (%v); trying again", err))
 		}
 	}()
 }

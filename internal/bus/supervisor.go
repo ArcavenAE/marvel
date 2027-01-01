@@ -99,6 +99,9 @@ type Supervisor struct {
 	hubKeySeen string
 	noPath     string
 	noPathSaid bool
+	// Under mu: one retry of an owed reload at a time, and when the last began.
+	settling  bool
+	settledAt time.Time
 	// Under hubMu: a list written that the broker has not answered a reload
 	// of, and the new addresses not yet reported.
 	hubOwed       bool
@@ -446,13 +449,10 @@ func (s *Supervisor) Start(ctx context.Context) error {
 			if err != nil {
 				log.Printf("bus: reload adopted nats-server pid %d: %v", v.pid, err)
 			}
-			// A hub list the broker may not have taken is asked again
-			// while the link is down; nothing else would, the conf being
-			// already written.
-			if (err != nil || !read) && s.mgr.HubKey() != "" && len(s.mgr.hubs.given()) > 0 {
-				s.hubMu.Lock()
-				s.hubOwed = true
-				s.hubMu.Unlock()
+			// A hub list the broker may not have taken is asked again;
+			// nothing else would, the conf being already written.
+			if (err != nil || !read) && s.mgr.bus.HubURL != "" {
+				s.mgr.hubs.oweReload()
 			}
 			return proc.Adopt(ctx, v.child)
 		}

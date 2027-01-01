@@ -61,7 +61,8 @@ func TestAnUnsetTheBrokerDidNotAnswerIsTriedAgainWithTheLinkUp(t *testing.T) {
 	s, m := upThroughTheOldAddress(t)
 	var calls atomic.Int32
 	swapIn(m, func() (bool, error) {
-		if calls.Add(1) == 1 {
+		// Several, so that one retry is not enough.
+		if calls.Add(1) <= 3 {
 			return false, nil
 		}
 		return s.ReloadRead()

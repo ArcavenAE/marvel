@@ -83,7 +83,7 @@ func TestAnAdoptedBrokerThatDidNotTakeTheHubListIsAskedAgain(t *testing.T) {
 	pid := first.Status().PID
 	first.Stop(true)
 	r.remember(t, time.Now())
-	if err := writeHubBook(filepath.Join(r.dir, hubAddrsName), hubBook{Addrs: []hubAddr{{Host: "::1", LastProven: time.Now()}}, Given: []string{"::1"}}); err != nil {
+	if err := writeHubBook(filepath.Join(r.dir, hubAddrsName), hubBook{Key: r.approved, Addrs: []hubAddr{{Host: "::1", LastProven: time.Now()}}, Given: []string{"::1"}}); err != nil {
 		t.Fatal(err)
 	}
 

@@ -76,7 +76,7 @@ func (d *Daemon) changeHubKey(fp, replace string) error {
 		return err
 	}
 	if err := d.bus.SetHubKey(fp); err != nil {
-		return fmt.Errorf("the hub key is saved and in use, but the broker was not reloaded: %w", err)
+		return fmt.Errorf("the hub key is saved and in use, but the broker has not taken the change yet (%w); marvel keeps trying, and the same command tries again", err)
 	}
 	log.Printf("bus: hub.host_key changed from %q to %q", running, fp)
 	return nil
