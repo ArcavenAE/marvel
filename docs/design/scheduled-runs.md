@@ -170,7 +170,7 @@ firing runs as declared; `freeze` suspends the schedule until an operator
 clears it with `marvel reset-health <ws/team> --role <r>`.
 
 **A run that stops early is failed and is not retried.** A harness can report
-failure in its end event and still exit 0. The last end event decides: such a
+failure in its end event and still exit 0. On exit 0, the last end event decides: such a
 run is recorded `failed` with no result, and its firing settles with no retry,
 because a repeat would mostly spend the same again. `on_failure` still applies.
 Session state still follows the exit status, so a headless role without a
