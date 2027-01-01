@@ -67,6 +67,8 @@ type FailoverMove struct {
 	// another shift in the team was first seen in the way.
 	AskedAt      time.Time `json:"asked_at,omitzero"`
 	BlockedSince time.Time `json:"blocked_since,omitzero"`
+	// EndedAt is when the move stopped running.
+	EndedAt time.Time `json:"ended_at,omitzero"`
 }
 
 // Key is the store key of the record.

@@ -261,6 +261,9 @@ type FailoverView struct {
 	// Move is the policy's newest move record, which says where a stopped or
 	// faulted move left each role.
 	Move *FailoverMove `json:"move,omitempty"`
+	// MoveCleared says neither an override nor the fault of that move stands,
+	// so where it left the roles is no longer where they are.
+	MoveCleared bool `json:"move_cleared,omitempty"`
 }
 
 // FailoverEvaluation is one evaluation of a policy: the decision, the reading
