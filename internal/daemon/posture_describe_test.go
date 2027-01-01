@@ -89,20 +89,39 @@ func TestDescribeTeamSaysWhyItIsHeld(t *testing.T) {
 	}
 }
 
-// Roles a resume on boot left out are named, and a resumed team is not Held.
+// Roles a resume on boot left out are each named, the setting is shown, and a
+// resumed team is not Held.
 func TestDescribeTeamNamesRolesWithheldAtBoot(t *testing.T) {
 	got := holdConditions(t, nil, func(tm *api.Team) {
-		tm.PostureSource, tm.BootWithheld = api.PostureSourceBoot, []string{"nightly"}
+		tm.PostureSource, tm.BootWithheld = api.PostureSourceBoot, []string{"worker", "nightly"}
 	})
-	c := onlyType(t, got, "WithheldAtBoot")
-	if c.Role != "nightly" {
-		t.Errorf("role = %q, want nightly", c.Role)
-	}
-	wantSaid(t, c, "`marvel converge "+holdTeam+"`")
+	var roles []string
 	for _, c := range got {
-		if c.Type == "Held" {
+		switch c.Type {
+		case "Held":
 			t.Errorf("a converging team reads held: %+v", c)
+		case "WithheldAtBoot":
+			roles = append(roles, c.Role)
+			wantSaid(t, c, "`marvel converge "+holdTeam+"`")
 		}
+	}
+	if strings.Join(roles, ",") != "worker,nightly" {
+		t.Errorf("withheld roles = %v, want worker and nightly", roles)
+	}
+	if c := onlyType(t, got, "ResumeOnBoot"); c.Status != "True" {
+		t.Errorf("ResumeOnBoot = %+v, want status True", c)
+	}
+}
+
+// A converging team with the setting off says so, and is not Held.
+func TestDescribeTeamSaysAnOffSettingOnAConvergingTeam(t *testing.T) {
+	off := false
+	got := holdConditions(t, nil, func(tm *api.Team) { tm.ResumeOnBoot = &off })
+	if c := onlyType(t, got, "ResumeOnBoot"); c.Status != "False" {
+		t.Errorf("ResumeOnBoot = %+v, want status False", c)
+	}
+	if len(got) != 1 {
+		t.Errorf("conditions = %+v, want the setting alone", got)
 	}
 }
 
