@@ -73,7 +73,6 @@ func TestDescribeTeamSaysWhyItIsHeld(t *testing.T) {
 	}{
 		"operator":       {api.PostureSourceOperator, at, []string{"set by an operator command", "since 2026-12-30T08:00:00Z"}},
 		"daemon start":   {api.PostureSourceStart, at, []string{"set by the daemon at start", "since 2026-12-30T08:00:00Z"}},
-		"resume on boot": {api.PostureSourceBoot, at, []string{"set by resume on boot", "since 2026-12-30T08:00:00Z"}},
 		"nothing stored": {"", time.Time{}, []string{"set by: not recorded", "since: not recorded"}},
 		"unknown source": {"gremlin", at, []string{"set by: not recorded"}},
 	} {
@@ -81,7 +80,7 @@ func TestDescribeTeamSaysWhyItIsHeld(t *testing.T) {
 			c := onlyType(t, holdConditions(t, nil, func(tm *api.Team) {
 				tm.ConvergencePosture, tm.PostureSource, tm.PostureSetAt = api.PostureHold, tc.source, tc.at
 			}), "Held")
-			wantSaid(t, c, append(tc.want, "does not converge", "`marvel converge "+holdTeam+"`")...)
+			wantSaid(t, c, append(tc.want, "with no live seat, nothing starts", "`marvel converge "+holdTeam+"`")...)
 			if c.Status != "True" || !c.Since.Equal(tc.at) {
 				t.Errorf("Held = %+v, want status True since %v", c, tc.at)
 			}
@@ -140,11 +139,11 @@ func TestDescribeTeamSaysTheResumeOnBootSetting(t *testing.T) {
 		"team off":     {nil, &off, nil, nil, "False", []string{"off, from the team"}},
 		"one role on under a team off": {
 			nil, &off, nil, &on, "False",
-			[]string{"off, from the team", "resumes: nightly", "does not resume: worker"},
+			[]string{"off, from the team", "on for: nightly", "off for: worker"},
 		},
 		"every role off, team unset": {
 			nil, nil, &off, &off, "False",
-			[]string{"on, from the default", "does not resume: worker, nightly"},
+			[]string{"on, from the default", "off for: worker, nightly"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -152,7 +151,10 @@ func TestDescribeTeamSaysTheResumeOnBootSetting(t *testing.T) {
 				tm.ConvergencePosture, tm.ResumeOnBoot = api.PostureHold, tc.team
 				tm.Roles[0].ResumeOnBoot, tm.Roles[1].ResumeOnBoot = tc.worker, tc.nightly
 			}), "ResumeOnBoot")
-			wantSaid(t, c, append(tc.want, "applies at the next boot")...)
+			wantSaid(t, c, append(tc.want, settingOnly, "the cluster value is the one read at daemon start")...)
+			if strings.Contains(c.Message, "next boot") {
+				t.Errorf("ResumeOnBoot message %q promises what a boot does", c.Message)
+			}
 			if c.Status != tc.status || !strings.HasPrefix(c.Message, tc.want[0]) {
 				t.Errorf("ResumeOnBoot = %+v, want status %s and %q first", c, tc.status, tc.want[0])
 			}
@@ -165,7 +167,7 @@ func TestDescribeTeamNamesARoleThatWillNotResume(t *testing.T) {
 	off := false
 	got := holdConditions(t, nil, func(tm *api.Team) { tm.Roles[1].ResumeOnBoot = &off })
 	c := onlyType(t, got, "ResumeOnBoot")
-	wantSaid(t, c, "on, from the default", "resumes: worker", "does not resume: nightly")
+	wantSaid(t, c, "on, from the default", "on for: worker", "off for: nightly")
 	if c.Status != "False" || len(got) != 1 {
 		t.Errorf("conditions = %+v, want the setting alone with status False", got)
 	}
@@ -176,5 +178,78 @@ func TestDescribeTeamWithNothingToSayIsUnchanged(t *testing.T) {
 	if got := holdConditions(t, nil, func(*api.Team) {}); len(got) != 0 {
 		raw, _ := json.Marshal(got)
 		t.Errorf("conditions = %s, want none", raw)
+	}
+}
+
+const settingOnly = "this is the setting only: a team held by an operator, hibernated or not recently running stays held"
+
+// A hibernated team is lifted by wake, since converge refuses it. A waking
+// team takes converge.
+func TestDescribeTeamNamesWakeForAHibernatedTeam(t *testing.T) {
+	for name, tc := range map[string]struct {
+		state api.HibernateState
+		want  string
+		not   string
+	}{
+		"hibernated": {api.HibernateHibernated, "`marvel wake " + holdTeam + "`", "marvel converge"},
+		"waking":     {api.HibernateWaking, "`marvel converge " + holdTeam + "`", "marvel wake"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := holdConditions(t, nil, func(tm *api.Team) {
+				tm.ConvergencePosture, tm.PostureSource = api.PostureHold, api.PostureSourceOperator
+				tm.BootWithheld = []string{"worker"}
+				tm.Hibernate = &api.HibernateMark{State: tc.state}
+			})
+			for _, typ := range []string{"Held", "WithheldAtBoot"} {
+				c := onlyType(t, got, typ)
+				wantSaid(t, c, tc.want)
+				if strings.Contains(c.Message, tc.not) {
+					t.Errorf("%s message %q names %s", typ, c.Message, tc.not)
+				}
+			}
+		})
+	}
+}
+
+// Hold stops a cold start only, so a held team with a live seat is still
+// maintained and the line must not say otherwise.
+func TestDescribeTeamHeldWithALiveSeat(t *testing.T) {
+	d := newHandlerDaemon(t)
+	d.bootCluster = &config.Cluster{}
+	if err := d.store.CreateTeam(&api.Team{
+		Name: "squad", Workspace: "holdws", ConvergencePosture: api.PostureHold,
+		Roles: []api.Role{{Name: "worker", Replicas: 2}},
+	}); err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	if err := d.store.CreateSession(&api.Session{
+		Name: "squad-worker-g1-0", Workspace: "holdws", Team: "squad", Role: "worker", State: api.SessionRunning,
+	}); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	out, err := d.describeTeam(holdTeam)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := onlyType(t, out.Conditions, "Held")
+	wantSaid(t, c, "with no live seat, nothing starts")
+	if strings.Contains(c.Message, "does not converge") {
+		t.Errorf("Held message %q says a team with a live seat does not converge", c.Message)
+	}
+}
+
+// A team with no roles resumes nothing, whatever its setting says.
+func TestDescribeTeamWithNoRolesDoesNotResume(t *testing.T) {
+	on, off := true, false
+	for name, setting := range map[string]*bool{"unset": nil, "on": &on, "off": &off} {
+		t.Run(name, func(t *testing.T) {
+			c := onlyType(t, holdConditions(t, nil, func(tm *api.Team) {
+				tm.Roles, tm.ResumeOnBoot = nil, setting
+			}), "ResumeOnBoot")
+			wantSaid(t, c, "no roles")
+			if c.Status != "False" {
+				t.Errorf("ResumeOnBoot = %+v, want status False", c)
+			}
+		})
 	}
 }
