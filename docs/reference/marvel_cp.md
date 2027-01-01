@@ -19,7 +19,9 @@ A failure after the request was sent is reported as unknown: the daemon may
 still have done the work.
 
 cp is not for key material. Tokens, keys and credential files go through
-`marvel credential`.
+`marvel credential`. A push is refused before anything is sent when the
+local path, or the file it leads to through links, has a credential file name
+or sits under a folder with one. No flag overrides that.
 
 ```
 marvel cp <src> <cluster>:<dst> | cp <cluster>:<src> <dst> [flags]

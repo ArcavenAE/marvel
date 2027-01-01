@@ -49,7 +49,9 @@ A failure after the request was sent is reported as unknown: the daemon may
 still have done the work.
 
 cp is not for key material. Tokens, keys and credential files go through
-` + "`marvel credential`" + `.`,
+` + "`marvel credential`" + `. A push is refused before anything is sent when the
+local path, or the file it leads to through links, has a credential file name
+or sits under a folder with one. No flag overrides that.`,
 		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cmd.SilenceUsage = true
@@ -99,8 +101,8 @@ type cpClient struct {
 	replace   bool
 	timeout   time.Duration
 	out       io.Writer
-	// credential is set for a copy whose remote or local path, or the file a
-	// pushed link resolves to, is a K1 name.
+	// credential is set for a push whose remote path is a K1 name, and for a
+	// pull whose remote or local path is one.
 	// No line carries its digest, which would fingerprint a secret (U1), and
 	// the daemon's answer is not needed to tell.
 	credential bool
@@ -247,12 +249,17 @@ func (c cpClient) push(local, remote string) error {
 	if err != nil {
 		return err
 	}
+	// Refused before the dial: the name as typed, and the path the bytes in
+	// hand were read through.
+	if daemon.CPCredentialPath(filepath.ToSlash(local)) || daemon.CPCredentialPath(filepath.ToSlash(source)) {
+		return fmt.Errorf("refused: K1 (%s is a credential file name or leads to one; nothing was sent; use `marvel credential` for key material)", local)
+	}
 	sum := sha256.Sum256(content)
 	req := api.FilePutRequest{
 		Workspace: c.workspace, Path: remote, Size: int64(len(content)),
 		SHA256: hex.EncodeToString(sum[:]), Replace: c.replace, Content: content,
 	}
-	c.credential = credentialCopy(remote, local) || daemon.CPCredentialPath(filepath.ToSlash(source))
+	c.credential = daemon.CPCredentialPath(remote)
 	var res api.FilePutResult
 	if err := c.call(daemonrpc.MethodFilePut, req, &res); err != nil {
 		return c.failed("put", remote, req.Size, req.SHA256, err)
