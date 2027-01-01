@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/arcavenae/marvel/internal/events"
 	"github.com/arcavenae/marvel/internal/runtime"
 	rtevents "github.com/arcavenae/marvel/internal/runtime/events"
+	"github.com/arcavenae/marvel/internal/tmux"
 )
 
 // forwardLine parses one vendor line with the real adapter and forwards what it
@@ -292,5 +294,42 @@ func TestFailureSignsRingAListedKind(t *testing.T) {
 				t.Errorf("rung %d counted %d, want it counted", rung, counted)
 			}
 		})
+	}
+}
+
+// The counts go through attachInstance, which has to tell forwardStreamEvent
+// which row the stream belongs to.
+func TestAttachedStreamCountsOnItsSessionRow(t *testing.T) {
+	skipIfNoTmux(t)
+
+	store := api.NewStore()
+	driver, err := tmux.NewDriver()
+	if err != nil {
+		t.Fatalf("new driver: %v", err)
+	}
+	ring := events.NewRing(200)
+	m := NewManager(store, driver)
+	m.Events = ring
+	m.StreamDir = filepath.Join(t.TempDir(), "streams")
+
+	ws := "test-uncarried-wiring"
+	t.Cleanup(func() { _ = m.CleanupWorkspace(ws) })
+	stub := stubHarness(t, `{"type":"system","subtype":"thinking_tokens"}`+"\n"+streamFixture)
+	headlessTeam(t, store, ws, stub, "say ok")
+	sess := &api.Session{
+		Name: "squad-worker-g1-0", Workspace: ws, Team: "squad", Role: "worker",
+		Runtime: api.Runtime{Name: "claude", Command: stub, Mode: api.RuntimeModeHeadless, Prompt: "say ok"},
+	}
+	if err := m.Create(sess); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	// The ring holds events in stream order, so the end means all were seen.
+	waitForKind(t, ring, events.KindAgentSessionEnded, 15*time.Second)
+
+	if got := m.UncarriedEvents(sess.Key()); got["claude thinking_tokens"] != 1 {
+		t.Errorf("counts = %v, want the stream's one thinking_tokens line", got)
+	}
+	if got := ring.Snapshot(events.Filter{Kind: events.KindAgentError}, 0); len(got) != 0 {
+		t.Errorf("agent.error = %+v, want none", got)
 	}
 }

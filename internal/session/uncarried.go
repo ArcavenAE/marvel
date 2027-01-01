@@ -59,12 +59,15 @@ func (m *Manager) CountUncarried(key, name string) {
 
 // count adds one to the count of the row created at born, and reports false
 // when that row is gone. A new entry first sweeps out those whose rows are.
+// The row is read under uncarried.mu, so a late event cannot pass the check and
+// then replace the entry of a later row that counted in between. Lock order is
+// uncarried.mu, then the store's.
 func (m *Manager) count(key string, born time.Time, name string) bool {
+	m.uncarried.mu.Lock()
+	defer m.uncarried.mu.Unlock()
 	if row, ok := m.rowBorn(key); !ok || !row.Equal(born) {
 		return false
 	}
-	m.uncarried.mu.Lock()
-	defer m.uncarried.mu.Unlock()
 	c := m.uncarried.by[key]
 	if c == nil || !c.born.Equal(born) {
 		if m.uncarried.by == nil {
