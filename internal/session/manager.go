@@ -2296,6 +2296,9 @@ type launchPlan struct {
 	// backend overlay or stream directory) is not a private directory of this
 	// user; the spawn is not made and nothing is written in it.
 	dirRefusal string
+	// bootstrapRefusal is set when the adapter's bootstrap refused; the spawn is
+	// not made.
+	bootstrapRefusal *runtime.BootstrapRefusal
 	// firstPrompt is which first message the launch carried, for the
 	// session.first-prompt event.
 	firstPrompt runtime.FirstPrompt
