@@ -28,7 +28,7 @@ func (d *Daemon) failoverProposals() []failoverProposal {
 		if ev.Percent != nil {
 			why = fmt.Sprintf("%s of %s at %.0f percent", p.Window, ev.From, *ev.Percent)
 		}
-		reading := &moveReading{Account: ev.From, Window: p.Window, Percent: ev.Percent, ResetsAt: stamp(ev.ResetsAt), ObservedAt: stamp(ev.ReadAt)}
+		reading := &moveReading{Account: ev.From, Window: p.Window, Percent: ev.Percent, ResetsAt: recordTime(ev.ResetsAt), ObservedAt: recordTime(ev.ReadAt)}
 		for _, a := range d.store.ListAccounts() {
 			if a.Name == ev.From && d.accounts != nil {
 				got, _ := d.accounts.Reading(a.AccountKey(), ev.At)
@@ -40,8 +40,8 @@ func (d *Daemon) failoverProposals() []failoverProposal {
 	return out
 }
 
-// stamp is a time as a record shows it, or "" when there is none.
-func stamp(t time.Time) string {
+// recordTime is a time as a record shows it, or "" when there is none.
+func recordTime(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
