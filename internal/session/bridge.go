@@ -3,6 +3,7 @@ package session
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/events"
 	rtevents "github.com/arcavenae/marvel/internal/runtime/events"
@@ -16,6 +17,9 @@ type coords struct {
 	Team      string
 	Role      string
 	Session   string
+	// Born is when the session row was created, which tells it from a later
+	// row of the same name.
+	Born time.Time
 }
 
 // bridgeEvent lifts one normalized adapter event into a ring event. The
@@ -39,7 +43,8 @@ func bridgeEvent(c coords, ev rtevents.Event) events.Event {
 
 // ringKind maps an adapter kind to its ring kind and severity. An
 // unrecognized adapter kind still lands in the ring, tagged as an agent
-// error, rather than disappearing.
+// error, rather than disappearing. The listed kinds of rtevents.Uncarried
+// never get here: forwardStreamEvent counts them instead.
 func ringKind(ev rtevents.Event) (events.Kind, events.Severity) {
 	switch ev.Event {
 	case rtevents.KindSessionStarted:

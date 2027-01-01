@@ -2113,6 +2113,8 @@ func (d *Daemon) handleDescribe(params json.RawMessage) daemonrpc.Response {
 			if one[0].Reason == "" {
 				one[0].Reason = api.ConfigErrorReason(one[0])
 			}
+			// Set on this copy only, like the note above.
+			one[0].UncarriedEvents = d.sessMgr.UncarriedEvents(one[0].Key())
 			result = describedSession{Session: one[0], Register: d.registerRowFor(one[0])}
 		}
 	case "team":

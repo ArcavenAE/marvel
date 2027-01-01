@@ -110,7 +110,8 @@ uses underscores (`step_start`); the nested `part.type` uses hyphens
 
 5. **`reasoning` parts are unmapped.** Like the codex/claude thinking
    analog, `type:reasoning` has no v1 event kind and emits
-   `error{kind:unmapped}` with `raw` preserved.
+   `error{kind:unmapped}` with `raw` preserved. The event ring does not
+   hold it: the session drain counts it (`events.Uncarried`).
 
 6. **`text` maps to `message.completed`, never `message.delta`.** In
    `run --format json` each `text` part is a complete text part (it carries
