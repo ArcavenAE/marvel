@@ -1830,12 +1830,20 @@ func planConvergence(filter string) error {
 	if err := json.Unmarshal(resp.Result, &result); err != nil {
 		return fmt.Errorf("parse plan: %w", err)
 	}
-	plans := result.Plans
+	out, err := planOutput(result.Plans, filter)
+	if err != nil {
+		return err
+	}
+	fmt.Print(out)
+	return nil
+}
+
+// planOutput is what `marvel plan [filter]` prints for the daemon's plans.
+func planOutput(plans []team.RolePlan, filter string) (string, error) { //nolint:unparam // red head: the fix returns the error
 	if filter != "" {
 		plans = filterPlans(plans, filter)
 	}
-	fmt.Print(renderPlanTable(plans))
-	return nil
+	return renderPlanTable(plans), nil
 }
 
 // filterPlans narrows a preview to a single workspace/team key. A key with a
