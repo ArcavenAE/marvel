@@ -3,10 +3,12 @@ package session
 import (
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"testing"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/childproof"
 	"github.com/arcavenae/marvel/internal/tmux"
 	"github.com/arcavenae/marvel/internal/tmux/tmuxtest/fake"
 )
@@ -205,5 +207,18 @@ func TestAPaneFoundGoneDropsItsStart(t *testing.T) {
 				t.Errorf("pane %q start %q, want both empty", s.PaneID, s.PanePIDStart)
 			}
 		})
+	}
+}
+
+// With no reader set, the manager reads the kernel, in the form the daemon
+// compares.
+func TestTheShippedPaneStartReaderReadsTheKernel(t *testing.T) {
+	want, err := childproof.New().Identify(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := NewManager(api.NewStore(), fake.New()).paneStart(os.Getpid())
+	if err != nil || got != want.Start {
+		t.Errorf("paneStart = %q, %v, want %q", got, err, want.Start)
 	}
 }

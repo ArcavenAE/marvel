@@ -23,7 +23,8 @@ func TestReadMarkerStrictRefusesAnExitedProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if m, err := ReadMarkerStrict(cmd.Process.Pid); !errors.Is(err, ErrEnvEmpty) {
+	// Some kernels refuse the read instead, which is as good: it is an error.
+	if m, err := ReadMarkerStrict(cmd.Process.Pid); !errors.Is(err, ErrEnvEmpty) && !errors.Is(err, unix.ESRCH) {
 		t.Errorf("marker = %+v, err = %v, want ErrEnvEmpty", m, err)
 	}
 }

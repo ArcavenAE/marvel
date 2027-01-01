@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/childproof"
@@ -100,6 +101,12 @@ func TestCallerRecordUnknownWhileTheClaimedSessionHasNoPID(t *testing.T) {
 
 			wantUnknown(t, h, "a session's pane pid is not recorded")
 			wantField(t, oneLine(t, h), "claim", "squad-coder-g1-0")
+
+			for claim, class := range map[string]string{"": "outside", "another-seat": "detached"} {
+				h.lines, h.marker = nil, claim
+				localCall(d)
+				wantField(t, oneLine(t, h), "class", class)
+			}
 		})
 	}
 }
@@ -127,6 +134,17 @@ func TestCallerRecordDoesNotTrustAProcessYoungerThanItsConnection(t *testing.T) 
 	localCall(d)
 
 	wantUnknown(t, h, "caller started after the connection")
+
+	// The accept is read before any process, or a pid used again during the
+	// walk would pass.
+	var order []string
+	now, read := probe.now, probe.proc
+	probe.now = func() time.Duration { order = append(order, "now"); return now() }
+	probe.proc = func(pid int) (procInfo, error) { order = append(order, "proc"); return read(pid) }
+	localCall(d)
+	if len(order) == 0 || order[0] != "now" {
+		t.Errorf("reads = %q, want the accept moment first", order)
+	}
 }
 
 // An environment that came back empty is not one without a marker.
@@ -139,6 +157,13 @@ func TestCallerRecordEmptyEnvironmentIsUnknown(t *testing.T) {
 	localCall(d)
 
 	wantUnknown(t, h, "environment empty")
+
+	// A pane above the caller still answers.
+	h.lines = nil
+	h.install(t, proc(100, 1, 10), proc(300, 100, 30))
+	probe.marker = func(int) (procargs.Marker, error) { return procargs.Marker{}, procargs.ErrEnvEmpty }
+	localCall(d)
+	wantField(t, oneLine(t, h), "class", "seat")
 }
 
 // The reads that return a pane's output, the daemon's log or a file's bytes

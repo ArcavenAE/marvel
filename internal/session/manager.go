@@ -1948,6 +1948,14 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	return nil
 }
 
+// paneStart is when the pane process at pid started.
+func (m *Manager) paneStart(pid int) (string, error) {
+	if m.startOf != nil {
+		return m.startOf(pid)
+	}
+	return "", nil
+}
+
 // commitLaunchRecord copies what a launch settled onto the stored session.
 // It runs under the store lock, so every field the launch sets and a reader
 // needs after the launch is copied here and nowhere else.
