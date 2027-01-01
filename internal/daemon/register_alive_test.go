@@ -140,3 +140,58 @@ func TestTheArrivalSurvivesReopeningTheStore(t *testing.T) {
 	d.startedAt = time.Now().UTC()
 	wantCell(t, "alive", aliveRow(t, d), "a heartbeat arrived", arrived, arrived, "heartbeat")
 }
+
+// reopenStore closes the daemon's store and loads it again, as a restarted
+// daemon does.
+func reopenStore(t *testing.T, d *Daemon, path string) {
+	t.Helper()
+	if err := d.store.CloseBolt(); err != nil {
+		t.Fatal(err)
+	}
+	d.store = api.NewStore()
+	if err := d.store.OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.store.CloseBolt() })
+}
+
+// The host clock is set back after a seat's last beat. An hour later it reads
+// the beat's own window again, and nothing read the register in between.
+func TestAClockSetBackDoesNotFreshenAnOldBeat(t *testing.T) {
+	d, arrived := beatThroughStore(t)
+	// Far past any beat's window by time since boot.
+	d.uptimeNow = func() time.Duration { return 100 * 365 * 24 * time.Hour }
+	d.watcherNow = func() time.Time { return arrived.Add(20 * time.Second) }
+	wantCell(t, "alive", aliveRow(t, d), "a heartbeat arrived", arrived, arrived, "heartbeat")
+}
+
+// The same, with the daemon restarted while the clock was behind: it starts
+// before the stored beat by its own clock, and never received it.
+func TestARestartedDaemonDoesNotTakeAStoredBeatAsReceived(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "marvel.bolt")
+	d := newHandlerDaemon(t)
+	if err := d.store.OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	registerFixture(t, d)
+	arrived := beat(t, d, api.HeartbeatRequest{ContextPercent: 1})
+	reopenStore(t, d, path)
+	d.startedAt = arrived.Add(-55 * time.Minute)
+	d.watcherNow = func() time.Time { return arrived.Add(20 * time.Second) }
+	wantCell(t, "alive", aliveRow(t, d), "a heartbeat arrived", arrived, arrived, "heartbeat")
+}
+
+// A resume moves the stored beat and leaves the version's time where the beat
+// that carried it put it.
+func TestAResumeDoesNotMoveTheVersionTime(t *testing.T) {
+	d, _ := beatThroughStore(t)
+	version := "2.1.200"
+	carried := beat(t, d, api.HeartbeatRequest{ContextPercent: 1, HarnessVersion: &version})
+	rec := suspend.Record{Since: carried.Add(10 * time.Second)}
+	if err := d.applyPause(rec, rec.Since.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := getRegister(t, d)
+	got := rowFor(t, rows, identitySeat).HarnessVersion
+	wantCell(t, "harness.version", got, "2.1.200", carried, time.Time{}, "statusline")
+}

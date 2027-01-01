@@ -120,9 +120,12 @@ type Daemon struct {
 	watchCode string
 	// watcherReader, watcherNow and watcherInterval are seams a test sets;
 	// openJS dials the managed broker.
-	watcherReader   mail.MailReader
-	watchConn       *busMail
-	watcherNow      func() time.Time
+	watcherReader mail.MailReader
+	watchConn     *busMail
+	watcherNow    func() time.Time
+	// uptimeNow is the time since the host booted, sleep included. A test sets
+	// it to let real time pass while the wall clock says otherwise.
+	uptimeNow       func() time.Duration
 	watcherInterval time.Duration
 	openJS          func(ctx context.Context, url, user, password string) (bus.JetStream, func(), error)
 	// scheduleHistoryMax is the cluster's ceiling on a scheduled role's
