@@ -9,7 +9,7 @@ import (
 )
 
 // elsewhereDetail is what an elsewhere outcome means, in the record's words.
-const elsewhereDetail = "marvel prepares this harness outside the bootstrap; not recorded here"
+const elsewhereDetail = "any preparation of this harness happens outside the bootstrap; whether it worked is not recorded here"
 
 // bootstrapRecord is the session's record of a bootstrap result.
 func (m *Manager) bootstrapRecord(res runtime.BootstrapResult) *api.SessionBootstrap {

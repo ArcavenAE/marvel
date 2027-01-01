@@ -343,7 +343,8 @@ type Session struct {
 	// re-plan does not carry the previous launch's reason.
 	TCCDenyNote string `json:"tcc_deny_note,omitempty" toml:"tcc_deny_note,omitempty"`
 	// Bootstrap is what this launch's bootstrap reported. Nil when no adapter
-	// launched the session.
+	// launched the session; a daemon start that adopts its pane then writes
+	// `unknown`.
 	Bootstrap *SessionBootstrap `json:"bootstrap,omitempty" toml:"-"`
 	// SecretNote is why a seat that declares a seat secret started without it:
 	// the cluster maps no such need, the daemon does not hold the value, or no

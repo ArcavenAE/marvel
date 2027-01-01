@@ -751,7 +751,8 @@ launch leaves no session, so it shows as a standing refusal instead.
   runs the full bootstrap.
 - **Record:** the result is stored on the Session record, with the launch
   time and the marvel version, and shown in `describe`; `get sessions`
-  shows `bootstrap: refused|degraded` when not done. The event is a
+  marks a running degraded launch as `bootstrap: degraded`; a refused launch
+  leaves no session and is shown as a standing refusal. The event is a
   notification, not the record: the ring holds 100 events and lost a seed
   event within a day.
 
@@ -899,8 +900,7 @@ Bootstrap: workdir <StateDir>/seats/<ws>/<team>/<role> (managed)
            config <the .claude.json>   trust granted (manage, exact)   login ok (warn)
 ```
 
-`get sessions` gains nothing (the table stays narrow; #255's `WORKDIR` column
-is its own ticket). The event ring gets `session.bootstrapped` once per
+The event ring gets `session.bootstrapped` once per
 launch, `trust.granted` per grant, and `session.login-unverified` when a
 `warn` check fails. The trust ledger lives in marvel's store, one record per
 directory marvel trusted (path, time, reason, the session that caused it).
