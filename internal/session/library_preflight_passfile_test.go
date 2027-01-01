@@ -128,9 +128,14 @@ func TestPreflightPassFileIsTheOneTheLaunchUses(t *testing.T) {
 
 // A check that refuses, fails or times out takes its file with it.
 func TestPreflightPassFileGoesWhenTheCheckDoesNotPass(t *testing.T) {
-	for name, body := range map[string]string{"refused": "exit 1", "unreachable": "exit 75", "timed out": "exec /bin/sleep 30"} {
+	// A stub that exits gets a limit it cannot reach on a loaded host.
+	for name, c := range map[string]struct{ body, limit string }{
+		"refused":     {"exit 1", "10s"},
+		"unreachable": {"exit 75", "10s"},
+		"timed out":   {"exec /bin/sleep 30", "6s"},
+	} {
 		t.Run(name, func(t *testing.T) {
-			f := passFixture(t, body, "2s")
+			f := passFixture(t, c.body, c.limit)
 			if err := tried(t, f.mgr); err == nil {
 				t.Fatal("the role started")
 			}
