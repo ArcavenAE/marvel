@@ -322,10 +322,10 @@ func secretFileIn(dir, key, ext string) string {
 // lowercase hex digits.
 var hexName = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// newSecretName returns a random 128-bit name from crypto/rand.
 // launchIDLen is the length of a launch id as newSecretName makes it.
 const launchIDLen = 32
 
+// newSecretName returns a random 128-bit name from crypto/rand.
 func newSecretName() (string, error) {
 	var b [16]byte
 	if _, err := crand.Read(b[:]); err != nil {
