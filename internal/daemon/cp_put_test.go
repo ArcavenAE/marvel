@@ -250,6 +250,7 @@ func TestCPPutRetriedIdenticalPutIsRefused(t *testing.T) {
 // size and digest.
 func TestCPPutReplaceRecordsThePredecessor(t *testing.T) {
 	f := newPutFixture(t)
+	f.allowReplace()
 	f.mustPut(putReq("a.txt", "old content"))
 	res := f.mustPut(replaceReq("a.txt", "new"))
 	if !res.Replaced || res.OldSize != 11 || res.OldSHA256 != digestOf("old content") || res.SHA256 != digestOf("new") {
@@ -315,6 +316,7 @@ func TestCPPutReplaceRefusesATargetThatIsNotOneRegularFile(t *testing.T) {
 // would read the same file.
 func TestCPPutConcurrentReplacesRecordTheirTruePredecessor(t *testing.T) {
 	f := newPutFixture(t)
+	f.allowReplace()
 	f.mustPut(putReq("a.txt", "v0"))
 	var arrivals atomic.Int32
 	f.svc.hook = func(stage string) error {
@@ -661,6 +663,7 @@ func TestCPPutRemovesTheTemporaryNameUnderTheLockOnEveryPath(t *testing.T) {
 	for _, stage := range []string{"predecessor-read", "linked"} {
 		t.Run(stage, func(t *testing.T) {
 			f := newPutFixture(t)
+			f.allowReplace()
 			f.mustPut(putReq("seen.txt", "v0"))
 			var removals, underLock int
 			f.svc.hook = func(s string) error {
