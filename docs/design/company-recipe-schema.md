@@ -154,7 +154,7 @@ command = "tool:bus-shim"
 strict = true
 
 [preflight]
-command = ["tool:bus-shim", "--preflight"]
+command = ["tool:bus-shim", "--preflight", "--own-login"]
 timeout = "20s"
 
 [when.cue]
@@ -167,6 +167,8 @@ env = { BUS_GLOBAL_DOMAIN = "{var:bus.global_domain}" }
 [when.global.non_holder]
 unset = ["BUS_GLOBAL_DOMAIN", "BUS_GLOBAL_ROLE"]
 ```
+
+`--own-login` matters in the pre-flight command: without it `director-mcp` may pass on a login that is not the seat's own. The flag arrives with director#958.
 
 The names in the example are placeholders for the shape; a recipe names whatever tools and variables its owner has.
 

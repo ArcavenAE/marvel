@@ -149,12 +149,14 @@ func (m *Manager) preflight(c *libraryCheck, req libraryRequest, pass *passedChe
 	if err != nil {
 		return preflightResult{why: err.Error(), mend: localFault(err)}
 	}
-	allowed, why := allowedCheck(checks, argv[0])
+	// shown, never argv, names the program in a refusal: argv carries values.
+	allowed, why := allowedCheck(checks, argv[0], shown[0])
 	if why != "" {
 		return preflightResult{why: why}
 	}
-	if err := safeProgram(argv[0]); err != nil {
-		return preflightResult{why: fmt.Sprintf("pre-flight program %s: %v", argv[0], err), mend: localFault(err)}
+	program, err := safeProgram(argv[0])
+	if err != nil {
+		return preflightResult{why: fmt.Sprintf("pre-flight program %s: %v", shown[0], err), mend: localFault(err)}
 	}
 
 	// Counted from before the password file is written until it is removed or
@@ -187,7 +189,7 @@ func (m *Manager) preflight(c *libraryCheck, req libraryRequest, pass *passedChe
 			limit = min(limit, ceiling)
 		}
 	}
-	res := m.runPreflight(c, argv, env, limit)
+	res := m.runPreflight(c, program, argv, env, limit)
 	preflightStep("ran")
 	if res.why == "" {
 		pass.counted = true
@@ -243,7 +245,7 @@ func loaderName(name string) bool {
 
 // allowedCheck finds program on the host's list, compared byte for byte. A list
 // that names a loader variable anywhere allows nothing.
-func allowedCheck(checks []config.AllowedCheck, program string) (config.AllowedCheck, string) {
+func allowedCheck(checks []config.AllowedCheck, program, shown string) (config.AllowedCheck, string) {
 	for _, c := range checks {
 		if i := slices.IndexFunc(c.Env, loaderName); i >= 0 {
 			return config.AllowedCheck{}, fmt.Sprintf("the host's allowed checks name %q, which loads code or moves a lookup; no check runs", c.Env[i])
@@ -254,13 +256,19 @@ func allowedCheck(checks []config.AllowedCheck, program string) (config.AllowedC
 			return c, ""
 		}
 	}
-	return config.AllowedCheck{}, fmt.Sprintf("pre-flight program %q is not on the host's list of allowed checks", program)
+	return config.AllowedCheck{}, fmt.Sprintf("pre-flight program %q is not on the host's list of allowed checks", shown)
 }
 
-// safeProgram refuses a program another user could replace: it, and every
-// folder above it on each link of its path, belongs to root or the daemon's
-// user and is not writable by everyone without the sticky bit.
-func safeProgram(path string) error {
+// preflightLinksMax is how many links one program's path may lead through.
+const preflightLinksMax = 40
+
+// safeProgram follows path one part at a time, as the system does, and returns
+// the file it leads to. It refuses a program another user could replace: every
+// folder and link passed through, and the file, belong to root or the daemon's
+// user, and none of the folders or the file is writable by everyone, a folder
+// with the sticky bit aside. A group that can write is trusted: Homebrew's
+// folders on a Mac are writable by the admin group.
+func safeProgram(path string) (string, error) {
 	owned := func(p string, fi fs.FileInfo) error {
 		uid, ok := preflightOwner(p, fi)
 		if !ok || (uid != 0 && uid != os.Getuid()) {
@@ -268,60 +276,76 @@ func safeProgram(path string) error {
 		}
 		return nil
 	}
-	folders := func(p string) error {
-		for dir := filepath.Dir(p); ; dir = filepath.Dir(dir) {
-			fi, err := os.Stat(dir)
-			if err != nil {
-				return err
-			}
-			if fi.Mode().Perm()&0o002 != 0 && fi.Mode()&os.ModeSticky == 0 {
-				return fmt.Errorf("folder %s is writable by everyone", dir)
-			}
-			if err := owned(dir, fi); err != nil {
-				return err
-			}
-			if dir == filepath.Dir(dir) {
-				return nil
-			}
+	folder := func(p string, fi fs.FileInfo) error {
+		if !fi.IsDir() {
+			return fmt.Errorf("%s is not a folder", p)
 		}
+		if fi.Mode().Perm()&0o002 != 0 && fi.Mode()&os.ModeSticky == 0 {
+			return fmt.Errorf("folder %s is writable by everyone", p)
+		}
+		return nil
 	}
-	for range 40 {
-		if err := folders(path); err != nil {
-			return err
-		}
-		fi, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		if fi.Mode()&os.ModeSymlink == 0 {
-			break
-		}
-		target, err := os.Readlink(path)
-		if err != nil {
-			return err
-		}
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(filepath.Dir(path), target)
-		}
-		path = target
-	}
-	resolved, err := filepath.EvalSymlinks(path)
+	const sep = string(filepath.Separator)
+	at := sep
+	fi, err := os.Lstat(at)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if err := folders(resolved); err != nil {
-		return err
+	if err := errors.Join(folder(at, fi), owned(at, fi)); err != nil {
+		return "", err
 	}
-	fi, err := os.Stat(resolved)
+	links := 0
+	for rest := strings.Split(path, sep); len(rest) > 0; {
+		part := rest[0]
+		rest = rest[1:]
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			// at is a real folder, already checked, so its parent is too.
+			at = filepath.Dir(at)
+			continue
+		}
+		next := filepath.Join(at, part)
+		if fi, err = os.Lstat(next); err != nil {
+			return "", err
+		}
+		if err := owned(next, fi); err != nil {
+			return "", err
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			if links++; links > preflightLinksMax {
+				return "", errors.New("it leads through too many links")
+			}
+			target, err := os.Readlink(next)
+			if err != nil {
+				return "", err
+			}
+			if filepath.IsAbs(target) {
+				at = sep
+			}
+			// A relative target starts from the real folder, and is not
+			// cleaned first: ".." after a link is the target's parent.
+			rest = append(strings.Split(target, sep), rest...)
+			continue
+		}
+		if len(rest) > 0 {
+			if err := folder(next, fi); err != nil {
+				return "", err
+			}
+		}
+		at = next
+	}
+	if fi, err = os.Lstat(at); err != nil {
+		return "", err
+	}
 	switch {
-	case err != nil:
-		return err
 	case !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0:
-		return errors.New("it is not an executable file")
+		return "", errors.New("it is not an executable file")
 	case fi.Mode().Perm()&0o002 != 0:
-		return errors.New("it is writable by everyone")
+		return "", errors.New("it is writable by everyone")
 	}
-	return owned(resolved, fi)
+	return at, nil
 }
 
 // withoutUserinfo removes a user and password from each address of a bus URL.
@@ -377,8 +401,11 @@ func (m *Manager) preflightEnv(req libraryRequest, pass *passedCheck, allowed co
 			vars[k] = v
 		}
 	}
-	if v, ok := vars["NATS_URL"]; ok {
-		vars["NATS_URL"] = withoutUserinfo(v)
+	if v, ok := vars["NATS_URL"]; ok && v != "" {
+		// An empty address would send the check to director-mcp's default bus.
+		if vars["NATS_URL"] = withoutUserinfo(v); vars["NATS_URL"] == "" {
+			return nil, "", nil, errors.New("the bus address has no part that can be passed on without a password")
+		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(extra)) {
 		switch {
@@ -417,23 +444,35 @@ func checkSecretName(k string) bool {
 	}
 	upper := strings.ToUpper(k)
 	says := func(part string) bool { return strings.Contains(upper, part) }
-	if slices.ContainsFunc([]string{"TOKEN", "PASSWORD", "PASSWD", "SECRET", "CREDENTIAL"}, says) ||
-		strings.HasSuffix(upper, "_KEY") || strings.HasSuffix(upper, "_PASS") {
+	if slices.ContainsFunc([]string{"TOKEN", "PASSWORD", "PASSWD", "PASSPHRASE", "SECRET", "CREDENTIAL", "APIKEY"}, says) ||
+		slices.ContainsFunc([]string{"_KEY", "_PASS", "_CREDS", "_PAT"}, func(end string) bool { return strings.HasSuffix(upper, end) }) {
 		return true
 	}
 	return api.BackendBearerEnv(k)
 }
 
+// preflightKillSlow is how long a killed check may take to end before that is
+// logged.
+const preflightKillSlow = 5 * time.Second
+
 // awaitExit waits for a check that was just killed. after is how long it may
-// take before that is said.
+// take before that is said. The wait itself has no limit.
 func awaitExit(exited <-chan error, after time.Duration) error {
-	return <-exited
+	slow := time.NewTimer(after)
+	defer slow.Stop()
+	select {
+	case err := <-exited:
+		return err
+	case <-slow.C:
+		log.Printf("session: pre-flight check: a killed check has not ended after %s; still waiting", after)
+		return <-exited
+	}
 }
 
 // runPreflight runs the check in its own process group with nothing to read and
 // nowhere to print, and ends the group at the limit, at a stop, and again
 // before the leader is reaped.
-func (m *Manager) runPreflight(c *libraryCheck, argv, env []string, limit time.Duration) preflightResult {
+func (m *Manager) runPreflight(c *libraryCheck, program string, argv, env []string, limit time.Duration) preflightResult {
 	m.libraryMu.Lock()
 	if m.checksStopped {
 		m.libraryMu.Unlock()
@@ -444,7 +483,9 @@ func (m *Manager) runPreflight(c *libraryCheck, argv, env []string, limit time.D
 	c.limit = limit
 	m.libraryMu.Unlock()
 
-	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // a program on the host's allowed list
+	// The file that was checked is the one run, under the name as written.
+	cmd := exec.Command(program, argv[1:]...) //nolint:gosec // a program on the host's allowed list
+	cmd.Args[0] = argv[0]
 	cmd.Dir, cmd.Env = "/", env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	began := time.Now()
@@ -468,11 +509,11 @@ func (m *Manager) runPreflight(c *libraryCheck, argv, env []string, limit time.D
 	case <-timer.C:
 		timedOut = true
 		killGroup()
-		watch = <-exited
+		watch = awaitExit(exited, preflightKillSlow)
 	case <-stop:
 		stopped = true
 		killGroup()
-		watch = <-exited
+		watch = awaitExit(exited, preflightKillSlow)
 	}
 	if watch != nil {
 		log.Printf("session: pre-flight check: %v", watch)

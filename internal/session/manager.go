@@ -1619,15 +1619,26 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		}
 	}
 	// The password file written for the check is this launch's from here: used
-	// by the seat, or removed with the start that did not happen.
+	// by the seat, or removed with the start that did not happen. A stop waits
+	// until one or the other.
 	var checkFile string
+	// seatUp is set once the pane is there. Its files are then the seat's,
+	// whatever fails afterwards.
+	var seatUp bool
+	settle := func() {}
 	if pass != nil && pass.passFile != "" {
 		m.preflightCalled("handover")
 		checkFile, pass.passFile = pass.passFile, ""
+		if !m.countCheck() {
+			m.removeFile(sess.Key(), checkFile)
+			return m.refuseLibrary(sess, preflightStopped)
+		}
+		settle = sync.OnceFunc(m.checksRunning.Done)
 		defer func() {
-			if err != nil {
+			if !seatUp {
 				m.removeFile(sess.Key(), checkFile)
 			}
+			settle()
 		}()
 	}
 	image, inContainer, err := m.containerPlacement(sess)
@@ -1687,7 +1698,7 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	if definition != nil {
 		// Whatever refuses below, no file of a launch that did not happen stays.
 		defer func() {
-			if sess.State != api.SessionRunning {
+			if !seatUp {
 				m.sweepLaunchFiles(sess.Key())
 			}
 		}()
@@ -1897,6 +1908,8 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		m.teardownViews(sess.Key())
 		return fmt.Errorf("create pane for %s: %w", sess.Key(), err)
 	}
+	seatUp = true
+	settle()
 	paneID := inst.PaneID()
 	m.attachInstance(sess, inst)
 
