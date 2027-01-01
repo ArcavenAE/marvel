@@ -1,9 +1,11 @@
 package team
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,5 +203,107 @@ func TestAHandoffFoundAtTheFirstReadAfterTheWindowIsWritten(t *testing.T) {
 	f.tick()
 	if st := f.ctrl.RoleHandoffsOf(f.teamKey, f.role); !slices.Equal(st.Written, f.seats[:1]) {
 		t.Errorf("handoffs = %+v, want the first written and the second not", st)
+	}
+}
+
+// hide makes the directory's contents impossible to look up, and returns how
+// to bring them back. The directory becomes a link to itself meanwhile.
+func hide(t *testing.T, dir string) (show func()) {
+	t.Helper()
+	move := func(from, to string) {
+		t.Helper()
+		if err := os.Rename(from, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	move(dir, dir+".real")
+	if err := os.Symlink(filepath.Base(dir), dir); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		move(dir, dir+".loop")
+		move(dir+".real", dir)
+	}
+}
+
+// A seat is asked only when marvel knows what was at its handoff path, or that
+// nothing was.
+func TestASeatWhosePathCannotBeReadIsNotAsked(t *testing.T) {
+	t.Parallel()
+	f := newStepFixture(t, "test-step-unread")
+	sub := filepath.Join(f.dir, "sub")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.redeclare(func(p *api.ShiftPolicy) { p.Handoff = filepath.Join(sub, "{session}.md") })
+	f.clock.Advance(900 * time.Millisecond)
+	old := filepath.Join(sub, "squad-"+f.role+"-g1-0.md")
+	writeHandoff(t, sub, "squad-"+f.role+"-g1-0", "notes\nEND HANDOFF\n")
+	at := f.clock.Now().Add(-800 * time.Millisecond)
+	if err := os.Chtimes(old, at, at); err != nil {
+		t.Fatal(err)
+	}
+	show := hide(t, sub)
+	err := f.ctrl.AskRoleHandoffs(f.teamKey, f.role)
+	if err == nil || !strings.Contains(err.Error(), f.seats[0]) {
+		t.Errorf("ask: %v, want a refusal naming %s", err, f.seats[0])
+	}
+	if got := f.team().ShiftRequests; len(f.asked) != 0 || len(got) != 0 {
+		t.Errorf("notices %v, requests %+v, want neither", f.asked, got)
+	}
+	show()
+	f.tick()
+	f.tick()
+	if st := f.ctrl.RoleHandoffsOf(f.teamKey, f.role); len(st.Written) != 0 {
+		t.Errorf("handoffs = %+v, want none written", st)
+	}
+	f.ask()
+	if len(f.team().ShiftRequests) != len(f.seats) {
+		t.Errorf("requests = %+v, want both once the path reads", f.team().ShiftRequests)
+	}
+}
+
+func TestARefusedAskKeepsTheEarlierRequest(t *testing.T) {
+	t.Parallel()
+	f := newStepFixture(t, "test-step-unread-again")
+	f.ask()
+	before := f.team().ShiftRequests
+	sub := filepath.Join(f.dir, "sub")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.redeclare(func(p *api.ShiftPolicy) { p.Handoff = filepath.Join(sub, "{session}.md") })
+	hide(t, sub)
+	f.asked = nil
+	if err := f.ctrl.AskRoleHandoffs(f.teamKey, f.role); err == nil {
+		t.Error("the ask was accepted, want a refusal")
+	}
+	if got := f.team().ShiftRequests; len(f.asked) != 0 || !maps.Equal(got, before) {
+		t.Errorf("notices %v, requests %+v, want no notice and the earlier requests", f.asked, got)
+	}
+}
+
+// A path with nothing at it, directory included, is asked.
+func TestASeatWithNothingAtItsPathIsAsked(t *testing.T) {
+	t.Parallel()
+	f := newStepFixture(t, "test-step-nothing")
+	f.redeclare(func(p *api.ShiftPolicy) { p.Handoff = filepath.Join(f.dir, "none", "{session}.md") })
+	f.ask()
+	if len(f.asked) != len(f.seats) || len(f.team().ShiftRequests) != len(f.seats) {
+		t.Errorf("notices %v, requests %+v, want both seats", f.asked, f.team().ShiftRequests)
+	}
+}
+
+// A path that cannot be worked out is the same case as one that cannot be
+// read. Not parallel: it clears HOME.
+func TestASeatWhosePathCannotBeWorkedOutIsNotAsked(t *testing.T) {
+	f := newStepFixture(t, "test-step-no-home")
+	f.redeclare(func(p *api.ShiftPolicy) { p.Handoff = "~/handoffs/{session}.md" })
+	t.Setenv("HOME", "")
+	if err := f.ctrl.AskRoleHandoffs(f.teamKey, f.role); err == nil {
+		t.Error("the ask was accepted, want a refusal")
+	}
+	if len(f.asked) != 0 || len(f.team().ShiftRequests) != 0 {
+		t.Errorf("notices %v, requests %+v, want neither", f.asked, f.team().ShiftRequests)
 	}
 }
