@@ -74,6 +74,35 @@ func TestBackendBehindShellTextIsRefused(t *testing.T) {
 	}
 }
 
+// eval runs its quoted words as shell text, without the appended --settings.
+func TestBackendBehindEvalIsRefused(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		command string
+		args    []string
+		refused bool
+	}{
+		"quoted text":     {`eval "claude; exec bash"`, nil, true},
+		"in the args":     {"env", []string{"eval", "claude"}, true},
+		"word holds eval": {"/opt/eval-tools/claude", nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mgr := backendManager(t)
+			sess := sessionFor("worker", "claude")
+			sess.Runtime.Backend = "bedrock"
+			sess.Runtime.Command, sess.Runtime.Args = tc.command, tc.args
+			plan := mgr.planLaunch(sess)
+			_, err := mgr.applyBackendOverlay(sess, &plan)
+			switch {
+			case tc.refused && (err == nil || !strings.Contains(err.Error(), "eval") || !strings.Contains(err.Error(), "--settings")):
+				t.Errorf("err = %v, want a refusal that names eval and --settings", err)
+			case !tc.refused && err != nil:
+				t.Errorf("refused: %v", err)
+			}
+		})
+	}
+}
+
 // A seat recorded with the overlay file may have read the variable that names
 // it, so verify says what it cannot show.
 func TestVerifySaysWhatItCannotShowForAnOlderSeat(t *testing.T) {
