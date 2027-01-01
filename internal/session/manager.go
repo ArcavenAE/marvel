@@ -2279,6 +2279,11 @@ type launchPlan struct {
 	command           string
 	env               map[string]string
 	stream            *runtime.StreamSource
+	// accountName and account are the failover account this launch was planned
+	// under. The settings file and its log line read these, not the store, so an
+	// override put, changed or cleared meanwhile does not split them from env.
+	accountName string
+	account     map[string]string
 	// sandbox is the staged profile of a role that names one; wrapInSandbox puts
 	// it in front of the command. sandboxFail is set when it could not be staged
 	// or the adapter failed to prepare a profiled launch; the spawn is not made.
@@ -2571,10 +2576,11 @@ func (m *Manager) planLaunch(sess *api.Session, from ...*runtime.DefinitionLaunc
 	if len(from) > 0 {
 		definition = from[0]
 	}
-	account := m.store.AccountEnvForSeat(sess.Workspace, sess.Team, sess.Role)
+	accountName, account := m.store.AccountForSeat(sess.Workspace, sess.Team, sess.Role)
 	plan := m.planLaunchBase(sess, underAccount(definition, sess.Name, account))
 	accountHome, fromAccount := m.applyAccountOverride(sess, &plan, account)
 	m.recordHomeSource(sess, tmuxSessionName(sess.Workspace), accountHome, fromAccount)
+	plan.accountName, plan.account = accountName, account
 	return plan
 }
 

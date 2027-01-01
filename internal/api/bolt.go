@@ -731,6 +731,11 @@ func (s *Store) DeleteRoleHealth(key string) error {
 // orphan-duty purge) goes through it, so BoltUpdates is the number of
 // transactions, and so of syncs, the Store has started.
 func (s *Store) boltUpdate(fn func(tx *bolt.Tx) error) error {
+	if s.failWrite != nil {
+		if err := s.failWrite(); err != nil {
+			return err
+		}
+	}
 	s.boltUpdates.Add(1)
 	start := time.Now()
 	err := s.bolt.Update(fn)

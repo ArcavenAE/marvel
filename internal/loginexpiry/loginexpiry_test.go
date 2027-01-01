@@ -129,24 +129,75 @@ func TestAskErrorsCarryNoOutputText(t *testing.T) {
 	}
 }
 
-func TestAskBoundsAHungChildAndKillsItsGroup(t *testing.T) {
-	// The harness forks the keychain reader, so the stub forks a grandchild: a
-	// kill of the child alone leaves it running, only a kill of the group ends it.
+// The bound alone ends a child that never answers, and takes its grandchild
+// with it. The bound does not wait for the shell, so a slow host can be cut off
+// before the grandchild is recorded; that run checks the bound only.
+func TestAskBoundsAHungChild(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	// The first sleep stands in for a loaded host, where the shell takes a
-	// while to start the grandchild.
-	prog := stub(t, `sleep 2.5; sleep 60 & echo $! > `+pidFile+`; wait`)
+	prog := stub(t, `sleep 60 & echo $! > `+pidFile+`; wait`)
 	start := time.Now()
-	_, err := Ask(context.Background(), prog, "", 5*time.Second)
+	_, err := Ask(context.Background(), prog, "", time.Second)
 	var re *ReadError
 	if !errors.As(err, &re) || re.Reason != ReasonTimedOut {
 		t.Fatalf("err = %v, want a ReadError with reason %q", err, ReasonTimedOut)
 	}
-	// The ceiling and the pid-file poll together stay well under the 60s of the hung child, so a missed kill cannot pass by the child ending on its own.
-	if d := time.Since(start); d > 15*time.Second {
+	// Well under the child's 60s, so the bound is what ended it.
+	if d := time.Since(start); d > 30*time.Second {
 		t.Errorf("returned after %v, want about the bound", d)
 	}
+	if recorded(pidFile) {
+		assertGone(t, pidFile)
+	} else {
+		t.Log("the bound came before the grandchild was recorded, so the group kill was not checked")
+	}
+}
+
+// The harness forks the keychain reader, so the stub forks a grandchild: a
+// kill of the child alone leaves it running, only a kill of the group ends it.
+// The read is cut off only once the grandchild is recorded, so a host that is
+// slow to start the shell cannot be read as a grandchild left running. The
+// cut is the caller's cancel.
+func TestAskCutOffKillsTheChildsGroup(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	// The first sleep stands in for a loaded host, where the shell takes a
+	// while to start the grandchild.
+	prog := stub(t, `sleep 6; sleep 60 & echo $! > `+pidFile+`; wait`)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var cutAt time.Time
+	started := make(chan bool, 1)
+	go func() {
+		// Past the child's own 60s there is no grandchild left to wait for.
+		deadline := time.Now().Add(45 * time.Second)
+		for !recorded(pidFile) && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
+		ok := recorded(pidFile)
+		cutAt = time.Now()
+		cancel()
+		started <- ok
+	}()
+	_, err := Ask(ctx, prog, "", 2*time.Minute)
+	returned := time.Now()
+	if !<-started {
+		t.Fatalf("the grandchild was never started, so nothing was tested; Ask returned %v", err)
+	}
+	var re *ReadError
+	if !errors.As(err, &re) || re.Reason != ReasonTimedOut {
+		t.Fatalf("err = %v, want a ReadError with reason %q", err, ReasonTimedOut)
+	}
+	// Under the grandchild's 60s, so a missed kill cannot pass by it ending on
+	// its own.
+	if d := returned.Sub(cutAt); d > 15*time.Second {
+		t.Errorf("returned %v after the cut", d)
+	}
 	assertGone(t, pidFile)
+}
+
+// recorded reports that the stub has written its grandchild's pid.
+func recorded(pidFile string) bool {
+	b, err := os.ReadFile(pidFile)
+	return err == nil && strings.HasSuffix(string(b), "\n")
 }
 
 // The child answers, leaves a grandchild holding the pipe, and exits 0. Ask
@@ -196,7 +247,11 @@ func assertGone(t *testing.T, pidFile string) {
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Errorf("the child recorded in %s is still running or was never started", pidFile)
+			if err != nil {
+				t.Errorf("no grandchild was recorded in %s: it was never started", pidFile)
+			} else {
+				t.Errorf("the grandchild %q recorded in %s is still running", strings.TrimSpace(string(b)), pidFile)
+			}
 			return
 		}
 		time.Sleep(50 * time.Millisecond)
