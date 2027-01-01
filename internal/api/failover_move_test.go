@@ -219,6 +219,9 @@ func TestAMoveRecordSurvivesARestartAndAStoreWithoutTheBucketOpens(t *testing.T)
 		t.Fatal(err)
 	}
 	s := open()
+	if err := s.PutFailover(&Failover{Workspace: "demo", Name: "p", Team: "alpha", Accounts: []string{"one", "two"}}); err != nil {
+		t.Fatal(err)
+	}
 	if err := s.PutFailoverMove(&FailoverMove{Workspace: "demo", Policy: "p", From: "one", To: "two", State: FailoverMoveRunning, StartedAt: time.Now().UTC(), ResetAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}

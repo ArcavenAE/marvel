@@ -24,6 +24,13 @@ const (
 	FailoverMoveFault   = "fault"
 )
 
+// Move directions. A failover goes away from the primary, onward moves
+// included; a failback goes to it.
+const (
+	FailoverDirectionFailover = "failover"
+	FailoverDirectionFailback = "failback"
+)
+
 // failoverConfigHome is the env key that says which login a seat is on.
 const failoverConfigHome = "CLAUDE_CONFIG_DIR"
 
@@ -31,8 +38,14 @@ const failoverConfigHome = "CLAUDE_CONFIG_DIR"
 // has one record per start time, and records are kept: the cooldown and the
 // window count are read from them.
 type FailoverMove struct {
-	Workspace string    `json:"workspace"`
-	Policy    string    `json:"policy"`
+	Workspace string `json:"workspace"`
+	Policy    string `json:"policy"`
+	// Team and Roles are what the move covers, no role meaning the whole
+	// team. Direction is which way it went. All three are set when the record
+	// is first written, from the policy stored then, and do not follow it.
+	Team      string    `json:"team"`
+	Roles     []string  `json:"roles,omitempty"`
+	Direction string    `json:"direction"`
 	From      string    `json:"from"`
 	To        string    `json:"to"`
 	State     string    `json:"state"`
@@ -79,28 +92,88 @@ func (s *Store) unknownLocked(p Failover) error {
 	return nil
 }
 
-// blockLocked is why the policy's records stop a move, or nil. except is the
-// key of a record being replaced.
+// blocks reports whether the record bears on the policy: it wrote it, or it
+// covers a role the policy covers.
+func (m FailoverMove) blocks(p Failover) bool {
+	if m.of(p) {
+		return true
+	}
+	if m.Workspace != p.Workspace || m.Team != p.Team {
+		return false
+	}
+	return len(m.Roles) == 0 || len(p.Roles) == 0 || slices.ContainsFunc(p.Roles, func(r string) bool {
+		return slices.Contains(m.Roles, r)
+	})
+}
+
+// blockLocked is why the records stop a move of the policy, or nil. except is
+// the key of a record being replaced.
 func (s *Store) blockLocked(p Failover, except string) error {
 	for key, m := range s.failoverMoves {
-		if key == except || !m.of(p) || !m.open() {
+		if key == except || !m.blocks(p) || !m.open() {
 			continue
 		}
+		var err error
 		switch m.State {
 		case FailoverMoveRunning:
-			return fmt.Errorf("a move to %s is running", m.To)
+			err = fmt.Errorf("a move to %s is running", m.To)
 		case FailoverMoveFault:
-			return fmt.Errorf("the move to %s ended in a fault; run marvel failover clear after looking", m.To)
+			err = fmt.Errorf("the move to %s ended in a fault; run marvel failover clear after looking", m.To)
 		default:
-			return m.unknownError()
+			err = m.unknownError()
 		}
+		if !m.of(p) {
+			err = fmt.Errorf("policy %s over the same roles: %w", m.Policy, err)
+		}
+		return err
 	}
 	return nil
 }
 
+// check is what a record must hold for marvel to keep or to read it. Any state
+// passes, and so does an account or a role that no longer exists.
+func (m FailoverMove) check() error {
+	for name, v := range map[string]string{"workspace": m.Workspace, "policy": m.Policy, "team": m.Team, "from": m.From, "to": m.To, "state": m.State} {
+		if v == "" {
+			return fmt.Errorf("no %s", name)
+		}
+	}
+	switch {
+	case m.StartedAt.IsZero():
+		return fmt.Errorf("no start time")
+	case m.Direction != FailoverDirectionFailover && m.Direction != FailoverDirectionFailback:
+		return fmt.Errorf("direction %q", m.Direction)
+	case m.Direction == FailoverDirectionFailover && m.ResetAt.IsZero():
+		return fmt.Errorf("a failover with no reset time, which the window count needs")
+	}
+	return nil
+}
+
+// fillLocked sets what a record covers and which way it went: from the record
+// it replaces, else from the policy stored now.
+func (s *Store) fillLocked(m *FailoverMove) {
+	if prev, ok := s.failoverMoves[m.Key()]; ok {
+		m.Team, m.Roles, m.Direction = prev.Team, slices.Clone(prev.Roles), prev.Direction
+		return
+	}
+	p, ok := s.failovers[m.Workspace+"/"+m.Policy]
+	if !ok {
+		return
+	}
+	if m.Team == "" {
+		m.Team, m.Roles = p.Team, slices.Clone(p.Roles)
+	}
+	if m.Direction == "" {
+		m.Direction = FailoverDirectionFailover
+		if len(p.Accounts) > 0 && m.To == p.Accounts[0] {
+			m.Direction = FailoverDirectionFailback
+		}
+	}
+}
+
 // PutFailoverMove stores a move record, replacing the one with its policy and
-// start time. A running move is refused while another record of the policy is
-// running or faulted.
+// start time. A running move is refused while another record over the same
+// roles is running or faulted.
 func (s *Store) PutFailoverMove(m *FailoverMove) error {
 	switch m.State {
 	case FailoverMoveRunning, FailoverMoveDone, FailoverMoveStopped, FailoverMoveFault:
@@ -110,8 +183,13 @@ func (s *Store) PutFailoverMove(m *FailoverMove) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c := *m
+	c.Roles = slices.Clone(m.Roles)
+	s.fillLocked(&c)
+	if err := c.check(); err != nil {
+		return fmt.Errorf("failover move: %w", err)
+	}
 	if c.State == FailoverMoveRunning {
-		if err := s.blockLocked(Failover{Workspace: c.Workspace, Name: c.Policy}, c.Key()); err != nil {
+		if err := s.blockLocked(Failover{Workspace: c.Workspace, Name: c.Policy, Team: c.Team, Roles: c.Roles}, c.Key()); err != nil {
 			return fmt.Errorf("failover move: %w", err)
 		}
 	}
@@ -163,20 +241,22 @@ func (s *Store) EndFailoverFault(workspace, policy string) (bool, error) {
 // moveStateLocked adds what the policy's move records say to its state.
 func (s *Store) moveStateLocked(p Failover, st *FailoverState, now time.Time) {
 	for _, m := range s.failoverMoves {
-		if !m.of(p) {
-			continue
-		}
-		if m.StartedAt.After(st.LastMoveAt) {
-			st.LastMoveAt = m.StartedAt
-		}
-		if len(p.Accounts) > 0 && m.From == p.Accounts[0] && m.ResetAt.After(now) {
-			st.MovesInWindow++
+		// The cooldown and the window count are the policy's own history. An
+		// open record bears on every policy over its roles.
+		if m.of(p) {
+			if m.StartedAt.After(st.LastMoveAt) {
+				st.LastMoveAt = m.StartedAt
+			}
+			if m.Direction == FailoverDirectionFailover && m.ResetAt.After(now) {
+				st.MovesInWindow++
+			}
 		}
 		switch {
+		case !m.blocks(p):
 		case m.State == FailoverMoveRunning:
 			st.Busy = true
 		case m.open():
-			st.Fault = fmt.Sprintf("the move from %s to %s is not finished", m.From, m.To)
+			st.Fault = fmt.Sprintf("the move of policy %s from %s to %s is not finished", m.Policy, m.From, m.To)
 			if st.TargetFault == nil {
 				st.TargetFault = map[string]bool{}
 			}
@@ -203,8 +283,10 @@ func switchRefusal(p Failover, from, to string) error {
 	return nil
 }
 
-// FailoverMoveRefusal is why a move of the policy's scope from one account to
-// another may not start, or nil. The stored policy is always judged. The one
+// FailoverMoveRefusal is the standing refusal of a move of the policy's scope
+// from one account to another, or nil. Nil does not admit a move: a current
+// decision from the evaluator (cooldown, window count, readings, direction) is
+// needed as well. The stored policy is always judged. The one
 // handed in must pass the same switches, and may narrow the scope and never
 // widen it.
 func (s *Store) FailoverMoveRefusal(p Failover, from, to string) error {
@@ -229,9 +311,6 @@ func (s *Store) FailoverMoveRefusal(p Failover, from, to string) error {
 	}
 	if _, held := s.failoverHolds[FailoverHold{Kind: FailoverHoldAccount, Name: to}.Key()]; held {
 		return refuse(fmt.Errorf("account %s is held", to))
-	}
-	if err := s.blockLocked(p, ""); err != nil {
-		return refuse(err)
 	}
 	var target Account
 	for _, name := range []string{from, to} {
@@ -266,6 +345,9 @@ func (s *Store) FailoverMoveRefusal(p Failover, from, to string) error {
 		for _, r := range team.Roles {
 			roles = append(roles, r.Name)
 		}
+	}
+	if err := s.blockLocked(Failover{Workspace: p.Workspace, Name: p.Name, Team: stored.Team, Roles: roles}, ""); err != nil {
+		return refuse(err)
 	}
 	var override *FailoverOverride
 	if o, ok := s.failoverOverrides[p.Key()]; ok {
@@ -323,13 +405,20 @@ func configHomeSpelling(dir string) string {
 	return filepath.Clean(dir)
 }
 
-// loadFailoverMoves reads the move records. A record that does not read stops
+// loadFailoverMoves reads the move records. A record that does not read, or
+// fails its check, stops
 // the open: a move must never start over a record marvel cannot read.
 func (s *Store) loadFailoverMoves(tx *bolt.Tx) error {
 	return tx.Bucket(bucketFailoverMoves).ForEach(func(k, v []byte) error {
 		var m FailoverMove
 		if err := json.Unmarshal(v, &m); err != nil {
 			return fmt.Errorf("unmarshal failover move %s: %w", k, err)
+		}
+		if err := m.check(); err != nil {
+			return fmt.Errorf("failover move %s: %w", k, err)
+		}
+		if m.Key() != string(k) {
+			return fmt.Errorf("failover move %s: the record says %s", k, m.Key())
 		}
 		s.failoverMoves[string(k)] = &m
 		return nil

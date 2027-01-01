@@ -3,7 +3,6 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -143,7 +142,7 @@ func (d *Daemon) handleFailoverClear(params json.RawMessage) daemonrpc.Response 
 	}
 	// Read before the override goes. Removed first, ended second: a daemon
 	// stopped between the two leaves the fault, which blocks.
-	where := d.failoverSeats(ws, name)
+	declared := d.failoverDeclared(ws, name)
 	was, err := d.store.ClearFailoverOverride(ws, name)
 	if err != nil {
 		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: %v", err)}
@@ -162,27 +161,22 @@ func (d *Daemon) handleFailoverClear(params json.RawMessage) daemonrpc.Response 
 	if len(did) == 0 {
 		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s has no override or fault", ws, name)}
 	}
-	return respond(map[string]string{"state": fmt.Sprintf("policy %s/%s %s%s", ws, name, strings.Join(did, ", "), where)})
+	return respond(map[string]string{"state": fmt.Sprintf("policy %s/%s %s%s", ws, name, strings.Join(did, ", "), declared)})
 }
 
-// failoverSeats says which account each live seat of an overridden policy is
-// on, by the override, or "" with no override.
-func (d *Daemon) failoverSeats(ws, name string) string {
-	var out strings.Builder
+// failoverDeclared says what the policy's override declared, for the reply to
+// the clear that removes it, or "" with none. It looks no seat up and says no
+// account for one.
+func (d *Daemon) failoverDeclared(ws, name string) string {
 	for _, o := range d.store.ListFailoverOverrides() {
 		if o.Workspace != ws || o.Policy != name {
 			continue
 		}
-		for _, sess := range d.store.ListSessions() {
-			if sess.Workspace != ws || sess.Team != o.Team || !sess.State.CountsAsAlive() {
-				continue
-			}
-			if len(o.Roles) == 0 || slices.Contains(o.Roles, sess.Role) {
-				fmt.Fprintf(&out, "; seat %s is on %s by the override and returns to %s at its next start", sess.Name, o.To, o.From)
-			} else {
-				fmt.Fprintf(&out, "; seat %s is on %s", sess.Name, o.From)
-			}
+		roles := "every role"
+		if len(o.Roles) > 0 {
+			roles = "roles " + strings.Join(o.Roles, ", ")
 		}
+		return fmt.Sprintf("; the removed override put %s of team %s on %s in place of %s; a seat's next start uses the configuration in force then", roles, o.Team, o.To, o.From)
 	}
-	return out.String()
+	return ""
 }
