@@ -1,10 +1,13 @@
 package toolchain
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -25,19 +28,50 @@ case "$1 $2" in
   echo 1 > "$FAKE_STATE" ;;
 "shift "*) [[ "$FAKE_MODE" == shift-noop ]] || echo 2 > "$FAKE_STATE" ;;
 "get sessions")
+  # No daemon, no answer.
+  [[ "$FAKE_MODE" == daemon-dies ]] && exit 1
   g=$(cat "$FAKE_STATE" 2>/dev/null) || { echo '[]'; exit 0; }
+  echo x >> "$FAKE_STATE.polls"
   state=running; [[ "$FAKE_MODE" == never-runs ]] && state=pending
-  one="{\"Workspace\":\"demo\",\"Team\":\"squad\",\"Generation\":$g,\"State\":\"$state\"}"
-  if [[ "$FAKE_MODE" == one-session ]]; then echo "[$one]"; else echo "[$one,$one]"; fi ;;
+  [[ "$FAKE_MODE" == shift-leaves-pending && $g == 2 ]] && state=pending
+  # slow-start answers running only from the fourth look on.
+  [[ "$FAKE_MODE" == slow-start ]] && (($(wc -l < "$FAKE_STATE.polls") < 4)) && state=pending
+  ws=demo; [[ "$FAKE_MODE" == another-workspace ]] && ws=other
+  s() { echo "{\"Workspace\":\"$ws\",\"Team\":\"squad\",\"Generation\":$1,\"State\":\"$state\"}"; }
+  case "$FAKE_MODE" in
+  one-session) echo "[$(s $g)]" ;;
+  shift-keeps-old) if [[ $g == 2 ]]; then echo "[$(s 1),$(s 2),$(s 2)]"; else echo "[$(s $g),$(s $g)]"; fi ;;
+  *) echo "[$(s $g),$(s $g)]" ;;
+  esac ;;
 "stop --teardown") [[ "$FAKE_MODE" == stop-fails ]] && exit 1
   [[ "$FAKE_MODE" == daemon-stays ]] || : > "$FAKE_STATE.stop" ;;
 *) exit 2 ;;
 esac
 `
 
+// daemonGone reports whether the fake daemon the last run started has exited.
+func daemonGone(t *testing.T, state string) bool {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(state, "gen.daemon"))
+	if err != nil {
+		return true
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatalf("daemon pid %q: %v", raw, err)
+	}
+	return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+}
+
 // runQuickstart runs the script against the fake and returns whether it passed,
 // its output and the calls it made.
 func runQuickstart(t *testing.T, mode string) (bool, string, []string) {
+	t.Helper()
+	passed, out, calls, _ := runQuickstartIn(t, mode)
+	return passed, out, calls
+}
+
+func runQuickstartIn(t *testing.T, mode string) (bool, string, []string, string) {
 	t.Helper()
 	bin, state := t.TempDir(), t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "marvel"), []byte(fakeMarvel), 0o755); err != nil {
@@ -55,7 +89,7 @@ func runQuickstart(t *testing.T, mode string) (bool, string, []string) {
 	}
 	out, err := cmd.CombinedOutput()
 	calls, _ := os.ReadFile(log)
-	return err == nil, string(out), strings.Split(strings.TrimSpace(string(calls)), "\n")
+	return err == nil, string(out), strings.Split(strings.TrimSpace(string(calls)), "\n"), state
 }
 
 // readmeQuickstart returns the marvel commands of the README's Quick Start
@@ -118,14 +152,30 @@ func TestQuickstartFailsWhenAStepDoesNothing(t *testing.T) {
 		"shift-noop":   "after the shift",
 		"stop-fails":   "marvel stop",
 		"daemon-stays": "still running",
+		// Another workspace's sessions are not the demo's.
+		"another-workspace":    "2 running sessions",
+		"shift-leaves-pending": "after the shift",
+		"shift-keeps-old":      "after the shift",
 	} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
-			passed, out, _ := runQuickstart(t, mode)
+			passed, out, _, state := runQuickstartIn(t, mode)
+			// A failed run leaves no daemon behind.
+			if !daemonGone(t, state) {
+				t.Errorf("the daemon the script started is still running\n%s", out)
+			}
 			if passed || !strings.Contains(out, "quickstart-smoke:") || !strings.Contains(out, want) {
 				t.Errorf("passed = %v; want a failure naming %q\n%s", passed, want, out)
 			}
 		})
+	}
+}
+
+// A session that takes a while to start is waited for, not judged at once.
+func TestQuickstartWaitsForSlowSessions(t *testing.T) {
+	t.Parallel()
+	if passed, out, _ := runQuickstart(t, "slow-start"); !passed {
+		t.Errorf("the script did not wait for the sessions\n%s", out)
 	}
 }
 
@@ -144,25 +194,39 @@ func TestQuickstartWorkflowRunsTheSnapshot(t *testing.T) {
 	if err := yaml.Unmarshal(raw, &wf); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := wf.On["pull_request"]; !ok {
-		t.Error("quickstart.yml does not run on a pull request")
+	// No paths or branches filter: every pull request runs it.
+	if filter, ok := wf.On["pull_request"]; !ok || filter != nil {
+		t.Errorf("pull_request = %v (present %v); want it present with no filter", filter, ok)
 	}
 	job, ok := wf.Jobs["quickstart"]
 	if !ok {
 		t.Fatal("quickstart.yml has no quickstart job")
 	}
-	if job["if"] != nil || job["continue-on-error"] != nil {
-		t.Errorf("the job has if = %v, continue-on-error = %v; want neither", job["if"], job["continue-on-error"])
+	for _, key := range []string{"if", "needs", "continue-on-error"} {
+		if job[key] != nil {
+			t.Errorf("the job has %s = %v; want none", key, job[key])
+		}
 	}
 	var built, ran bool
 	steps, _ := job["steps"].([]any)
 	for _, each := range steps {
 		step, _ := each.(map[string]any)
+		if step["if"] != nil || step["continue-on-error"] != nil {
+			t.Errorf("step %v has an if or continue-on-error", step["name"])
+		}
 		with, _ := step["with"].(map[string]any)
 		built = built || with["args"] == "release --snapshot --clean"
 		run, _ := step["run"].(string)
-		if strings.Contains(run, "scripts/"+quickstartScript) {
-			ran = built && step["if"] == nil && step["continue-on-error"] == nil && !strings.Contains(run, "|| ")
+		if strings.Contains(run, quickstartScript) {
+			// The whole step: what the snapshot built is what is run.
+			const want = `set -euo pipefail
+mkdir -p "$RUNNER_TEMP/snapshot"
+tar xzf dist/marvel_*_linux_amd64.tar.gz -C "$RUNNER_TEMP/snapshot"
+scripts/quickstart-smoke.sh "$RUNNER_TEMP/snapshot"`
+			if strings.TrimSpace(run) != want {
+				t.Errorf("the script's step runs\n%s\nwant\n%s", run, want)
+			}
+			ran = built
 		}
 	}
 	if !built || !ran {
