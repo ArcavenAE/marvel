@@ -498,8 +498,9 @@ func (s *Store) refusalLocked(p Failover, from, to string) error {
 		}
 		// A definition's env reaches a seat and not the role's runtime env, so
 		// the home a live seat recorded is judged too. A role with no live
-		// seat, or a seat that recorded no home, shows nothing here, and a
-		// target with no declared home is never matched.
+		// seat, or a seat that recorded no home, shows nothing here. The home
+		// judged is the target's, or the role's own where the target declares
+		// none; an empty one is never matched.
 		if seat := s.seatOnHomeLocked(p.Workspace, p.Team, name, configHomeSpelling(next)); seat != "" {
 			return refuse(fmt.Errorf("account %s changes nothing for role %s: seat %s is already on that login; if the role's own setting does not name it, run marvel shift %s/%s --role %s and try again", to, name, seat, p.Workspace, p.Team, name))
 		}

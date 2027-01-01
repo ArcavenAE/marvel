@@ -159,6 +159,7 @@ func TestAStartStoresOnlyWhatItJudged(t *testing.T) {
 			m.Team, m.Direction = "alpha", FailoverDirectionFailover
 		},
 		"a finished state": func(_ *Failover, m *FailoverMove) { m.State = FailoverMoveDone },
+		"another team":     func(_ *Failover, m *FailoverMove) { m.Team = "beta" },
 		"another role": func(p *Failover, m *FailoverMove) {
 			p.Roles = []string{"builder"}
 			m.Team, m.Roles = "alpha", []string{"helper"}
@@ -183,7 +184,7 @@ func TestAStartStoresOnlyWhatItJudged(t *testing.T) {
 				return
 			}
 			if len(got) != 1 || got[0].Workspace != "demo" || got[0].Policy != "p" || got[0].State != FailoverMoveRunning ||
-				!slices.Equal(got[0].Roles, p.Roles) {
+				got[0].Team != p.Team || !slices.Equal(got[0].Roles, p.Roles) {
 				t.Errorf("stored %+v, want one running record of demo/p over builder", got)
 			}
 		})
