@@ -115,7 +115,12 @@ border = "sha256:%s"
 // role "plain" that does not, and returns a manager reading host.
 func libManager(t *testing.T, host *libHost, pin string) *Manager {
 	t.Helper()
-	mgr := NewManager(api.NewStore(), fake.New())
+	return libManagerOn(t, api.NewStore(), host, pin)
+}
+
+func libManagerOn(t *testing.T, store *api.Store, host *libHost, pin string) *Manager {
+	t.Helper()
+	mgr := NewManager(store, fake.New())
 	mgr.ProjectionDir = t.TempDir()
 	mgr.Events = events.NewRing(32)
 	mgr.Libraries = host
@@ -309,8 +314,9 @@ func TestLibraryCheckDoesNotBlockTheCaller(t *testing.T) {
 	}
 }
 
-// A refusal stands for a minute, then the libraries are read again.
-func TestRefusedRoleIsCheckedAgainAfterAMinute(t *testing.T) {
+// A refusal that waiting cannot mend is held: a later minute does not start the
+// role, even once the cause is gone.
+func TestARefusedRoleIsHeld(t *testing.T) {
 	host, _ := newHost(t, "ratified")
 	listed := host.accepted
 	host.accepted = nil
@@ -319,10 +325,8 @@ func TestRefusedRoleIsCheckedAgainAfterAMinute(t *testing.T) {
 	mgr.Clock = func() time.Time { return now }
 	wantRefused(t, settled(t, mgr), "accepted list")
 	host.accepted = listed
-	now = now.Add(30 * time.Second)
+	now = now.Add(10 * time.Minute)
 	wantRefused(t, settled(t, mgr), "accepted list")
-	now = now.Add(31 * time.Second)
-	mustStart(t, settled(t, mgr))
 }
 
 type countingHost struct {
@@ -388,10 +392,11 @@ func TestRefusalIsReportedOnceUntilItChanges(t *testing.T) {
 	if got := count(); got != 1 {
 		t.Fatalf("events for one standing refusal over an hour = %d, want 1", got)
 	}
+	// The role is held: a fixed list does not start it, and says nothing new.
 	host.accepted = listed
-	mustStart(t, settled(t, mgr))
+	wantRefused(t, settled(t, mgr), "accepted list")
 	if got := count(); got != 1 {
-		t.Fatalf("refusal events after the role started = %d, want still 1", got)
+		t.Fatalf("refusal events after the list was fixed = %d, want still 1", got)
 	}
 }
 
@@ -425,14 +430,9 @@ func TestCheckThatDoesNotEndIsReported(t *testing.T) {
 	if got := count(); got != 1 {
 		t.Fatalf("events for a check that does not end = %d, want 1", got)
 	}
+	// The answer comes past the limit, so it does not start the role.
 	release()
-	deadline := time.Now().Add(5 * time.Second)
-	err := start(mgr, "builder")
-	for err != nil && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-		err = start(mgr, "builder")
-	}
-	mustStart(t, err)
+	wantRefused(t, verdict(t, mgr), "did not finish within 1m")
 }
 
 // A role that is removed or scaled to zero keeps no library refusal.

@@ -91,6 +91,12 @@ type Manager struct {
 	// libraryMu guards libraryChecks, one check state per role.
 	libraryMu     sync.Mutex
 	libraryChecks map[string]*libraryCheck
+	// libraryStale counts a role's out-of-date checks that are still running.
+	libraryStale map[string]int
+	// libraryEpoch counts, per role, the times its check was put out of date.
+	libraryEpoch map[string]int
+	// holdReported is each held role's last reported refusal, under refusedMu.
+	holdReported map[string]string
 
 	// roleReader replaces the store read that answers which role a session is
 	// and whether it names a sandbox profile; nil means the store. A seam for
@@ -1587,9 +1593,13 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	if pass != nil {
 		// Whatever fails from here on stands for a while, so a start that
 		// cannot work is not checked and tried again on every pass.
+		pass.otherRuntime = !ownRuntime(sess.Runtime, pass.role.Runtime)
 		defer func() {
-			if err != nil {
+			switch {
+			case err != nil:
 				m.holdVerdict(sess, pass, err)
+			case !pass.otherRuntime:
+				m.launchedFromPass(sess, pass)
 			}
 		}()
 		if sess.Runtime.Command == "" {
@@ -1615,7 +1625,7 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	var definition *definitionPlan
 	if pass != nil {
 		if definition, err = m.planDefinition(sess, pass, inContainer); err != nil {
-			return m.refuseLibrary(sess, err.Error())
+			return m.refusePass(sess, pass, err.Error(), localFault(err))
 		}
 	}
 	sess.State = api.SessionPending
@@ -1660,7 +1670,7 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		if err := m.writeLaunchFiles(sess, definition); err != nil {
 			_ = m.store.DeleteSession(sess.Key())
 			m.teardownViews(sess.Key())
-			return m.refuseLibrary(sess, err.Error())
+			return m.refusePass(sess, pass, err.Error(), true)
 		}
 	}
 	plan := m.planLaunch(sess, definition.launch())
@@ -1694,7 +1704,7 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		if why == "" {
 			why = "the launch could not be prepared from the definition"
 		}
-		return m.refuseLibrary(sess, why)
+		return m.refusePass(sess, pass, why, plan.definitionMend)
 	}
 
 	// Layer A: write the per-session backend overlay for a role that declared a
@@ -1818,7 +1828,7 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	lastErr := m.confirmLibraries(sess, pass)
 	if lastErr == nil && definition != nil {
 		if serr := m.recordLaunch(sess, pass, definition); serr != nil {
-			lastErr = m.refuseLibrary(sess, serr.Error())
+			lastErr = m.refusePass(sess, pass, serr.Error(), true)
 		}
 	}
 	// Looked at last, after the gate, the lock and the spawn log: the age
@@ -2226,6 +2236,7 @@ type launchPlan struct {
 	// the role's definition; definitionFail says why one did not.
 	definitionApplied bool
 	definitionFail    string
+	definitionMend    bool
 	command           string
 	env               map[string]string
 	stream            *runtime.StreamSource
@@ -2745,7 +2756,7 @@ func (m *Manager) planLaunchBase(sess *api.Session, definition *runtime.Definiti
 		if definition != nil {
 			// The direct command would start the seat without its text.
 			discardSink(fifo)
-			return launchPlan{definitionFail: err.Error()}
+			return launchPlan{definitionFail: err.Error(), definitionMend: localFault(err)}
 		}
 		log.Printf("adapter %s prepare failed for %s, falling back: %v", adapter.Name(), sess.Key(), err)
 		discardSink(fifo)
@@ -3901,11 +3912,12 @@ func (m *Manager) ClearPlacementRefusal(workspace, team, role string) {
 	delete(m.refused, key+privateDirRefusalSuffix)
 	delete(m.refused, key+libraryRefusalSuffix)
 	m.refusedMu.Unlock()
-	// A check still running keeps its entry, so a role has one check at a
-	// time however often its refusals are cleared.
+	// A hold is not a refusal of this tick: ReleaseLibraryHold drops it. A check
+	// still running keeps its entry, so a role has one check at a time however
+	// often its refusals are cleared, and so does a run of timeouts.
 	m.libraryMu.Lock()
 	defer m.libraryMu.Unlock()
-	if c := m.libraryChecks[key]; c != nil && !c.running {
+	if c := m.libraryChecks[key]; c != nil && !c.running && c.firstFail.IsZero() {
 		delete(m.libraryChecks, key)
 	}
 }

@@ -693,6 +693,28 @@ func (c *Controller) reconcileOnceLocked() []string {
 	return c.prunedThisTick
 }
 
+// releaseLibraryHold drops the hold of a role that no longer wants a seat. A
+// failed delete is logged and tried again on a later pass.
+func (c *Controller) releaseLibraryHold(workspace, team, role string) {
+	if _, err := c.sessMgr.ReleaseLibraryHold(workspace, team, role); err != nil {
+		log.Printf("warning: %v", err)
+	}
+}
+
+func roleIn(teams []api.Team, workspace, team, role string) *api.Role {
+	for i := range teams {
+		if teams[i].Workspace != workspace || teams[i].Name != team {
+			continue
+		}
+		for j := range teams[i].Roles {
+			if teams[i].Roles[j].Name == role {
+				return &teams[i].Roles[j]
+			}
+		}
+	}
+	return nil
+}
+
 // dropStaleRefusals clears the standing placement refusal of a role whose team
 // or role no longer exists. A role that still exists is cleared by
 // applyRolePlan when it stops wanting a spawn.
@@ -714,6 +736,22 @@ func (c *Controller) dropStaleRefusals(teams []api.Team) {
 		}
 		if !found {
 			c.sessMgr.ClearPlacementRefusal(r.Workspace, r.Team, r.Role)
+		}
+	}
+	// A hold outlives a restart, when no refusal is standing yet, and a check
+	// can be running for a role that reports nothing. So the roles that are
+	// gone, or name no definition now, are found from the manager's records.
+	for _, key := range c.sessMgr.LibraryRoles() {
+		parts := strings.Split(key, "/")
+		if len(parts) != 3 {
+			continue
+		}
+		role := roleIn(teams, parts[0], parts[1], parts[2])
+		_, held := c.store.LibraryHold(key)
+		// A run is never held.
+		run := role != nil && (role.Schedule != nil || role.Runtime.Mode == api.RuntimeModeHeadless)
+		if role == nil || role.Definition == "" || (run && held) {
+			c.releaseLibraryHold(parts[0], parts[1], parts[2])
 		}
 	}
 }
@@ -1661,6 +1699,9 @@ func (c *Controller) applyRolePlan(t *api.Team, role *api.Role, plan RolePlan) {
 		// library verdict.
 		if !c.awaitsRestart(t, role) {
 			c.sessMgr.ClearPlacementRefusal(t.Workspace, t.Name, plan.Role)
+		}
+		if role.Replicas == 0 {
+			c.releaseLibraryHold(t.Workspace, t.Name, plan.Role)
 		}
 		c.dropCrashPending(t, plan.Role, plan.Generation)
 	}

@@ -48,6 +48,9 @@ type Store struct {
 	failoverOverrides map[string]*FailoverOverride
 	failoverHolds     map[string]*FailoverHold
 	codexHomes        map[string]*CodexHome
+	libraryHolds      map[string]LibraryHold
+	// LibraryHoldDeleteFault, set by a test, fails DeleteLibraryHold.
+	LibraryHoldDeleteFault func() error
 	// afterFailoverCheck is a test seam: called between the source check and the
 	// policy writes of an apply, so a test can show what stands between them.
 	afterFailoverCheck func()
@@ -164,6 +167,7 @@ func NewStore() *Store {
 		failoverOverrides: make(map[string]*FailoverOverride),
 		failoverHolds:     make(map[string]*FailoverHold),
 		codexHomes:        make(map[string]*CodexHome),
+		libraryHolds:      make(map[string]LibraryHold),
 		credentials:       make(map[string]*Credential),
 
 		scheduleStatus: make(map[string]*ScheduleStatus),

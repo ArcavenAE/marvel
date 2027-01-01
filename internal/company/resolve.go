@@ -1,10 +1,13 @@
 package company
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // readLink is how Resolve reads current, so a test can count the reads.
@@ -43,6 +46,8 @@ type Library struct {
 type holder struct {
 	root     string
 	versions map[string]bool
+	// unread is the first read that failed in this root, or nil.
+	unread error
 }
 
 // Resolve finds the pinned library in the roots and resolves its version
@@ -59,35 +64,56 @@ func Resolve(env Env, pin Pin) (Library, error) {
 		return Library{}, fmt.Errorf("read company roots: %w", err)
 	}
 	var holders []holder
+	// failed is the first root that could not be read. It matters only when no
+	// root holds the pin.
+	var failed error
 	if validName(pin.Name) {
 		for _, root := range roots {
-			if vs := listVersions(filepath.Join(root, pin.Name)); len(vs) > 0 {
-				holders = append(holders, holder{root: root, versions: vs})
+			vs, err := readVersions(filepath.Join(root, pin.Name))
+			if err != nil && failed == nil {
+				failed = err
+			}
+			if len(vs) > 0 {
+				holders = append(holders, holder{root: root, versions: vs, unread: err})
 			}
 		}
 	}
 	switch {
 	case len(holders) > 1:
 		return Library{}, refuse("13", pin.Name, holders[0].root, holders[1].root)
+	case len(holders) == 0 && failed != nil:
+		return Library{}, fmt.Errorf("read the company roots for %s: %w", pin.Name, failed)
 	case len(holders) == 0:
 		return Library{}, absent(pin, roots)
 	}
 	h := holders[0]
+	// notHeld answers for a version the root was not seen to hold: with a read
+	// that failed there it may be the one not read, so it is the read error.
+	notHeld := func(refusal error) error {
+		if h.unread != nil {
+			return fmt.Errorf("read the company roots for %s: %w", pin.Name, h.unread)
+		}
+		return refusal
+	}
 	version := pin.Version
 	if version == "" {
 		target, err := readLink(filepath.Join(h.root, pin.Name, "current"))
-		if err != nil {
+		switch {
+		// EINVAL is a current that is not a link, which no wait mends.
+		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.EINVAL):
 			return Library{}, refuse("N9b", pin.Team, pin.Key, pin.Name, h.root)
+		case err != nil:
+			return Library{}, fmt.Errorf("read current of %s: %w", pin.Name, err)
 		}
 		if !singleElement(target) {
 			return Library{}, refuse("N10", pin.Name, h.root, pin.Name)
 		}
 		if !h.versions[target] {
-			return Library{}, refuse("N9a", pin.Team, pin.Key, pin.Name, target)
+			return Library{}, notHeld(refuse("N9a", pin.Team, pin.Key, pin.Name, target))
 		}
 		version = target
 	} else if !h.versions[version] {
-		return Library{}, absent(pin, roots)
+		return Library{}, notHeld(absent(pin, roots))
 	}
 	dir := filepath.Join(h.root, pin.Name, version)
 	data, err := os.ReadFile(filepath.Join(dir, "company.toml"))
@@ -127,29 +153,46 @@ func singleElement(s string) bool {
 
 // Versions lists the versions of one library that a start reads in nameDir,
 // the folder a root holds under the library's name.
-func Versions(nameDir string) map[string]bool { return listVersions(nameDir) }
+func Versions(nameDir string) map[string]bool {
+	// A folder that cannot be read lists nothing.
+	versions, _ := readVersions(nameDir)
+	return versions
+}
 
-// listVersions lists the version directories of one name under a root. The name
+// readVersions lists the version directories of one name under a root. The name
 // directory must itself be a real directory. A version is a real directory, not
-// a dot name and not current, that holds a regular file company.toml.
-func listVersions(nameDir string) map[string]bool {
-	if fi, err := os.Lstat(nameDir); err != nil || !fi.IsDir() {
-		return nil
+// a dot name and not current, that holds a regular file company.toml. What is
+// not there is not held. A version that cannot be read is skipped, and the
+// first such failure comes back beside the versions that were read.
+func readVersions(nameDir string) (map[string]bool, error) {
+	fi, err := os.Lstat(nameDir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case !fi.IsDir():
+		return nil, nil
 	}
 	entries, err := os.ReadDir(nameDir)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	out := map[string]bool{}
+	var unread error
 	for _, e := range entries {
 		n := e.Name()
 		if strings.HasPrefix(n, ".") || n == "current" || !e.IsDir() {
 			continue
 		}
-		if fi, err := os.Lstat(filepath.Join(nameDir, n, "company.toml")); err != nil || !fi.Mode().IsRegular() {
+		fi, err := os.Lstat(filepath.Join(nameDir, n, "company.toml"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && unread == nil {
+			unread = err
+		}
+		if err != nil || !fi.Mode().IsRegular() {
 			continue
 		}
 		out[n] = true
 	}
-	return out
+	return out, unread
 }

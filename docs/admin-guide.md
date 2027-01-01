@@ -688,7 +688,7 @@ workspace manifest.
 
 ### Libraries a role may use
 
-A role may name a `definition` from a library the team pins with `company` (and optionally `recipes`). marvel checks the library against the accepted list under `companies` in the client config and starts the role from the checked text and recipe, on the claude adapter. A refusal shows in `marvel describe` and `marvel events`. A refusal for a library that is not on the accepted list names its name, version and hash.
+A role may name a `definition` from a library the team pins with `company` (and optionally `recipes`). marvel checks the library against the accepted list under `companies` in the client config and starts the role from the checked text and recipe, on the claude adapter. A refusal shows in `marvel describe` and `marvel events`. A refusal for a library that is not on the accepted list names its name, version and hash. A role refused for what its library, definition, recipe or the accepted list say is held, across restarts of the daemon, until `marvel reset-health <workspace>/<team> --role <role>` or an apply that changes what the check read. A check that runs longer than one minute, and a local read or write that fails, are retried for an hour before the role is held. Fixing the accepted list or a library folder alone does not release a hold. `marvel describe` lists held roles with the command; when you read through another cluster, add `--cluster <name>` to the command it prints.
 
 The keys and the check are in [companies.md](design/companies.md#checking-a-roles-libraries).
 

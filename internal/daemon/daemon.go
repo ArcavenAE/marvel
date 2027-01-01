@@ -2765,7 +2765,12 @@ func (d *Daemon) handleResetHealth(params json.RawMessage) daemonrpc.Response {
 		return daemonrpc.Response{Error: fmt.Sprintf("role %s not found in team %s", p.Role, p.TeamKey)}
 	}
 
-	cleared := d.teamCtrl.ClearRoleHealthForRole(t.Workspace, t.Name, p.Role)
+	// The hold goes first: a failed release changes nothing and is the answer.
+	released, err := d.sessMgr.ReleaseLibraryHold(t.Workspace, t.Name, p.Role)
+	if err != nil {
+		return daemonrpc.Response{Error: fmt.Sprintf("reset health of %s role %s: %v", p.TeamKey, p.Role, err)}
+	}
+	cleared := d.teamCtrl.ClearRoleHealthForRole(t.Workspace, t.Name, p.Role) || released
 	// A cleared freeze or elapsed backoff means the reconciler can now spawn
 	// the role's missing replicas; run one pass so the effect is immediate
 	// rather than waiting for the next tick.

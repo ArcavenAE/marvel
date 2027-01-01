@@ -2441,7 +2441,10 @@ resets the count automatically after a role has run healthy for a while; this
 verb is the operator override for when you know a role is fine now.
 
 It is also the only way to thaw a role frozen by max_restarts saturation or
-restart_policy=never, short of deleting and re-applying the whole team.`,
+restart_policy=never, short of deleting and re-applying the whole team.
+
+It also releases a role held after a refused library check, so the next start
+checks the libraries again.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			params, _ := json.Marshal(map[string]any{
