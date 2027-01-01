@@ -10,9 +10,9 @@ Output out/onescreen3.mp4
 Output out/onescreen3.gif
 
 Set Shell bash
-Set Width 1300
-Set Height 900
-Set FontSize 20
+Set Width 880
+Set Height 600
+Set FontSize 14
 Set TypingSpeed 35ms
 Set Padding 16
 Set WindowBar Colorful
@@ -30,6 +30,8 @@ Type `marvel daemon >marvel.log 2>&1 &` Enter
 Type `ok=0; for i in $(seq 100); do if marvel reap >/dev/null 2>&1; then ok=1; break; fi; sleep 0.3; done; [[ $ok = 1 ]] || { echo "daemon never answered"; exit 1; }` Enter
 Type "marvel work marvel-demo.toml >/dev/null" Enter
 Sleep 5s
+# The wait lets the agents print enough lines to fill their screens.
+Sleep 60s
 Type "clear; marvel get sessions --columns name,state,health -w" Enter
 Sleep 3s
 Show

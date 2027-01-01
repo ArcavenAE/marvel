@@ -10,9 +10,9 @@ Output out/mismatch.mp4
 Output out/mismatch.gif
 
 Set Shell bash
-Set Width 1300
-Set Height 900
-Set FontSize 20
+Set Width 880
+Set Height 600
+Set FontSize 14
 Set TypingSpeed 35ms
 Set Padding 16
 Set WindowBar Colorful
