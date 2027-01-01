@@ -22,7 +22,9 @@ import (
 //     only the growth is added, so a total is never recomputed from records;
 //   - a seat this daemon launched (its record was created after the daemon
 //     started) has only its own replies in its file, so it is read from byte 0
-//     and the sum is exact;
+//     and the sum is exact. A file longer than one read at first sight is a
+//     lower bound, and one that appears after the first sight and is over the
+//     cap at the next pass shows partway sums without the mark;
 //   - for any other seat, the first sight of a file with history starts at its
 //     end and marks the sum partial; a shrunk file or a changed inode resets
 //     the offset, never the total, and marks it partial;
@@ -277,7 +279,8 @@ func (u *txUsage) fromStart(s api.Session, size int64) bool {
 }
 
 // newTail starts the memory of a seat. A stored sum from before a restart is
-// the base, and a restart marks the sum partial.
+// the base. Its per-id figures are rebuilt, and it stays exact only while the
+// stored place still matches.
 func (u *txUsage) newTail(s api.Session) *usageTail {
 	t := &usageTail{size: -1, peak: map[string]int{}, figs: map[string]usageClasses{}}
 	if s.SpendOut != nil {
