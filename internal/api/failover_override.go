@@ -299,8 +299,8 @@ func (s *Store) ListFailoverViews() []FailoverView {
 		}
 		if m := v.Move; m != nil && (m.State == FailoverMoveDone || m.State == FailoverMoveStopped) {
 			_, stands := s.failoverOverrides[FailoverOverride{Workspace: f.Workspace, Policy: f.Name}.Key()]
-			// A record with no clear on it is judged by what stands: one that
-			// touched no role left no override to clear.
+			// A record with no clear on it is judged by what stands. That cannot
+			// tell a cleared move that touched no role.
 			v.MoveCleared = !m.ClearedAt.IsZero() || (!stands && (len(m.Moved) > 0 || !m.ShiftedAt.IsZero()))
 		}
 		if h, ok := s.failoverHolds[FailoverHold{Kind: FailoverHoldPolicy, Workspace: f.Workspace, Name: f.Name}.Key()]; ok {

@@ -103,9 +103,9 @@ func moveView(t *testing.T, x *runFixture) api.FailoverView {
 	return v
 }
 
-// Only a move that is over and whose fault is ended can be cleared. Neither a
-// running one nor a fault has an override before its first role is shifted.
-// Clear moves no seat.
+// Only a move that is over and whose fault is ended can be cleared. This fixture
+// starts without an override; a move that began off the primary has one before
+// its first role is shifted. Clear moves no seat.
 func TestAnOpenMoveIsNotShownAsCleared(t *testing.T) {
 	x := newRunFixture(t)
 	x.run(1)

@@ -2,8 +2,8 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"log"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -290,33 +290,48 @@ func (s *Store) ClearFailover(workspace, policy string) (removed *FailoverOverri
 		return nil, false, err
 	}
 	fault, err = s.endFaultLocked(p)
-	if err == nil && (was || fault) {
-		s.stampClearedLocked(p)
-	}
 	if was {
 		removed = had
+	}
+	if err == nil && (was || fault) {
+		if _, serr := s.stampClearedLocked(p); serr != nil {
+			err = fmt.Errorf("%w: %v", ErrClearNotRecorded, serr)
+		}
 	}
 	return removed, fault, err
 }
 
-// stampClearedLocked records the clear on the policy's newest move. The clear
-// has happened by now, so a failed write is logged and the view falls back to
-// what it can tell without it.
-func (s *Store) stampClearedLocked(p Failover) {
+// ErrClearNotRecorded is a clear that was done and whose mark on the move was
+// not written.
+var ErrClearNotRecorded = errors.New("the clear is done and was not recorded on the move; run clear again")
+
+// RecordFailoverClear marks the policy's newest move as cleared when it has
+// ended and carries no mark, and reports whether it did: what a clear that was
+// not recorded left behind.
+func (s *Store) RecordFailoverClear(workspace, policy string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stampClearedLocked(Failover{Workspace: workspace, Name: policy})
+}
+
+// stampClearedLocked marks the policy's newest move. A running move, or one in
+// a state this release does not know, is never marked.
+func (s *Store) stampClearedLocked(p Failover) (bool, error) {
 	var last *FailoverMove
 	for _, m := range s.failoverMoves {
 		if m.of(p) && (last == nil || m.StartedAt.After(last.StartedAt)) {
 			last = m
 		}
 	}
-	if last == nil {
-		return
+	if last == nil || !last.ClearedAt.IsZero() || (last.State != FailoverMoveDone && last.State != FailoverMoveStopped) {
+		return false, nil
 	}
 	c := cloneMove(last)
 	c.ClearedAt = time.Now().UTC()
 	if err := s.putMoveLocked(&c); err != nil {
-		log.Printf("failover: %s: the clear was not recorded on the move: %v", p.Key(), err)
+		return false, err
 	}
+	return true, nil
 }
 
 func cloneMove(m *FailoverMove) FailoverMove {

@@ -227,10 +227,9 @@ func (r *failoverRunner) handoffBound(key, role string) time.Duration {
 }
 
 // wayBack is what a person runs after a move that ended part way, or "". The
-// roles to shift are those moved or being replaced, and every role when the
-// move began off the primary, since clear takes that away from them too. A
-// fault off the primary needs them even when no role has moved: clear leaves
-// the seats on a login the next move does not start from.
+// roles to shift are those moved or being replaced, and every role when a move
+// that began off the primary faulted, or stopped after a role was shifted,
+// since clear takes that away from them too.
 func (r *failoverRunner) wayBack(m *api.FailoverMove, fault bool) string {
 	var back []string
 	for _, name := range m.Roles {
