@@ -729,6 +729,12 @@ prepare outside `Bootstrap` (a seeded home or a projected settings file), so
 that `none` means marvel prepares nothing. Codex's seed, folder trust
 included, is still in its home seed hook and is not recorded.
 
+The result is kept on the session as `bootstrap`, with the launch time and
+the marvel version, and `describe session` prints it. An adopted pane with no
+record reads `unknown`, "adopted, outcome unknown"; one that has a record keeps
+it. `get sessions` marks a running seat `(bootstrap: degraded)`. A refused
+launch leaves no session, so it shows as a standing refusal instead.
+
 - **Where:** in `launch`, after `prepareSessionHome` and before
   `adapter.Prepare` (the calls at `internal/session/manager.go:986` and `:995`). `Prepare`
   composes the result's env and args, so it stays the one place a command

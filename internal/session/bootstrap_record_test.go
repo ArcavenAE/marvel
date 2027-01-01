@@ -86,6 +86,11 @@ func TestCommitLaunchRecordKeepsTheBootstrap(t *testing.T) {
 	if live.Bootstrap != rec {
 		t.Errorf("live record = %+v, want the launch's", live.Bootstrap)
 	}
+	// A relaunch that reached no adapter leaves no record behind.
+	commitLaunchRecord(live, &api.Session{}, "%2", 2)
+	if live.Bootstrap != nil {
+		t.Errorf("live record after a launch with none = %+v, want none", live.Bootstrap)
+	}
 }
 
 // The record is on the stored session after a spawn, and an adopted pane with

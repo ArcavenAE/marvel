@@ -24,7 +24,9 @@ func TestSessionTableMarksADegradedBootstrap(t *testing.T) {
 			t.Errorf("%s row is marked:\n%s", o, got)
 		}
 	}
-	if got := row(api.SessionFailed, api.BootstrapDegraded); strings.Contains(got, "bootstrap:") {
-		t.Errorf("a seat that is not running is marked:\n%s", got)
+	for _, state := range []api.SessionState{api.SessionPending, api.SessionFailed, api.SessionSucceeded, api.SessionCrashed} {
+		if got := row(state, api.BootstrapDegraded); strings.Contains(got, "bootstrap:") {
+			t.Errorf("a %s seat is marked:\n%s", state, got)
+		}
 	}
 }

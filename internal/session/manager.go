@@ -1995,6 +1995,7 @@ func commitLaunchRecord(live, sess *api.Session, paneID string, pid int) {
 	live.TCCDenyNote = sess.TCCDenyNote
 	// Why this launch started without a secret its role declares, for doctor.
 	live.SecretNote = sess.SecretNote
+	live.Bootstrap = sess.Bootstrap
 }
 
 // recordResume writes sess's entry in the resume journal
@@ -2634,6 +2635,7 @@ func (m *Manager) planLaunchBase(sess *api.Session, definition *runtime.Definiti
 	// The reason a launch started without the privacy-folder deny is the launch's
 	// too, set where the deny is dropped and read by marvel doctor.
 	sess.TCCDenyNote = ""
+	sess.Bootstrap = nil
 	// Look up team and role for full adapter context. Store returns
 	// snapshots — taking addresses of these locals is safe because the
 	// adapter is read-only and the LaunchContext doesn't outlive this
