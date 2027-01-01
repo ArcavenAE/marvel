@@ -196,9 +196,10 @@ func TestCodexReaderDoesNotTakeMentionsForTheMenu(t *testing.T) {
 	}
 }
 
-// One Enter on the real menu runs the installer, so every shape of it that can
-// be on screen is refused.
-func TestCodexReaderRefusesEveryShapeOfTheMenu(t *testing.T) {
+// One Enter on the real menu runs the installer. These are the shapes that are
+// refused: the captured menu and variants of it, with the options numbered "1."
+// and "3.". An option line numbered any other way is not covered.
+func TestCodexReaderRefusesTheCapturedMenuShapes(t *testing.T) {
 	t.Parallel()
 	r := ReaderFor("codex")
 	for name, capture := range map[string]string{
