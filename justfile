@@ -1,5 +1,10 @@
 # Marvel — agent orchestration control plane
 
+# Without -trimpath the source folder is part of the build cache key, so every
+# checkout keeps its own copy of each package. The hooks in lefthook.yml set the
+# same flag: mixed settings would store both copies.
+export GOFLAGS := trim(env_var_or_default("GOFLAGS", "") + " -trimpath")
+
 default:
     @just --list
 
