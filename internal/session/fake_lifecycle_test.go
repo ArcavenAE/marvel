@@ -175,7 +175,9 @@ func TestManagerLifecycleOnTheFakeDriver(t *testing.T) {
 	if sess.State != api.SessionRunning || sess.PaneID == "" {
 		t.Fatalf("create: state %q pane %q, want running with a pane", sess.State, sess.PaneID)
 	}
-	expect("create", "BearerPresence x4", "NewPaneAt", "NewSession", "PanePID")
+	// The pane pid is read again after its start time, so a pid that changed
+	// between the two saves no start.
+	expect("create", "BearerPresence x4", "NewPaneAt", "NewSession", "PanePID x2")
 	if got := sessions(); !slices.Equal(got, []string{"marvel-" + ws}) {
 		t.Errorf("after create the fake holds %v, want [marvel-%s]", got, ws)
 	}
