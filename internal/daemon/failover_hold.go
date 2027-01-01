@@ -132,28 +132,15 @@ func (d *Daemon) handleFailoverClear(params json.RawMessage) daemonrpc.Response 
 	if err != nil {
 		return daemonrpc.Response{Error: err.Error()}
 	}
-	for _, m := range d.store.ListFailoverMoves() {
-		if m.Workspace == ws && m.Policy == name && m.State == api.FailoverMoveRunning {
-			return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s has a move running; clear does not end it", ws, name)}
-		}
-	}
-	if err := d.store.UnknownFailoverMove(ws, name); err != nil {
-		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s: %v", ws, name, err)}
-	}
-	// Read before the override goes. Removed first, ended second: a daemon
-	// stopped between the two leaves the fault, which blocks.
+	// Read before the override goes, for the reply.
 	declared := d.failoverDeclared(ws, name)
-	was, err := d.store.ClearFailoverOverride(ws, name)
-	if err != nil {
-		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: %v", err)}
-	}
-	ended, err := d.store.EndFailoverFault(ws, name)
+	was, ended, err := d.store.ClearFailover(ws, name)
 	if err != nil {
 		gone := ""
 		if was {
 			gone = "the override is already removed, and the fault is not ended: "
 		}
-		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: %s%v", gone, err)}
+		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s: %s%v", ws, name, gone, err)}
 	}
 	var did []string
 	if was {

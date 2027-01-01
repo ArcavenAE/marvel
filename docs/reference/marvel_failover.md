@@ -9,8 +9,9 @@ Switches for account failover, set by a person on the host (design section 2.1).
 hold <workspace/name>    the policy is evaluated and shown, but starts no move
 hold --account <name>    no policy moves a scope onto that account
 release ...              the same targets, put back
-clear <workspace/name>   remove the policy's account override record; it changes
-                         no hold, policy or seat
+clear <workspace/name>   remove the policy's account override record and end its
+                         fault; refused while a move is running; it changes no
+                         hold, policy or seat
 
 hold and release are local only, and an apply never clears a hold.
 
