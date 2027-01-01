@@ -1,0 +1,91 @@
+package daemon
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+// socketPeerPID reads the peer's pid with SO_PEERCRED, fixed when the
+// connection was made.
+func socketPeerPID(fd int) (int, error) {
+	cred, err := unix.GetsockoptUcred(fd, unix.SOL_SOCKET, unix.SO_PEERCRED)
+	if err != nil {
+		return 0, err
+	}
+	return int(cred.Pid), nil
+}
+
+// clockTicks is USER_HZ, the unit of the start time in /proc/<pid>/stat.
+const clockTicks = 100
+
+// ptsMajor is the first of the eight device majors of /dev/pts.
+const ptsMajor, ptsMajors = 136, 8
+
+// readProc reads one process from /proc/<pid>/stat.
+func readProc(pid int) (procInfo, error) {
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return procInfo{}, err
+	}
+	// The command name is in parentheses and may hold spaces and parentheses,
+	// so the fields are counted from the last one.
+	end := bytes.LastIndexByte(stat, ')')
+	if end < 0 {
+		return procInfo{}, errors.New("stat has no command name")
+	}
+	f := strings.Fields(string(stat[end+1:]))
+	if len(f) < 20 {
+		return procInfo{}, errors.New("stat is short")
+	}
+	ppid, err := strconv.Atoi(f[1])
+	if err != nil {
+		return procInfo{}, err
+	}
+	dev, err := strconv.Atoi(f[4])
+	if err != nil {
+		return procInfo{}, err
+	}
+	ticks, err := strconv.ParseUint(f[19], 10, 64)
+	if err != nil {
+		return procInfo{}, err
+	}
+	boot, err := bootTime()
+	if err != nil {
+		return procInfo{}, err
+	}
+	p := procInfo{pid: pid, ppid: ppid, start: boot.Add(time.Duration(ticks) * (time.Second / clockTicks))}
+	if dev != 0 {
+		major, minor := unix.Major(uint64(dev)), unix.Minor(uint64(dev))
+		if major >= ptsMajor && major < ptsMajor+ptsMajors {
+			p.tty = fmt.Sprintf("pts/%d", (major-ptsMajor)*256+minor)
+		} else {
+			p.tty = fmt.Sprintf("%d:%d", major, minor)
+		}
+	}
+	return p, nil
+}
+
+// bootTime is the btime line of /proc/stat.
+func bootTime() (time.Time, error) {
+	b, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return time.Time{}, err
+	}
+	for line := range strings.Lines(string(b)) {
+		if v, ok := strings.CutPrefix(line, "btime "); ok {
+			sec, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err != nil {
+				return time.Time{}, err
+			}
+			return time.Unix(sec, 0).UTC(), nil
+		}
+	}
+	return time.Time{}, errors.New("/proc/stat has no btime")
+}

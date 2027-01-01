@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"net"
+	"syscall"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/procargs"
@@ -17,14 +18,17 @@ type procInfo struct {
 }
 
 // peerTrace is what was read about a local caller when its connection was
-// accepted. chain is nearest first. why says why the chain is not whole.
+// accepted. chain is nearest first and holds only links that were checked. why
+// says why the chain stops short of pid 1, and is empty when it does not.
 type peerTrace struct {
-	chain []procInfo
-	claim string // the caller's MARVEL_SESSION: what it says, never trusted
-	why   string
+	chain       []procInfo
+	claim       string // the caller's MARVEL_SESSION: what it says, never trusted
+	claimUnread bool   // the environment could not be read, so claim says nothing
+	why         string
 }
 
-var errPeerUnread = errors.New("not read on this build")
+// maxChain bounds the walk to pid 1. Real chains are a handful of processes.
+const maxChain = 64
 
 // peerProbe is how the daemon reads a local caller, and where the line goes.
 // Tests replace it, so they must not run in parallel with one another.
@@ -36,11 +40,79 @@ type peerProbe struct {
 }
 
 var probe = peerProbe{
-	pid:    func(net.Conn) (int, error) { return 0, errPeerUnread },
-	proc:   func(int) (procInfo, error) { return procInfo{}, errPeerUnread },
+	pid:    peerPID,
+	proc:   readProc,
 	marker: procargs.ReadMarker,
-	line:   func(string) {},
+	line:   writeRecordLine,
 }
 
-// tracePeer reads the caller's chain once, at accept.
-func tracePeer(net.Conn) peerTrace { return peerTrace{} }
+// peerPID is the pid the kernel holds for the other end of a unix socket.
+func peerPID(conn net.Conn) (int, error) {
+	sc, ok := conn.(syscall.Conn)
+	if !ok {
+		return 0, errors.New("not a unix socket")
+	}
+	raw, err := sc.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	var pid int
+	var readErr error
+	if err := raw.Control(func(fd uintptr) { pid, readErr = socketPeerPID(int(fd)) }); err != nil {
+		return 0, err
+	}
+	if readErr == nil && pid <= 0 {
+		readErr = errors.New("the kernel gave no pid")
+	}
+	return pid, readErr
+}
+
+// tracePeer reads the caller's chain once, at accept. It runs before the
+// request is read, outside the request's recovery, so it holds its own: a
+// fault here leaves the caller unknown and the request served.
+func tracePeer(conn net.Conn) (t peerTrace) {
+	defer func() {
+		if r := recover(); r != nil {
+			t = peerTrace{why: "reader panicked"}
+		}
+	}()
+	pid, err := probe.pid(conn)
+	if err != nil {
+		return peerTrace{why: "peer pid unreadable"}
+	}
+	seen := map[int]bool{}
+	for next := pid; ; {
+		p, err := probe.proc(next)
+		if err != nil {
+			t.why = "process unreadable"
+			break
+		}
+		// A parent that started after its child is a pid used again.
+		if n := len(t.chain); n > 0 && p.start.After(t.chain[n-1].start) {
+			t.why = "parent younger than its child"
+			break
+		}
+		t.chain = append(t.chain, p)
+		seen[next] = true
+		if p.pid == 1 {
+			break
+		}
+		if p.ppid <= 0 {
+			t.why = "chain ends before pid 1"
+			break
+		}
+		if seen[p.ppid] || len(t.chain) >= maxChain {
+			t.why = "parents do not reach pid 1"
+			break
+		}
+		next = p.ppid
+	}
+	if len(t.chain) > 0 {
+		m, err := probe.marker(pid)
+		if err != nil {
+			t.claimUnread = true
+		}
+		t.claim = m.Session
+	}
+	return t
+}
