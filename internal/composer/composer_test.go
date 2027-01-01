@@ -210,6 +210,8 @@ func TestCodexReaderRefusesEveryShapeOfTheMenu(t *testing.T) {
 		"cursor on option 3":                  "    1. Update now (runs sh -c install)\n    2. Skip\n  › 3. Skip until next version\n",
 		"a header followed by an em dash":     "  Update available \u2014 see below\n",
 		"a header followed by an en dash":     "  Update available \u2013 see below\n",
+		"only the last option, bordered":      "\u2502 3. Skip until next version \u2502\n",
+		"option 1 quoted whole in a sentence": "\u2022 The menu says 1. Update now (runs `CODEX_NON_INTERACTIVE=1 sh`).\n",
 		"only the header":                     "  Update available · 0.157.0 → 0.160.0\n",
 		"only option 1, not selected":         "    1. Update now (runs sh -c install)\n  › 2. Skip\n",
 		"only the end of the command":         "       CODEX_NON_INTERACTIVE=1 sh'`)\n    2. Skip\n",

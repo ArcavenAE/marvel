@@ -97,8 +97,8 @@ const menuLine = `(?m)^[^\p{L}\p{N}\n]*`
 // Each pattern matches a line of the menu or of the installer, not its words
 // wherever they appear: an idle codex screen does not scroll, so refusing on a
 // mention of "install.sh" or "Update now" left the seat unreachable. Any run of
-// whitespace between words, a line break included, matches, since a narrow pane
-// wraps the menu. Text that reproduces a menu line at the start of a screen
+// ASCII whitespace between words, a line break included, matches, since a narrow
+// pane wraps the menu. Text that reproduces a menu line at the start of a screen
 // line cannot be told from the menu and is refused.
 var codexHazards = []*regexp.Regexp{
 	// The header.
@@ -108,7 +108,7 @@ var codexHazards = []*regexp.Regexp{
 	regexp.MustCompile(menuLine + `1\.\s*Update\s+now[ \t]*$`),
 	regexp.MustCompile(menuLine + `›[^\p{L}\p{N}\n]*(?:\d\.\s*)?Update\s+now\b`),
 	// The last option, which is what shows when the top is cut off.
-	regexp.MustCompile(menuLine + `(?:3\.\s*)?Skip\s+until\s+next\s+version[ \t]*$`),
+	regexp.MustCompile(menuLine + `(?:3\.\s*)?Skip\s+until\s+next\s+version[^\p{L}\p{N}\n]*$`),
 	// The end of the option's command, which a narrow pane puts on its own line.
 	regexp.MustCompile(`CODEX_NON_INTERACTIVE=1\s+sh\b`),
 	// The installer's progress line.
