@@ -24,9 +24,10 @@ import (
 //     started) has only its own replies in its file, so it is read from byte 0
 //     and the sum is exact;
 //   - for any other seat, the first sight of a file with history starts at its
-//     end and marks the sum partial; a shrunk file or a changed inode resets the offset, never the
-//     total, and marks it partial; a daemon restart keeps the stored sum and
-//     marks it partial, because the per-id figures lived in memory;
+//     end and marks the sum partial; a shrunk file or a changed inode resets
+//     the offset, never the total, and marks it partial; a daemon restart keeps
+//     the stored sum and marks it partial, because the per-id figures lived in
+//     memory;
 //   - the main transcript only: subagent transcripts are not counted;
 //   - a client workspace is not read, as the watchdog does not read it.
 //
