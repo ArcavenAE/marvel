@@ -41,6 +41,9 @@ type txUsage struct {
 	// usageReadCap of them.
 	tailRead func(path string, from int64) ([]byte, error)
 	now      func() time.Time
+	// since is when this daemon started: a seat created after it was launched by
+	// this daemon life.
+	since time.Time
 	// write stores a seat's spend slice. It is the store's UpdateSessionSpend;
 	// a test replaces it to count the writes.
 	write func(key string, sp api.SessionSpend)
@@ -342,10 +345,15 @@ func (u *txUsage) publish(key string, t *usageTail) {
 	u.write(key, api.SessionSpend{Out: &out, PromptTokens: &prompt, Fresh: &fresh, CacheRead: &read, CacheWrite: &write, OutRate: cur.OutRate, Partial: t.partial, Tail: tail})
 }
 
+// newTxUsageReader builds the reader this daemon runs.
+func (d *Daemon) newTxUsageReader() *txUsage {
+	return newTxUsage(d.store, d.workspaceIsClient)
+}
+
 // startTxUsage runs the transcript usage reader beside the watchdog. It reads
 // no pane, so it does not wait on the watchdog's pattern sets.
 func (d *Daemon) startTxUsage(ctx context.Context) {
-	u := newTxUsage(d.store, d.workspaceIsClient)
+	u := d.newTxUsageReader()
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
