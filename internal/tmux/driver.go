@@ -738,7 +738,15 @@ func (d *Driver) NewPaneStamped(session, command, title, dir, key string, envs m
 		if !strings.HasPrefix(paneID, "%") {
 			return "", fmt.Errorf("new-pane in %s: %s %s: %w", session, out, rest, err)
 		}
-		log.Printf("new-pane in %s: pane %s made, marking it failed: %s: %v", session, paneID, rest, err)
+		// Set both marks again by the pane's id, so it is not left unmarked.
+		if key != "" {
+			merr := d.cmd("set-option", "-p", "-t", paneID, PaneMarker, paneMarkerValue).Run()
+			serr := d.cmd("set-option", "-p", "-t", paneID, PaneSessionMarker, key).Run()
+			if again := errors.Join(merr, serr); again != nil {
+				log.Printf("new-pane in %s: pane %s made, marking it failed: %s: %v; again by id: %v",
+					session, paneID, rest, err, again)
+			}
+		}
 	}
 
 	// Set pane title for identification.

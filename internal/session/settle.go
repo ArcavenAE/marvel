@@ -83,7 +83,19 @@ func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, re
 				continue
 			}
 			recordedByPane[pane] = key
-			log.Printf("session %s: taking over pane %s, which carries its key", key, pane)
+			msg := fmt.Sprintf("took over pane %s for session %s: the daemon stopped in the middle of this launch, "+
+				"so the seat may not have had its first prompt", pane, key)
+			log.Printf("[%s]: %s", actor, msg)
+			events.Emit(m.Events, events.Event{
+				Kind:      events.KindReconcileAdopted,
+				Severity:  events.SeverityWarning,
+				Workspace: row.Workspace,
+				Team:      row.Team,
+				Role:      row.Role,
+				Session:   key,
+				Actor:     actor,
+				Message:   msg,
+			})
 		case len(marked) == 1:
 			m.reportHeld(actor, row, fmt.Sprintf(
 				"pane %s carries its key and session %s records it. To free it, look at the pane first, "+
