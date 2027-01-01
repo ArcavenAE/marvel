@@ -68,6 +68,7 @@ var (
 	// records and the failover holds (I-1104 FO5), new in the same
 	// schema-compatible way.
 	bucketFailoverOverrides = []byte("failover_overrides")
+	bucketFailoverMoves     = []byte("failover_moves")
 	bucketFailoverHolds     = []byte("failover_holds")
 	bucketRoleHealth        = []byte("role_health")
 	// bucketCodexHomes holds the record of each codex home marvel made, new in
@@ -110,6 +111,7 @@ var allBuckets = [][]byte{
 	bucketFailovers,
 	bucketFailoverOverrides,
 	bucketFailoverHolds,
+	bucketFailoverMoves,
 	bucketCodexHomes,
 	bucketRoleHealth,
 	bucketScheduleStatus,
@@ -454,6 +456,9 @@ func (s *Store) rehydrate() error {
 			s.failoverHolds[h.Key()] = &h
 			return nil
 		}); err != nil {
+			return err
+		}
+		if err := s.loadFailoverMoves(tx); err != nil {
 			return err
 		}
 		if err := tx.Bucket(bucketCodexHomes).ForEach(func(_, v []byte) error {

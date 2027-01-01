@@ -38,14 +38,17 @@ teams:
   - name: supervisor
     replicas: 0
     runtime: {image: claude, command: sleep}
+    shift: {handoff: "/h/{session}.md", handoff_marker: DONE}
   - name: builder
     replicas: 0
     runtime: {image: claude, command: sleep}
+    shift: {handoff: "/h/{session}.md", handoff_marker: DONE}
 - name: alpha-ent
   roles:
   - name: supervisor
     replicas: 0
     runtime: {image: claude, command: sleep}
+    shift: {handoff: "/h/{session}.md", handoff_marker: DONE}
 - name: beta
   roles:
   - name: worker

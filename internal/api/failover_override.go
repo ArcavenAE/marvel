@@ -177,7 +177,7 @@ func (s *Store) ListFailoverHolds() []FailoverHold {
 
 // FailoverStateFor is what the store knows of a policy's scope: the account an
 // override puts it on, the reset recorded then, the hold on the policy and the
-// held accounts. Moves, faults and busy are not recorded yet (FO6).
+// held accounts, and what its move records say.
 func (s *Store) FailoverStateFor(p Failover) FailoverState {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -190,6 +190,7 @@ func (s *Store) failoverStateLocked(p Failover) FailoverState {
 		st.Current = o.To
 		st.RecordedResetAt = o.ResetAt
 	}
+	s.moveStateLocked(p, &st, time.Now())
 	_, st.Held = s.failoverHolds[FailoverHold{Kind: FailoverHoldPolicy, Workspace: p.Workspace, Name: p.Name}.Key()]
 	for _, h := range s.failoverHolds {
 		if h.Kind == FailoverHoldAccount {
