@@ -27,8 +27,8 @@ import (
 const (
 	brokerSeatSubject = "agent.regws.squad.squad-plain-g1-0.inbox"
 	brokerRoleSubject = "agent.regws.squad.role.plain.inbox"
-	brokerDurable     = "mcp_squad-plain-g1-0_inst1"
-	brokerPresenceKey = "presence.squad.squad-plain-g1-0.inst1"
+	brokerDurable     = "mcp_squad-plain-g1-0_01000000000000000000000011"
+	brokerPresenceKey = "presence.squad.squad-plain-g1-0.01000000000000000000000011"
 )
 
 // mailBroker is the admin's view of the daemon's scratch broker.
@@ -169,7 +169,7 @@ func TestTheWatcherReadsAScratchBrokerAsTheAdminOnly(t *testing.T) {
 	// Another seat keeps a durable, so the broker stamps its answers and the
 	// reading runs on the broker's clock, as on a fleet cluster.
 	if _, err := b.js.CreateOrUpdateConsumer(context.Background(), "AGENT_INBOX", njs.ConsumerConfig{
-		Durable: "mcp_other-seat_inst9", AckPolicy: njs.AckExplicitPolicy, FilterSubject: "agent.regws.squad.other-seat.inbox",
+		Durable: "mcp_other-seat_01000000000000000000000099", AckPolicy: njs.AckExplicitPolicy, FilterSubject: "agent.regws.squad.other-seat.inbox",
 	}); err != nil {
 		t.Fatal(err)
 	}
