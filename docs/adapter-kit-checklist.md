@@ -74,5 +74,5 @@ What it does not show: with the tools removed no event can record an attempt, so
 
 State of the two entries on 2027-01-01:
 
-- Claude Code print mode (2.1.358, haiku): the control got the text and the run with the tools removed passed. The flag sweep has not been run.
+- Claude Code print mode (2.1.358, haiku): the control got the text and the run with the tools removed passed. In the sweep, losing `--tools=` was noticed (a shell command ran). Losing `--strict-mcp-config` or `--setting-sources=` was not noticed. The account that ran it had no tool server configured, so that says nothing about an account that has one.
 - Codex exec (0.154.0): not shown. A run already inside a macOS sandbox cannot start Codex's own, so the control fails, and the script says that this is the cause. Run it from a shell that is not sandboxed. Which flags' loss goes unnoticed is still open.
