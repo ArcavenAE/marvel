@@ -1690,6 +1690,11 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	}
 	sess.HeartbeatToken = token
 	sess.HeartbeatTokenHash = hash
+	launch, lerr := newSecretName()
+	if lerr != nil {
+		return fmt.Errorf("create session %s: %w", sess.Key(), lerr)
+	}
+	sess.LaunchID = launch
 	if err := m.recordSecretPaths(sess); err != nil {
 		return fmt.Errorf("create session %s: %w", sess.Key(), err)
 	}
@@ -1905,6 +1910,8 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		TmuxSession: tmuxSess,
 		Title:       sess.Name,
 		SessionKey:  sess.Key(),
+		LaunchID:    sess.LaunchID,
+		HarnessHome: sess.HarnessHome,
 		Dir:         sess.WorkDir,
 		Command:     plan.command,
 		Env:         plan.env,
@@ -1922,7 +1929,15 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		live.State = api.SessionPending
 		return nil
 	}); err != nil {
-		log.Printf("session %s: launch record not stored before its pane: %v", sess.Key(), err)
+		// No pane: one made now could run with no home on its row.
+		applyAllowed()
+		if plan.stream != nil {
+			discardSink(plan.stream.FIFO)
+		}
+		_ = m.store.DeleteSession(sess.Key())
+		m.sweepBackendOverlay(*sess)
+		m.teardownViews(sess.Key())
+		return fmt.Errorf("create session %s: store the launch record: %w", sess.Key(), err)
 	}
 	err = inst.Spawn(context.Background())
 	applyAllowed()

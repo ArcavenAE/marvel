@@ -17,13 +17,19 @@ func TestAFailedMarkIsSetAgainByPaneID(t *testing.T) {
 		"case \"$*\" in *new-window*) echo %7; echo 'set-option refused by the test'; exit 1;; esac\n"))
 	d := &Driver{binary: bin}
 
-	id, err := d.NewPaneStamped("sess", "claude --x", "title", "", "ws/worker-0", nil, true)
+	id, err := d.NewPaneStamped("sess", "claude --x", "title", "", "ws/worker-0", "launch-1", "", nil, true)
 	if err != nil || id != "%7" {
 		t.Fatalf("NewPaneStamped = %q, %v, want %%7 and no error", id, err)
 	}
 	calls, err := os.ReadFile(log)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The window call itself carries the launch id, for a daemon that stops
+	// before the second marking.
+	window, _, _ := strings.Cut(string(calls), "\n")
+	if !strings.Contains(window, "new-window") || !strings.Contains(window, PaneLaunchMarker+" launch-1") {
+		t.Errorf("the window call does not carry the launch id: %s", window)
 	}
 	// One call, by the pane's id.
 	want := "set-option -p -t %7 " + PaneMarker + " " + paneMarkerValue +

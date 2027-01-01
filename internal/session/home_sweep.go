@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	"github.com/arcavenae/marvel/internal/childproof"
+	"github.com/arcavenae/marvel/internal/events"
 	"github.com/arcavenae/marvel/internal/paths"
 )
 
@@ -129,7 +130,11 @@ type homeSweeper struct {
 // marvel home and the old per-layout temp base. A home a session record names
 // is never touched. Without confirm it changes nothing.
 func (m *Manager) SweepHomes(confirm bool) HomeSweep {
-	return m.homeSweeper().sweep(confirm)
+	out := m.homeSweeper().sweep(confirm)
+	if _, err := m.paneHomes(); err != nil {
+		out.Notes = append(out.Notes, fmt.Sprintf("panes not listed, so every home is kept: %v", err))
+	}
+	return out
 }
 
 // homeSweeper builds the sweeper for this manager: its bases, and a view of
@@ -146,6 +151,8 @@ func (m *Manager) homeSweeper() homeSweeper {
 		s.ownTmpBase = filepath.Base(legacy)
 		s.bases = append(s.bases, legacy)
 	}
+	// A live pane's home counts as recorded, whether or not a row still names
+	// it. Where panes cannot be listed, every home does, so nothing is removed.
 	s.recordedNow = func() []string {
 		var out []string
 		for _, sess := range m.store.ListSessions() {
@@ -153,7 +160,17 @@ func (m *Manager) homeSweeper() homeSweeper {
 				out = append(out, sess.HarnessHome)
 			}
 		}
-		return out
+		homes, err := m.paneHomes()
+		if err != nil {
+			log.Printf("harness homes: panes not listed, so every home is kept: %v", err)
+			for _, base := range s.bases {
+				entries, _ := os.ReadDir(base)
+				for _, e := range entries {
+					out = append(out, filepath.Join(base, e.Name()))
+				}
+			}
+		}
+		return append(out, homes...)
 	}
 	s.recorded = s.recordedNow()
 	s.starting = m.starting
@@ -185,6 +202,26 @@ func (m *Manager) DeleteAndReap(key string) error {
 	sess, err := m.store.GetSession(key)
 	if err != nil {
 		return err
+	}
+	// A row with no pane was never matched to one, so its delete killed nothing.
+	if sess.PaneID == "" && sess.HarnessHome != "" {
+		if why := m.mayStillRun(sess); why != "" {
+			if err := m.Delete(key); err != nil {
+				return err
+			}
+			msg := fmt.Sprintf("deleted session %s and kept its harness home %s: %s", key, sess.HarnessHome, why)
+			log.Print(msg)
+			events.Emit(m.Events, events.Event{
+				Kind:      events.KindReconcileLeft,
+				Severity:  events.SeverityWarning,
+				Workspace: sess.Workspace,
+				Team:      sess.Team,
+				Role:      sess.Role,
+				Session:   key,
+				Message:   msg,
+			})
+			return nil
+		}
 	}
 	if err := m.Delete(key); err != nil {
 		return err

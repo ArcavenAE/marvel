@@ -59,11 +59,16 @@ func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, re
 			m.reportHeld(actor, row, "marvel could not list panes, so it cannot tell whether one is running for it")
 			continue
 		}
-		var marked, unmarked []string
+		// marked carry the row's key; ours also carry this launch's id. A key
+		// alone can be an earlier launch's, since a name is handed out again.
+		var marked, ours, unmarked []string
 		for _, p := range panes[name] {
 			switch {
 			case p.Stamp == key:
 				marked = append(marked, p.ID)
+				if row.LaunchID != "" && p.Launch == row.LaunchID {
+					ours = append(ours, p.ID)
+				}
 			case p.Created && p.Stamp == "" && recordedByPane[p.ID] == "":
 				unmarked = append(unmarked, p.ID)
 			}
@@ -71,54 +76,43 @@ func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, re
 		slices.Sort(marked)
 		slices.Sort(unmarked)
 		switch {
-		case len(marked) == 1 && recordedByPane[marked[0]] == "":
-			pane := marked[0]
-			if err := m.store.UpdateSession(key, func(live *api.Session) error {
-				live.PaneID = pane
-				live.State = api.SessionRunning
-				return nil
-			}); err != nil {
-				log.Printf("session %s: take over pane %s: %v", key, pane, err)
-				held[pane] = true
-				continue
-			}
-			recordedByPane[pane] = key
-			msg := fmt.Sprintf("took over pane %s for session %s: the daemon stopped in the middle of this launch, "+
-				"so the seat may not have had its first prompt", pane, key)
-			log.Printf("[%s]: %s", actor, msg)
-			events.Emit(m.Events, events.Event{
-				Kind:      events.KindReconcileAdopted,
-				Severity:  events.SeverityWarning,
-				Workspace: row.Workspace,
-				Team:      row.Team,
-				Role:      row.Role,
-				Session:   key,
-				Actor:     actor,
-				Message:   msg,
-			})
-		case len(marked) == 1:
+		case len(marked) == 1 && len(ours) == 1 && recordedByPane[marked[0]] == "":
+			m.takeOver(actor, row, marked[0], recordedByPane, held)
+		case len(marked) == 1 && recordedByPane[marked[0]] != "":
 			m.reportHeld(actor, row, fmt.Sprintf(
 				"pane %s carries its key and session %s records it. To free it, look at the pane first, "+
 					"then run `marvel delete session %s`", marked[0], recordedByPane[marked[0]], key))
-		case len(marked) > 1 || len(unmarked) > 0:
+		case len(marked) > 0 || len(unmarked) > 0:
 			candidates, why := marked, "carry its key"
-			if len(marked) == 0 {
+			switch {
+			case len(marked) == 0:
 				candidates, why = unmarked, "carry no key, so any could be its own"
+			case len(ours) == 0:
+				candidates = append(slices.Clone(marked), unmarked...)
+				why = "carry its key but not this launch's id, or no key at all, so none is proven its own"
 			}
 			var kill []string
-			reap := ""
 			for _, pane := range candidates {
 				if recordedByPane[pane] == "" {
 					held[pane] = true
 					kill = append(kill, "`"+killPaneCommand(pane)+"`")
 				}
 			}
-			if len(kill) > 0 {
-				reap = ". `marvel reap` does not know a held row and kills these panes"
+			free := fmt.Sprintf("`marvel delete session %s`", key)
+			switch {
+			case len(kill) == 0:
+				free = "To free it, look at the pane first, then run " + free
+			case len(ours) == 0 && len(kill) > 1:
+				free = fmt.Sprintf("To free it, look at each pane first; at most one of them is this seat's, "+
+					"so run only that one's line, leave the others, then run %s. The lines: %s",
+					free, strings.Join(kill, ", "))
+			default:
+				free = fmt.Sprintf("To free it, look at the pane first, then run %s and %s", strings.Join(kill, ", "), free)
 			}
-			m.reportHeld(actor, row, fmt.Sprintf(
-				"these panes %s: %s. To free it, look at the pane first, then run %s and `marvel delete session %s`%s",
-				why, strings.Join(candidates, ", "), strings.Join(kill, ", "), key, reap))
+			if len(kill) > 0 {
+				free += ". `marvel reap` does not know a held row and kills these panes"
+			}
+			m.reportHeld(actor, row, fmt.Sprintf("these panes %s: %s. %s", why, strings.Join(candidates, ", "), free))
 		default:
 			if err := m.dropSession(row, "session removed at start: no pane was recorded and none is running for it"); err != nil {
 				log.Printf("session %s: remove row with no pane: %v", key, err)
@@ -126,6 +120,96 @@ func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, re
 		}
 	}
 	return held
+}
+
+// takeOver records pane as the row's. The seat's launch stopped partway, so
+// the person is told, and the resume journal is written as Create writes it.
+func (m *Manager) takeOver(actor string, row api.Session, pane string, recordedByPane map[string]string, held map[string]bool) {
+	key := row.Key()
+	if err := m.store.UpdateSession(key, func(live *api.Session) error {
+		live.PaneID = pane
+		live.State = api.SessionRunning
+		return nil
+	}); err != nil {
+		held[pane] = true
+		m.reportHeld(actor, row, fmt.Sprintf("pane %s is its own, and that could not be stored: %v", pane, err))
+		return
+	}
+	recordedByPane[pane] = key
+	if rec, err := m.store.GetSession(key); err == nil {
+		m.recordResume(&rec)
+	}
+	msg := fmt.Sprintf("took over pane %s for session %s: the daemon stopped in the middle of this launch, "+
+		"so the seat may not have had its first prompt", pane, key)
+	log.Printf("[%s]: %s", actor, msg)
+	events.Emit(m.Events, events.Event{
+		Kind:      events.KindReconcileAdopted,
+		Severity:  events.SeverityWarning,
+		Workspace: row.Workspace,
+		Team:      row.Team,
+		Role:      row.Role,
+		Session:   key,
+		Actor:     actor,
+		Message:   msg,
+	})
+}
+
+// paneHomes is the harness homes the panes of marvel's tmux sessions carry. No
+// tmux server means no panes; an error means it is not known what runs.
+func (m *Manager) paneHomes() ([]string, error) {
+	if m.driver == nil {
+		return nil, nil
+	}
+	names, err := m.driver.ListSessions()
+	if err != nil {
+		return nil, err
+	}
+	var homes []string
+	for _, name := range names {
+		if !strings.HasPrefix(name, marvelSessionPrefix) {
+			continue
+		}
+		panes, err := m.driver.ListPanes(name)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range panes {
+			switch {
+			case p.Dead:
+			case p.Home != "":
+				homes = append(homes, p.Home)
+			case p.Stamp != "":
+				// Marked with no home: the one its key is given is kept.
+				homes = append(homes, m.harnessHomeFor(p.Stamp))
+			}
+		}
+	}
+	return homes, nil
+}
+
+// mayStillRun says why the seat of a row with no pane may be running, or "".
+func (m *Manager) mayStillRun(row api.Session) string {
+	if m.driver == nil {
+		return ""
+	}
+	names, err := m.driver.ListSessions()
+	if err != nil {
+		return "panes could not be listed"
+	}
+	name := tmuxSessionName(row.Workspace)
+	if !slices.Contains(names, name) {
+		return ""
+	}
+	panes, err := m.driver.ListPanes(name)
+	if err != nil {
+		return "panes could not be listed"
+	}
+	for _, p := range panes {
+		if p.Stamp == row.Key() && !p.Dead {
+			return fmt.Sprintf("pane %s carries its key", p.ID)
+		}
+	}
+	return ""
 }
 
 // reportHeld says a row with no pane is kept, and why.
