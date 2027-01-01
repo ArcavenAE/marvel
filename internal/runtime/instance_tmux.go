@@ -24,7 +24,7 @@ type PaneController interface {
 
 // PaneStamper is a PaneController that can mark the pane it makes with the
 // key of the session it is for, the id of this launch and the harness home it
-// was given, in the call that makes it.
+// was given, and can tell it apart from birth by the launch id.
 type PaneStamper interface {
 	NewPaneStamped(session, command, title, dir, key, launch, home string, envs map[string]string, keepOnExit bool) (string, error)
 }
