@@ -134,7 +134,8 @@ func (d *Daemon) handleFailoverClear(params json.RawMessage) daemonrpc.Response 
 	}
 	// Read before the override goes, for the reply.
 	declared := d.failoverDeclared(ws, name)
-	was, ended, err := d.store.ClearFailover(ws, name)
+	removed, ended, err := d.store.ClearFailover(ws, name)
+	was := removed != nil
 	if err != nil {
 		gone := ""
 		if was {

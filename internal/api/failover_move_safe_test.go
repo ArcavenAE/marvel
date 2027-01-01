@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -127,9 +128,13 @@ func TestClearRemovesTheOverrideAndEndsTheFaultInOneCall(t *testing.T) {
 	if err := s.PutFailoverMove(&m); err != nil {
 		t.Fatal(err)
 	}
-	was, ended, err := s.ClearFailover("demo", "p")
-	if err != nil || !was || !ended {
-		t.Errorf("clear = override %v, fault %v, err %v, want both and no error", was, ended, err)
+	removed, ended, err := s.ClearFailover("demo", "p")
+	if err != nil || removed == nil || !ended {
+		t.Fatalf("clear = override %+v, fault %v, err %v, want both and no error", removed, ended, err)
+	}
+	// The one removed, so the reply can name it.
+	if removed.Team != "alpha" || removed.From != "one" || removed.To != "two" {
+		t.Errorf("removed = %+v, want the override from one to two", removed)
 	}
 	if got := s.ListFailoverOverrides(); len(got) != 0 {
 		t.Errorf("overrides = %+v, want none", got)
@@ -202,4 +207,55 @@ func TestAMoveOverARoleWithOneSeatAlreadyOnTheTargetIsRefused(t *testing.T) {
 		}
 	}
 	refused(t, s, p, "one", "two", "changes nothing")
+}
+
+// The account the scope is on is found role by role: an override that covers
+// part of the scope says nothing of the rest.
+func TestTheScopesAccountIsFoundForEachRole(t *testing.T) {
+	t.Parallel()
+	s, p := applied(t, twoRoles+threeAccountPolicy)
+	if err := s.PutFailoverOverride(&FailoverOverride{Workspace: "demo", Policy: "p", Team: "alpha", Roles: []string{"builder"}, From: "one", To: "two"}); err != nil {
+		t.Fatal(err)
+	}
+	narrowed := func(roles ...string) Failover {
+		q := p
+		q.Roles = roles
+		return q
+	}
+	allowed(t, s, narrowed("helper"), "one", "three")
+	refused(t, s, narrowed("helper"), "two", "three", "on one")
+	allowed(t, s, narrowed("builder"), "two", "three")
+	refused(t, s, narrowed("builder"), "one", "three", "on two")
+	refused(t, s, p, "one", "three", "different accounts")
+	refused(t, s, p, "two", "three", "different accounts")
+}
+
+// The override goes first. When the fault cannot then be ended it still blocks,
+// here and after a new open.
+func TestAFaultThatCannotBeEndedStillBlocks(t *testing.T) {
+	t.Parallel()
+	s, p, reopen := onDisk(t)
+	putOverride(t, s, "p")
+	m := aMove(FailoverMoveFault)
+	if err := s.PutFailoverMove(&m); err != nil {
+		t.Fatal(err)
+	}
+	writes := 0
+	s.failWrite = func() error {
+		if writes++; writes > 1 {
+			return errors.New("disk full")
+		}
+		return nil
+	}
+	removed, ended, err := s.ClearFailover("demo", "p")
+	if err == nil || removed == nil || ended {
+		t.Errorf("clear = override %+v, fault %v, err %v, want the override removed, the fault kept and an error", removed, ended, err)
+	}
+	refused(t, s, p, "one", "two", "ended in a fault")
+	s.failWrite = nil
+	again := reopen()
+	if got := again.ListFailoverOverrides(); len(got) != 0 {
+		t.Errorf("overrides after a reopen = %+v, want none", got)
+	}
+	refused(t, again, p, "one", "two", "ended in a fault")
 }

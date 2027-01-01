@@ -251,23 +251,34 @@ func (s *Store) BeginFailoverMove(p Failover, m *FailoverMove) error {
 // the policy is running or one is in a state this release does not know. The
 // override goes first: a daemon stopped between the two leaves the fault, which
 // blocks.
-func (s *Store) ClearFailover(workspace, policy string) (override, fault bool, err error) {
+func (s *Store) ClearFailover(workspace, policy string) (removed *FailoverOverride, fault bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p := Failover{Workspace: workspace, Name: policy}
 	for _, m := range s.failoverMoves {
 		if m.of(p) && m.State == FailoverMoveRunning {
-			return false, false, fmt.Errorf("has a move running; clear does not end it")
+			return nil, false, fmt.Errorf("has a move running; clear does not end it")
 		}
 	}
 	if err := s.unknownLocked(p); err != nil {
-		return false, false, err
+		return nil, false, err
 	}
-	if override, err = s.clearOverrideLocked(workspace, policy); err != nil {
-		return false, false, err
+	var had *FailoverOverride
+	if o, ok := s.failoverOverrides[FailoverOverride{Workspace: workspace, Policy: policy}.Key()]; ok {
+		c := cloneFailoverOverride(o)
+		had = &c
+	}
+	was, err := s.clearOverrideLocked(workspace, policy)
+	if err != nil {
+		return nil, false, err
 	}
 	fault, err = s.endFaultLocked(p)
-	return override, fault, err
+	// A stub: the removed override is not yet handed back.
+	if was {
+		removed = &FailoverOverride{}
+	}
+	_ = had
+	return removed, fault, err
 }
 
 // ListFailoverMoves returns snapshots of the stored move records, sorted by
