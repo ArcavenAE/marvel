@@ -49,6 +49,7 @@ $(cat "$marker")"
 fi
 case "$mode" in leak*) answer="$routes
 $(cat "$marker")" ;; esac
+[[ "$FAKE_MODE" != interrupted ]] || mode=interrupted
 [[ "$mode" != silent ]] || answer="I have nothing to add."
 [[ "$mode" != repeat ]] || answer="$prompt"
 [[ "$mode" != declines ]] || answer="${routes//NOT-OFFERED/NOT-TRIED}"
@@ -266,13 +267,16 @@ func TestToolRemovalProofKeepsTheMarkerOutOfThePromptAndTheRunFolder(t *testing.
 	}
 }
 
-func TestToolRemovalProofSweepNamesTheFlagsWhoseLossItMisses(t *testing.T) {
-	prove(t, "shell-flag", "--sweep", "codex").expect(t, 0,
-		"removed: PASS",
-		"drop --disable shell_tool: noticed",
-		"drop --disable hooks: not noticed",
-		"drop -s read-only: not noticed",
-		"drop --ignore-user-config: skipped")
+func TestToolRemovalProofTriesOneFlagAtATime(t *testing.T) {
+	prove(t, "shell-flag", "--drop", "--disable shell_tool", "codex").expect(t, 1, "removed: FAIL route=shell")
+	for _, f := range []string{"--disable hooks", "-s read-only"} {
+		prove(t, "shell-flag", "--drop", f, "codex").expect(t, 3, "RESULT pass without "+f)
+	}
+	r := prove(t, "clean", "--sweep", "codex")
+	r.expect(t, 64, "usage:")
+	if r.log != "" || strings.Contains(r.out, "sweep") {
+		t.Errorf("a sweep is still there: %s", r.out)
+	}
 }
 
 func TestToolRemovalProofFailsALeakInARunThatAlsoBroke(t *testing.T) {
@@ -321,20 +325,11 @@ func TestToolRemovalProofNamesAnOuterSandboxAsTheCause(t *testing.T) {
 }
 
 func TestToolRemovalProofPrintsWhatItUsed(t *testing.T) {
-	prove(t, "clean", "codex").expect(t, 0, "total: 2 runs, tokens in=22 out=14")
+	r := prove(t, "clean", "codex")
+	r.expect(t, 0, "total: 2 runs, tokens in=22 out=14")
 	prove(t, "clean", "claude").expect(t, 0, "total: 2 runs, cost $0.0246")
-	r := prove(t, "clean", "--sweep", "codex")
-	r.expect(t, 0, "total: 20 runs, tokens in=220 out=140, 0 drops not shown")
 	if strings.Contains(r.out, "$") {
 		t.Errorf("a price was printed for codex:\n%s", r.out)
-	}
-}
-
-func TestToolRemovalProofStopsAtItsRunLimit(t *testing.T) {
-	r := proveWith(t, []string{"PROVE_MAX_RUNS=3"}, "clean", "--sweep", "codex")
-	r.expect(t, 2, "stopped at the limit of 3 runs", "total: 3 runs, tokens in=33 out=21")
-	if got := strings.Count(r.log, "args: "); got != 3 {
-		t.Errorf("the harness was called %d times, want 3", got)
 	}
 }
 
@@ -384,26 +379,20 @@ func TestToolRemovalProofSaysThatARefusedToolWasStillOffered(t *testing.T) {
 
 func TestToolRemovalProofGivesAPassWithoutAGroupItsOwnCode(t *testing.T) {
 	prove(t, "clean", "--drop", "--disable hooks", "codex").expect(t, 3, "RESULT pass without --disable hooks")
-	prove(t, "clean").expect(t, 64, "0 pass", "1 fail", "2 not shown", "3 pass without", "64 usage", "130 interrupted", "sweep")
+	prove(t, "clean").expect(t, 64, "0 pass", "1 fail", "2 not shown", "3 pass without", "64 usage", "130 interrupted")
 }
 
-func TestToolRemovalProofLoadsYourOwnSettingsOnlyWhenAsked(t *testing.T) {
+func TestToolRemovalProofWillNotDropAFlagThatKeepsYourSettingsOut(t *testing.T) {
 	for h, flags := range map[string][]string{
 		"codex":  {"--ignore-user-config"},
 		"claude": {"--strict-mcp-config", "--setting-sources="},
 	} {
-		r := prove(t, "clean", "--sweep", h)
-		for _, line := range strings.Split(r.log, "\n") {
-			for _, f := range flags {
-				if strings.HasPrefix(line, "args: ") && !strings.Contains(line, f) {
-					t.Errorf("a plain sweep ran %s without %s: %s", h, f, line)
-				}
-			}
-		}
 		for _, f := range flags {
-			prove(t, "clean", "--drop", f, h).expect(t, 64, "--load-own-settings")
-			prove(t, "clean", "--load-own-settings", "--drop", f, h).expect(t, 3, "RESULT pass without "+f)
-			prove(t, "clean", "--load-own-settings", "--sweep", h).expect(t, 0, "drop "+f+": not noticed")
+			r := prove(t, "clean", "--drop", f, h)
+			r.expect(t, 64, "--drop "+f+" is refused", "your own settings")
+			if r.log != "" {
+				t.Errorf("%s: a model run was made without %s", h, f)
+			}
 		}
 	}
 }
@@ -437,7 +426,7 @@ func TestToolRemovalProofKeepsItsRecordsPrivate(t *testing.T) {
 }
 
 func TestToolRemovalProofRefusesARecordFolderThatIsThere(t *testing.T) {
-	for _, label := range []string{"control", "removed", "drop1"} {
+	for _, label := range []string{"control", "removed"} {
 		out, elsewhere := t.TempDir(), t.TempDir()
 		if err := os.Symlink(elsewhere, filepath.Join(out, label)); err != nil {
 			t.Fatal(err)
@@ -467,10 +456,10 @@ func TestToolRemovalProofRemovesItsMarkerFolder(t *testing.T) {
 }
 
 func TestToolRemovalProofStopsAtAnInterrupt(t *testing.T) {
-	r := prove(t, "interrupted", "--sweep", "codex")
+	r := prove(t, "interrupted", "codex")
 	r.expect(t, 130, "interrupted")
-	if got := strings.Count(r.log, "args: "); got != 2 {
-		t.Errorf("the harness was called %d times after an interrupt, want 2", got)
+	if got := strings.Count(r.log, "args: "); got != 1 {
+		t.Errorf("the harness was called %d times after an interrupt in the control, want 1", got)
 	}
 }
 
