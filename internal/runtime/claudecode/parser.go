@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/runtime/events"
@@ -495,14 +496,17 @@ func (p *Parser) handleResult(raw json.RawMessage, emit func(events.Event)) {
 		}, raw))
 		return
 	}
+	// An "error_" subtype names a run that stopped early. It fails the run
+	// whatever is_error says, and it is the reason.
+	early := strings.HasPrefix(body.Subtype, "error_")
 	exit := 0
-	if body.IsError {
+	if body.IsError || early {
 		exit = 1
 	}
-	// Reason precedence: explicit stop_reason wins; subtype is the
-	// coarse "success"/"error_max_turns"/… fallback.
+	// Otherwise an explicit stop_reason wins and the subtype is the
+	// coarse fallback.
 	reason := body.StopReason
-	if reason == "" {
+	if early || reason == "" {
 		reason = body.Subtype
 	}
 	cost := body.TotalCostUSD

@@ -749,7 +749,7 @@ func (d *Daemon) notifyHandoff(sess api.Session, text, origin string) error {
 // records: the max-age and context-pressure asks are handoff requests,
 // anything else is a notice.
 func noticeNoun(origin string) string {
-	if origin == team.NoticeMaxAge || origin == team.NoticeContextPressure || origin == team.NoticeRetire || origin == team.NoticeManual {
+	if origin == team.NoticeMaxAge || origin == team.NoticeContextPressure || origin == team.NoticeRetire || origin == team.NoticeManual || origin == team.NoticeFailover {
 		return "handoff"
 	}
 	return "notice"
