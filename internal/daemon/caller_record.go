@@ -11,9 +11,7 @@ import (
 
 // The caller record: one daemon log line, written before the handler runs, for
 // each local or tunnelled call of a method that changes state or returns a
-// secret or a message body. It refuses nothing and stores nothing. It is
-// attribution and not a boundary: every local caller runs as the daemon's own
-// user.
+// secret or a message body. It refuses nothing and stores nothing.
 
 // recordDecision is a method's answer to "is a call written to the log". The
 // zero value is no answer, which the table test refuses.

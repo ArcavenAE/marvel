@@ -9,7 +9,7 @@ import (
 
 // socketPeerPID reads the peer's pid with LOCAL_PEERPID. darwin names the
 // process that last used the socket, and gives nothing once it has gone, so
-// the daemon asks at accept, before the caller has passed the socket on.
+// the daemon asks at accept.
 func socketPeerPID(fd int) (int, error) {
 	return unix.GetsockoptInt(fd, unix.SOL_LOCAL, unix.LOCAL_PEERPID)
 }
