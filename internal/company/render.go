@@ -65,8 +65,8 @@ func Render(in RenderInput) (*Launch, error) {
 	switch {
 	case rec.Adapter != appliedAdapter:
 		return nil, refuse("N32", in.RecipeName, rec.Adapter, appliedAdapter)
-	case rec.Preflight != nil:
-		return nil, refuse("N31", in.RecipeName)
+	case rec.Preflight != nil && len(rec.Preflight.Command) == 0:
+		return nil, refuse("N24", in.RecipeName, "preflight.command", "a non-empty list of strings")
 	}
 	for _, name := range slices.Sorted(maps.Keys(in.Params)) {
 		p, ok := rec.Params[name]
@@ -249,4 +249,27 @@ func expandValue(in RenderInput, key, value string) (string, error) {
 		return v
 	})
 	return out, fail
+}
+
+// PreflightCommand expands the recipe's pre-flight command. shown is the same
+// command as the recipe writes it, with only a tool: name resolved, so a report
+// of it carries no parameter or host value.
+func PreflightCommand(in RenderInput) (argv, shown []string, err error) {
+	pf := in.Recipe.Preflight
+	for i, word := range pf.Command {
+		key := fmt.Sprintf("preflight.command[%d]", i)
+		written := word
+		var v string
+		if name, ok := strings.CutPrefix(word, "tool:"); ok && i == 0 {
+			path, set := in.Env.Tool(name)
+			if !set {
+				return nil, nil, refuse("7", in.RecipeName, name, name)
+			}
+			v, written = path, path
+		} else if v, err = expandValue(in, key, word); err != nil {
+			return nil, nil, err
+		}
+		argv, shown = append(argv, v), append(shown, written)
+	}
+	return argv, shown, nil
 }

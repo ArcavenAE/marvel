@@ -46,6 +46,16 @@ type Manager struct {
 	failures settingsFileFailures
 	// Clock is the time source for refusal bookkeeping; nil means time.Now.
 	Clock func() time.Time
+	// PreflightHook, when set, is told of each ExpirePasses and StopChecks,
+	// so the daemon's and the controller's calls can be checked. Create tells it
+	// "handover" and "attach".
+	PreflightHook func(call string)
+	// checkStop ends running pre-flight checks, checksStopped says none may
+	// start, and checksRunning counts those not yet reaped. All but the last
+	// are under libraryMu.
+	checkStop     chan struct{}
+	checksStopped bool
+	checksRunning sync.WaitGroup
 	// BearerReader says whether a bearer variable is set in the tmux
 	// environment a session's pane inherits; nil means the driver. A test sets
 	// it to make tmux unable to answer.
@@ -1610,6 +1620,26 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 			sess.Runtime.Name = "claude"
 		}
 	}
+	// The password file written for the check is this launch's from here: used
+	// by the seat, or removed with the start that did not happen. A stop waits
+	// until one or the other.
+	var checkFile string
+	// seatUp is set once the pane is there. Its files are then the seat's,
+	// whatever fails afterwards.
+	var seatUp bool
+	settle := func() {}
+	if pass != nil && pass.passFile != "" {
+		// libraryPass counted this launch for StopChecks; settle ends it.
+		settle = sync.OnceFunc(m.checksRunning.Done)
+		checkFile, pass.passFile = pass.passFile, ""
+		defer func() {
+			if !seatUp {
+				m.removeFile(sess.Key(), checkFile)
+			}
+			settle()
+		}()
+		m.preflightCalled("handover")
+	}
 	image, inContainer, err := m.containerPlacement(sess)
 	if err != nil {
 		return err
@@ -1645,6 +1675,9 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	if err := m.recordSecretPaths(sess); err != nil {
 		return fmt.Errorf("create session %s: %w", sess.Key(), err)
 	}
+	if checkFile != "" {
+		sess.PassPath = checkFile
+	}
 
 	if err := m.store.CreateSession(sess); err != nil {
 		return fmt.Errorf("create session %s: %w", sess.Key(), err)
@@ -1664,7 +1697,7 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	if definition != nil {
 		// Whatever refuses below, no file of a launch that did not happen stays.
 		defer func() {
-			if sess.State != api.SessionRunning {
+			if !seatUp {
 				m.sweepLaunchFiles(sess.Key())
 			}
 		}()
@@ -1874,6 +1907,8 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		m.teardownViews(sess.Key())
 		return fmt.Errorf("create pane for %s: %w", sess.Key(), err)
 	}
+	seatUp = true
+	m.preflightCalled("attach")
 	paneID := inst.PaneID()
 	m.attachInstance(sess, inst)
 
@@ -1895,6 +1930,9 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	}); err != nil {
 		return fmt.Errorf("update session %s post-create: %w", sess.Key(), err)
 	}
+	// A teardown can find the pane now, so a stop need not wait longer. The
+	// failing returns above settle in the defer.
+	settle()
 	sess.PaneID = paneID
 	sess.PID = pid
 	sess.State = api.SessionRunning
@@ -3920,6 +3958,7 @@ func (m *Manager) ClearPlacementRefusal(workspace, team, role string) {
 	m.libraryMu.Lock()
 	defer m.libraryMu.Unlock()
 	if c := m.libraryChecks[key]; c != nil && !c.running && c.firstFail.IsZero() {
+		m.dropPass(c.passed)
 		delete(m.libraryChecks, key)
 	}
 }

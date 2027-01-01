@@ -626,6 +626,11 @@ func (c *Controller) ClearRoleHealthForRole(workspace, team, role string) bool {
 // Reaps dead sessions first so the reconciler sees accurate state.
 func (c *Controller) ReconcileOnce() {
 	c.noteAlive()
+	// Before anything that can end the pass early: an unused pre-flight pass
+	// holds a password file, whatever the teams are doing.
+	if c.sessMgr != nil {
+		c.sessMgr.ExpirePasses()
+	}
 	start := time.Now()
 	pruned := c.reconcileOnceLocked()
 	c.Timing.Record(timing.SiteReconcilePass, time.Since(start))

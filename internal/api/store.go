@@ -51,6 +51,11 @@ type Store struct {
 	libraryHolds      map[string]LibraryHold
 	// LibraryHoldDeleteFault, set by a test, fails DeleteLibraryHold.
 	LibraryHoldDeleteFault func() error
+	// SessionUpdateFault, set by a test, fails UpdateSession.
+	SessionUpdateFault func() error
+	// SessionPersistFault, set by a test, fails UpdateSession's write after the
+	// row in memory has changed, as a full disk does.
+	SessionPersistFault func() error
 	// afterFailoverCheck is a test seam: called between the source check and the
 	// policy writes of an apply, so a test can show what stands between them.
 	afterFailoverCheck func()
@@ -591,11 +596,21 @@ func (s *Store) UpdateSession(key string, fn func(*Session) error) error {
 	if !ok {
 		return fmt.Errorf("session %s: %w", key, ErrNotFound)
 	}
+	if s.SessionUpdateFault != nil {
+		if err := s.SessionUpdateFault(); err != nil {
+			return fmt.Errorf("session %s: %w", key, err)
+		}
+	}
 	if err := fn(sess); err != nil {
 		if errors.Is(err, ErrUnchanged) {
 			return nil
 		}
 		return err
+	}
+	if s.SessionPersistFault != nil {
+		if err := s.SessionPersistFault(); err != nil {
+			return fmt.Errorf("session %s: %w", key, err)
+		}
 	}
 	return s.persistPutIfChanged(bucketSessions, sess.Key(), sess)
 }

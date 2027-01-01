@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/buildversion"
 	"github.com/arcavenae/marvel/internal/config"
@@ -49,6 +50,25 @@ func (h libraryHost) Accepted() ([]config.AcceptedLibrary, error) {
 		return nil, err
 	}
 	return c.Accepted, nil
+}
+
+// Checks is the host's list of programs a pre-flight may run and the longest
+// limit a recipe may name, 5m when the config sets none.
+func (h libraryHost) Checks() ([]config.AllowedCheck, time.Duration, error) {
+	c, err := h.companies()
+	if err != nil {
+		return nil, 0, err
+	}
+	ceiling := 5 * time.Minute
+	if c.CheckTimeoutMax != "" {
+		// The text is not quoted: this reason is kept in a hold.
+		d, perr := time.ParseDuration(c.CheckTimeoutMax)
+		if perr != nil || d <= 0 {
+			return nil, 0, errors.New("companies.check_timeout_max is not a positive duration")
+		}
+		ceiling = d
+	}
+	return c.Checks, ceiling, nil
 }
 
 // Tool and Var read the client config, which `marvel config tools set` and
