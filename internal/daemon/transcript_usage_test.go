@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
 )
@@ -650,4 +651,188 @@ func TestReaderPublishesTheSumAndThePlaceInOneWrite(t *testing.T) {
 	if last.Out == nil || *last.Out != 45 {
 		t.Errorf("the last write carries sum %s, want 45", intOf(last.Out))
 	}
+}
+
+// launched sets when the seat's record was created, relative to now.
+func (r *usageRig) launched(d time.Duration) {
+	r.t.Helper()
+	if err := r.store.UpdateSession(r.key, func(s *api.Session) error {
+		s.CreatedAt = time.Now().UTC().Add(d)
+		return nil
+	}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// A seat this daemon launched has only its own replies in its transcript, so
+// what is there at first sight is counted and the sum is exact.
+func TestSeatLaunchedByThisDaemonIsReadFromTheStart(t *testing.T) {
+	r := newUsageRig(t)
+	r.launched(time.Minute)
+	r.lines(msg("m1", 1000), msg("m2", 457))
+	r.u.Once()
+	r.want(1457, false)
+	s := r.session()
+	if s.SpendFresh == nil {
+		t.Fatal("SpendFresh is nil, want 6 (both records)")
+	}
+	if *s.SpendFresh != 6 {
+		t.Errorf("SpendFresh = %d, want 6 (both records)", *s.SpendFresh)
+	}
+	r.lines(msg("m3", 3))
+	r.u.Once()
+	r.want(1460, false)
+}
+
+// A record older than the daemon may be a seat that was running before it
+// started, or one it adopted, so its history is not counted.
+func TestSeatOlderThanTheDaemonKeepsTheLowerBound(t *testing.T) {
+	r := newUsageRig(t)
+	r.launched(-time.Hour)
+	r.lines(msg("m1", 1000))
+	r.u.Once()
+	r.want(0, true)
+}
+
+// A first read that cannot reach the end would publish a low figure as exact.
+func TestLaunchedSeatWithMoreThanOneReadKeepsTheLowerBound(t *testing.T) {
+	r := newUsageRig(t)
+	r.launched(time.Minute)
+	r.lines(msg("m1", 1000), `{"type":"user","text":"`+strings.Repeat("x", usageReadCap)+`"}`)
+	r.u.Once()
+	r.want(0, true)
+}
+
+// The daemon's start time, not the reader's, is the line: a seat launched
+// between the two is still one this daemon launched.
+func TestReaderTakesTheDaemonStartTimeAsItsLine(t *testing.T) {
+	started := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	d := &Daemon{store: api.NewStore(), startedAt: started}
+	if got := d.newTxUsageReader().since; !got.Equal(started) {
+		t.Errorf("since = %v, want the daemon start %v", got, started)
+	}
+}
+
+// A record created at the very instant the daemon started is not counted as
+// one the daemon launched.
+func TestSeatCreatedAtTheDaemonStartKeepsTheLowerBound(t *testing.T) {
+	r := newUsageRig(t)
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	r.u.since = at
+	if err := r.store.UpdateSession(r.key, func(s *api.Session) error {
+		s.CreatedAt = at
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	r.lines(msg("m1", 1000))
+	r.u.Once()
+	r.want(0, true)
+}
+
+// A stored sum may already hold what the file says, so it is never added to a
+// read from byte 0.
+func TestLaunchedSeatWithAStoredSumDoesNotCountItAgain(t *testing.T) {
+	r := newUsageRig(t)
+	r.launched(time.Minute)
+	n := 500
+	r.store.UpdateSessionSpend(r.key, api.SessionSpend{Out: &n})
+	r.lines(msg("m1", 1000))
+	r.u.Once()
+	r.want(500, true)
+}
+
+// A reply half written at the first visit is counted once, whole, at the next.
+func TestLaunchedSeatCountsAHalfWrittenLineOnce(t *testing.T) {
+	r := newUsageRig(t)
+	r.launched(time.Minute)
+	last := msg("m2", 457)
+	r.lines(msg("m1", 1000))
+	r.append(last[:40])
+	r.u.Once()
+	r.want(1000, false)
+	r.append(last[40:] + "\n")
+	r.u.Once()
+	r.want(1457, false)
+	r.u.Once()
+	r.want(1457, false)
+}
+
+// A launch always makes a new record. A seat relaunched under the same name
+// between two passes meets a reader that still holds the old seat's place, so
+// the sum carries on as a lower bound.
+func TestRelaunchUnderTheSameNameBetweenPassesKeepsTheLowerBound(t *testing.T) {
+	r := newUsageRig(t)
+	r.launched(time.Minute)
+	r.u.Once() // no file yet
+	r.lines(msg("m1", 100))
+	r.u.Once()
+	const next = "99999999-2222-3333-4444-666666666666"
+	s := r.session()
+	if err := r.store.DeleteSession(r.key); err != nil {
+		t.Fatal(err)
+	}
+	s.HarnessSessionID = next
+	s.SpendOut, s.SpendPromptTokens, s.SpendFresh, s.SpendCacheRead, s.SpendCacheWrite, s.SpendTail = nil, nil, nil, nil, nil, nil
+	s.SpendPartial = false
+	if err := r.store.CreateSession(&s); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(filepath.Dir(r.path()), next+".jsonl")
+	if err := os.WriteFile(path, []byte(msg("n1", 7)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.u.Once()
+	r.want(107, true)
+}
+
+// A file of exactly one read is still counted whole.
+func TestLaunchedSeatWithExactlyOneReadIsExact(t *testing.T) {
+	r := newUsageRig(t)
+	r.launched(time.Minute)
+	first := msg("m1", 1000) + "\n"
+	const head, tail = `{"type":"user","text":"`, `"}` + "\n"
+	r.append(first + head + strings.Repeat("x", usageReadCap-len(first)-len(head)-len(tail)) + tail)
+	r.u.Once()
+	r.want(1000, false)
+}
+
+// A file that passes one read between the size check and the read is not all
+// read, so its sum is a lower bound.
+func TestFileThatOutgrowsOneReadBeforeItIsReadKeepsTheLowerBound(t *testing.T) {
+	r := newUsageRig(t)
+	r.launched(time.Minute)
+	r.lines(msg("m1", 1000))
+	inner := r.u.tailRead
+	grown := false
+	r.u.tailRead = func(path string, from int64) ([]byte, error) {
+		if !grown {
+			grown = true
+			r.lines(`{"type":"user","text":"`+strings.Repeat("x", usageReadCap)+`"}`, msg("m2", 457))
+		}
+		return inner(path, from)
+	}
+	r.u.Once()
+	r.want(1000, true)
+	// The long record takes a read of its own, so the last reply is two
+	// passes on.
+	r.u.Once()
+	r.u.Once()
+	r.want(1457, true)
+}
+
+// Nothing is published as exact before a read has succeeded.
+func TestFailedFirstReadPublishesNoExactZero(t *testing.T) {
+	r := newUsageRig(t)
+	r.launched(time.Minute)
+	r.lines(msg("m1", 1000))
+	inner := r.u.tailRead
+	r.u.tailRead = func(string, int64) ([]byte, error) { return nil, os.ErrPermission }
+	r.u.Once()
+	if got := r.session().SpendOut; got != nil {
+		t.Errorf("SpendOut = %d after a failed read, want none", *got)
+	}
+	r.u.tailRead = inner
+	r.u.Once()
+	r.want(1000, false)
 }

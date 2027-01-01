@@ -32,6 +32,7 @@ func freehandLaunch(t *testing.T, src SeatSecretSource, wait time.Duration) (*Ma
 	}
 	mgr.SeatSecrets, mgr.SeatSecretWait = src, wait
 	mgr.SeatSecretDir = t.TempDir()
+	finishHandOvers(t, mgr.SeatSecretDir)
 	rt := api.Runtime{
 		Name: "freehand", Command: "freehand", Mode: api.RuntimeModeHeadless, Prompt: "review",
 		Freehand: &api.FreehandRuntime{Guard: guard},

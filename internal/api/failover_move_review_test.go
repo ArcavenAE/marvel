@@ -242,6 +242,17 @@ func TestAListedMoveIsACopyOfTheStoredOne(t *testing.T) {
 	if err := s.FailoverMoveRefusal(q, "one", "two"); err == nil {
 		t.Error("another policy over builder may move")
 	}
+	// Ending a fault writes the stored record out again, so a list that shared
+	// its roles would put the caller's write on disk.
+	stored := s.ListFailoverMoves()[0]
+	stored.State = FailoverMoveFault
+	if err := s.PutFailoverMove(&stored); err != nil {
+		t.Fatal(err)
+	}
+	s.ListFailoverMoves()[0].Roles[0] = "helper"
+	if ended, err := s.EndFailoverFault("demo", "p"); err != nil || !ended {
+		t.Fatalf("end the fault: %v, %v", ended, err)
+	}
 	if err := s.CloseBolt(); err != nil {
 		t.Fatal(err)
 	}

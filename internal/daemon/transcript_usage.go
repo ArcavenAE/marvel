@@ -20,10 +20,18 @@ import (
 //     marvel assigned and the seat's config dir, so nothing comes from the seat;
 //   - usage counts once per message id, at the largest figure seen for it, and
 //     only the growth is added, so a total is never recomputed from records;
-//   - the first sight of a file with history starts at its end and marks the sum
-//     partial; a shrunk file or a changed inode resets the offset, never the
-//     total, and marks it partial; a daemon restart keeps the stored sum and
-//     marks it partial, because the per-id figures lived in memory;
+//   - a seat this daemon launched (its record was created after the daemon
+//     started) has only its own replies in its file, so it is read from byte 0
+//     and the sum is exact. A file longer than one read at first sight is a
+//     lower bound, and one that appears after the first sight and is over the
+//     cap at the next pass shows partway sums without the mark;
+//   - for any other seat, the first sight of a file with history starts at its
+//     end and marks the sum partial; a shrunk file or a changed inode resets
+//     the offset, never the total, and marks it partial;
+//   - a daemon restart keeps the stored sum and rebuilds the per-id figures
+//     from the file, so the sum stays as exact as it was while the file and the
+//     stored place still match; a file replaced or shrunk meanwhile, or a sum
+//     stored without a place, is marked partial;
 //   - the main transcript only: subagent transcripts are not counted;
 //   - a client workspace is not read, as the watchdog does not read it.
 //
@@ -41,6 +49,9 @@ type txUsage struct {
 	// usageReadCap of them.
 	tailRead func(path string, from int64) ([]byte, error)
 	now      func() time.Time
+	// since is when this daemon started: a seat created after it was launched by
+	// this daemon life.
+	since time.Time
 	// write stores a seat's spend slice. It is the store's UpdateSessionSpend;
 	// a test replaces it to count the writes.
 	write func(key string, sp api.SessionSpend)
@@ -68,6 +79,9 @@ type usageTail struct {
 	path    string
 	inode   uint64
 	offset  int64
+	// whole is true while a read from byte 0 is still owed and its sum is to be
+	// published as exact.
+	whole bool
 	// size and mtime are the file's as of the last read, so an unchanged file
 	// is not read again.
 	size  int64
@@ -97,7 +111,7 @@ func accountantOwned(s api.Session) bool {
 }
 
 func newTxUsage(store *api.Store, client func(string) (bool, error)) *txUsage {
-	u := &txUsage{store: store, client: client, tailRead: readUsageTail, now: time.Now, seats: map[string]*usageTail{}}
+	u := &txUsage{store: store, client: client, tailRead: readUsageTail, now: time.Now, since: time.Now().UTC(), seats: map[string]*usageTail{}}
 	u.write = store.UpdateSessionSpend
 	return u
 }
@@ -198,11 +212,19 @@ func (u *txUsage) visit(key string, s api.Session) {
 			t.seeded = false
 			u.seed(t, path, ino, fi.Size())
 		} else if first && fi.Size() > 0 {
-			// History already there at first sight: start at its end, so the
-			// sum is a lower bound.
-			t.offset, t.partial = fi.Size(), true
+			if u.fromStart(s, fi.Size()) {
+				t.whole = true
+			} else {
+				// History already there at first sight: start at its end, so the
+				// sum is a lower bound.
+				t.offset, t.partial = fi.Size(), true
+			}
 		}
-		u.publish(key, t)
+		// A zero nothing has been read for is not published as exact: the
+		// read below publishes it.
+		if t.partial || t.offset > 0 {
+			u.publish(key, t)
+		}
 	case ino != t.inode || path != t.path || fi.Size() < t.offset:
 		// Replaced or truncated: the offset restarts and the sum is a lower
 		// bound from here on. The per-id figures stay, so a re-read adds nothing
@@ -217,6 +239,16 @@ func (u *txUsage) visit(key string, s api.Session) {
 	data, err := u.tailRead(t.path, from)
 	if err != nil {
 		return
+	}
+	if t.whole {
+		t.whole = false
+		// A full read may have stopped short of a file that grew after its
+		// size was taken.
+		if len(data) >= usageReadCap {
+			if after, err := os.Stat(t.path); err != nil || int64(len(data)) < after.Size() {
+				t.partial = true
+			}
+		}
 	}
 	// The size and mtime are recorded only when this read reached the end of
 	// the file, so a read cut at the cap is continued on the next pass.
@@ -235,8 +267,20 @@ func (u *txUsage) visit(key string, s api.Session) {
 	u.publish(key, t)
 }
 
+// fromStart reports whether a file with content at first sight may be counted
+// whole. Marvel records a harness session id only when it mints one (a launch
+// whose args resume or name a session records none, and is not read), so a
+// record created after the daemon started names a transcript that began with
+// this launch. An older record may have run, or been adopted, before this
+// daemon did. A file longer than one read is left as a lower bound, because a
+// sum published part way through it would read as exact.
+func (u *txUsage) fromStart(s api.Session, size int64) bool {
+	return s.CreatedAt.After(u.since) && size <= usageReadCap
+}
+
 // newTail starts the memory of a seat. A stored sum from before a restart is
-// the base, and a restart marks the sum partial.
+// the base. Its per-id figures are rebuilt, and it stays exact only while the
+// stored place still matches.
 func (u *txUsage) newTail(s api.Session) *usageTail {
 	t := &usageTail{size: -1, peak: map[string]int{}, figs: map[string]usageClasses{}}
 	if s.SpendOut != nil {
@@ -342,10 +386,17 @@ func (u *txUsage) publish(key string, t *usageTail) {
 	u.write(key, api.SessionSpend{Out: &out, PromptTokens: &prompt, Fresh: &fresh, CacheRead: &read, CacheWrite: &write, OutRate: cur.OutRate, Partial: t.partial, Tail: tail})
 }
 
+// newTxUsageReader builds the reader this daemon runs.
+func (d *Daemon) newTxUsageReader() *txUsage {
+	u := newTxUsage(d.store, d.workspaceIsClient)
+	u.since = d.startedAt
+	return u
+}
+
 // startTxUsage runs the transcript usage reader beside the watchdog. It reads
 // no pane, so it does not wait on the watchdog's pattern sets.
 func (d *Daemon) startTxUsage(ctx context.Context) {
-	u := newTxUsage(d.store, d.workspaceIsClient)
+	u := d.newTxUsageReader()
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()

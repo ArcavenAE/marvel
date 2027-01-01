@@ -107,6 +107,8 @@ type Store struct {
 	// started (see boltUpdate). It exists so a test or a scratch daemon can
 	// measure the write rate without root; nothing in the daemon reads it.
 	boltUpdates atomic.Int64
+	// failWrite, set only by tests, fails a write before it starts.
+	failWrite func() error
 	// timing records each bolt.Update transaction's duration (SetTiming).
 	timing atomic.Pointer[timing.Registry]
 	// persisted holds the bytes last written to bolt for each record, by
