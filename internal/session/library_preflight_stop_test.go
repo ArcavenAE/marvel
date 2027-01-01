@@ -2,8 +2,12 @@ package session
 
 import (
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/arcavenae/marvel/internal/config"
 )
 
 // onStep replaces the step hook for one test.
@@ -49,6 +53,8 @@ func TestPreflightStopReturnsWithNoPasswordFileLeft(t *testing.T) {
 			case <-time.After(15 * time.Second):
 				t.Fatal("the stop did not return")
 			}
+			// The hook is put back only once nothing reads it.
+			checkEnded(t, f.mgr)
 		})
 	}
 }
@@ -70,6 +76,53 @@ func TestPreflightStopWhileTheCommandRunsLeavesNoPasswordFile(t *testing.T) {
 	if got := f.passwordFiles(t); len(got) != 0 {
 		t.Errorf("files holding the password when the stop returned: %v", got)
 	}
+}
+
+// stuckReadHost holds a library read until it is released.
+type stuckReadHost struct {
+	*checkHost
+	reading, release chan struct{}
+	once             sync.Once
+}
+
+func (h *stuckReadHost) Accepted() ([]config.AcceptedLibrary, error) {
+	h.once.Do(func() { close(h.reading); <-h.release })
+	return h.checkHost.Accepted()
+}
+
+// A stop does not wait for a slow library read, and the check it leaves behind
+// writes no password file.
+func TestPreflightStopDoesNotWaitForALibraryRead(t *testing.T) {
+	f := passFixture(t, "exit 0", "5s")
+	host := &stuckReadHost{checkHost: f.host, reading: make(chan struct{}), release: make(chan struct{})}
+	f.mgr.Libraries = host
+	var wrote atomic.Bool
+	onStep(t, func(step string) {
+		if step == "written" {
+			wrote.Store(true)
+		}
+	})
+	release := sync.OnceFunc(func() { close(host.release) })
+	t.Cleanup(release)
+	_ = f.mgr.Create(builderSession())
+	select {
+	case <-host.reading:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the check never read the accepted list")
+	}
+	returned := make(chan struct{})
+	go func() { f.mgr.StopChecks(); close(returned) }()
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stop waited for the library read")
+	}
+	release()
+	checkEnded(t, f.mgr)
+	if wrote.Load() {
+		t.Error("the check wrote its password file after the stop")
+	}
+	f.notRun(t)
 }
 
 // Once a stop has begun no password file is written.

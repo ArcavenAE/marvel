@@ -25,7 +25,7 @@ import (
 
 // A recipe's pre-flight check is a program a library picks the arguments for,
 // run by marvel outside any session's sandbox. The host says which programs may
-// run (docs/design/companies.md, "Checking a role's libraries").
+// run (docs/design/companies.md, "Pre-flight checks").
 
 // CheckHost is what a host says about pre-flight checks: the programs that may
 // run and the longest limit a recipe may name. A LibraryHost that does not
@@ -157,6 +157,19 @@ func (m *Manager) preflight(c *libraryCheck, req libraryRequest, pass *passedChe
 		return preflightResult{why: fmt.Sprintf("pre-flight program %s: %v", argv[0], err), mend: localFault(err)}
 	}
 
+	// Counted from before the password file is written until it is removed or
+	// handed on with the pass, so a stop returns with none left. The library
+	// reads above are not counted: a stop does not wait for them.
+	if !m.countCheck() {
+		return preflightResult{why: preflightStopped}
+	}
+	defer func() {
+		if !pass.counted {
+			m.dropPass(pass)
+			m.checksRunning.Done()
+		}
+	}()
+
 	extra := map[string]string{}
 	maps.Copy(extra, rendered.Env)
 	maps.Copy(extra, pass.role.Runtime.Env)
@@ -177,9 +190,9 @@ func (m *Manager) preflight(c *libraryCheck, req libraryRequest, pass *passedChe
 	res := m.runPreflight(c, argv, env, limit)
 	preflightStep("ran")
 	if res.why == "" {
+		pass.counted = true
 		return res
 	}
-	m.dropPass(pass)
 	if res.why == preflightStopped {
 		return res
 	}
@@ -188,6 +201,18 @@ func (m *Manager) preflight(c *libraryCheck, req libraryRequest, pass *passedChe
 		res.why += "; not passed to it: " + strings.Join(withheld, ", ")
 	}
 	return res
+}
+
+// countCheck adds a check to those StopChecks waits for, unless a stop has
+// begun. Both under one hold of the lock, so a stop cannot land between.
+func (m *Manager) countCheck() bool {
+	m.libraryMu.Lock()
+	defer m.libraryMu.Unlock()
+	if m.checksStopped {
+		return false
+	}
+	m.checksRunning.Add(1)
+	return true
 }
 
 // shownCommand is the command as the recipe writes it, quoted and cut.
@@ -382,11 +407,18 @@ func (m *Manager) preflightEnv(req libraryRequest, pass *passedCheck, allowed co
 	return env, passFile, withheld, nil
 }
 
-// checkSecretName reports a variable whose value is a secret, which no list passes.
-// The password file's name comes from marvel only.
+// checkSecretName reports a variable whose value is a secret, or whose name
+// says it is, which no list passes. The password file's name comes from marvel
+// only.
 func checkSecretName(k string) bool {
 	switch k {
 	case busPassEnv, busPassFileEnv, "DIRECTOR_NATS_CREDS", "MARVEL_HEARTBEAT_TOKEN", "MARVEL_HEARTBEAT_TOKEN_FILE":
+		return true
+	}
+	upper := strings.ToUpper(k)
+	says := func(part string) bool { return strings.Contains(upper, part) }
+	if slices.ContainsFunc([]string{"TOKEN", "PASSWORD", "PASSWD", "SECRET", "CREDENTIAL"}, says) ||
+		strings.HasSuffix(upper, "_KEY") || strings.HasSuffix(upper, "_PASS") {
 		return true
 	}
 	return api.BackendBearerEnv(k)
@@ -402,11 +434,9 @@ func (m *Manager) runPreflight(c *libraryCheck, argv, env []string, limit time.D
 		return preflightResult{why: preflightStopped}
 	}
 	stop := m.checkStopLocked()
-	m.checksRunning.Add(1)
 	// The check of the libraries has its own limit; the command's is added.
 	c.limit = limit
 	m.libraryMu.Unlock()
-	defer m.checksRunning.Done()
 
 	cmd := exec.Command(argv[0], argv[1:]...) //nolint:gosec // a program on the host's allowed list
 	cmd.Dir, cmd.Env = "/", env

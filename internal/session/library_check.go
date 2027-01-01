@@ -178,6 +178,9 @@ type passedCheck struct {
 	// for it, and passFile is the password file written for it.
 	session  api.Session
 	passFile string
+	// counted is set while StopChecks still waits for this pass to be kept or
+	// dropped.
+	counted bool
 	// otherRuntime is set for a launch that runs something else than the role.
 	otherRuntime bool
 }
@@ -445,6 +448,10 @@ func (m *Manager) runLibraryCheck(c *libraryCheck, req libraryRequest, inputs st
 			pass.inputs = inputs
 		}
 	}()
+	// A stop waits until the pass and its file are kept or dropped, below.
+	if pass != nil && pass.counted {
+		defer m.checksRunning.Done()
+	}
 	m.libraryMu.Lock()
 	defer m.libraryMu.Unlock()
 	roleKey := req.team.Key() + "/" + req.role.Name

@@ -204,13 +204,25 @@ func TestPreflightUnlistedEnvNameIsNotPassedAndIsNamed(t *testing.T) {
 	f := preflightFixture(t, "exit 1", "5s")
 	rerecipe(t, f.host.libHost, recipeWith(t, "[env]\n", "[env]\nDIRECTOR_ROLE = \"builder\"\n")+preflightTable("tool:check", "5s"))
 	// A name that says it holds a secret is not passed, listed or not.
-	f.host.checks[0].Env = []string{"DIRECTOR_ROLE", "GITHUB_TOKEN"}
-	editBuilder(t, f.mgr, func(r *api.Role) { r.Runtime.Env = map[string]string{"GITHUB_TOKEN": scopeValue} })
+	// A name that only looks like one of those words still passes.
+	plain := []string{"MONKEY_MODE", "PASSIVE_MODE", "KEYBOARD", "PASSAGE"}
+	f.host.checks[0].Env = append([]string{"DIRECTOR_ROLE", "GITHUB_TOKEN"}, plain...)
+	editBuilder(t, f.mgr, func(r *api.Role) {
+		r.Runtime.Env = map[string]string{"GITHUB_TOKEN": scopeValue}
+		for _, n := range plain {
+			r.Runtime.Env[n] = "on"
+		}
+	})
 	err := tried(t, f.mgr)
 	wantRefused(t, err, "SEAT_SCOPE", "GITHUB_TOKEN")
 	env := f.env(t)
 	if _, ok := env["GITHUB_TOKEN"]; ok {
 		t.Error("a listed secret name was passed: GITHUB_TOKEN")
+	}
+	for _, n := range plain {
+		if env[n] != "on" {
+			t.Errorf("a listed plain name was not passed: %s = %q", n, env[n])
+		}
 	}
 	if env["DIRECTOR_ROLE"] != "builder" {
 		t.Errorf("a listed name was not passed: DIRECTOR_ROLE = %q", env["DIRECTOR_ROLE"])
