@@ -255,24 +255,53 @@ func TestPreflightStopWaitsForALaunchHoldingThePasswordFile(t *testing.T) {
 	}
 }
 
-// A launch that takes the file after a stop has begun is refused, and the file
-// is removed.
-func TestPreflightLaunchAfterAStopBeganIsRefused(t *testing.T) {
-	f := passFixture(t, "exit 0", "5s")
-	_ = f.mgr.Create(builderSession())
-	checkEnded(t, f.mgr)
-	path := f.passPath(t)
-	f.mgr.PreflightHook = func(call string) {
-		if call == "handover" {
-			f.mgr.StopChecks()
-		}
-	}
-	err := f.mgr.Create(builderSession())
-	if err == nil || !strings.Contains(err.Error(), "stopping") {
-		t.Errorf("a launch after a stop returned %v, want a refusal", err)
-	}
-	if _, err := os.Lstat(path); !os.IsNotExist(err) {
-		t.Errorf("the password file of a refused launch is still there: %v", err)
+// A stop that begins once a launch has its pass does not return until the
+// password file is the seat's or is gone.
+func TestPreflightStopBegunAtTheHandoverWaitsForTheLaunch(t *testing.T) {
+	for name, fails := range map[string]bool{"the seat starts": false, "the launch is refused": true} {
+		t.Run(name, func(t *testing.T) {
+			f := passFixture(t, "exit 0", "5s")
+			_ = f.mgr.Create(builderSession())
+			checkEnded(t, f.mgr)
+			path := f.passPath(t)
+			stopped := make(chan struct{})
+			f.mgr.PreflightHook = func(call string) {
+				if call != "handover" {
+					return
+				}
+				go func() {
+					f.mgr.StopChecks()
+					close(stopped)
+				}()
+				select {
+				case <-stopped:
+					t.Error("the stop returned while the launch held the password file")
+				case <-time.After(300 * time.Millisecond):
+				}
+				if fails {
+					// The pass is now too old to start from.
+					late := time.Now().Add(2 * libraryPassFresh)
+					f.mgr.Clock = func() time.Time { return late }
+				}
+			}
+			err := f.mgr.Create(builderSession())
+			select {
+			case <-stopped:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the stop did not return once the launch was over")
+			}
+			_, statErr := os.Stat(path)
+			if fails {
+				if err == nil || !os.IsNotExist(statErr) {
+					t.Errorf("start %v, file %v; want a refusal and no file", err, statErr)
+				}
+				return
+			}
+			mustStart(t, err)
+			if statErr != nil {
+				t.Errorf("the seat's password file is gone: %v", statErr)
+			}
+		})
 	}
 }
 
