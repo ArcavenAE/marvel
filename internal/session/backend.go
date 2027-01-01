@@ -421,7 +421,8 @@ func (m *Manager) VerifyBackend(sess api.Session) api.BackendVerification {
 	}
 	v := api.VerifyBackend(in)
 	// A seat recorded with the overlay file, not a projected settings file, was
-	// started without --settings (before marvel passed the backend that way).
+	// started before marvel passed the backend that way: marvel did not pass the
+	// file itself then, and cannot show whether anything else did.
 	if m.ProjectionDir != "" && api.BackendOverlayWarranted(in.Intended) &&
 		sess.BackendOverlayPath != "" && !strings.HasSuffix(sess.BackendOverlayPath, ".settings.json") {
 		v.Problems = append(v.Problems, "it cannot be shown for a seat started before marvel passed the backend this way that the harness was passed the file that selects this backend; restart the seat to be sure")
