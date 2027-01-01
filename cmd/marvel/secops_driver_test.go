@@ -314,6 +314,8 @@ func runWhileProgressing(cmd *exec.Cmd, stall, limit time.Duration, progress fun
 	cmd.Stdout, cmd.Stderr = &buf, &buf
 	// Its own process group, as in runWithin.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// A process outside the group can hold the output pipe past the kill.
+	cmd.WaitDelay = 5 * time.Second
 	if err := cmd.Start(); err != nil {
 		return nil, err, false
 	}

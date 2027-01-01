@@ -272,7 +272,8 @@ echo "$daemon_pid" >"$PIDFILE"
 (exit 0)
 cleanup`
 	// This limit only ends a stuck run. What says the wait was bounded is that
-	// cleanup returned while the daemon still had life left, which no load changes.
+	// cleanup returned while the daemon still had life left; load would have to
+	// hold cleanup for most of the daemon's 55 s to blur that.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	ranOut := filepath.Join(dir, "ranout")

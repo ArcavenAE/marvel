@@ -159,10 +159,12 @@ func secops1Pane(t *testing.T, files map[string]string, input string) (out strin
 	pane.Stdin = strings.NewReader(input)
 	pane.WaitDelay = 2 * time.Second
 	// held counts from when the first stand-in recorded its pid, so a pane that
-	// is slow to start on a loaded host does not count against its deadline.
+	// is slow to start on a loaded host does not count against its deadline. The
+	// upper bound on held therefore does not cover the time before that start.
 	var started atomic.Int64
-	done := make(chan struct{})
+	done, watched := make(chan struct{}), make(chan struct{})
 	go func() {
+		defer close(watched)
 		for {
 			if info, err := os.Stat(filepath.Join(dir, "pids")); err == nil && info.Size() > 0 {
 				started.Store(time.Now().UnixNano())
@@ -179,8 +181,12 @@ func secops1Pane(t *testing.T, files map[string]string, input string) (out strin
 	b, _ := pane.CombinedOutput()
 	ended := time.Now()
 	close(done)
+	<-watched
 	if at := started.Load(); at != 0 {
 		held = ended.Sub(time.Unix(0, at))
+	} else {
+		// Without a start, held stays 0 and no upper limit on it can fail.
+		t.Errorf("pane-start: no stand-in was seen to record its pid, so how long it held the pane is unknown; output %q", b)
 	}
 	return string(b), ended.Sub(began), held, dir
 }

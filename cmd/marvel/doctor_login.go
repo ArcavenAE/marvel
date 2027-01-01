@@ -37,9 +37,10 @@ var (
 // its own process group, so a timeout takes its children with it, and
 // WaitDelay closes the pipes if one still holds them. A program that had exited
 // and been waited for when the limit passed is read by its exit, never called a
-// timeout. One still running then is a timeout whatever it goes on to print or
-// exit with: the group kill does not reach every member at once, so a program
-// whose child dies first can still answer and exit 0.
+// timeout. One not yet waited for then is a timeout whatever it goes on to print
+// or exit with: the group kill does not reach every member at once, so a program
+// whose child dies first can still answer and exit 0. A command ending right at
+// the limit can so read as unknown, never as a false PASS.
 //
 // A program in its own group does not get the terminal's interrupt, so an
 // interrupt or a termination sent to doctor kills the group and is then raised
