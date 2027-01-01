@@ -228,6 +228,12 @@ func prepareHandoffNotice(lead, template, marker string, window time.Duration, v
 // gone or replaced, shift on an observed marker, escalate once the window
 // expires. It reports whether a shift started.
 func (c *Controller) advanceShiftRequest(t *api.Team, role *api.Role, req api.ShiftRequest, now time.Time) bool {
+	// A failover request is advanced on its own: a seat that is gone is kept
+	// as missing, and its marker shifts nothing.
+	if req.Cause == api.HandoffCauseFailover {
+		c.advanceStepRequest(t, role, req, now)
+		return false
+	}
 	sess, err := c.store.GetSession(req.Session)
 	if err != nil || !sess.State.CountsAsAlive() || !sess.CreatedAt.Before(req.RequestedAt) {
 		// The seat asked is gone, or a health restart replaced it under the

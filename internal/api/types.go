@@ -1116,6 +1116,10 @@ const ShiftTriggerMaxAge = "max-age"
 // seat on its marker and starts no successor.
 const HandoffCauseHibernate = "hibernate"
 
+// HandoffCauseFailover is the cause of a handoff request made ahead of an
+// account move. Its marker records the handoff and shifts nothing.
+const HandoffCauseFailover = "failover"
+
 // HandoffCauseManual is the cause of a handoff request made by a manual shift
 // of a role that declares a handoff (marvel#1447).
 const HandoffCauseManual = "manual"
@@ -1333,6 +1337,8 @@ type ShiftRequest struct {
 	// refused instead of followed (docs/design/read-only-seat-handoff.md,
 	// section 2).
 	DirDev, DirIno uint64
+	// HandoffWritten is set on a failover request once its marker was read.
+	HandoffWritten bool `json:",omitempty"`
 	// PutAt is when the daemon wrote the seat's handoff for a handoff.put, zero
 	// until then. The daemon's receipt, not a seat's report, is what it records.
 	PutAt time.Time

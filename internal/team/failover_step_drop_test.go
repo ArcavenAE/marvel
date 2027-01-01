@@ -32,8 +32,12 @@ func TestADropEndsTheStepAndTheTriggersAskAgain(t *testing.T) {
 			t.Errorf("%s: a late marker started a shift (%q)", name, got.Shift.Phase)
 		}
 		f.asked = nil
-		f.clock.Advance(testMaxAge + time.Minute)
-		f.store.UpdateSessionContext(f.seats[0], api.SessionContext{ContextAt: f.clock.Now(), ContextTokens: 999_500, ContextLimit: 1_000_000})
+		f.clock.Advance(testMaxAge + api.DefaultShiftMaxDefer + time.Minute)
+		// Max-age asks past its hard threshold whatever the seat is doing;
+		// pressure reads a fresh, full context.
+		if cond.On == api.ShiftTriggerContextPressure {
+			f.store.UpdateSessionContext(f.seats[0], api.SessionContext{ContextAt: f.clock.Now(), ContextTokens: 999_500, ContextLimit: 1_000_000})
+		}
 		if got := f.tick(); len(got.ShiftRequests) == 0 || len(f.asked) == 0 {
 			t.Errorf("%s: requests %+v, asked %v; want the trigger asking again", name, got.ShiftRequests, f.asked)
 		}

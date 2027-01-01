@@ -2685,6 +2685,11 @@ roles:
 				return // a role shift started, and a team starts one at a time
 			}
 		}
+		// A role being asked ahead of a move takes no trigger: another seat's
+		// marker would shift the whole role.
+		if len(stepRequests(t, role.Name)) > 0 {
+			continue
+		}
 		for _, cond := range conds {
 			switch cond.On {
 			case api.ShiftTriggerContextPressure:
@@ -2734,7 +2739,7 @@ roles:
 // credential was repaired (docs/design/bus-credential-reports.md). A policy
 // cannot have removed such a cause.
 func askedWithoutCondition(cause string) bool {
-	return cause == api.HandoffCauseManual || cause == api.HandoffCauseBusRepaired
+	return cause == api.HandoffCauseManual || cause == api.HandoffCauseBusRepaired || cause == api.HandoffCauseFailover
 }
 
 // shiftsRole reports whether a request's marker shifts the whole role rather

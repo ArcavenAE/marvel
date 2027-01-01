@@ -1,21 +1,229 @@
 package team
 
-// Red-test stub (aae-orc-4kpzt): declarations only, so the tests compile.
-// Every function does nothing.
+import (
+	"fmt"
+	"log"
+	"maps"
+	"slices"
+	"time"
+
+	"github.com/arcavenae/marvel/internal/api"
+)
+
+// The role step of a relogin move (aae-orc-4kpzt, design section 5.1): ask
+// every seat of a role for its handoff without shifting, report each written,
+// missing or waiting, then shift the role once all are written. Nothing calls
+// it yet; the executor does.
+
+// failoverNotice leads the handoff ask of a move.
+const failoverNotice = "marvel is about to move this role to another login and restart this seat. Write your handoff"
 
 // RoleHandoffs is where the handoffs asked of a role's seats stand, by session
 // key.
 type RoleHandoffs struct{ Written, Missing, Waiting []string }
 
+// stepSeatGone reports whether the seat a request asked is no longer there: its
+// row is gone or not alive, or a newer session took its name.
+func (c *Controller) stepSeatGone(req api.ShiftRequest) bool {
+	sess, err := c.store.GetSession(req.Session)
+	return err != nil || !sess.State.CountsAsAlive() || !sess.CreatedAt.Before(req.RequestedAt)
+}
+
+// stepRequests are the role's failover requests, by session key.
+func stepRequests(t *api.Team, role string) map[string]api.ShiftRequest {
+	out := map[string]api.ShiftRequest{}
+	for key, req := range t.ShiftRequests {
+		if req.Role == role && req.Cause == api.HandoffCauseFailover {
+			out[key] = req
+		}
+	}
+	return out
+}
+
+func (c *Controller) stepSeats(t *api.Team, role string) []api.Session {
+	return withoutRetiring(t, aliveSessions(c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role)))
+}
+
+// stepRole is the team and the role when a step may run on it.
+func (c *Controller) stepRole(teamKey, name string) (api.Team, *api.Role, error) {
+	t, err := c.store.GetTeam(teamKey)
+	if err != nil {
+		return t, nil, fmt.Errorf("get team %s: %w", teamKey, err)
+	}
+	role := roleOf(&t, name)
+	switch why, standing := ReplacementRefusal(&t); {
+	case role == nil:
+		return t, nil, fmt.Errorf("team %s: role %s not found", teamKey, name)
+	case role.Shift == nil || role.Shift.Handoff == "":
+		return t, nil, fmt.Errorf("team %s: role %s declares no handoff", teamKey, name)
+	case t.Shift.Phase != api.ShiftNone:
+		return t, nil, fmt.Errorf("team %s: shift already in progress (phase: %s)", teamKey, t.Shift.Phase)
+	case standing:
+		return t, nil, fmt.Errorf("team %s: %s", teamKey, why)
+	case t.Pruning != nil:
+		return t, nil, fmt.Errorf("team %s is being pruned", teamKey)
+	case t.Hibernate.Covers(name):
+		return t, nil, fmt.Errorf("team %s: role %s is hibernated", teamKey, name)
+	case cannotStartAgain(role):
+		return t, nil, fmt.Errorf("team %s: role %s %s", teamKey, name, whyNotStarted(*role))
+	}
+	return t, role, nil
+}
+
 // AskRoleHandoffs asks every live seat of the role for a handoff, without
-// shifting.
-func (c *Controller) AskRoleHandoffs(teamKey, role string) error { return nil }
+// shifting. A second call asks only the seats not yet asked, a restarted one
+// included. A request a trigger made is taken over.
+func (c *Controller) AskRoleHandoffs(teamKey, roleName string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, role, err := c.stepRole(teamKey, roleName)
+	if err != nil {
+		return err
+	}
+	seats := c.stepSeats(&t, roleName)
+	if len(seats) == 0 {
+		return fmt.Errorf("team %s: role %s has no live seat to ask", teamKey, roleName)
+	}
+	now := c.nowUTC()
+	cond := api.ShiftCondition{On: api.HandoffCauseFailover}
+	ask := handoffAsk{notice: failoverNotice, origin: NoticeFailover, detail: "asked ahead of an account move"}
+	for _, sess := range seats {
+		key := sess.Key()
+		if req, ok := t.ShiftRequests[key]; ok {
+			if req.Cause == api.HandoffCauseFailover && !c.stepSeatGone(req) {
+				continue
+			}
+			c.dropShiftRequest(&t, key, "")
+		}
+		c.requestHandoff(&t, role, cond, sess, ask, now)
+		if req, ok := t.ShiftRequests[key]; !ok || req.Cause != api.HandoffCauseFailover {
+			return fmt.Errorf("team %s: the handoff ask of %s was not recorded", teamKey, key)
+		}
+	}
+	return nil
+}
 
-// RoleHandoffsOf reports the asked handoffs of a role.
-func (c *Controller) RoleHandoffsOf(teamKey, role string) RoleHandoffs { return RoleHandoffs{} }
+// advanceStepRequest reads the marker of one asked seat. It never shifts: it
+// records the handoff as written, or as missing when the window ends, and
+// either answer stays.
+func (c *Controller) advanceStepRequest(t *api.Team, role *api.Role, req api.ShiftRequest, now time.Time) {
+	if req.HandoffWritten || c.stepSeatGone(req) {
+		return
+	}
+	sess, err := c.store.GetSession(req.Session)
+	if err != nil {
+		return
+	}
+	if req.Escalated {
+		c.deliverHandoffMissing(t, role, sess, now)
+		c.repeatHandoffMissing(t, role, sess, req, now)
+		return
+	}
+	path, pathErr := handoffPath(role.Shift.Handoff, sess)
+	var read handoffProbeResult
+	var haveRead bool
+	if pathErr == nil {
+		read, haveRead = c.handoffProbes.complete(sess.Key(), path, role.Shift.HandoffMarker, req.RequestedAt.Truncate(time.Second), now)
+	}
+	window := role.Shift.HandoffWindowOrDefault()
+	switch {
+	case haveRead && read.complete:
+		req.HandoffWritten = true
+	case now.Sub(req.RequestedAt) < window:
+		return
+	case pathErr == nil && (!haveRead || read.startedAt.Before(req.RequestedAt.Add(window))):
+		return // wait for a read begun after the window
+	default:
+		req.Escalated = true
+		req.EscalatedAt = now
+	}
+	if err := c.store.UpdateTeam(t.Key(), func(live *api.Team) error {
+		if cur, ok := live.ShiftRequests[req.Session]; ok {
+			cur.HandoffWritten, cur.Escalated, cur.EscalatedAt = req.HandoffWritten, req.Escalated, req.EscalatedAt
+			live.ShiftRequests[req.Session] = cur
+		}
+		return nil
+	}); err != nil {
+		log.Printf("shift: %s role %s: record the asked handoff: %v", t.Key(), role.Name, err)
+		return
+	}
+	t.ShiftRequests[req.Session] = req
+	if req.Escalated {
+		c.deliverHandoffMissing(t, role, sess, now)
+		c.emitHandoffMissing(t, role, sess, t.ShiftRequests[req.Session], now, false, false)
+	}
+}
 
-// ShiftAskedRole shifts the role once every asked handoff is written.
-func (c *Controller) ShiftAskedRole(teamKey, role string) error { return nil }
+// RoleHandoffsOf reports the asked handoffs of a role. A seat that is gone is
+// missing, whatever it wrote.
+func (c *Controller) RoleHandoffsOf(teamKey, role string) RoleHandoffs {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out RoleHandoffs
+	t, err := c.store.GetTeam(teamKey)
+	if err != nil {
+		return out
+	}
+	reqs := stepRequests(&t, role)
+	for _, key := range slices.Sorted(maps.Keys(reqs)) {
+		switch req := reqs[key]; {
+		case c.stepSeatGone(req):
+			out.Missing = append(out.Missing, key)
+		case req.HandoffWritten:
+			out.Written = append(out.Written, key)
+		case req.Escalated:
+			out.Missing = append(out.Missing, key)
+		default:
+			out.Waiting = append(out.Waiting, key)
+		}
+	}
+	return out
+}
 
-// DropRoleHandoffs drops the handoffs asked of a role's seats.
-func (c *Controller) DropRoleHandoffs(teamKey, role string) error { return nil }
+// ShiftAskedRole shifts the role once every asked handoff is written and every
+// live seat of the role was asked. On a refusal the requests are kept.
+func (c *Controller) ShiftAskedRole(teamKey, roleName string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, _, err := c.stepRole(teamKey, roleName)
+	if err != nil {
+		return err
+	}
+	reqs := stepRequests(&t, roleName)
+	if len(reqs) == 0 {
+		return fmt.Errorf("team %s: role %s has no seat asked for a handoff", teamKey, roleName)
+	}
+	for key, req := range reqs {
+		if !req.HandoffWritten || c.stepSeatGone(req) {
+			return fmt.Errorf("team %s: the handoff of %s is not written", teamKey, key)
+		}
+	}
+	for _, sess := range c.stepSeats(&t, roleName) {
+		if _, ok := reqs[sess.Key()]; !ok {
+			return fmt.Errorf("team %s: %s was not asked for a handoff", teamKey, sess.Key())
+		}
+	}
+	if err := c.initiateShiftLocked(teamKey, roleName); err != nil {
+		return fmt.Errorf("shift the asked role: %w", err)
+	}
+	return nil
+}
+
+// DropRoleHandoffs drops the handoffs asked of a role's seats, so its triggers
+// may ask them again. Nothing shifts.
+func (c *Controller) DropRoleHandoffs(teamKey, role string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	t, err := c.store.GetTeam(teamKey)
+	if err != nil {
+		return fmt.Errorf("get team %s: %w", teamKey, err)
+	}
+	for _, key := range slices.Sorted(maps.Keys(stepRequests(&t, role))) {
+		c.dropShiftRequest(&t, key, "failover handoff dropped")
+		if _, left := t.ShiftRequests[key]; left {
+			log.Printf("shift: %s session %s: failover request not dropped", teamKey, key)
+			return fmt.Errorf("team %s: the request of %s was not dropped", teamKey, key)
+		}
+	}
+	return nil
+}
