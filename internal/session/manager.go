@@ -3047,6 +3047,7 @@ func (m *Manager) attachInstance(sess *api.Session, inst *runtime.TmuxInstance) 
 		Team:      sess.Team,
 		Role:      sess.Role,
 		Session:   sess.Key(),
+		Born:      sess.CreatedAt,
 	}
 	uc := usage.Coords{
 		AgentID:   sess.Key(),

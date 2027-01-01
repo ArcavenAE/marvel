@@ -35,21 +35,45 @@ func Uncarried(ev Event) (string, bool) {
 	return name, true
 }
 
-// carriesError reports whether any part of a decoded vendor line says that
-// something failed: a non-empty "error", a true "is_error", or a failed
-// "status".
+// goodStatuses are the "status" values on a listed kind's line that do not
+// mean something went wrong. Any other value rings.
+var goodStatuses = map[any]bool{nil: true, "": true, "completed": true, "in_progress": true}
+
+// carriesError reports whether any part of a decoded vendor line may say that
+// something failed: a non-empty "error" or "errors", a true "is_error", a
+// non-zero "exit_code", a "type" of error, or a "status" not known to be good.
 func carriesError(v any) bool {
 	switch t := v.(type) {
 	case map[string]any:
 		for k, x := range t {
-			switch {
-			case k == "error" && x != nil && x != false && x != "":
-				return true
-			case k == "is_error" && x == true:
-				return true
-			case k == "status" && (x == "failed" || x == "error"):
-				return true
-			case carriesError(x):
+			switch k {
+			case "error", "errors":
+				if !isEmpty(x) {
+					return true
+				}
+			case "is_error":
+				if x == true {
+					return true
+				}
+			case "exit_code":
+				if x != nil && x != float64(0) {
+					return true
+				}
+			case "type":
+				if x == "error" {
+					return true
+				}
+			case "status":
+				// An object or list is not comparable, and not known.
+				switch x.(type) {
+				case map[string]any, []any:
+					return true
+				}
+				if !goodStatuses[x] {
+					return true
+				}
+			}
+			if carriesError(x) {
 				return true
 			}
 		}
@@ -59,6 +83,22 @@ func carriesError(v any) bool {
 				return true
 			}
 		}
+	}
+	return false
+}
+
+func isEmpty(v any) bool {
+	switch t := v.(type) {
+	case nil:
+		return true
+	case bool:
+		return !t
+	case string:
+		return t == ""
+	case []any:
+		return len(t) == 0
+	case map[string]any:
+		return len(t) == 0
 	}
 	return false
 }

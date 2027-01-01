@@ -28,8 +28,9 @@ type sessionCounts struct {
 // when it is a listed kind. The ring is short, so those would push real events
 // out of it.
 func (m *Manager) forwardStreamEvent(c coords, ev rtevents.Event) {
-	if name, ok := rtevents.Uncarried(ev); ok {
-		m.CountUncarried(c.Session, name)
+	// A late event of a deleted row has nowhere to be counted, so it rings
+	// rather than vanish or land on a later row of the same name.
+	if name, ok := rtevents.Uncarried(ev); ok && m.count(c.Session, c.Born, name) {
 		return
 	}
 	events.Emit(m.Events, bridgeEvent(c, ev))
@@ -49,12 +50,18 @@ func (m *Manager) rowBorn(key string) (time.Time, bool) {
 	return sess.CreatedAt, true
 }
 
-// CountUncarried adds one to a session's count of a listed kind. A new entry
-// first sweeps out those whose rows are gone.
+// CountUncarried adds one to a session's count of a listed kind.
 func (m *Manager) CountUncarried(key, name string) {
-	born, ok := m.rowBorn(key)
-	if !ok {
-		return
+	if born, ok := m.rowBorn(key); ok {
+		m.count(key, born, name)
+	}
+}
+
+// count adds one to the count of the row created at born, and reports false
+// when that row is gone. A new entry first sweeps out those whose rows are.
+func (m *Manager) count(key string, born time.Time, name string) bool {
+	if row, ok := m.rowBorn(key); !ok || !row.Equal(born) {
+		return false
 	}
 	m.uncarried.mu.Lock()
 	defer m.uncarried.mu.Unlock()
@@ -72,6 +79,7 @@ func (m *Manager) CountUncarried(key, name string) {
 		m.uncarried.by[key] = c
 	}
 	c.n[name]++
+	return true
 }
 
 // UncarriedEvents returns a copy of a session's counts, nil when it has none.
