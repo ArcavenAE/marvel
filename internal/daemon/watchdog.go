@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/blocked"
 	"github.com/arcavenae/marvel/internal/config"
 	"github.com/arcavenae/marvel/internal/devchan"
 	"github.com/arcavenae/marvel/internal/events"
@@ -40,7 +41,8 @@ const rollupSeats = 3
 
 // watchdog classifies a quiet pane as logged-out and surfaces it. It never
 // sends a key itself, injects text, restarts a session, or changes State or
-// HealthState: the only store write is Session.HarnessState (test 10 pins it).
+// HealthState: its store writes are Session.HarnessState and the screen's part
+// of Session.Blocked (test 10 pins it).
 // The one key that follows from it is the answer to the development-channels
 // consent prompt of the director channel, sent by internal/devchan through the
 // inventoried sender in devchan.go.
@@ -120,6 +122,10 @@ type transcriptTail struct {
 func newWatchdog(store *api.Store, ring *events.Ring, sets []panestate.Pattern, window time.Duration) *watchdog {
 	if window <= 0 {
 		window = DefaultWatchdogWindow
+	}
+	// A blocked seat that is removed between two passes is never visited again.
+	if store != nil {
+		store.OnSessionRemoved(func(s api.Session) { blocked.Removed(ring, s) })
 	}
 	return &watchdog{
 		store: store, ring: ring, sets: sets, window: window,
@@ -283,7 +289,9 @@ func (w *watchdog) Once() {
 	for _, s := range w.store.ListSessions() {
 		key := s.Key()
 		seen[key] = true
-		w.visit(now, s)
+		screen := blocked.Reading{Source: api.BlockedFromScreen}
+		w.visit(now, s, &screen)
+		w.applyScreen(key, screen)
 	}
 	for k := range w.lastCapture {
 		if !seen[k] {
@@ -297,7 +305,44 @@ func (w *watchdog) Once() {
 	w.rollup(now)
 }
 
-func (w *watchdog) visit(now time.Time, s api.Session) {
+// applyScreen records what the pass read for the blocked record. The screen's
+// cause lasts no longer than the parked mark, whatever ended it.
+func (w *watchdog) applyScreen(key string, screen blocked.Reading) {
+	s, err := w.store.GetSession(key)
+	if err != nil {
+		return
+	}
+	if hs := s.HarnessState; screen.Op == blocked.Keep && (hs == nil || hs.State != api.HarnessStateParked) {
+		screen.Op = blocked.Clear
+	}
+	blocked.Apply(w.store, w.ring, key, screen)
+}
+
+// parkedCovered reports whether a passing parked pattern covers the version. A
+// version covered only by a logged-out pattern cannot show a dialog, so its
+// screen is not a fed source.
+func (w *watchdog) parkedCovered(harness, version string) bool {
+	return slices.ContainsFunc(w.sets, func(p panestate.Pattern) bool {
+		return p.State == panestate.StateParked && p.Harness == harness && p.Covers(version)
+	})
+}
+
+// dialogCause is the screen's cause for a parked verdict. The reason is one of
+// the fixed set, whatever a pattern file says.
+func dialogCause(now time.Time, res panestate.Result) api.BlockedCause {
+	reason := res.Reason
+	switch reason {
+	case "trust", "permission", "update":
+	default:
+		reason = "other"
+	}
+	return api.BlockedCause{
+		Kind: api.BlockedDialog, Source: api.BlockedFromScreen,
+		Reason: reason, Since: now, Pattern: res.PatternID,
+	}
+}
+
+func (w *watchdog) visit(now time.Time, s api.Session, screen *blocked.Reading) {
 	key := s.Key()
 	if s.State != api.SessionRunning || s.PaneID == "" {
 		w.clear(s, "session ended")
@@ -345,12 +390,17 @@ func (w *watchdog) visit(now time.Time, s api.Session) {
 	// Coverage is checked before the screen is read: a version with no passing
 	// pattern has nothing to match, so it is not captured, and only a covered
 	// version reaches Classify and its no-match clear.
+	fed := false
 	if state, ok := w.coverage(adapter.Name(), version); !ok {
+		screen.Fed = &fed
 		return
 	} else if state != "" {
+		screen.Fed = &fed
 		w.setCoverage(now, s, state, adapter.Name(), version, width)
 		return
 	}
+	fed = w.parkedCovered(adapter.Name(), version)
+	screen.Fed = &fed
 	raw, err := w.capture(s.PaneID)
 	if err != nil {
 		log.Printf("watchdog: %s: pane capture failed", key)
@@ -367,27 +417,45 @@ func (w *watchdog) visit(now time.Time, s api.Session) {
 		w.clear(s, "the block no longer matches")
 	case res.State == panestate.StateLoggedOut, res.State == panestate.StateParked:
 		w.set(now, s, res, adapter.Name(), version, width)
-		if w.answer != nil {
-			w.answer.Parked(s, raw, res, func() (string, panestate.Result, error) {
-				var none panestate.Result
-				cmd, _, err := w.readPane(s.PaneID)
-				if err != nil {
-					return "", none, errors.New("the pane could not be read")
-				}
-				if v, front := rule.Foreground(cmd); !front || v != version {
-					return "", none, errors.New("the harness version in the pane changed")
-				}
-				screen, err := w.capture(s.PaneID)
-				if err != nil {
-					return "", none, errors.New("the screen could not be captured")
-				}
-				rows, err := panestate.Normalize(s.PaneID, screen)
-				if err != nil {
-					return "", none, errors.New("the screen could not be read")
-				}
-				return screen, panestate.Classify(w.sets, adapter.Name(), version, rows), nil
-			})
+		again := func() (string, panestate.Result, error) {
+			var none panestate.Result
+			cmd, _, err := w.readPane(s.PaneID)
+			if err != nil {
+				return "", none, errors.New("the pane could not be read")
+			}
+			if v, front := rule.Foreground(cmd); !front || v != version {
+				return "", none, errors.New("the harness version in the pane changed")
+			}
+			screen, err := w.capture(s.PaneID)
+			if err != nil {
+				return "", none, errors.New("the screen could not be captured")
+			}
+			rows, err := panestate.Normalize(s.PaneID, screen)
+			if err != nil {
+				return "", none, errors.New("the screen could not be read")
+			}
+			return screen, panestate.Classify(w.sets, adapter.Name(), version, rows), nil
 		}
+		if w.answer != nil {
+			w.answer.Parked(s, raw, res, again)
+		}
+		if res.State != panestate.StateParked {
+			return
+		}
+		cause := dialogCause(now, res)
+		// The prompt marvel answers itself blocks only if it is still there
+		// once the answerer is done. An unread screen changes nothing.
+		if res.PatternID == devchan.PatternID {
+			_, after, err := again()
+			if err != nil {
+				return
+			}
+			if after.State != panestate.StateParked || after.PatternID != devchan.PatternID {
+				screen.Op = blocked.Clear
+				return
+			}
+		}
+		screen.Op, screen.Cause = blocked.Set, cause
 	default:
 		w.clearEvent(s, "the block no longer fully matches")
 		w.store.SetHarnessState(key, harnessState(now, s, res, adapter.Name(), version, width))

@@ -28,12 +28,19 @@ func TestBlockedCell(t *testing.T) {
 	}
 }
 
-func TestTheDefaultTableHasTheBlockedColumn(t *testing.T) {
-	out := renderSessionTable([]api.Session{{Name: "a", Blocked: &api.Blocked{
+func TestTheBlockedColumnIsOptIn(t *testing.T) {
+	sessions := []api.Session{{Name: "a", Blocked: &api.Blocked{
 		Causes: []api.BlockedCause{{Kind: api.BlockedDialog, Source: api.BlockedFromScreen, Reason: "trust"}},
-	}}})
-	if !strings.Contains(out, "BLOCKED") || !strings.Contains(out, "dialog:trust") {
-		t.Errorf("default table has no BLOCKED cell:\n%s", out)
+	}}}
+	asked, err := selectSessionColumns("name,blocked", nil)
+	if err != nil {
+		t.Fatalf("--columns name,blocked: %v", err)
+	}
+	if out := renderSessionTableCols(sessions, asked); !strings.Contains(out, "BLOCKED") || !strings.Contains(out, "dialog:trust") {
+		t.Errorf("the asked-for table has no BLOCKED cell:\n%s", out)
+	}
+	if out := renderSessionTable(sessions); strings.Contains(out, "BLOCKED") {
+		t.Errorf("the default table has the opt-in BLOCKED column:\n%s", out)
 	}
 }
 

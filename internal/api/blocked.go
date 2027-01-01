@@ -1,6 +1,9 @@
 package api
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // The blocked record (docs/design/blocked-state.md section 2): a seat that was
 // refused, or that waits at a question. Status only, like HarnessState, and not
@@ -22,6 +25,10 @@ const (
 	BlockedFromStream        BlockedSource = "stream"
 	BlockedFromSessionRecord BlockedSource = "session-record"
 )
+
+// BlockedSources lists the sources in the order their causes are shown: the
+// dialog first, then the stream, then the session record.
+var BlockedSources = []BlockedSource{BlockedFromScreen, BlockedFromStream, BlockedFromSessionRecord}
 
 // BlockedCause is one source's reason the seat is blocked. Reason is one of a
 // fixed set of values. Nothing here holds a command, its input, or text a model
@@ -48,5 +55,50 @@ type Blocked struct {
 // Shown is the cause a reader is shown when several stand: the dialog first,
 // then the stream, then the session record.
 func (b *Blocked) Shown() (BlockedCause, bool) {
+	for _, src := range BlockedSources {
+		for _, c := range b.Causes {
+			if c.Source == src {
+				return c, true
+			}
+		}
+	}
 	return BlockedCause{}, false
+}
+
+func cloneBlocked(b *Blocked) *Blocked {
+	if b == nil {
+		return nil
+	}
+	return &Blocked{Causes: slices.Clone(b.Causes), Fed: slices.Clone(b.Fed)}
+}
+
+// UpdateBlocked applies fn to a copy of the session's record and stores it,
+// without persisting: the feeders derive it again. It returns the session as it
+// then is and whether it was blocked before. A missing session is ignored.
+func (s *Store) UpdateBlocked(key string, fn func(*Blocked)) (Session, bool, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[key]
+	if !ok {
+		return Session{}, false, false
+	}
+	next := cloneBlocked(sess.Blocked)
+	if next == nil {
+		next = &Blocked{}
+	}
+	was := len(next.Causes) > 0
+	fn(next)
+	if len(next.Causes) == 0 && len(next.Fed) == 0 {
+		next = nil
+	}
+	sess.Blocked = next
+	return cloneSession(sess), was, true
+}
+
+// OnSessionRemoved sets what is told each session DeleteSession removes. It is
+// called outside the store's lock.
+func (s *Store) OnSessionRemoved(fn func(Session)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessionRemoved = fn
 }

@@ -335,6 +335,9 @@ func (s *Store) rehydrate() error {
 			if err := json.Unmarshal(v, &sess); err != nil {
 				return fmt.Errorf("unmarshal session: %w", err)
 			}
+			// The blocked record is not carried over a restart: the feeders
+			// derive it again (docs/design/blocked-state.md section 5).
+			sess.Blocked = nil
 			// An ad hoc run (marvel run) can carry no team or role, so an
 			// empty field is not a name and passes; a set one must be in class.
 			if err := rehydrateNameError("sessions", sess.Key(), setFields(
