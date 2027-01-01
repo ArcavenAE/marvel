@@ -21,6 +21,8 @@ type DurableSpec struct {
 	Floor      uint64
 	LastAck    time.Time
 	AckPending int64
+	// Start is the first sequence the consumer delivers; zero delivers all.
+	Start uint64
 }
 
 type qmsg struct {
@@ -132,7 +134,7 @@ func (q *Queue) Durables(ctx context.Context, stream string) (mail.Durables, err
 	for _, d := range s.durables {
 		var pending int64
 		for _, m := range s.msgs {
-			if m.seq > d.Floor && onAny(m, d.Filters) {
+			if m.seq > d.Floor && m.seq >= d.Start && onAny(m, d.Filters) {
 				pending++
 			}
 		}

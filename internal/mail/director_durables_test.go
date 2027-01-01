@@ -1,0 +1,178 @@
+package mail_test
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/arcavenae/marvel/internal/mail/mailtest"
+)
+
+// directorNames reads the shared fixture and gives the seat's two consumer
+// names and filter subjects, keyed "own" and "role".
+func directorNames(t *testing.T) (names, filters map[string]string) {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/director_durables.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Name     string `json:"name"`
+		Durables []struct {
+			Inbox  string `json:"inbox"`
+			Suffix string `json:"suffix"`
+			Filter string `json:"filter"`
+		} `json:"durables"`
+	}
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	fill := strings.NewReplacer("{workspace}", seat.Workspace, "{team}", seat.Team,
+		"{id}", seat.Name, "{role}", seat.Role, "{instance}", "i1")
+	names, filters = map[string]string{}, map[string]string{}
+	for _, d := range f.Durables {
+		names[d.Inbox] = fill.Replace(f.Name) + d.Suffix
+		filters[d.Inbox] = fill.Replace(d.Filter)
+	}
+	if filters["own"] != inbox || filters["role"] != roleInbox {
+		t.Fatalf("fixture filters %v are not the seat's inboxes %q and %q", filters, inbox, roleInbox)
+	}
+	return names, filters
+}
+
+func wantNote(t *testing.T, note string, parts []string, never ...string) {
+	t.Helper()
+	got := strings.Split(note, "; ")
+	has := func(p string) bool {
+		for _, g := range got {
+			if strings.TrimPrefix(g, "local: ") == p {
+				return true
+			}
+		}
+		return false
+	}
+	for _, p := range parts {
+		if !has(p) {
+			t.Errorf("Note = %q, want the part %q", note, p)
+		}
+	}
+	for _, p := range never {
+		if has(p) {
+			t.Errorf("Note = %q, must not carry %q", note, p)
+		}
+	}
+}
+
+func wantMail(t *testing.T, f *fixture, depth int64, age time.Duration, parts []string, never ...string) {
+	t.Helper()
+	got := read(t, f.reader(nil))
+	if v := need[int64](t, "Depth", got.Depth); v != depth {
+		t.Errorf("Depth = %d, want %d", v, depth)
+	}
+	if v := need[time.Duration](t, "OldestAge", got.OldestAge); v != age {
+		t.Errorf("OldestAge = %v, want %v", v, age)
+	}
+	wantNote(t, got.Note, parts, never...)
+}
+
+var noReaderNotes = []string{
+	"no durable", "no live durable",
+	"no durable on the own inbox", "no durable on the role inbox",
+	"no live durable on the own inbox", "no live durable on the role inbox",
+}
+
+// The two consumers director makes are a reader for the seat. With nothing
+// pending on either there is no age, whatever the subjects still hold.
+func TestDirectorsTwoConsumersReadAsTheSeatsReader(t *testing.T) {
+	f := newFixture(t)
+	f.publish(inbox, 1, 2)
+	f.publish(roleInbox, 3)
+	n, s := directorNames(t)
+	f.durable(n["own"], true, 2, s["own"])
+	f.durable(n["role"], true, 3, s["role"])
+
+	wantMail(t, f, 0, 0, nil, noReaderNotes...)
+}
+
+// A consumer that started past the old mail has acked none of it and has
+// nothing pending: that mail is not its age.
+func TestAConsumerWithNothingPendingHasNoAge(t *testing.T) {
+	f := newFixture(t)
+	f.publish(inbox, 1, 2)
+	f.publish(roleInbox, 3)
+	n, s := directorNames(t)
+	f.q.AddDurable(stream, mailtest.DurableSpec{Name: n["own"], Live: true, Start: 10, Filters: []string{s["own"]}})
+	f.q.AddDurable(stream, mailtest.DurableSpec{Name: n["role"], Live: true, Start: 10, Filters: []string{s["role"]}})
+
+	wantMail(t, f, 0, 0, nil, noReaderNotes...)
+}
+
+// A consumer that started part way has its age from its own first pending
+// message, never from one before its start.
+func TestAConsumersAgeBeginsAtItsStart(t *testing.T) {
+	f := newFixture(t)
+	f.publish(inbox, 1, 2, 5)
+	n, s := directorNames(t)
+	f.q.AddDurable(stream, mailtest.DurableSpec{Name: n["own"], Live: true, Start: 4, Filters: []string{s["own"]}})
+	f.durable(n["role"], true, 0, s["role"])
+
+	wantMail(t, f, 1, 55*time.Minute, nil, noReaderNotes...)
+}
+
+// The two inboxes hold different mail: the depth is their sum and the age is
+// the older one's.
+func TestTheWorseOfTheTwoInboxesGivesTheAge(t *testing.T) {
+	f := newFixture(t)
+	f.publish(inbox, 1, 5, 6)
+	f.publish(roleInbox, 2, 3)
+	n, s := directorNames(t)
+	f.durable(n["own"], true, 1, s["own"])
+	f.durable(n["role"], true, 2, s["role"])
+
+	wantMail(t, f, 3, 57*time.Minute, nil, noReaderNotes...)
+}
+
+// One reader of the two: the note names the inbox that has none, and that
+// inbox's mail still counts.
+func TestAMissingReaderIsNamed(t *testing.T) {
+	for _, tc := range []struct{ have, missing string }{{"own", "role"}, {"role", "own"}} {
+		t.Run("no "+tc.missing, func(t *testing.T) {
+			f := newFixture(t)
+			f.publish(inbox, 1)
+			f.publish(roleInbox, 2)
+			n, s := directorNames(t)
+			f.durable(n[tc.have], true, 2, s[tc.have])
+
+			age := 59 * time.Minute
+			if tc.missing == "role" {
+				age = 58 * time.Minute
+			}
+			wantMail(t, f, 1, age, []string{"no durable on the " + tc.missing + " inbox"}, "no durable")
+		})
+	}
+}
+
+// A reader that has departed is named beside a live one.
+func TestADepartedReaderIsNamed(t *testing.T) {
+	f := newFixture(t)
+	n, s := directorNames(t)
+	f.durable(n["own"], true, 0, s["own"])
+	f.durable(n["role"], false, 0, s["role"])
+
+	wantMail(t, f, 0, 0, []string{"no live durable on the role inbox"}, "no live durable", "no durable")
+}
+
+// A consumer that took over another seat's inbox is not this seat's reader.
+func TestAConsumerOnAnotherInboxIsNotCounted(t *testing.T) {
+	f := newFixture(t)
+	other := "agent.aae.arcaven.builder-9.inbox"
+	f.publish(other, 1, 2)
+	n, s := directorNames(t)
+	f.durable(n["own"], true, 0, s["own"])
+	f.durable(n["role"], true, 0, s["role"])
+	f.durable(n["own"]+"-inherit", true, 0, other)
+
+	wantMail(t, f, 0, 0, nil, noReaderNotes...)
+}

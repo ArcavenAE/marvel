@@ -53,6 +53,28 @@ func TestLiveSplitsTheDurableAtTheLastUnderscore(t *testing.T) {
 	}
 }
 
+// Director's role consumer carries "-role" after the instance, and a rebuilt or
+// inherited one "-inherit", "-a<n>" or "-o<n>". The session is the instance's.
+func TestLiveIgnoresDirectorsSuffixAfterTheInstance(t *testing.T) {
+	b := newScratchBroker(t)
+	b.publish(subjA)
+	names := []string{"mcp_alpha_i9-role", "mcp_alpha_i9-inherit", "mcp_alpha_i9-a1", "mcp_alpha_i9-o2"}
+	for _, n := range names {
+		b.consumer(n, subjA)
+	}
+	b.present("AGENT_STATE", "presence.squad.alpha.i9", `{}`)
+
+	got, err := NewQueue(b.js, LocalPresence).Durables(context.Background(), testStream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range names {
+		if d := durableByName(t, got, n); !d.Live {
+			t.Errorf("%s was read as departed while its session is present", n)
+		}
+	}
+}
+
 // The global tier names a session by the key's JSON value, agent_id and
 // instance, never by parsing the key; its durables are mcp_global_<id>_<instance>.
 func TestGlobalDurableIsLiveByTheValuesAgentIDAndInstance(t *testing.T) {
