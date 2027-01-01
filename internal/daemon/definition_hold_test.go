@@ -154,3 +154,24 @@ func TestResetHealthReportsAFailedRelease(t *testing.T) {
 		t.Errorf("the hold is gone after a failed delete")
 	}
 }
+
+// describe lists a hold even when the role wants no seat.
+func TestDescribeListsAHeldRole(t *testing.T) {
+	d, _ := heldDaemon(t)
+	if err := d.store.PutLibraryHold(api.LibraryHold{
+		Key: "held/squad/builder", Inputs: "x",
+		Reason: "refused; held until `marvel reset-health held/squad --role builder`",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := d.describeTeam("held/squad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range out.Conditions {
+		if c.Role == "builder" && strings.Contains(c.Message, "marvel reset-health held/squad --role builder") {
+			return
+		}
+	}
+	t.Errorf("describe shows no hold: %v", out.Conditions)
+}
