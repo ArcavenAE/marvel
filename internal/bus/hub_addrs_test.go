@@ -163,7 +163,7 @@ func (r *hubRig) bus(t *testing.T, listen, hostKey string) config.ResolvedBus {
 }
 
 // daemon is one daemon life over the rig's state directory, started.
-func (r *hubRig) daemon(t *testing.T, listen, hostKey string) (*Supervisor, *Manager, *events.Ring) {
+func (r *hubRig) daemon(t *testing.T, listen, hostKey string, opts ...func(*Supervisor)) (*Supervisor, *Manager, *events.Ring) {
 	t.Helper()
 	m, err := NewManager(r.dir, "t1", r.bus(t, listen, hostKey), &teams{}, func() bool { return true })
 	if err != nil {
@@ -188,6 +188,9 @@ func (r *hubRig) daemon(t *testing.T, listen, hostKey string) (*Supervisor, *Man
 	}
 	m.Reloader = s
 	attach(t, s, newProcTable(t))
+	for _, opt := range opts {
+		opt(s)
+	}
 	t.Cleanup(func() { s.Stop(false) })
 	if err := s.Start(context.Background()); err != nil {
 		t.Fatal(err)

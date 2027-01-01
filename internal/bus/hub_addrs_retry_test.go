@@ -20,6 +20,19 @@ func (f reloaderFunc) Reload() error {
 
 func (f reloaderFunc) ReloadRead() (bool, error) { return f() }
 
+// swapReloader is a reloader a test can change while the daemon runs: the
+// manager's own field is set before the start and left alone.
+type swapReloader struct{ f atomic.Pointer[reloaderFunc] }
+
+func (r *swapReloader) set(f reloaderFunc) { r.f.Store(&f) }
+
+func (r *swapReloader) Reload() error { return (*r.f.Load()).Reload() }
+
+func (r *swapReloader) ReloadRead() (bool, error) { return (*r.f.Load())() }
+
+// swapIn puts f in the place of the daemon's reloader.
+func swapIn(m *Manager, f reloaderFunc) { m.Reloader.(*swapReloader).set(f) }
+
 // switchTeams lists two teams of one name while broken, which no render takes.
 type switchTeams struct{ broken atomic.Bool }
 
@@ -37,7 +50,11 @@ func cutOffRig(t *testing.T) (*forwarder, *Supervisor, *Manager, *events.Ring) {
 	r := newHubRig(t)
 	r.serveHostKey(t, r.signer)
 	f := r.forward(t)
-	s, m, ring := r.daemon(t, loopbackListen(t), r.approved)
+	s, m, ring := r.daemon(t, loopbackListen(t), r.approved, func(s *Supervisor) {
+		swap := &swapReloader{}
+		swap.set(s.ReloadRead)
+		s.mgr.Reloader = swap
+	})
 	waitFor(t, loadedBrokerWait, "the link through the configured address", leafIs(s, "up"))
 	waitFor(t, loadedBrokerWait, "the other address to be remembered", func() bool { return len(r.remembered(t).Addrs) == 1 })
 	return f, s, m, ring
@@ -74,7 +91,7 @@ func TestAHubListTheBrokerDidNotTakeIsTriedAgain(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, s, m, ring := cutOffRig(t)
 			var calls atomic.Int32
-			m.Reloader = reloaderFunc(func() (bool, error) {
+			swapIn(m, func() (bool, error) {
 				if calls.Add(1) == 1 {
 					return first()
 				}
@@ -109,7 +126,7 @@ func TestARenderThatFailsIsTriedAgain(t *testing.T) {
 func TestATakenHubListIsNotReloadedAgain(t *testing.T) {
 	f, s, m, _ := cutOffRig(t)
 	var calls atomic.Int32
-	m.Reloader = reloaderFunc(func() (bool, error) { calls.Add(1); return true, nil })
+	swapIn(m, func() (bool, error) { calls.Add(1); return true, nil })
 	f.cut()
 	waitFor(t, loadedBrokerWait, "the reload", func() bool { return calls.Load() > 0 })
 	time.Sleep(3 * time.Second)
@@ -122,7 +139,7 @@ func TestATakenHubListIsNotReloadedAgain(t *testing.T) {
 // shows the list was taken, and it is still reported once.
 func TestAnAddressTheLinkCameUpThroughIsReportedWithNoAnswerRead(t *testing.T) {
 	f, s, m, ring := cutOffRig(t)
-	m.Reloader = reloaderFunc(func() (bool, error) { _, err := s.ReloadRead(); return false, err })
+	swapIn(m, func() (bool, error) { _, err := s.ReloadRead(); return false, err })
 	f.cut()
 	waitFor(t, loadedBrokerWait, "the report", func() bool { return len(messages(ring, events.KindBusHubAddressUsed)) > 0 })
 	waitFor(t, loadedBrokerWait, "the link to return", leafIs(s, "up"))
