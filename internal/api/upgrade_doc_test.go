@@ -21,6 +21,10 @@ const compatibilityDoc = "../../docs/compatibility.md"
 // <!-- /name -->, trimmed, blank lines dropped.
 func docBlock(t *testing.T, doc, name string) []string {
 	t.Helper()
+	// A second block would go unread and could contradict the first.
+	if n := strings.Count(doc, "<!-- "+name+" -->"); n != 1 {
+		t.Fatalf("%s has %d <!-- %s --> markers, want 1", compatibilityDoc, n, name)
+	}
 	_, rest, ok := strings.Cut(doc, "<!-- "+name+" -->")
 	if !ok {
 		t.Fatalf("%s has no <!-- %s --> marker", compatibilityDoc, name)
@@ -184,6 +188,10 @@ func TestUpgradeDocMatchesSchemaBehavior(t *testing.T) {
 			compatibilityDoc, strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 
+	if got, err := os.ReadFile(leftover + ".v1.bak"); err != nil || string(got) != "an earlier backup" {
+		t.Errorf("the earlier backup reads %q (%v), want it untouched", got, err)
+	}
+
 	// The backup is the only way back to a version 1 binary, so the doc names
 	// the file the code writes.
 	path := v1()
@@ -191,7 +199,8 @@ func TestUpgradeDocMatchesSchemaBehavior(t *testing.T) {
 	if v, _ := readRaw(t, path+".v1.bak"); v != 1 {
 		t.Fatalf("backup schema = %d, want 1", v)
 	}
-	if !strings.Contains(doc, "`<store>.v1.bak`") {
-		t.Errorf("%s does not name the backup file `<store>.v1.bak`", compatibilityDoc)
+	wantBackup := []string{"A migration writes its backup to `<store>.v1.bak`."}
+	if got := docBlock(t, doc, "store-backup"); !slices.Equal(got, wantBackup) {
+		t.Errorf("store-backup block = %q, want %q", got, wantBackup)
 	}
 }
