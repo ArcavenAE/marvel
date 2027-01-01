@@ -156,6 +156,21 @@ func runsShellCommand(words []string) bool {
 	return false
 }
 
+// dashesAfterClaude reports whether words, a command's then its args, hold a
+// bare -- with no claude after it. A launcher's -- before claude passes.
+func dashesAfterClaude(words []string) bool {
+	claudeLater := false
+	for i := len(words) - 1; i >= 0; i-- {
+		switch word := strings.Trim(words[i], `'"`); {
+		case filepath.Base(word) == "claude":
+			claudeLater = true
+		case word == "--" && !claudeLater:
+			return true
+		}
+	}
+	return false
+}
+
 // hasShellSyntax reports whether command holds shell syntax that would keep
 // flags appended to it from reaching the program: an unquoted operator,
 // redirect, line break or comment. Quoted text, variables and command
@@ -304,8 +319,8 @@ func (m *Manager) passedSettings(sess *api.Session, command string) (string, err
 	for _, word := range strings.Fields(sess.Runtime.Command) {
 		own = append(own, strings.Trim(word, `'"`))
 	}
-	if sess.Runtime.Name == "claude" && slices.Contains(own, "--") {
-		return "", fmt.Errorf("backend %s: the role's command or args hold a bare --, after which claude reads --settings as prompt text; remove it", sess.Runtime.Backend)
+	if sess.Runtime.Name == "claude" && dashesAfterClaude(append(strings.Fields(sess.Runtime.Command), sess.Runtime.Args...)) {
+		return "", fmt.Errorf("backend %s: the role's command or args hold a bare -- after claude, which then reads --settings as prompt text; remove it", sess.Runtime.Backend)
 	}
 	if runsShellCommand(append(strings.Fields(sess.Runtime.Command), sess.Runtime.Args...)) {
 		return "", fmt.Errorf("backend %s: the role runs a shell with -c, which drops the --settings marvel appends; run claude or forestage directly", sess.Runtime.Backend)
