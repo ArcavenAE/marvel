@@ -571,6 +571,9 @@ const (
 	// KindBusHubAddressWrongKey reports a remembered hub address where a
 	// different host key answered; it is dropped.
 	KindBusHubAddressWrongKey Kind = "bus.hub-address.wrong-key"
+	// KindBusHubAddressNotTaken reports that the broker has not taken a hub
+	// list with a new address in it; the daemon tries again.
+	KindBusHubAddressNotTaken Kind = "bus.hub-address.not-taken"
 	KindBusLeafUnenrolled     Kind = "bus.leaf.unenrolled"
 	// KindBusLeafDropped reports a hub leaf credential that did not survive a
 	// daemon change: the running broker was started with a leaf seed and this
@@ -789,6 +792,7 @@ var allKinds = []Kind{
 	KindBusLeafDown,
 	KindBusHubAddressUsed,
 	KindBusHubAddressWrongKey,
+	KindBusHubAddressNotTaken,
 	KindBusLeafUnenrolled,
 	KindBusLeafDropped,
 	KindBusGlobalRoleUnadmitted,
