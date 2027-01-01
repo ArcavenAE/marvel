@@ -253,3 +253,35 @@ func TestDescribeTeamWithNoRolesDoesNotResume(t *testing.T) {
 		})
 	}
 }
+
+// A daemon that started suspended refuses converge and wake, so the line names
+// resume first.
+func TestDescribeTeamNamesResumeFirstOnASuspendedStart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mark *api.HibernateMark
+		lift string
+	}{
+		"held":       {nil, "`marvel converge " + holdTeam + "`"},
+		"hibernated": {&api.HibernateMark{State: api.HibernateHibernated}, "`marvel wake " + holdTeam + "`"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newHandlerDaemon(t)
+			d.bootCluster = &config.Cluster{}
+			d.suspendHeld.Store(true)
+			if err := d.store.CreateTeam(&api.Team{
+				Name: "squad", Workspace: "holdws", ConvergencePosture: api.PostureHold,
+				BootWithheld: []string{"worker"}, Hibernate: tc.mark,
+				Roles: []api.Role{{Name: "worker", Replicas: 1}},
+			}); err != nil {
+				t.Fatalf("create team: %v", err)
+			}
+			out, err := d.describeTeam(holdTeam)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, typ := range []string{"Held", "WithheldAtBoot"} {
+				wantSaid(t, onlyType(t, out.Conditions, typ), "`marvel resume`, then "+tc.lift)
+			}
+		})
+	}
+}
