@@ -47,6 +47,14 @@ func (e *MismatchError) Error() string {
 	return fmt.Sprintf("childproof: pid %d is not the recorded process (%s)", e.Pid, e.Reason)
 }
 
+// DarwinStart is Identity.Start for a darwin p_starttime.
+func DarwinStart(sec int64, usec int32) string { return fmt.Sprintf("darwin:%d.%06d", sec, usec) }
+
+// LinuxStart is Identity.Start for a boot id and a stat start time in ticks.
+func LinuxStart(bootID string, ticks uint64) string {
+	return fmt.Sprintf("linux:%s:%d", strings.TrimSpace(bootID), ticks)
+}
+
 // Identity is what the kernel says about a process now.
 type Identity struct {
 	// Start is platform-tagged and compared as a string: darwin:<sec>.<usec>

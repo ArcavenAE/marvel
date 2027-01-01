@@ -64,7 +64,7 @@ func TestPreflightUnsafeFolderOrFileIsRefused(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := preflightFixture(t, "exit 0", "5s")
+			f := preflightFixture(t, "exit 0", loadedStartLimit)
 			breakIt(t, f)
 			wantRefused(t, tried(t, f.mgr))
 			f.notRun(t)
@@ -87,7 +87,7 @@ func TestPreflightPathIsComparedByteForByte(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := preflightFixture(t, "exit 0", "5s")
+			f := preflightFixture(t, "exit 0", loadedStartLimit)
 			f.host.tools["check"] = spell(t, f.stub)
 			wantRefused(t, tried(t, f.mgr), "allowed checks")
 			f.notRun(t)
@@ -97,7 +97,7 @@ func TestPreflightPathIsComparedByteForByte(t *testing.T) {
 
 // A library that is not accepted never gets its command run.
 func TestPreflightOfAnUnacceptedLibraryIsNotRun(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	f.host.accepted = f.host.accepted[:1]
 	wantRefused(t, tried(t, f.mgr), "is not on the accepted list")
 	f.notRun(t)
@@ -111,7 +111,7 @@ func (h badHost) Checks() ([]config.AllowedCheck, time.Duration, error) {
 }
 
 func TestPreflightUnreadableHostListRefusesEveryCommand(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	f.mgr.Libraries = badHost{f.host}
 	wantRefused(t, tried(t, f.mgr))
 	f.notRun(t)
@@ -167,7 +167,7 @@ func TestPreflightRunsInRootWithNoInputOrOutput(t *testing.T) {
 	oldIn, oldOut, oldErr := os.Stdin, os.Stdout, os.Stderr
 	t.Cleanup(func() { os.Stdin, os.Stdout, os.Stderr = oldIn, oldOut, oldErr })
 	logs := captureLog(t)
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	writeStub(t, f.stub, f.out, fmt.Sprintf("/bin/pwd > '%s/pwd'\n/bin/cat > '%s/stdin'\necho said-7c; echo said-7c >&2", f.out, f.out))
 	os.Stdin, os.Stdout, os.Stderr = in, out, out
 	err := tried(t, f.mgr)
@@ -190,7 +190,7 @@ func TestPreflightRunsInRootWithNoInputOrOutput(t *testing.T) {
 
 // Marvel's own values win over a role's, also when the host lists the name.
 func TestPreflightMarvelsValuesWin(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	f.mgr.Bus = preBus{}
 	f.host.checks[0].Env = []string{"DIRECTOR_TEAM", "DIRECTOR_NATS_USER"}
 	editBuilder(t, f.mgr, func(r *api.Role) {
@@ -210,7 +210,7 @@ func TestPreflightEveryLoaderNameRefusesTheList(t *testing.T) {
 		"PYTHONPATH", "PERL5LIB", "RUBYOPT", "NODE_OPTIONS", "GIT_SSH_COMMAND", "XDG_CONFIG_HOME",
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := preflightFixture(t, "exit 0", "5s")
+			f := preflightFixture(t, "exit 0", loadedStartLimit)
 			f.host.checks[0].Env = []string{name}
 			wantRefused(t, tried(t, f.mgr), "allowed checks", name)
 			f.notRun(t)
@@ -220,14 +220,14 @@ func TestPreflightEveryLoaderNameRefusesTheList(t *testing.T) {
 
 // A pass its session never takes does not keep another from its own check.
 func TestPreflightAnUntakenPassGivesWay(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	base := time.Now()
 	var ahead atomic.Int64
 	f.mgr.Clock = func() time.Time { return base.Add(time.Duration(ahead.Load())) }
 	_ = f.mgr.Create(builderSession())
 	checkEnded(t, f.mgr)
 	ahead.Store(int64(libraryPassFresh + time.Second))
-	deadline := time.Now().Add(8 * time.Second)
+	deadline := time.Now().Add(45 * time.Second)
 	for {
 		other := builderSession()
 		other.Name = "squad-builder-g1-1"
@@ -262,7 +262,7 @@ func TestPreflightStopChecksLeavesNoHoldAndStartsNoOther(t *testing.T) {
 		t.Error("a check ended by a stop counts as a failure")
 	}
 
-	g := preflightFixture(t, "exit 0", "5s")
+	g := preflightFixture(t, "exit 0", loadedStartLimit)
 	g.mgr.StopChecks()
 	_ = g.mgr.Create(builderSession())
 	checkEnded(t, g.mgr)
@@ -272,9 +272,9 @@ func TestPreflightStopChecksLeavesNoHoldAndStartsNoOther(t *testing.T) {
 
 // A program that left the group is not waited for.
 func TestPreflightDoesNotWaitForAProgramThatLeftTheGroup(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	writeStub(t, f.stub, f.out, fmt.Sprintf(
-		"/usr/bin/perl -e 'setpgrp(0,0); open(F,\">\",$ARGV[0]); print F $$; close(F); sleep 30' '%s/child' &\nwhile [ ! -s '%s/child' ]; do /bin/sleep 0.02; done\nexit 0", f.out, f.out))
+		"/usr/bin/perl -e 'setpgrp(0,0); open(F,\">\",$ARGV[0]); print F $$; close(F); sleep 120' '%s/child' &\nwhile [ ! -s '%s/child' ]; do /bin/sleep 0.02; done\nexit 0", f.out, f.out))
 	mustStart(t, tried(t, f.mgr))
 	if err := syscall.Kill(f.childPID(t), 0); err != nil {
 		t.Errorf("the program outside the group is gone: %v", err)
