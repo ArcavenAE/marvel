@@ -178,7 +178,7 @@ The command runs in `/` with no input, and its output is discarded. It must not 
 
 Exit 0 starts the seat. Exit 75, a run past its time limit, death by a signal, or a start the OS refuses is retried on the schedule above. Any other status holds the role. The refusal gives the command as the recipe writes it, with `{param:}` and `{var:}` unfilled, to run by hand. Until `director-mcp` exits 75 when it cannot reach the bus, a dead bus holds the role. A bus that is up while JetStream is not ready yet makes `director-mcp` exit 1, so that holds the role too, until a person resets it with `marvel reset-health`.
 
-Marvel kills the whole process group at the limit, and again after the command exits and before it is reaped. A program that leaves the group is not followed. Stopping or re-executing the daemon ends running checks, and waits for a launch that has its pass and a password file until the pane is up or the file is removed. A launch that asks after the stop has begun gets no pass and is not started.
+Marvel kills the whole process group at the limit, and again after the command exits and before it is reaped. A program that leaves the group is not followed. Stopping or re-executing the daemon ends running checks, and waits for a launch that has its pass and a password file until the seat's pane is attached and its record write has been tried, or the file is removed. That wait has no limit of its own: a launch that is stuck, or a killed check that does not exit, holds the stop. A launch that asks after the stop has begun gets no pass and is not started.
 
 ## Verbs marvel owns
 

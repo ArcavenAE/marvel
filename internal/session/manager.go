@@ -47,7 +47,8 @@ type Manager struct {
 	// Clock is the time source for refusal bookkeeping; nil means time.Now.
 	Clock func() time.Time
 	// PreflightHook, when set, is told of each ExpirePasses and StopChecks,
-	// so the daemon's and the controller's calls can be checked.
+	// so the daemon's and the controller's calls can be checked. Create tells it
+	// "handover" and "attach".
 	PreflightHook func(call string)
 	// checkStop ends running pre-flight checks, checksStopped says none may
 	// start, and checksRunning counts those not yet reaped. All but the last
@@ -1906,7 +1907,6 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		return fmt.Errorf("create pane for %s: %w", sess.Key(), err)
 	}
 	seatUp = true
-	settle()
 	m.preflightCalled("attach")
 	paneID := inst.PaneID()
 	m.attachInstance(sess, inst)
@@ -1929,6 +1929,9 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	}); err != nil {
 		return fmt.Errorf("update session %s post-create: %w", sess.Key(), err)
 	}
+	// A teardown can find the pane now, so a stop need not wait longer. The
+	// failing returns above settle in the defer.
+	settle()
 	sess.PaneID = paneID
 	sess.PID = pid
 	sess.State = api.SessionRunning

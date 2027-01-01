@@ -149,7 +149,8 @@ func (m *Manager) preflight(c *libraryCheck, req libraryRequest, pass *passedChe
 	if err != nil {
 		return preflightResult{why: err.Error(), mend: localFault(err)}
 	}
-	// shown, never argv, names the program in a refusal: argv carries values.
+	// The refusals below name the program from shown, since argv carries values.
+	// safeProgram's own errors name the file it resolved the listed path to.
 	allowed, why := allowedCheck(checks, argv[0], shown[0])
 	if why != "" {
 		return preflightResult{why: why}
