@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/config"
 )
 
 // teamDescription is describe team's result: the stored team, with its
@@ -160,6 +161,7 @@ func (d *Daemon) describeTeam(key string) (teamDescription, error) {
 	out.Conditions = append(out.Conditions, d.exposureConditions(t)...)
 	out.Conditions = append(out.Conditions, scheduleRefusedConditions(t)...)
 	out.Conditions = append(out.Conditions, d.spawnLogConditions(t)...)
+	out.Conditions = append(out.Conditions, d.postureConditions(t)...)
 	now := time.Now()
 	for _, key := range slices.Sorted(maps.Keys(t.ShiftRequests)) {
 		req := t.ShiftRequests[key]
@@ -242,6 +244,90 @@ func (d *Daemon) joinScheduleStatus(t api.Team, role api.Role) (scheduleDescript
 		})
 	}
 	return s, st, true
+}
+
+// postureConditions say why a team is not running all it declares after a
+// reboot: held, or roles withheld at boot, and the resume-on-boot setting. A
+// converging team with nothing withheld and the setting on gets none.
+func (d *Daemon) postureConditions(t api.Team) []roleCondition {
+	lift := "`marvel converge " + t.Key() + "`"
+	var out []roleCondition
+	held := t.Posture() == api.PostureHold
+	if held {
+		since := "since: not recorded"
+		if !t.PostureSetAt.IsZero() {
+			since = "since " + t.PostureSetAt.UTC().Format(time.RFC3339)
+		}
+		out = append(out, roleCondition{
+			Type: "Held", Status: "True", Since: t.PostureSetAt,
+			Message: "the team does not converge, " + postureSetter(t.PostureSource) + ", " + since + "; " + lift + " lifts it",
+		})
+	}
+	for _, role := range t.BootWithheld {
+		out = append(out, roleCondition{
+			Role: role, Type: "WithheldAtBoot", Status: "True",
+			Message: "a resume on boot left this role out; " + lift + " releases it",
+		})
+	}
+	resume := resumeOnBootCondition(t, d.bootCluster)
+	if held || len(t.BootWithheld) > 0 || resume.Status == "False" {
+		out = append(out, resume)
+	}
+	return out
+}
+
+// postureSetter names the writer of a posture. A value it does not know is not
+// guessed at.
+func postureSetter(s api.PostureSource) string {
+	switch s {
+	case api.PostureSourceOperator:
+		return "set by an operator command"
+	case api.PostureSourceStart:
+		return "set by the daemon at start"
+	case api.PostureSourceBoot:
+		return "set by resume on boot"
+	}
+	return "set by: not recorded"
+}
+
+// resumeOnBootCondition is the setting as it reads now, and the level it comes
+// from. It says nothing about what the last boot decided.
+func resumeOnBootCondition(t api.Team, cluster *config.Cluster) roleCondition {
+	clusterOn := cluster.ResumeOnBootEnabled()
+	from := "the default"
+	var perRole []string
+	switch {
+	case !clusterOn:
+		from = "the cluster"
+	default:
+		if t.ResumeOnBoot != nil {
+			from = "the team"
+		} else if cluster != nil && cluster.ResumeOnBoot != nil {
+			from = "the cluster"
+		}
+		for _, r := range t.Roles {
+			if r.ResumeOnBoot != nil {
+				perRole = append(perRole, r.Name+" "+onOff(*r.ResumeOnBoot))
+			}
+		}
+	}
+	on := t.ResumesOnBoot(clusterOn)
+	status := "False"
+	if on {
+		status = "True"
+	}
+	msg := onOff(on) + ", from " + from
+	if len(perRole) > 0 {
+		msg += ", set per role: " + strings.Join(perRole, ", ")
+	}
+	return roleCondition{Type: "ResumeOnBoot", Status: status, Message: msg + "; applies at the next boot"}
+}
+
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
 }
 
 // scheduleRefusedConditions names each stored scheduled role that is held
