@@ -319,8 +319,11 @@ func (m *Manager) passedSettings(sess *api.Session, command string) (string, err
 	for _, word := range strings.Fields(sess.Runtime.Command) {
 		own = append(own, strings.Trim(word, `'"`))
 	}
+	if (sess.Runtime.Name == "claude" || sess.Runtime.Name == "forestage") && slices.Contains(own, "eval") {
+		return "", fmt.Errorf("backend %s: the role uses eval, which can run the harness without the --settings marvel appends; run claude or forestage directly", sess.Runtime.Backend)
+	}
 	if sess.Runtime.Name == "claude" && dashesAfterClaude(append(strings.Fields(sess.Runtime.Command), sess.Runtime.Args...)) {
-		return "", fmt.Errorf("backend %s: the role's command or args hold a bare -- after claude, which then reads --settings as prompt text; remove it", sess.Runtime.Backend)
+		return "", fmt.Errorf("backend %s: the role's command or args hold a bare -- with no later word naming claude, so claude may read --settings as prompt text; remove it", sess.Runtime.Backend)
 	}
 	if runsShellCommand(append(strings.Fields(sess.Runtime.Command), sess.Runtime.Args...)) {
 		return "", fmt.Errorf("backend %s: the role runs a shell with -c, which drops the --settings marvel appends; run claude or forestage directly", sess.Runtime.Backend)
@@ -421,7 +424,7 @@ func (m *Manager) VerifyBackend(sess api.Session) api.BackendVerification {
 	// started without --settings (before marvel passed the backend that way).
 	if m.ProjectionDir != "" && api.BackendOverlayWarranted(in.Intended) &&
 		sess.BackendOverlayPath != "" && !strings.HasSuffix(sess.BackendOverlayPath, ".settings.json") {
-		v.Problems = append(v.Problems, "it cannot be shown for a seat started before this change that the harness was passed the file that selects this backend; restart the seat to be sure")
+		v.Problems = append(v.Problems, "it cannot be shown for a seat started before marvel passed the backend this way that the harness was passed the file that selects this backend; restart the seat to be sure")
 		v.OK = false
 	}
 	if readErr != nil {

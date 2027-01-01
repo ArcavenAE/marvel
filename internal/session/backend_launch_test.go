@@ -113,7 +113,7 @@ func TestVerifySaysWhatItCannotShowForAnOlderSeat(t *testing.T) {
 	}
 	sess.BackendIntended, sess.BackendResolved = api.BackendBedrock, api.BackendBedrock
 	got := strings.Join(m.VerifyBackend(*sess).Problems, "; ")
-	for _, want := range []string{"cannot be shown", "started before this change", "restart the seat to be sure"} {
+	for _, want := range []string{"cannot be shown", "started before marvel passed the backend this way", "restart the seat to be sure"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("problems %q lack %q", got, want)
 		}

@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -313,8 +314,9 @@ func (m *Manager) mergeBackendOverlay(settings map[string]any, sess *api.Session
 		}
 		// A value that is not a string is not one the launch wrote.
 		env, _ := overlay["env"].(map[string]any)
-		for k, v := range env {
-			if _, ok := v.(string); !ok {
+		// Sorted, so two bad values report the same one each time.
+		for _, k := range slices.Sorted(maps.Keys(env)) {
+			if _, ok := env[k].(string); !ok {
 				return &lostOverlayError{fmt.Errorf("the overlay this seat was launched with has a value for %s that is not a string", k)}
 			}
 		}
