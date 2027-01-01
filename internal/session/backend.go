@@ -167,6 +167,10 @@ func hasShellSyntax(command string) bool {
 		c := command[i]
 		switch {
 		case c == '\\' && quote != '\'':
+			// As the last byte it escapes the space before the appended flags.
+			if i == len(command)-1 {
+				return true
+			}
 			i++
 		case quote != 0:
 			if c == quote {
@@ -296,12 +300,12 @@ func (m *Manager) passedSettings(sess *api.Session, command string) (string, err
 	if hasShellSyntax(sess.Runtime.Command) {
 		return "", fmt.Errorf("backend %s: the role's command is shell text, which can take away the --settings marvel appends; run claude or forestage alone", sess.Runtime.Backend)
 	}
-	if sess.Runtime.Name == "claude" && slices.Contains(sess.Runtime.Args, "--") {
-		return "", fmt.Errorf("backend %s: the role's args hold a bare --, after which claude reads --settings as prompt text; remove it", sess.Runtime.Backend)
-	}
 	own := slices.Clone(sess.Runtime.Args)
 	for _, word := range strings.Fields(sess.Runtime.Command) {
 		own = append(own, strings.Trim(word, `'"`))
+	}
+	if sess.Runtime.Name == "claude" && slices.Contains(own, "--") {
+		return "", fmt.Errorf("backend %s: the role's command or args hold a bare --, after which claude reads --settings as prompt text; remove it", sess.Runtime.Backend)
 	}
 	if runsShellCommand(append(strings.Fields(sess.Runtime.Command), sess.Runtime.Args...)) {
 		return "", fmt.Errorf("backend %s: the role runs a shell with -c, which drops the --settings marvel appends; run claude or forestage directly", sess.Runtime.Backend)

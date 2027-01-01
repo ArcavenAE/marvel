@@ -46,6 +46,8 @@ func TestBackendBehindShellTextIsRefused(t *testing.T) {
 		"bare dashes":     {"claude", []string{"--"}, true},
 		"line break":      {"claude\ntrue", nil, true},
 		"background":      {"claude &", nil, true},
+		"command dashes":  {"claude --", nil, true},
+		"end backslash":   {"claude \\", nil, true},
 		"home path":       {"$HOME/bin/claude", nil, false},
 		"quoted bar":      {"claude --append-system-prompt 'a | b; c # d'", nil, false},
 		"substitution":    {"$(which claude | head -1)", nil, false},

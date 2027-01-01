@@ -106,7 +106,7 @@ func (m *Manager) reproject(fileBackedOnly bool, detail string) int {
 		}
 		// A seat still launching has no recorded file yet, so a pass could not
 		// tell it was handed its backend and would write the file without it.
-		// A policy edit made in that moment waits for the next pass.
+		// A policy edit made in that moment waits until the next apply.
 		if sess.State == api.SessionPending && backendOverlayEnabled(sess.Runtime.Backend) {
 			continue
 		}
