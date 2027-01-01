@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -88,10 +89,30 @@ func (h *halfStarted) pane(title, key string) string {
 	return id
 }
 
-func (h *halfStarted) restart() {
+// restart runs the pass a daemon runs at its start, AdoptOrLeave unless
+// another is given.
+func (h *halfStarted) restart(pass ...func(*Manager) (int, int, error)) {
 	h.t.Helper()
-	if _, _, err := h.mgr.AdoptOrLeave(); err != nil {
+	run := (*Manager).AdoptOrLeave
+	if len(pass) > 0 {
+		run = pass[0]
+	}
+	if _, _, err := run(h.mgr); err != nil {
 		h.t.Fatal(err)
+	}
+}
+
+// startPasses are the passes of `marvel daemon` and `marvel daemon --reclaim`.
+var startPasses = map[string]func(*Manager) (int, int, error){
+	"leave":   (*Manager).AdoptOrLeave,
+	"reclaim": (*Manager).AdoptOrReclaim,
+}
+
+// removed asserts the row is gone.
+func (h *halfStarted) removed(key string) {
+	h.t.Helper()
+	if got, err := h.store.GetSession(key); err == nil {
+		h.t.Errorf("the row still stands (%s, pane %q), want it removed", got.State, got.PaneID)
 	}
 }
 
@@ -116,8 +137,8 @@ func (h *halfStarted) held(key string) {
 	if err != nil {
 		h.t.Fatalf("the row was removed, want it held: %v", err)
 	}
-	if got.PaneID != "" {
-		h.t.Fatalf("the row took pane %s, want it held", got.PaneID)
+	if got.PaneID != "" || got.State != api.SessionPending {
+		h.t.Fatalf("the row has pane %q and state %s, want it held pending with none", got.PaneID, got.State)
 	}
 	for _, ev := range h.ring.Snapshot(events.Filter{}, 0) {
 		if ev.Session == key && ev.Severity == events.SeverityWarning {
@@ -142,53 +163,109 @@ func TestCreateStampsThePaneWithItsSessionKey(t *testing.T) {
 }
 
 func TestARestartTakesOverTheStampedPane(t *testing.T) {
-	h := newHalfStarted(t, "test-takeover")
-	key := h.row("worker-0", "")
-	pane := h.pane("worker-0", key)
-	h.restart()
-	got, err := h.store.GetSession(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.PaneID != pane || got.State != api.SessionRunning {
-		t.Fatalf("row has pane %q state %s, want %s running", got.PaneID, got.State, pane)
-	}
-	if want := h.tmux("display-message", "-p", "-t", pane, "#{pane_pid}"); strconv.Itoa(got.PID) != want {
-		t.Errorf("row has pid %d, want %s", got.PID, want)
+	for name, pass := range startPasses {
+		t.Run(name, func(t *testing.T) {
+			h := newHalfStarted(t, "test-takeover-"+name)
+			key := h.row("worker-0", "")
+			pane := h.pane("worker-0", key)
+			h.restart(pass)
+			got, err := h.store.GetSession(key)
+			if err != nil {
+				t.Fatalf("the row is gone: %v", err)
+			}
+			if got.PaneID != pane || got.State != api.SessionRunning {
+				t.Fatalf("row has pane %q state %s, want %s running", got.PaneID, got.State, pane)
+			}
+			if want := h.tmux("display-message", "-p", "-t", pane, "#{pane_pid}"); strconv.Itoa(got.PID) != want {
+				t.Errorf("row has pid %d, want %s", got.PID, want)
+			}
+			for _, ev := range h.ring.Snapshot(events.Filter{Kind: events.KindReconcileLeft}, 0) {
+				if strings.Contains(ev.Message, pane) {
+					t.Errorf("the pane taken over is also reported left: %s", ev.Message)
+				}
+			}
+		})
 	}
 }
 
 // With tmux listed, no pane carrying the key and no unstamped marvel pane left
 // over, nothing can be running for the row, so it goes and the role starts anew.
 func TestARestartRemovesARowThatNeverGotAPane(t *testing.T) {
-	h := newHalfStarted(t, "test-no-pane")
-	key := h.row("worker-0", "")
-	h.restart()
-	if got, err := h.store.GetSession(key); err == nil {
-		t.Errorf("the row still stands (%s, pane %q), want it removed", got.State, got.PaneID)
+	for name, around := range map[string]func(*halfStarted){
+		"nothing else": func(*halfStarted) {},
+		// Every pane is unstamped on the first start after the upgrade.
+		"a recorded unstamped pane": func(h *halfStarted) { h.row("worker-1", h.pane("worker-1", "")) },
+		"an unrecorded pane stamped for another": func(h *halfStarted) {
+			h.pane("worker-9", h.ws+"/worker-9")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHalfStarted(t, "test-no-pane-"+strconv.Itoa(len(name)))
+			key := h.row("worker-0", "")
+			around(h)
+			h.restart()
+			h.removed(key)
+		})
 	}
+}
+
+// After a host restart there is no tmux session at all. The listing succeeds
+// and holds no pane, so the row goes too.
+func TestARestartRemovesTheRowWhenItsTmuxSessionIsGone(t *testing.T) {
+	h := newHalfStarted(t, "test-no-session")
+	key := h.row("worker-0", "")
+	if err := h.mgr.driver.KillSession("marvel-" + h.ws); err != nil {
+		t.Fatal(err)
+	}
+	h.restart()
+	h.removed(key)
+}
+
+type unlistable struct{ TmuxDriver }
+
+func (unlistable) ListPanes(string) ([]tmux.PaneInfo, error) {
+	return nil, errors.New("list-panes: refused by the test")
+}
+
+// A listing that failed says nothing about what is running.
+func TestAFailedPaneListingHoldsTheRow(t *testing.T) {
+	h := newHalfStarted(t, "test-unlistable")
+	key := h.row("worker-0", "")
+	real := h.mgr.driver
+	h.mgr.driver = unlistable{real}
+	t.Cleanup(func() { h.mgr.driver = real })
+	h.restart()
+	h.held(key)
 }
 
 // A pane made before stamping could be the row's, so nothing is removed.
 func TestAnUnstampedPaneHoldsTheRow(t *testing.T) {
-	h := newHalfStarted(t, "test-unstamped")
-	key := h.row("worker-0", "")
-	pane := h.pane("worker-0", "")
-	h.restart()
-	h.held(key)
-	if !h.alive(pane) {
-		t.Errorf("pane %s was killed", pane)
+	for name, pass := range startPasses {
+		t.Run(name, func(t *testing.T) {
+			h := newHalfStarted(t, "test-unstamped-"+name)
+			key := h.row("worker-0", "")
+			pane := h.pane("worker-0", "")
+			h.restart(pass)
+			h.held(key)
+			if !h.alive(pane) {
+				t.Errorf("pane %s was killed", pane)
+			}
+		})
 	}
 }
 
 func TestTwoPanesWithOneKeyHoldTheRow(t *testing.T) {
-	h := newHalfStarted(t, "test-two-panes")
-	key := h.row("worker-0", "")
-	first, second := h.pane("worker-0", key), h.pane("worker-0", key)
-	h.restart()
-	h.held(key)
-	if !h.alive(first) || !h.alive(second) {
-		t.Errorf("a pane was killed: %s alive %v, %s alive %v", first, h.alive(first), second, h.alive(second))
+	for name, pass := range startPasses {
+		t.Run(name, func(t *testing.T) {
+			h := newHalfStarted(t, "test-two-panes-"+name)
+			key := h.row("worker-0", "")
+			first, second := h.pane("worker-0", key), h.pane("worker-0", key)
+			h.restart(pass)
+			h.held(key)
+			if !h.alive(first) || !h.alive(second) {
+				t.Errorf("a pane was killed: %s alive %v, %s alive %v", first, h.alive(first), second, h.alive(second))
+			}
+		})
 	}
 }
 
