@@ -70,19 +70,24 @@ func TestKnownUncarriedKindsAreCountedNotRung(t *testing.T) {
 func TestUnknownContentStillReachesRing(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name, line, want string
+		name   string
+		format runtime.StreamFormat
+		line   string
+		want   string
 	}{
-		{"unknown subtype", `{"type":"system","subtype":"compact_boundary"}`, `unmapped: unknown system subtype: "compact_boundary"`},
-		{"name near a known one", `{"type":"system","subtype":"thinking_tokens_v2"}`, `"thinking_tokens_v2"`},
-		{"unknown block", `{"type":"assistant","message":{"content":[{"type":"redacted_thinking"}]}}`, `unmapped: unknown content block type: "redacted_thinking"`},
-		{"known name in damaged JSON", `{"type":"system","subtype":"thinking_tokens"`, "parse: malformed json"},
+		{"unknown subtype", runtime.StreamFormatClaudeCodeJSON, `{"type":"system","subtype":"compact_boundary"}`, `unmapped: unknown system subtype: "compact_boundary"`},
+		{"name near a known one", runtime.StreamFormatClaudeCodeJSON, `{"type":"system","subtype":"thinking_tokens_v2"}`, `"thinking_tokens_v2"`},
+		{"unknown block", runtime.StreamFormatClaudeCodeJSON, `{"type":"assistant","message":{"content":[{"type":"redacted_thinking"}]}}`, `unmapped: unknown content block type: "redacted_thinking"`},
+		{"known name in damaged JSON", runtime.StreamFormatClaudeCodeJSON, `{"type":"system","subtype":"thinking_tokens"`, "parse: malformed json"},
+		{"unknown codex item", runtime.StreamFormatCodexJSON, `{"type":"item.completed","item":{"id":"i2","type":"web_search"}}`, `unmapped: unmapped codex item type: "web_search"`},
+		{"unknown opencode part", runtime.StreamFormatOpenCodeJSON, `{"type":"snapshot","sessionID":"ses_1","part":{"type":"snapshot"}}`, `"snapshot"`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ring := events.NewRing(20)
 			m := &Manager{Events: ring}
-			got := forwardLine(t, m, runtime.StreamFormatClaudeCodeJSON, tc.line)
+			got := forwardLine(t, m, tc.format, tc.line)
 
 			rung := ring.Snapshot(events.Filter{Kind: events.KindAgentError}, 0)
 			if len(rung) != 1 || !strings.Contains(rung[0].Message, tc.want) {
