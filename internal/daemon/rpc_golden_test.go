@@ -99,6 +99,8 @@ var rpcGoldens = map[string]func() any{
 	// anonymous struct, so its fixture is the result of the homes sweep.
 	"bus.leaf.connect.result":    func() any { return &bus.Status{} },
 	"bus.leaf.disconnect.result": func() any { return &bus.Status{} },
+	"bus.hubkey.params":          func() any { return &daemonrpc.BusHubKeyParams{} },
+	"bus.hubkey.result":          func() any { return &daemonrpc.BusHubKey{} },
 	"credential.list.result":     func() any { return &[]api.Credential{} },
 	"events.watch.params":        func() any { return &daemonrpc.EventsParams{} },
 	"reap.result":                func() any { return &session.HomeSweep{} },

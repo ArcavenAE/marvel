@@ -798,6 +798,8 @@ var allKinds = []Kind{
 	KindBusHubAddressUsed,
 	KindBusHubAddressWrongKey,
 	KindBusHubAddressNotTaken,
+	KindBusHubNoPath,
+	KindBusHubPathBack,
 	KindBusLeafUnenrolled,
 	KindBusLeafDropped,
 	KindBusGlobalRoleUnadmitted,
