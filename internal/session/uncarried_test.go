@@ -116,3 +116,66 @@ func TestThinkingLineKeepsTurnCompleted(t *testing.T) {
 		t.Errorf("turn.completed = %+v, want one carrying the request's 5 input tokens", got)
 	}
 }
+
+// A listed kind whose line also carries an error rings as before: the count
+// would hide the error. So does one whose line cannot be read.
+func TestListedKindCarryingAnErrorStillRings(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		format runtime.StreamFormat
+		line   string
+	}{
+		{"claude thinking_tokens", runtime.StreamFormatClaudeCodeJSON, `{"type":"system","subtype":"thinking_tokens","is_error":true,"error":"boom"}`},
+		{"codex reasoning item", runtime.StreamFormatCodexJSON, `{"type":"item.completed","item":{"id":"i1","type":"reasoning","status":"failed","error":{"message":"boom"}}}`},
+		{"opencode reasoning part", runtime.StreamFormatOpenCodeJSON, `{"type":"reasoning","sessionID":"ses_1","part":{"type":"reasoning","error":"boom"}}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ring := events.NewRing(20)
+			m := &Manager{Events: ring}
+			forwardLine(t, m, tc.format, tc.line)
+
+			if got := ring.Snapshot(events.Filter{Kind: events.KindAgentError}, 0); len(got) != 1 {
+				t.Errorf("agent.error = %+v, want one", got)
+			}
+			if got := m.UncarriedEvents(testCoords().Session); len(got) != 0 {
+				t.Errorf("counts = %v, want none", got)
+			}
+		})
+	}
+	t.Run("no readable line", func(t *testing.T) {
+		t.Parallel()
+		ring := events.NewRing(20)
+		m := &Manager{Events: ring}
+		m.forwardStreamEvent(testCoords(), rtevents.Event{
+			Event: rtevents.KindError,
+			Data: rtevents.ErrorData{
+				Kind:    rtevents.ErrKindUnmapped,
+				Message: "codex reasoning item (no v1 event kind)",
+			},
+		})
+		if got := ring.Snapshot(events.Filter{Kind: events.KindAgentError}, 0); len(got) != 1 {
+			t.Errorf("agent.error = %+v, want one", got)
+		}
+	})
+}
+
+// Retiring a session drops its counts, so a later session of the same name
+// starts at none.
+func TestRetiredSessionDropsItsCounts(t *testing.T) {
+	t.Parallel()
+	m := &Manager{Events: events.NewRing(20)}
+	key := testCoords().Session
+	forwardLine(t, m, runtime.StreamFormatClaudeCodeJSON, thinkingBlockLine)
+	if got := m.UncarriedEvents(key); len(got) != 1 {
+		t.Fatalf("counts before the delete = %v, want one kind", got)
+	}
+	if _, _, err := m.retireInstance(key); err != nil {
+		t.Fatalf("retire: %v", err)
+	}
+	if got := m.UncarriedEvents(key); len(got) != 0 {
+		t.Errorf("counts after the delete = %v, want none", got)
+	}
+}
