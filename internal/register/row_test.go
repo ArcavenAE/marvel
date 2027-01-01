@@ -43,6 +43,7 @@ func fixtureRow() Row {
 		InterruptKey:    declared("Escape"),
 		EmptyCCExits:    Cell{},
 		BusPublishScope: declared("director.inbox"),
+		LoginState:      fresh("ok", "login-status"),
 		Duties: map[string]Cell{
 			"duty.first-turn": fresh("proven", "pane:turn"),
 			"duty.ack":        unmeasured(),
@@ -129,7 +130,7 @@ func TestCellNamesCoverTheRow(t *testing.T) {
 		"role", "team", "harness", "host", "alive", "pane.alive",
 		"harness.version", "harness.covered", "harness.reader",
 		"interrupt.key", "empty_c_c_exits", "bus.publish_scope",
-		"mail.oldest_age", "mail.last_ack_at", "mail.source",
+		"mail.oldest_age", "mail.last_ack_at", "mail.source", "login.state",
 		"duty.ack", "duty.first-turn",
 	}
 	if !reflect.DeepEqual(got, want) {

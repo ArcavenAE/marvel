@@ -48,6 +48,9 @@ type Row struct {
 	MailLastAckAt Cell `json:"mail.last_ack_at"`
 	MailSource    Cell `json:"mail.source"`
 
+	// LoginState is where the login of the seat's account stands.
+	LoginState Cell `json:"login.state"`
+
 	// Duties holds one cell for each duty the seat's role declares, keyed by
 	// the full cell name, "duty." plus the duty name, the key ReadinessCells
 	// uses. A bare duty name is never a key.
