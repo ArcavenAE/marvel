@@ -617,3 +617,29 @@ func (s *Store) loadFailoverMoves(tx *bolt.Tx) error {
 		return nil
 	})
 }
+
+// Placed says which roles are on which account. A role whose shift has begun
+// is on neither for sure, so it is named apart.
+func (m *FailoverMove) Placed() string {
+	hand := ""
+	if !m.ShiftedAt.IsZero() {
+		hand = m.Step
+	}
+	var left []string
+	for _, name := range m.Roles {
+		if name != hand && !slices.Contains(m.Moved, name) {
+			left = append(left, name)
+		}
+	}
+	list := func(names []string) string {
+		if len(names) == 0 {
+			return "no role"
+		}
+		return strings.Join(names, ", ")
+	}
+	out := fmt.Sprintf("on %s: %s; on %s: %s", m.To, list(m.Moved), m.From, list(left))
+	if hand != "" {
+		out += "; being replaced onto " + m.To + ", not confirmed: " + hand
+	}
+	return out
+}

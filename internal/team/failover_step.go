@@ -336,5 +336,11 @@ func (c *Controller) DropRoleHandoffs(teamKey, role string) error {
 			return fmt.Errorf("team %s: the request of %s was not dropped", teamKey, key)
 		}
 	}
+	// An earlier failed write can leave a dropped request in the file with
+	// nothing left to drop here. This write changes nothing when the file is
+	// current, and saves the drop when it is not.
+	if err := c.store.UpdateTeam(teamKey, func(*api.Team) error { return nil }); err != nil {
+		return fmt.Errorf("team %s: the dropped requests were not saved: %w", teamKey, err)
+	}
 	return nil
 }

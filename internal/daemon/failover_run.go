@@ -57,6 +57,9 @@ type failoverRunner struct {
 	// said is the last reason each policy's move was not started, so it is
 	// reported once.
 	said map[string]string
+	// ending is why a move is being ended, kept until its fault is saved: the
+	// stored record may still say running with nothing wrong.
+	ending map[string]string
 }
 
 func (r *failoverRunner) tick(proposals []failoverProposal, now time.Time) {
@@ -71,6 +74,9 @@ func (r *failoverRunner) tick(proposals []failoverProposal, now time.Time) {
 		}
 		if !r.mine[m.Key()] && m.Failing == "" {
 			m.Failing = "the daemon stopped during the move"
+		}
+		if why, ok := r.ending[m.Key()]; ok {
+			m.Failing = why
 		}
 		r.step(&m, now)
 	}
@@ -239,7 +245,20 @@ func (r *failoverRunner) wayBack(m *api.FailoverMove, fault bool) string {
 	for i, name := range back {
 		shifts[i] = fmt.Sprintf("marvel shift %s/%s --role %s", m.Workspace, m.Team, name)
 	}
-	return fmt.Sprintf("; to go back, run marvel failover clear %s/%s, then these one at a time, each after the last has finished: %s", m.Workspace, m.Policy, strings.Join(shifts, ", "))
+	run := "run"
+	if r.shiftRuns(m) {
+		run = shiftFirst + ", then run"
+	}
+	return fmt.Sprintf("; to go back, %s marvel failover clear %s/%s, then these one at a time, each after the last has finished: %s", run, m.Workspace, m.Policy, strings.Join(shifts, ", "))
+}
+
+// shiftFirst comes before clear while a shift runs: its later seats would
+// start on the account clear gives back.
+const shiftFirst = "wait until the team's shift has ended"
+
+func (r *failoverRunner) shiftRuns(m *api.FailoverMove) bool {
+	tm, err := r.store.GetTeam(m.Workspace + "/" + m.Team)
+	return err == nil && tm.Shift.Phase != api.ShiftNone
 }
 
 // offFrom is why a live seat of the scope is not shown to be on from, or "".
@@ -327,7 +346,7 @@ func (r *failoverRunner) next(m *api.FailoverMove, key string, now time.Time) {
 		return
 	}
 	if why := r.stopReason(m); why != "" {
-		m.State, m.Detail = api.FailoverMoveStopped, why+"; "+placed(m)+r.wayBack(m, false)
+		m.State, m.Detail = api.FailoverMoveStopped, why+"; "+m.Placed()+r.wayBack(m, false)
 		if r.save(m) {
 			r.after(m)
 			r.emit(events.KindFailoverStopped, *m, "", "stopped: "+m.Detail+r.recordNote(m))
@@ -367,26 +386,6 @@ func (r *failoverRunner) stopReason(m *api.FailoverMove) string {
 	return ""
 }
 
-// placed says which roles are on which account. A role whose shift has begun
-// and is not confirmed is named apart.
-func placed(m *api.FailoverMove) string {
-	hand := ""
-	if !m.ShiftedAt.IsZero() {
-		hand = m.Step
-	}
-	var left []string
-	for _, name := range m.Roles {
-		if name != hand && !slices.Contains(m.Moved, name) {
-			left = append(left, name)
-		}
-	}
-	out := fmt.Sprintf("on %s: %s; on %s: %s", m.To, orNone(m.Moved), m.From, orNone(left))
-	if hand != "" {
-		out += "; being replaced onto " + m.To + ", not confirmed: " + hand
-	}
-	return out
-}
-
 func orNone(names []string) string {
 	if len(names) == 0 {
 		return "no role"
@@ -417,6 +416,12 @@ func (r *failoverRunner) shift(m *api.FailoverMove, key string, now time.Time) {
 		return
 	}
 	if err := r.teams.ShiftAskedRole(key, m.Step); err != nil {
+		// An error does not mean no shift: the store changes the team before it
+		// saves it. A running shift of this role keeps the role's account.
+		if tm, terr := r.store.GetTeam(key); terr == nil && tm.Shift.Phase != api.ShiftNone && slices.Equal(tm.Shift.Roles, []string{m.Step}) {
+			log.Printf("failover: %s/%s: the shift of role %s runs: %v", m.Workspace, m.Policy, m.Step, err)
+			return
+		}
 		var undo error
 		if before != nil {
 			undo = r.store.PutFailoverOverride(before)
@@ -523,6 +528,10 @@ func (r *failoverRunner) landed(m *api.FailoverMove, key string, now time.Time) 
 // running and the drop is tried again.
 func (r *failoverRunner) fail(m *api.FailoverMove, why string) {
 	key := m.Workspace + "/" + m.Team
+	if r.ending == nil {
+		r.ending = map[string]string{}
+	}
+	r.ending[m.Key()] = why
 	roles := []string{m.Step}
 	if m.Step == "" {
 		roles = m.Roles
@@ -548,10 +557,15 @@ func (r *failoverRunner) fail(m *api.FailoverMove, why string) {
 	if len(roles) == 0 {
 		roles = m.Roles
 	}
-	m.State, m.Failing, m.Detail = api.FailoverMoveFault, "", why+"; "+placed(m)+r.wayBack(m, true)
+	m.State, m.Failing, m.Detail = api.FailoverMoveFault, "", why+"; "+m.Placed()+r.wayBack(m, true)
 	if r.save(m) {
+		delete(r.ending, m.Key())
 		r.after(m)
-		r.emit(events.KindFailoverFault, *m, role, fmt.Sprintf("role %s: %s%s; run marvel failover clear %s/%s after looking", orNone(roles), m.Detail, r.recordNote(m), m.Workspace, m.Policy))
+		then := "run"
+		if r.shiftRuns(m) {
+			then = shiftFirst + ", then run"
+		}
+		r.emit(events.KindFailoverFault, *m, role, fmt.Sprintf("role %s: %s%s; %s marvel failover clear %s/%s after looking", orNone(roles), m.Detail, r.recordNote(m), then, m.Workspace, m.Policy))
 	}
 }
 

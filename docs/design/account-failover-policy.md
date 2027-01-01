@@ -202,13 +202,13 @@ The `relogin` executor is narrower than this table: it refuses every unmetered t
 
 What the executor adds to these steps:
 
-- It runs only where the cluster entry sets `failover_moves: true`, and only for a policy whose `scope.roles` names the roles.
+- It runs only where the cluster entry sets `failover_moves: true`, and only for a policy whose `scope.roles` names the roles. The setting is read when the daemon starts, so a change takes effect at the next start. It does not cancel a shift already under way; `marvel failover hold` stops a move after the role in hand.
 - A move does not start while a live seat of those roles records no login, or one that is not the home of `from`. The event names the role and the seat.
 - It does not start a move where a role declares no handoff or has no live seat, or where the target declares no login.
 - One move runs in a team at a time. Another shift or replacement in the team is waited for, for up to 15 minutes. A handoff is waited for for the role's window plus 30 minutes. Past either bound the move is a fault.
 - A stopped or faulted move that moved a role carries the commands that take it back.
-- No move starts when the before record cannot be written. An after record is written for a done, stopped or faulted move.
-- After a stopped move the scope cannot be narrowed to the roles not yet moved, because the override makes the evaluator take the whole scope to be on the target. The way back is `marvel failover clear`, then `marvel shift` for each moved role; the whole team is then on its first login and the move can be proposed again, after the cooldown.
+- No move starts when the before record cannot be written. An after record is written for a done, stopped or faulted move, on a best effort: a daemon stop or a failed write between the move's end and the record loses it. The failure is logged and not retried.
+- After a stopped move the scope cannot be narrowed to the roles not yet moved, because the override makes the evaluator take the whole scope to be on the target. The way back is to wait until any shift of the team has ended, run `marvel failover clear`, then `marvel shift` for each role the listing names, one at a time. A move that began off the primary names every role of the scope, moved or not. That manual shift asks only the oldest live seat of a role for its handoff and ends the role's other seats unasked, so their work is saved first. The policy's roles are then on their first login. A held policy is released, and a disabled one enabled, before the move can be proposed again, after the cooldown.
 
 ### 5.2 `swap-team`
 
