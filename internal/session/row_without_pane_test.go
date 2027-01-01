@@ -130,6 +130,30 @@ func (h *halfStarted) alive(paneID string) bool {
 	return false
 }
 
+// said is what the warnings naming the row say.
+func (h *halfStarted) said(key string) string {
+	var out []string
+	for _, ev := range h.ring.Snapshot(events.Filter{}, 0) {
+		if ev.Session == key && ev.Severity == events.SeverityWarning {
+			out = append(out, ev.Message)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// killCommand is the line that kills a pane on the socket marvel uses.
+func (h *halfStarted) killCommand(pane string) string {
+	h.t.Helper()
+	socket, err := tmux.SocketName()
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if socket == "" {
+		return "tmux kill-pane -t " + pane
+	}
+	return "tmux -L " + socket + " kill-pane -t " + pane
+}
+
 // held asserts the row is still there with no pane, and that a warning names it.
 func (h *halfStarted) held(key string) {
 	h.t.Helper()
@@ -236,6 +260,16 @@ func TestAFailedPaneListingHoldsTheRow(t *testing.T) {
 	t.Cleanup(func() { h.mgr.driver = real })
 	h.restart()
 	h.held(key)
+	// With no pane known, neither killing one nor freeing the row is safe yet.
+	all := h.said(key)
+	if !strings.Contains(all, "could not list panes") {
+		t.Errorf("the report %q does not say the panes could not be listed", all)
+	}
+	for _, never := range []string{"kill-pane", "delete session"} {
+		if strings.Contains(all, never) {
+			t.Errorf("the report %q offers %q with no pane listed", all, never)
+		}
+	}
 }
 
 // A pane made before stamping could be the row's, so nothing is removed.
@@ -262,6 +296,13 @@ func TestTwoPanesWithOneKeyHoldTheRow(t *testing.T) {
 			first, second := h.pane("worker-0", key), h.pane("worker-0", key)
 			h.restart(pass)
 			h.held(key)
+			// Killing only one would leave the other beside the seat that starts.
+			all := h.said(key)
+			for _, want := range []string{h.killCommand(first), h.killCommand(second), "marvel delete session " + key} {
+				if !strings.Contains(all, want) {
+					t.Errorf("the report %q does not say %q", all, want)
+				}
+			}
 			if !h.alive(first) || !h.alive(second) {
 				t.Errorf("a pane was killed: %s alive %v, %s alive %v", first, h.alive(first), second, h.alive(second))
 			}
@@ -277,6 +318,15 @@ func TestAStampedPaneRecordedByAnotherRowHoldsTheRow(t *testing.T) {
 	other := h.row("worker-1", pane)
 	h.restart()
 	h.held(key)
+	all := h.said(key)
+	for _, want := range []string{key, "marvel delete session " + key} {
+		if !strings.Contains(all, want) {
+			t.Errorf("the report %q does not say %q", all, want)
+		}
+	}
+	if strings.Contains(all, "kill-pane") {
+		t.Errorf("the report %q offers to kill the pane of %s", all, other)
+	}
 	got, err := h.store.GetSession(other)
 	if err != nil || got.PaneID != pane {
 		t.Errorf("the recording row lost its pane: %+v %v", got.PaneID, err)
@@ -327,22 +377,8 @@ func TestAHeldRowSettlesOnceThePersonRemovesItsPane(t *testing.T) {
 	pane := h.pane("worker-0", "")
 	h.restart()
 	h.held(key)
-	var said []string
-	for _, ev := range h.ring.Snapshot(events.Filter{}, 0) {
-		if ev.Session == key && ev.Severity == events.SeverityWarning {
-			said = append(said, ev.Message)
-		}
-	}
-	all := strings.Join(said, "\n")
-	socket, err := tmux.SocketName()
-	if err != nil {
-		t.Fatal(err)
-	}
-	kill := "tmux kill-pane -t " + pane
-	if socket != "" {
-		kill = "tmux -L " + socket + " kill-pane -t " + pane
-	}
-	for _, want := range []string{"look at the pane first", key, kill, "marvel delete session " + key} {
+	all := h.said(key)
+	for _, want := range []string{"look at the pane first", key, h.killCommand(pane), "marvel delete session " + key} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the report %q does not say %q", all, want)
 		}
