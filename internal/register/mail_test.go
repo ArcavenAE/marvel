@@ -76,3 +76,15 @@ func TestTheMailSourceKeepsFourNotesAndDropsTheRest(t *testing.T) {
 		}
 	}
 }
+
+// The notes that name the inbox with no reader reach the mail.source cell.
+func TestMailSourceKeepsTheNotesThatNameAnInbox(t *testing.T) {
+	for _, part := range []string{
+		"no durable on the own inbox", "no durable on the role inbox",
+		"no live durable on the own inbox", "no live durable on the role inbox",
+	} {
+		if got, want := MailSource("local: "+part+"; global: no global address"), "seatmail; local: "+part; got != want {
+			t.Errorf("MailSource = %q, want %q", got, want)
+		}
+	}
+}

@@ -81,7 +81,7 @@ var _ mail.MailReader = (*mail.SeatMail)(nil)
 func TestASuccessorReadsFromItsDepartedPredecessorsFloor(t *testing.T) {
 	f := newFixture(t)
 	f.publish(inbox, 1, 2, 3, 4, 5, 6)
-	f.durable("mcp_builder-0_old", false, 4, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000D", false, 4, inbox, roleInbox)
 
 	got := read(t, f.reader(nil))
 
@@ -108,8 +108,8 @@ func TestASuccessorReadsFromItsDepartedPredecessorsFloor(t *testing.T) {
 func TestTwoLiveDurablesReportTheLargerDepthAndTheOlderAge(t *testing.T) {
 	f := newFixture(t)
 	f.publish(inbox, 1, 2, 3, 4, 5, 6)
-	f.durable("mcp_builder-0_a", true, 2, inbox, roleInbox)
-	f.durable("mcp_builder-0_b", true, 5, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000A", true, 2, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000B", true, 5, inbox, roleInbox)
 
 	got := read(t, f.reader(nil))
 
@@ -137,8 +137,8 @@ func TestTwoLiveDurablesReportTheLargerDepthAndTheOlderAge(t *testing.T) {
 func TestALiveDurableIsReadFromItsOwnFloorNotADepartedOnes(t *testing.T) {
 	f := newFixture(t)
 	f.publish(inbox, 1, 2, 3, 4, 5, 6)
-	f.durable("mcp_builder-0_live", true, 2, inbox, roleInbox)
-	f.durable("mcp_builder-0_gone", false, 5, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000F", true, 2, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000E", false, 5, inbox, roleInbox)
 
 	got := read(t, f.reader(nil))
 
@@ -160,7 +160,7 @@ func TestRoleMailOnTheSameDurableIsCountedOnce(t *testing.T) {
 	f.publish(roleInbox, 1)
 	f.publish(inbox, 2)
 	f.publish(roleInbox, 3)
-	f.durable("mcp_builder-0_a", true, 0, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000A", true, 0, inbox, roleInbox)
 
 	got := read(t, f.reader(nil))
 
@@ -178,8 +178,8 @@ func TestADurableWithOtherFiltersIsSkipped(t *testing.T) {
 	f := newFixture(t)
 	f.publish(inbox, 1, 2)
 	f.publish("agent.aae.arcaven.other.inbox", 3, 4, 5, 6, 7)
-	f.durable("mcp_builder-0_a", true, 0, inbox, roleInbox)
-	f.durable("mcp_builder-0_b", true, 0, "agent.aae.arcaven.other.inbox")
+	f.durable("mcp_builder-0_0100000000000000000000000A", true, 0, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000B", true, 0, "agent.aae.arcaven.other.inbox")
 
 	got := read(t, f.reader(nil))
 
@@ -193,7 +193,7 @@ func TestADurableWithOtherFiltersIsSkipped(t *testing.T) {
 func TestADurableOfAnotherIDWithAnUnderscoreIsSkipped(t *testing.T) {
 	f := newFixture(t)
 	f.publish(inbox, 1)
-	f.durable("mcp_builder-0_a", true, 0, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000A", true, 0, inbox, roleInbox)
 	f.durable("mcp_builder-0_x_b", true, 0, inbox, roleInbox)
 
 	got := read(t, f.reader(nil))
@@ -250,7 +250,7 @@ func TestASeatWithNoDurableReadsFromFloorZero(t *testing.T) {
 func TestNothingUnreadReadsAZeroDepth(t *testing.T) {
 	f := newFixture(t)
 	f.publish(inbox, 1, 2)
-	f.durable("mcp_builder-0_a", true, 2, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000A", true, 2, inbox, roleInbox)
 
 	got := read(t, f.reader(nil))
 
@@ -272,7 +272,7 @@ func globalOf(cluster string) func(api.Session) *mail.GlobalAddr {
 func TestASeatWithNoGlobalAddressStillReportsItsLocalTier(t *testing.T) {
 	f := newFixture(t)
 	f.publish(inbox, 1, 2)
-	f.durable("mcp_builder-0_a", true, 0, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000A", true, 0, inbox, roleInbox)
 
 	got := read(t, f.reader(func(api.Session) *mail.GlobalAddr { return nil }))
 
@@ -292,13 +292,13 @@ func TestASeatWithNoGlobalAddressStillReportsItsLocalTier(t *testing.T) {
 func TestAcrossTiersDepthSumsAndAgeTakesTheMaximum(t *testing.T) {
 	f := newFixture(t)
 	f.publish(inbox, 1, 2, 3)
-	f.durable("mcp_builder-0_a", true, 1, inbox, roleInbox) // depth 2, oldest message 2
+	f.durable("mcp_builder-0_0100000000000000000000000A", true, 1, inbox, roleInbox) // depth 2, oldest message 2
 	f.q.AddStream(globalStr)
 	f.q.Publish(globalStr, "global.kinu.supervisor.inbox", 1, t0.Add(10*time.Minute))
 	f.q.Publish(globalStr, "global.kinu.supervisor.inbox", 2, t0.Add(20*time.Minute))
 	f.q.Publish(globalStr, "global.kinu.supervisor.inbox", 3, t0.Add(30*time.Minute))
 	f.q.AddDurable(globalStr, mailtest.DurableSpec{
-		Name: "mcp_global_builder-0_a", Live: true, Floor: 0, Filters: []string{"global.kinu.supervisor.inbox"},
+		Name: "mcp_global_builder-0_0100000000000000000000000A", Live: true, Floor: 0, Filters: []string{"global.kinu.supervisor.inbox"},
 		LastAck: t0.Add(45 * time.Minute),
 	})
 
@@ -330,7 +330,7 @@ func TestAcrossTiersDepthSumsAndAgeTakesTheMaximum(t *testing.T) {
 func TestOneUnknownTierMakesTheSeatUnknown(t *testing.T) {
 	f := newFixture(t)
 	f.publish(inbox, 1, 2)
-	f.durable("mcp_builder-0_a", true, 0, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000A", true, 0, inbox, roleInbox)
 	// The global stream was never made, as when the credential cannot see it.
 
 	got, err := f.reader(globalOf("kinu")).Read(context.Background(), seat)
@@ -354,7 +354,7 @@ func TestOneUnknownTierMakesTheSeatUnknown(t *testing.T) {
 func TestAQueueErrorOnTheLocalTierIsAnUnknownSeat(t *testing.T) {
 	f := newFixture(t)
 	f.publish(inbox, 1)
-	f.durable("mcp_builder-0_a", true, 0, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000A", true, 0, inbox, roleInbox)
 	boom := errors.New("queue: denied")
 	f.q.FailOn(1, boom)
 
@@ -374,7 +374,7 @@ func TestAnUnstampedAnswerAgesOnTheReadersClockAndSaysSo(t *testing.T) {
 	f := newFixture(t)
 	f.q.Unstamped = true
 	f.publish(inbox, 1)
-	f.durable("mcp_builder-0_a", true, 0, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000A", true, 0, inbox, roleInbox)
 
 	got := read(t, f.reader(nil))
 
@@ -435,7 +435,7 @@ func TestTheGlobalAddressesAreTheDesignsNames(t *testing.T) {
 func TestTheAgeRunsOnTheBrokersClockNotTheReaders(t *testing.T) {
 	f := newFixture(t)
 	f.publish(inbox, 1)
-	f.durable("mcp_builder-0_a", true, 0, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000A", true, 0, inbox, roleInbox)
 	r := f.reader(nil)
 	r.Now = func() time.Time { return t0.Add(5 * time.Hour) } // the reader's clock is far off
 
@@ -454,8 +454,8 @@ func TestTheAgeRunsOnTheBrokersClockNotTheReaders(t *testing.T) {
 func TestTheFurthestAckedDepartedDurableSuppliesTheInheritedFloor(t *testing.T) {
 	f := newFixture(t)
 	f.publish(inbox, 1, 2, 3, 4, 5, 6)
-	f.durable("mcp_builder-0_old1", false, 3, inbox, roleInbox)
-	f.durable("mcp_builder-0_old2", false, 5, inbox, roleInbox)
+	f.durable("mcp_builder-0_010000000000000000000000D1", false, 3, inbox, roleInbox)
+	f.durable("mcp_builder-0_010000000000000000000000D2", false, 5, inbox, roleInbox)
 
 	got := read(t, f.reader(nil))
 
@@ -473,8 +473,8 @@ func TestTheFurthestAckedDepartedDurableSuppliesTheInheritedFloor(t *testing.T) 
 func TestAckPendingWithinATierIsTheMaximumNotTheSum(t *testing.T) {
 	f := newFixture(t)
 	f.publish(inbox, 1, 2, 3, 4, 5, 6)
-	f.q.AddDurable(stream, mailtest.DurableSpec{Name: "mcp_builder-0_a", Live: true, Floor: 0, Filters: []string{inbox, roleInbox}, AckPending: 2})
-	f.q.AddDurable(stream, mailtest.DurableSpec{Name: "mcp_builder-0_b", Live: true, Floor: 0, Filters: []string{inbox, roleInbox}, AckPending: 5})
+	f.q.AddDurable(stream, mailtest.DurableSpec{Name: "mcp_builder-0_0100000000000000000000000A", Live: true, Floor: 0, Filters: []string{inbox, roleInbox}, AckPending: 2})
+	f.q.AddDurable(stream, mailtest.DurableSpec{Name: "mcp_builder-0_0100000000000000000000000B", Live: true, Floor: 0, Filters: []string{inbox, roleInbox}, AckPending: 5})
 
 	got := read(t, f.reader(nil))
 
@@ -500,8 +500,8 @@ func rows(t *testing.T, r *mail.SeatMail) ([]mail.DurableRow, mail.MailState) {
 func TestTwoLiveDurablesGiveTwoRowsEachWithItsOwnFloorAndOldest(t *testing.T) {
 	f := newFixture(t)
 	f.publish(inbox, 1, 2, 3, 4, 5, 6)
-	f.durable("mcp_builder-0_a", true, 2, inbox, roleInbox)
-	f.durable("mcp_builder-0_b", true, 5, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000A", true, 2, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000B", true, 5, inbox, roleInbox)
 
 	rs, st := rows(t, f.reader(nil))
 
@@ -514,8 +514,8 @@ func TestTwoLiveDurablesGiveTwoRowsEachWithItsOwnFloorAndOldest(t *testing.T) {
 		pending       int64
 		stored        time.Time
 	}{
-		{"mcp_builder-0_a", 2, 3, 4, t0.Add(3 * time.Minute)},
-		{"mcp_builder-0_b", 5, 6, 1, t0.Add(6 * time.Minute)},
+		{"mcp_builder-0_0100000000000000000000000A", 2, 3, 4, t0.Add(3 * time.Minute)},
+		{"mcp_builder-0_0100000000000000000000000B", 5, 6, 1, t0.Add(6 * time.Minute)},
 	}
 	for i, w := range want {
 		r := rs[i]
@@ -545,11 +545,11 @@ func TestTwoLiveDurablesGiveTwoRowsEachWithItsOwnFloorAndOldest(t *testing.T) {
 func TestASeatReadOnBothTiersGivesARowPerTier(t *testing.T) {
 	f := newFixture(t)
 	f.publish(inbox, 1, 2, 3)
-	f.durable("mcp_builder-0_a", true, 1, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000A", true, 1, inbox, roleInbox)
 	f.q.AddStream(globalStr)
 	f.q.Publish(globalStr, "global.kinu.supervisor.inbox", 1, t0.Add(10*time.Minute))
 	f.q.AddDurable(globalStr, mailtest.DurableSpec{
-		Name: "mcp_global_builder-0_a", Live: true, Floor: 0, Filters: []string{"global.kinu.supervisor.inbox"},
+		Name: "mcp_global_builder-0_0100000000000000000000000A", Live: true, Floor: 0, Filters: []string{"global.kinu.supervisor.inbox"},
 	})
 
 	rs, st := rows(t, f.reader(globalOf("kinu")))
@@ -557,7 +557,7 @@ func TestASeatReadOnBothTiersGivesARowPerTier(t *testing.T) {
 	if len(rs) != 2 || rs[0].Tier != mail.TierLocal || rs[1].Tier != mail.TierGlobal {
 		t.Fatalf("rows = %+v, want a local row then a global row", rs)
 	}
-	if rs[0].Name != "mcp_builder-0_a" || rs[1].Name != "mcp_global_builder-0_a" {
+	if rs[0].Name != "mcp_builder-0_0100000000000000000000000A" || rs[1].Name != "mcp_global_builder-0_0100000000000000000000000A" {
 		t.Errorf("row names = %q, %q", rs[0].Name, rs[1].Name)
 	}
 	if k := st.AckFloor.Kind(); k != mail.KindUnsupported {
@@ -603,12 +603,12 @@ func TestASeatWithNoDurableGivesOneUnnamedRowAtFloorZero(t *testing.T) {
 func TestAnInheritedFloorIsOneRowMarkedNotLive(t *testing.T) {
 	f := newFixture(t)
 	f.publish(inbox, 1, 2, 3, 4, 5, 6)
-	f.durable("mcp_builder-0_old1", false, 3, inbox, roleInbox)
-	f.durable("mcp_builder-0_old2", false, 5, inbox, roleInbox)
+	f.durable("mcp_builder-0_010000000000000000000000D1", false, 3, inbox, roleInbox)
+	f.durable("mcp_builder-0_010000000000000000000000D2", false, 5, inbox, roleInbox)
 
 	rs, st := rows(t, f.reader(nil))
 
-	if len(rs) != 1 || rs[0].Name != "mcp_builder-0_old2" || rs[0].Live {
+	if len(rs) != 1 || rs[0].Name != "mcp_builder-0_010000000000000000000000D2" || rs[0].Live {
 		t.Fatalf("rows = %+v, want the one furthest departed durable, not live", rs)
 	}
 	if v := need[uint64](t, "AckFloor", st.AckFloor); v != 5 {
@@ -621,7 +621,7 @@ func TestAnInheritedFloorIsOneRowMarkedNotLive(t *testing.T) {
 func TestReadIsTheStateOfReadRows(t *testing.T) {
 	f := newFixture(t)
 	f.publish(inbox, 1, 2, 3, 4)
-	f.durable("mcp_builder-0_a", true, 1, inbox, roleInbox)
+	f.durable("mcp_builder-0_0100000000000000000000000A", true, 1, inbox, roleInbox)
 	r := f.reader(nil)
 
 	_, want := rows(t, r)

@@ -60,71 +60,71 @@ func buildParityState(t *testing.T, b *scratchBroker) {
 	for i := 0; i < 3; i++ {
 		b.publish(subj("c1"))
 	}
-	b.take(b.consumer("mcp_c1_i1", subj("c1")), 2, 0)
-	b.present("AGENT_STATE", "presence.squad.c1.i1", `{"state":"idle"}`)
+	b.take(b.consumer("mcp_c1_01000000000000000000000001", subj("c1")), 2, 0)
+	b.present("AGENT_STATE", "presence.squad.c1.01000000000000000000000001", `{"state":"idle"}`)
 
 	// 2. two live durables of one seat, one acked ahead of the other.
 	for i := 0; i < 4; i++ {
 		b.publish(subj("c2"))
 	}
-	b.take(b.consumer("mcp_c2_a", subj("c2")), 4, 0, 1, 2)
-	b.take(b.consumer("mcp_c2_b", subj("c2")), 4, 0)
-	b.present("AGENT_STATE", "presence.squad.c2.a", `{}`)
-	b.present("AGENT_STATE", "presence.squad.c2.b", `{}`)
+	b.take(b.consumer("mcp_c2_0100000000000000000000000A", subj("c2")), 4, 0, 1, 2)
+	b.take(b.consumer("mcp_c2_0100000000000000000000000B", subj("c2")), 4, 0)
+	b.present("AGENT_STATE", "presence.squad.c2.0100000000000000000000000A", `{}`)
+	b.present("AGENT_STATE", "presence.squad.c2.0100000000000000000000000B", `{}`)
 
 	// 3. a successor resumed past a departed durable that acked up to 3.
 	for i := 0; i < 5; i++ {
 		b.publish(subj("c3"))
 	}
-	b.take(b.consumer("mcp_c3_old", subj("c3")), 3, 0, 1, 2)
+	b.take(b.consumer("mcp_c3_0100000000000000000000000D", subj("c3")), 3, 0, 1, 2)
 	if _, err := b.js.CreateOrUpdateConsumer(context.Background(), testStream, njs.ConsumerConfig{
-		Durable: "mcp_c3_new", AckPolicy: njs.AckExplicitPolicy, FilterSubject: subj("c3"),
+		Durable: "mcp_c3_0100000000000000000000000C", AckPolicy: njs.AckExplicitPolicy, FilterSubject: subj("c3"),
 		DeliverPolicy: njs.DeliverByStartSequencePolicy, OptStartSeq: lastSeq(t, b, subj("c3")) - 1,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	b.present("AGENT_STATE", "presence.squad.c3.new", `{}`)
+	b.present("AGENT_STATE", "presence.squad.c3.0100000000000000000000000C", `{}`)
 
 	// 4. a seat with no live durable: its only durable departed after one ack.
 	for i := 0; i < 3; i++ {
 		b.publish(subj("c4"))
 	}
-	b.take(b.consumer("mcp_c4_gone", subj("c4")), 2, 0)
+	b.take(b.consumer("mcp_c4_0100000000000000000000000E", subj("c4")), 2, 0)
 
 	// 5. role mail on the same durable, counted once.
 	b.publish(subj("c5"))
 	b.publish(role)
 	b.publish(subj("c5"))
-	b.consumer("mcp_c5_i1", subj("c5"), role)
-	b.present("AGENT_STATE", "presence.squad.c5.i1", `{}`)
+	b.consumer("mcp_c5_01000000000000000000000001", subj("c5"), role)
+	b.present("AGENT_STATE", "presence.squad.c5.01000000000000000000000001", `{}`)
 
 	// 6. an ack-pending message, read in handled mode and not yet acked.
 	for i := 0; i < 2; i++ {
 		b.publish(subj("c6"))
 	}
-	b.take(b.consumer("mcp_c6_i1", subj("c6")), 2)
-	b.present("AGENT_STATE", "presence.squad.c6.i1", `{}`)
+	b.take(b.consumer("mcp_c6_01000000000000000000000001", subj("c6")), 2)
+	b.present("AGENT_STATE", "presence.squad.c6.01000000000000000000000001", `{}`)
 
 	// 7. an ack out of stream order: the later message acked, the earlier held.
 	for i := 0; i < 3; i++ {
 		b.publish(subj("c7"))
 	}
-	b.take(b.consumer("mcp_c7_i1", subj("c7")), 3, 2)
-	b.present("AGENT_STATE", "presence.squad.c7.i1", `{}`)
+	b.take(b.consumer("mcp_c7_01000000000000000000000001", subj("c7")), 3, 2)
+	b.present("AGENT_STATE", "presence.squad.c7.01000000000000000000000001", `{}`)
 
 	// 8. a Nak'd redelivery: the first message refused, the second acked.
 	for i := 0; i < 2; i++ {
 		b.publish(subj("c8"))
 	}
-	b.takeNak(b.consumer("mcp_c8_i1", subj("c8")), 2, 0, 1)
-	b.present("AGENT_STATE", "presence.squad.c8.i1", `{}`)
+	b.takeNak(b.consumer("mcp_c8_01000000000000000000000001", subj("c8")), 2, 0, 1)
+	b.present("AGENT_STATE", "presence.squad.c8.01000000000000000000000001", `{}`)
 
 	// 10. nothing unread: everything acked.
 	for i := 0; i < 2; i++ {
 		b.publish(subj("c10"))
 	}
-	b.take(b.consumer("mcp_c10_i1", subj("c10")), 2, 0, 1)
-	b.present("AGENT_STATE", "presence.squad.c10.i1", `{}`)
+	b.take(b.consumer("mcp_c10_01000000000000000000000001", subj("c10")), 2, 0, 1)
+	b.present("AGENT_STATE", "presence.squad.c10.01000000000000000000000001", `{}`)
 
 	// 9. the global tier: a live hub durable with one of three acked.
 	if _, err := b.js.CreateStream(context.Background(), njs.StreamConfig{Name: "GLOBAL_TO_DIRECTOR", Subjects: []string{"global.director.>"}}); err != nil {
@@ -136,13 +136,13 @@ func buildParityState(t *testing.T, b *scratchBroker) {
 		}
 	}
 	c, err := b.js.CreateOrUpdateConsumer(context.Background(), "GLOBAL_TO_DIRECTOR", njs.ConsumerConfig{
-		Durable: "mcp_global_director_g1", AckPolicy: njs.AckExplicitPolicy, FilterSubject: "global.director.inbox",
+		Durable: "mcp_global_director_010000000000000000000000G1", AckPolicy: njs.AckExplicitPolicy, FilterSubject: "global.director.inbox",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	b.take(c, 3, 0)
-	b.present("GLOBAL_PRESENCE", "presence.director.g1", `{"agent_id":"director","instance":"g1","state":"idle"}`)
+	b.present("GLOBAL_PRESENCE", "presence.director.g1", `{"agent_id":"director","instance":"010000000000000000000000G1","state":"idle"}`)
 }
 
 // lastSeq is the stream sequence of the newest message on subject.
@@ -347,9 +347,9 @@ func TestSeatMailOverTheAdapterAgreesWithTheGoldenRows(t *testing.T) {
 		durables  []string
 		wantDepth int64
 	}{
-		{"c1", []string{"mcp_c1_i1"}, 2},
-		{"c2", []string{"mcp_c2_a", "mcp_c2_b"}, 3},
-		{"c4", []string{"mcp_c4_gone"}, 2},
+		{"c1", []string{"mcp_c1_01000000000000000000000001"}, 2},
+		{"c2", []string{"mcp_c2_0100000000000000000000000A", "mcp_c2_0100000000000000000000000B"}, 3},
+		{"c4", []string{"mcp_c4_0100000000000000000000000E"}, 2},
 	} {
 		t.Run(c.id, func(t *testing.T) {
 			seat := api.Session{Name: c.id, Workspace: "ws", Team: "squad"}

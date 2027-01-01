@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 
 	njs "github.com/nats-io/nats.go/jetstream"
@@ -35,6 +36,10 @@ var (
 	GlobalPresence = Presence{Bucket: "GLOBAL_PRESENCE", Global: true}
 )
 
+// directorSuffix is what director may put after the instance in a local
+// durable's name (cmd/director-mcp/localinherit.go, seatSuffix).
+var directorSuffix = regexp.MustCompile(`-(role|inherit|[ao][0-9]+)$`)
+
 // sessionOf returns "<id>.<instance>" for a durable name, or "" for a name that
 // is not this tier's. The instance follows the last underscore.
 func (p Presence) sessionOf(durable string) string {
@@ -43,7 +48,7 @@ func (p Presence) sessionOf(durable string) string {
 	case p.Global && strings.HasPrefix(durable, "mcp_global_"):
 		rest = strings.TrimPrefix(durable, "mcp_global_")
 	case !p.Global && strings.HasPrefix(durable, "mcp_") && !strings.HasPrefix(durable, "mcp_global_"):
-		rest = strings.TrimPrefix(durable, "mcp_")
+		rest = directorSuffix.ReplaceAllString(strings.TrimPrefix(durable, "mcp_"), "")
 	default:
 		return ""
 	}

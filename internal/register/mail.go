@@ -56,12 +56,17 @@ func formatSeconds(d time.Duration) string {
 	return strconv.FormatInt(int64(d/time.Second), 10)
 }
 
-// The four notes the mail.source cell passes through. Any other note text is
+// The notes the mail.source cell passes through. Any other note text is
 // dropped, never shown.
 var keptNotes = map[string]bool{
 	"no live durable":           true,
 	"no durable":                true,
 	"age on the reader's clock": true,
+
+	"no durable on the own inbox":       true,
+	"no durable on the role inbox":      true,
+	"no live durable on the own inbox":  true,
+	"no live durable on the role inbox": true,
 }
 
 const perDurableNote = "per durable"
