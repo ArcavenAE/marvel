@@ -136,9 +136,9 @@ what claude actually emits with the sketch in
 
 8. **`is_error` on `result`.** The design sketch says
    `session.ended{exit_code}` but doesn't specify how to derive it
-   from claude's stream. We map `result.is_error` → `exit_code`
-   (0 or 1). Fine granularity (e.g. non-zero for max-turns aborts)
-   isn't available.
+   from claude's stream. We map `result.is_error`, or a subtype that
+   starts with `error_`, to `exit_code` 1, and such a subtype is the
+   reason.
 
 9. **Multi-block assistant lines.** The design sketch treats an
    assistant event as one message; the vendor emits arrays of

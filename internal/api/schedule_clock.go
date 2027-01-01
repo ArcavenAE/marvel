@@ -347,7 +347,8 @@ func scheduleRetryBackoff(attempt int) time.Duration {
 //     freezes the schedule. An unset starting_deadline does not bound
 //     retries in time: the one-minute grace a first start gets does not
 //     apply to them (operator ruling on default 2, 2026-10-07). A run that
-//     exited 78 takes no retries (ADR-010 Amendment 2).
+//     exited 78 takes no retries (ADR-010 Amendment 2), and neither does
+//     one that failed on exit 0.
 //   - A cancelled run settles its firing: the kill was meant to stop it.
 //   - A success, or a run of an earlier firing, changes nothing.
 func (st *ScheduleStatus) SettleRun(r RunRecord, p SchedulePolicy, now time.Time) bool {
@@ -368,7 +369,10 @@ func (st *ScheduleStatus) SettleRun(r RunRecord, p SchedulePolicy, now time.Time
 	// Exit 78 declares a configuration error: a retry would only repeat the
 	// refusal, so the firing settles whatever the retries count (ADR-010
 	// Amendment 2).
-	if st.Attempts <= p.Retries && inDeadline && r.ExitStatus != ExitConfig {
+	// Failed on exit 0 means the harness's end event said the run stopped
+	// early, often on cost, context or usage: a retry would mostly spend the
+	// same again, so the firing settles too.
+	if st.Attempts <= p.Retries && inDeadline && r.ExitStatus != ExitConfig && r.ExitStatus != "0" {
 		st.RetryAfter = now.Add(scheduleRetryBackoff(st.Attempts))
 		return false
 	}
