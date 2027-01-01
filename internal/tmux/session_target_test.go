@@ -217,6 +217,7 @@ var paneEntryPoints = map[string]bool{
 	"SendKeys": true, "CapturePane": true, "CapturePaneJoined": true, "CapturePaneRangeJoined": true,
 	"CapturePaneEscapes": true, "Repaint": true, "CapturePaneRange": true,
 	"CapturePaneRangeEscapes": true, "PaneForeground": true, "paneStillAt": true,
+	"MarkPane": true,
 }
 
 // flagCluster is a short-flag cluster: -t, -dt, -dPt. gluedT is the start of a

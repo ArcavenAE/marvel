@@ -15,7 +15,8 @@ import (
 // daemon leaves when it stops between storing a row and recording its pane.
 // Such a row counts as alive, so nothing starts its seat again.
 //
-// One pane carrying the row's key, and recorded by no other row, is taken over.
+// One pane of this launch, by its mark or its window's name, that shares the
+// row's key with no other pane and is recorded by no other row, is taken over.
 // The row is removed only when tmux listed, no pane carries the key, and no
 // marvel pane without a key is left unrecorded in the workspace, since one made
 // before keys could be the row's. Anything else holds the row and says why.
@@ -63,10 +64,11 @@ func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, re
 		// alone can be an earlier launch's, since a name is handed out again.
 		var marked, ours, unmarked []string
 		for _, p := range panes[name] {
+			born := row.LaunchID != "" && p.Window == row.LaunchID
 			switch {
-			case p.Stamp == key:
+			case p.Stamp == key || born:
 				marked = append(marked, p.ID)
-				if row.LaunchID != "" && p.Launch == row.LaunchID {
+				if born || (row.LaunchID != "" && p.Launch == row.LaunchID) {
 					ours = append(ours, p.ID)
 				}
 			case p.Created && p.Stamp == "" && recordedByPane[p.ID] == "":
@@ -116,10 +118,17 @@ func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, re
 		default:
 			if err := m.dropSession(row, "session removed at start: no pane was recorded and none is running for it"); err != nil {
 				log.Printf("session %s: remove row with no pane: %v", key, err)
+				break
 			}
+			m.removedAtStart = append(m.removedAtStart, row)
 		}
 	}
 	return held
+}
+
+// paneMarker is a driver that can mark a pane by its id; *tmux.Driver is one.
+type paneMarker interface {
+	MarkPane(paneID, key, launch, home, title string) error
 }
 
 // takeOver records pane as the row's. The seat's launch stopped partway, so
@@ -136,6 +145,13 @@ func (m *Manager) takeOver(actor string, row api.Session, pane string, recordedB
 		return
 	}
 	recordedByPane[pane] = key
+	// A pane found by its window's name may lack its marks: set them now, and
+	// give the window its title.
+	if s, ok := m.driver.(paneMarker); ok {
+		if err := s.MarkPane(pane, key, row.LaunchID, row.HarnessHome, row.Name); err != nil {
+			log.Printf("session %s: %v", key, err)
+		}
+	}
 	if rec, err := m.store.GetSession(key); err == nil {
 		m.recordResume(&rec)
 	}
@@ -205,11 +221,17 @@ func (m *Manager) mayStillRun(row api.Session) string {
 		return "panes could not be listed"
 	}
 	for _, p := range panes {
-		if p.Stamp == row.Key() && !p.Dead {
+		if !p.Dead && (p.Stamp == row.Key() || (row.LaunchID != "" && p.Window == row.LaunchID)) {
 			return fmt.Sprintf("pane %s carries its key", p.ID)
 		}
 	}
 	return ""
+}
+
+// RemovedAtStart is the rows with no pane that the last start removed. The boot
+// decision reads them, since each shows its team was there.
+func (m *Manager) RemovedAtStart() []api.Session {
+	return slices.Clone(m.removedAtStart)
 }
 
 // reportHeld says a row with no pane is kept, and why.

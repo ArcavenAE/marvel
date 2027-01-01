@@ -91,6 +91,9 @@ type Manager struct {
 	SeatSecrets    SeatSecretSource
 	SeatSecretDir  string
 	SeatSecretWait time.Duration
+	// removedAtStart is the rows with no pane the last start pass removed.
+	removedAtStart []api.Session
+
 	// SpawnGate, when set, is called before a seat's pane is made and returns a
 	// note when what it waits for did not finish, which the seat carries as its
 	// SecretNote. A nil gate waits for nothing.
@@ -1355,6 +1358,7 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 	// in flight, so it settles nothing.
 	var held map[string]bool
 	if policy != KillUnrecorded {
+		m.removedAtStart = nil
 		held = m.settleRowsWithoutPane(names, prefix, actor, recordedByPane)
 	}
 
