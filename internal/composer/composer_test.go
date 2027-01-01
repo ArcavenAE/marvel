@@ -173,3 +173,59 @@ func TestCodexReaderDoesNotReadAWordSplitInsideItselfAsSafe(t *testing.T) {
 		t.Errorf("Read = %q, want %q", got, Unknown)
 	}
 }
+
+// A screen that only names the installer, or speaks of the menu in a sentence,
+// is not the menu. A codex screen that stays idle does not scroll, so a refusal
+// here would leave the seat unreachable.
+func TestCodexReaderDoesNotTakeMentionsForTheMenu(t *testing.T) {
+	t.Parallel()
+	r := ReaderFor("codex")
+	for name, capture := range map[string]string{
+		"a review naming the installer":    "• I reviewed tools/install.sh and found two quoting faults.\n",
+		"a diff naming the installer":      "diff --git a/tools/install.sh b/tools/install.sh\n+++ b/tools/install.sh\n",
+		"prose saying update now":          "• The dialog offers Update now as its first choice.\n",
+		"prose saying update available":    "• marvel refuses while Update available is on screen.\n",
+		"both together in prose":           "• When Update available shows, do not pick Update now; tools/install.sh is ours.\n",
+		"a sentence starting the line":     "Update now the README, then run tools/install.sh again.\n",
+		"a sentence about updating":        "• Updating Codex configuration is the next task.\n",
+		"a menu line quoted in a sentence": "• The menu line is \"› 1. Update now (runs sh -c ...)\"\n",
+	} {
+		if got := r.Read(capture); got != Unknown {
+			t.Errorf("%s: Read = %q, want %q", name, got, Unknown)
+		}
+	}
+}
+
+// One Enter on the real menu runs the installer. These are the shapes that are
+// refused: the captured menu and variants of it, with the options numbered "1."
+// and "3.". An option line numbered any other way is not covered.
+func TestCodexReaderRefusesTheCapturedMenuShapes(t *testing.T) {
+	t.Parallel()
+	r := ReaderFor("codex")
+	for name, capture := range map[string]string{
+		"wrapped narrow": "  Update\n  available ·\n  0.157.0 →\n  0.160.0\n  › 1. Update\n       now (runs\n       `sh -c 'curl\n       -fsSL <vendor\n" +
+			"       install.sh> |\n       CODEX_NON_INTERACTIVE=1\n       sh'`)\n    2. Skip\n",
+		"broken inside the option line": "  › 1. Update\n  now (runs sh -c install)\n",
+		"cursor on option 2": "  Update available · 0.157.0 → 0.160.0\n    1. Update now (runs sh -c install)\n  › 2. Skip\n" +
+			"    3. Skip until next version\n",
+		"cursor on option 3":                  "    1. Update now (runs sh -c install)\n    2. Skip\n  › 3. Skip until next version\n",
+		"a header followed by an em dash":     "  Update available \u2014 see below\n",
+		"a header followed by an en dash":     "  Update available \u2013 see below\n",
+		"only the last option, bordered":      "\u2502 3. Skip until next version \u2502\n",
+		"option 1 quoted whole in a sentence": "\u2022 The menu says 1. Update now (runs `CODEX_NON_INTERACTIVE=1 sh`).\n",
+		"only the header":                     "  Update available · 0.157.0 → 0.160.0\n",
+		"only option 1, not selected":         "    1. Update now (runs sh -c install)\n  › 2. Skip\n",
+		"only the end of the command":         "       CODEX_NON_INTERACTIVE=1 sh'`)\n    2. Skip\n",
+		"only the lower options":              "  › 2. Skip\n    3. Skip until next version\n  enter continue · esc skip\n",
+		"a header with a leading mark":        "  ✨ Update available! 0.157.0 -> 0.160.0\n",
+		"below a review naming the installer": "• I reviewed tools/install.sh and found two faults.\n\n" + codexUpdateMenu + "\n",
+		"a menu line quoted on its own line":  "• The menu shows:\n\n    › 1. Update now (runs sh -c ...)\n",
+		"progress line with a version":        "Updating Codex 0.160.0\n",
+		"progress line to a version":          "Updating Codex to 0.160.0\n",
+		"the installer's progress line":       "Updating Codex via `sh -c 'curl -fsSL <vendor install.sh> | sh'`...\n",
+	} {
+		if got := r.Read(capture); got != MenuUnsafe {
+			t.Errorf("%s: Read = %q, want %q", name, got, MenuUnsafe)
+		}
+	}
+}
