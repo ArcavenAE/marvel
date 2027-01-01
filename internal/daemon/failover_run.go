@@ -216,27 +216,30 @@ func (r *failoverRunner) handoffBound(key, role string) time.Duration {
 
 // wayBack is what a person runs after a move that ended part way, or "". The
 // roles to shift are those moved or being replaced, and every role when the
-// move began off the primary, since clear takes that away from them too.
-func (r *failoverRunner) wayBack(m *api.FailoverMove) string {
+// move began off the primary, since clear takes that away from them too. A
+// fault off the primary needs them even when no role has moved: clear leaves
+// the seats on a login the next move does not start from.
+func (r *failoverRunner) wayBack(m *api.FailoverMove, fault bool) string {
 	var back []string
 	for _, name := range m.Roles {
 		if slices.Contains(m.Moved, name) || (name == m.Step && !m.ShiftedAt.IsZero()) {
 			back = append(back, name)
 		}
 	}
+	off := slices.ContainsFunc(r.store.ListFailovers(), func(p api.Failover) bool {
+		return p.Workspace == m.Workspace && p.Name == m.Policy && len(p.Accounts) > 0 && m.From != p.Accounts[0]
+	})
+	if off && (fault || len(back) > 0) {
+		back = m.Roles
+	}
 	if len(back) == 0 {
 		return ""
-	}
-	for _, p := range r.store.ListFailovers() {
-		if p.Workspace == m.Workspace && p.Name == m.Policy && len(p.Accounts) > 0 && m.From != p.Accounts[0] {
-			back = m.Roles
-		}
 	}
 	shifts := make([]string, len(back))
 	for i, name := range back {
 		shifts[i] = fmt.Sprintf("marvel shift %s/%s --role %s", m.Workspace, m.Team, name)
 	}
-	return fmt.Sprintf("; to go back, run marvel failover clear %s/%s, then %s", m.Workspace, m.Policy, strings.Join(shifts, " and "))
+	return fmt.Sprintf("; to go back, run marvel failover clear %s/%s, then these one at a time, each after the last has finished: %s", m.Workspace, m.Policy, strings.Join(shifts, ", "))
 }
 
 // offFrom is why a live seat of the scope is not shown to be on from, or "".
@@ -288,7 +291,8 @@ func (r *failoverRunner) step(m *api.FailoverMove, now time.Time) {
 	switch {
 	case m.Failing != "":
 		r.fail(m, m.Failing)
-	case m.ShiftedAt.IsZero() && (m.Step != "" || len(m.Moved) < len(m.Roles)) && r.blocked(m, key, now):
+	// With no role in hand a person's stop is not kept waiting: next reads it.
+	case m.ShiftedAt.IsZero() && (m.Step != "" || (len(m.Moved) < len(m.Roles) && r.stopReason(m) == "")) && r.blocked(m, key, now):
 	case m.Step == "":
 		r.next(m, key, now)
 	case m.ShiftedAt.IsZero():
@@ -323,7 +327,7 @@ func (r *failoverRunner) next(m *api.FailoverMove, key string, now time.Time) {
 		return
 	}
 	if why := r.stopReason(m); why != "" {
-		m.State, m.Detail = api.FailoverMoveStopped, why+"; "+placed(m)+r.wayBack(m)
+		m.State, m.Detail = api.FailoverMoveStopped, why+"; "+placed(m)+r.wayBack(m, false)
 		if r.save(m) {
 			r.after(m)
 			r.emit(events.KindFailoverStopped, *m, "", "stopped: "+m.Detail+r.recordNote(m))
@@ -544,7 +548,7 @@ func (r *failoverRunner) fail(m *api.FailoverMove, why string) {
 	if len(roles) == 0 {
 		roles = m.Roles
 	}
-	m.State, m.Failing, m.Detail = api.FailoverMoveFault, "", why+"; "+placed(m)+r.wayBack(m)
+	m.State, m.Failing, m.Detail = api.FailoverMoveFault, "", why+"; "+placed(m)+r.wayBack(m, true)
 	if r.save(m) {
 		r.after(m)
 		r.emit(events.KindFailoverFault, *m, role, fmt.Sprintf("role %s: %s%s; run marvel failover clear %s/%s after looking", orNone(roles), m.Detail, r.recordNote(m), m.Workspace, m.Policy))

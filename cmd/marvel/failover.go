@@ -35,7 +35,8 @@ clear <workspace/name>   remove the policy's account override record and end its
                          in a state this release does not know; it changes no
                          hold, policy or seat, and moved roles go back at their
                          next start; after a stopped move, clear and then run
-                         marvel shift <team> --role <role> for each moved role:
+                         marvel shift <team> --role <role> for each moved role,
+                         one at a time:
                          the whole team is back on its first login, and marvel
                          can propose the move again
 

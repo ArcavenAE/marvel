@@ -15,8 +15,8 @@ import (
 )
 
 // The move record and the refusals of the relogin executor (FO6,
-// aae-orc-4kpzt): design sections 4 and 5.1. Nothing here moves a seat, and
-// nothing outside the tests writes a move record yet.
+// aae-orc-4kpzt): design sections 4 and 5.1. Nothing here moves a seat; the
+// executor in internal/daemon writes the records.
 
 // Move states. A state this build does not know blocks every policy over the
 // record's roles.
@@ -429,8 +429,8 @@ func (s *Store) stoppedAdviceLocked(p Failover, err error) error {
 	for i, role := range back {
 		shifts[i] = fmt.Sprintf("marvel shift %s/%s --role %s", p.Workspace, last.Team, role)
 	}
-	return fmt.Errorf("%w; a move stopped after %s: run marvel failover clear %s, then %s; that puts the whole team back on its first login, and marvel can propose the move again",
-		err, strings.Join(last.Moved, ", "), p.Key(), strings.Join(shifts, " and "))
+	return fmt.Errorf("%w; a move stopped after %s: run marvel failover clear %s, then these one at a time, each after the last has finished: %s; that puts the whole team back on its first login, and marvel can propose the move again",
+		err, strings.Join(last.Moved, ", "), p.Key(), strings.Join(shifts, ", "))
 }
 
 func (s *Store) refusalLocked(p Failover, from, to string) error {
