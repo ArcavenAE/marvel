@@ -281,8 +281,20 @@ func (s *SeatMail) readTier(ctx context.Context, which Tier, stream, prefix, id 
 			return tier{}, err
 		}
 		// The durable's counts are over both inboxes and the stream's over all
-		// it holds on one, so the smaller bounds the depth.
+		// it holds on one, so the smaller bounds the depth, and with nothing on
+		// this one above its floor there is nothing unread.
 		n = min(n, d.Pending+d.AckPending)
+		above := d.AckFloor
+		if d.Start > 0 {
+			above = max(above, d.Start-1)
+		}
+		_, found, err := s.Queue.Oldest(ctx, stream, above, []string{subject})
+		if err != nil {
+			return tier{}, err
+		}
+		if !found {
+			n = 0
+		}
 		chosen[i].Filters = []string{subject}
 		chosen[i].AckPending = min(n, d.AckPending)
 		chosen[i].Pending = n - chosen[i].AckPending
