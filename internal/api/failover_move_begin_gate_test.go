@@ -183,7 +183,7 @@ func TestAStartStoresOnlyWhatItJudged(t *testing.T) {
 				return
 			}
 			if len(got) != 1 || got[0].Workspace != "demo" || got[0].Policy != "p" || got[0].State != FailoverMoveRunning ||
-				(len(got[0].Roles) != 0 && !slices.Contains(got[0].Roles, "builder")) {
+				!slices.Equal(got[0].Roles, p.Roles) {
 				t.Errorf("stored %+v, want one running record of demo/p over builder", got)
 			}
 		})
@@ -281,7 +281,8 @@ func TestAClearSaysWhatThereWasAndLeavesOthers(t *testing.T) {
 				putOverride(t, s, "p")
 			}
 
-			override, fault, err := s.ClearFailover("demo", "p")
+			removed, fault, err := s.ClearFailover("demo", "p")
+			override := removed != nil
 
 			if err != nil || override != tc.override || fault != tc.fault {
 				t.Errorf("clear = override %v, fault %v, err %v, want %v, %v and no error", override, fault, err, tc.override, tc.fault)
@@ -312,8 +313,8 @@ func TestAClearIsStoppedByItsOwnRecordsOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	putOverride(t, s, "p")
-	if was, _, err := s.ClearFailover("demo", "p"); err != nil || !was {
-		t.Errorf("clear beside another policy's move = %v, %v, want the override removed", was, err)
+	if was, _, err := s.ClearFailover("demo", "p"); err != nil || was == nil {
+		t.Errorf("clear beside another policy's move = %+v, %v, want the override removed", was, err)
 	}
 
 	putOverride(t, s, "p")
