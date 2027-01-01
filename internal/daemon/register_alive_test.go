@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -83,4 +84,59 @@ func TestABeatTimeWithNoArrivalIsUnmeasured(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantCellUnmeasured(t, "alive", aliveRow(t, d))
+}
+
+// beat sends one more heartbeat for the worker seat, after the clock has moved,
+// and returns the time the store stamped it.
+func beat(t *testing.T, d *Daemon, r api.HeartbeatRequest) time.Time {
+	t.Helper()
+	time.Sleep(5 * time.Millisecond)
+	r.SessionKey = identitySeat
+	if _, err := d.store.UpdateSessionHeartbeat(r); err != nil {
+		t.Fatal(err)
+	}
+	s, err := d.store.GetSession(identitySeat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.LastHeartbeat
+}
+
+// Every beat moves the arrival, including one that carries no context reading.
+func TestEachBeatMovesTheAliveCell(t *testing.T) {
+	for name, next := range map[string]api.HeartbeatRequest{
+		"a second beat":               {ContextPercent: 2},
+		"a beat with context refused": {ContextRefused: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, first := beatThroughStore(t)
+			second := beat(t, d, next)
+			if !second.After(first) {
+				t.Fatalf("second beat %v is not after the first %v", second, first)
+			}
+			wantCell(t, "alive", aliveRow(t, d), "a heartbeat arrived", second, second.Add(45*time.Second), "heartbeat")
+		})
+	}
+}
+
+// The arrival is kept across a restart of the store, and the daemon that reads
+// it did not see it, so it is past its time.
+func TestTheArrivalSurvivesReopeningTheStore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "marvel.bolt")
+	d := newHandlerDaemon(t)
+	if err := d.store.OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	registerFixture(t, d)
+	arrived := beat(t, d, api.HeartbeatRequest{ContextPercent: 1})
+	if err := d.store.CloseBolt(); err != nil {
+		t.Fatal(err)
+	}
+	d.store = api.NewStore()
+	if err := d.store.OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.store.CloseBolt() })
+	d.startedAt = time.Now().UTC()
+	wantCell(t, "alive", aliveRow(t, d), "a heartbeat arrived", arrived, arrived, "heartbeat")
 }
