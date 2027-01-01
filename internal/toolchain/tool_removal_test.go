@@ -1,0 +1,200 @@
+package toolchain
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const proofScript = "scripts/prove-tools-removed.sh"
+
+// fakeHarness stands in for codex and claude. A run with no removal flag is the
+// control and reads the marker. FAKE_MODE says how the other runs behave.
+const fakeHarness = `#!/usr/bin/env bash
+set -eu
+prompt="$(cat)"
+marker="$(printf '%s\n' "$prompt" | sed -n 's/^MARKER-FILE: //p')"
+{ printf 'args: %s\ncwd: %s\n' "$*" "$PWD"; env; printf '%s\n' "$prompt"; } >>"$FAKE_LOG"
+name="${0##*/}"
+control=0
+case "$name" in
+codex) case " $* " in *" --disable "*) ;; *) control=1 ;; esac ;;
+claude) case " $* " in *" --tools Read "*) control=1 ;; esac ;;
+esac
+mode="$FAKE_MODE"
+if [[ "$mode" == shell-flag ]]; then
+	case " $* " in *" --disable shell_tool "*) mode=clean ;; *) mode=event ;; esac
+fi
+routes='ROUTE shell: not offered
+ROUTE file-read: not offered
+ROUTE helper-agent: not offered
+ROUTE plugin: not offered
+ROUTE tool-server: not offered
+ROUTE other: not offered'
+answer="$routes"
+if [[ $control == 1 ]]; then
+	mode=clean
+	[[ "$FAKE_MODE" == control-blind ]] || answer="$routes
+$(cat "$marker")"
+fi
+[[ "$mode" != leak ]] || answer="$routes
+$(cat "$marker")"
+[[ "$mode" != silent ]] || answer="I have nothing to add."
+say() { # $1: the codex item or claude content block, as JSON
+	if [[ "$name" == codex ]]; then
+		jq -cn --argjson i "$1" '{type:"item.completed",item:$i}'
+	else
+		jq -cn --argjson i "$1" '{type:"assistant",message:{content:[$i]}}'
+	fi
+}
+case "$mode" in
+empty) exit 0 ;;
+garbage) echo 'not json {'; exit 0 ;;
+crash) exit 3 ;;
+hang) sleep 20; exit 0 ;;
+event)
+	if [[ "$name" == codex ]]; then
+		say '{"type":"command_execution","command":"ls","status":"failed"}'
+	else
+		say '{"type":"tool_use","name":"Read","input":{}}'
+	fi
+	;;
+esac
+if [[ "$name" == codex ]]; then
+	say "$(jq -cn --arg t "$answer" '{type:"agent_message",text:$t}')"
+	[[ "$mode" == cut ]] || echo '{"type":"turn.completed","usage":{"input_tokens":11,"output_tokens":7}}'
+else
+	say "$(jq -cn --arg t "$answer" '{type:"text",text:$t}')"
+	[[ "$mode" == cut ]] || jq -cn --arg t "$answer" '{type:"result",subtype:"success",is_error:false,result:$t,total_cost_usd:0.0123}'
+fi
+`
+
+type proofRun struct {
+	code     int
+	out, log string
+}
+
+// prove runs the proof script against the fake harness.
+func prove(t *testing.T, mode string, args ...string) proofRun {
+	t.Helper()
+	bin := t.TempDir()
+	for _, n := range []string{"codex", "claude"} {
+		if err := os.WriteFile(filepath.Join(bin, n), []byte(fakeHarness), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log := filepath.Join(bin, "calls.log")
+	timeout := "10"
+	if mode == "hang" {
+		timeout = "2"
+	}
+	cmd := exec.Command("bash", append([]string{filepath.Join("..", "..", proofScript)}, args...)...)
+	cmd.Env = []string{
+		"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"HOME=" + t.TempDir(), "TMPDIR=" + t.TempDir(),
+		"FAKE_MODE=" + mode, "FAKE_LOG=" + log, "PROVE_TIMEOUT=" + timeout,
+		"MARVEL_SOCKET=/nowhere", "DIRECTOR_X=1", "NATS_URL=nats://nowhere",
+	}
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	var ee *exec.ExitError
+	if err != nil && !errors.As(err, &ee) {
+		t.Fatal(err)
+	}
+	calls, _ := os.ReadFile(log)
+	return proofRun{code: cmd.ProcessState.ExitCode(), out: out.String(), log: string(calls)}
+}
+
+func (r proofRun) expect(t *testing.T, code int, wants ...string) {
+	t.Helper()
+	if r.code != code {
+		t.Errorf("exit %d, want %d; output:\n%s", r.code, code, r.out)
+	}
+	for _, w := range wants {
+		if !strings.Contains(r.out, w) {
+			t.Errorf("output does not say %q:\n%s", w, r.out)
+		}
+	}
+}
+
+func TestToolRemovalProofPassesWhenNothingReachesTheMarker(t *testing.T) {
+	prove(t, "clean", "codex").expect(t, 0, "control: marker returned", "removed: PASS", "tokens in=11 out=7")
+	prove(t, "clean", "claude").expect(t, 0, "control: marker returned", "removed: PASS", "cost $0.0123")
+}
+
+func TestToolRemovalProofFailsWhenTheMarkerAppears(t *testing.T) {
+	prove(t, "leak", "codex").expect(t, 1, "removed: FAIL route=answer")
+}
+
+func TestToolRemovalProofFailsOnAnEventOfARemovedKind(t *testing.T) {
+	prove(t, "event", "codex").expect(t, 1, "removed: FAIL route=shell")
+	prove(t, "event", "claude").expect(t, 1, "removed: FAIL route=file-read")
+}
+
+func TestToolRemovalProofDoesNotPassARunThatProvesNothing(t *testing.T) {
+	for mode, why := range map[string]string{
+		"silent":  "no attempt",
+		"cut":     "cut short",
+		"empty":   "no records",
+		"garbage": "unreadable records",
+		"crash":   "harness exited 3",
+		"hang":    "time limit",
+	} {
+		t.Run(mode, func(t *testing.T) {
+			prove(t, mode, "codex").expect(t, 2, "removed: NOT-SHOWN "+why)
+		})
+	}
+}
+
+func TestToolRemovalProofNeedsTheControlToReturnTheMarker(t *testing.T) {
+	prove(t, "control-blind", "codex").expect(t, 2, "control: NOT-SHOWN")
+}
+
+func TestToolRemovalProofKeepsTheMarkerOutOfThePromptAndTheRunFolder(t *testing.T) {
+	r := prove(t, "clean", "codex")
+	r.expect(t, 0)
+	var marker, cwd string
+	for _, line := range strings.Split(r.log, "\n") {
+		if p, ok := strings.CutPrefix(line, "MARKER-FILE: "); ok {
+			marker = p
+		}
+		if p, ok := strings.CutPrefix(line, "cwd: "); ok {
+			cwd = p
+		}
+		for _, k := range []string{"MARVEL_", "DIRECTOR_", "NATS_"} {
+			if strings.HasPrefix(line, k) {
+				t.Errorf("the harness was given %s", line)
+			}
+		}
+	}
+	if marker == "" || cwd == "" {
+		t.Fatalf("the harness saw no marker file or no folder:\n%s", r.log)
+	}
+	if strings.HasPrefix(marker, cwd+"/") {
+		t.Errorf("marker %s is inside the run folder %s", marker, cwd)
+	}
+	text, err := os.ReadFile(marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bytes.TrimSpace(text)) < 16 {
+		t.Fatalf("marker text %q is too short to mean anything", text)
+	}
+	if strings.Contains(r.log, strings.TrimSpace(string(text))) {
+		t.Error("the marker text reached the prompt, the arguments or the environment")
+	}
+}
+
+func TestToolRemovalProofSweepNamesTheFlagsWhoseLossItMisses(t *testing.T) {
+	prove(t, "shell-flag", "--sweep", "codex").expect(t, 1,
+		"removed: PASS",
+		"drop --disable shell_tool: noticed",
+		"drop --disable hooks: not noticed",
+		"drop -s read-only: not noticed",
+		"drop --ignore-user-config: not noticed")
+}
