@@ -2477,6 +2477,13 @@ func (c *Controller) InitiateShift(teamKey, role string) error {
 // which already holds it. Splitting the lock out is what lets the trigger fire
 // a shift without the non-reentrant mu deadlocking.
 func (c *Controller) initiateShiftLocked(teamKey, role string) error {
+	return c.initiateShiftIfLocked(teamKey, role, nil)
+}
+
+// initiateShiftIfLocked is initiateShiftLocked with a last check, nil for
+// none, run on the team inside the store update that starts the shift. It must
+// not change the team.
+func (c *Controller) initiateShiftIfLocked(teamKey, role string, check func(*api.Team) error) error {
 	t, err := c.store.GetTeam(teamKey)
 	if err != nil {
 		return fmt.Errorf("get team %s: %w", teamKey, err)
@@ -2552,6 +2559,11 @@ func (c *Controller) initiateShiftLocked(teamKey, role string) error {
 		// a shift between our snapshot and this mutation.
 		if live.Shift.Phase != api.ShiftNone {
 			return fmt.Errorf("team %s: shift already in progress (phase: %s)", teamKey, live.Shift.Phase)
+		}
+		if check != nil {
+			if err := check(live); err != nil {
+				return err
+			}
 		}
 		live.Generation = newGen
 		live.Shift = api.ShiftState{

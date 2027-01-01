@@ -1298,6 +1298,12 @@ const (
 	HandoffPathEnv = "MARVEL_HANDOFF_PATH"
 )
 
+// HandoffFile identifies one version of a handoff file.
+type HandoffFile struct {
+	Dev, Ino      uint64
+	Size, ModNano int64
+}
+
 // ShiftRequest is a pending handoff request on one role: marvel asked a seat
 // past its max age for a handoff and is waiting for the marker (design D5).
 // It is per seat: Team.ShiftRequests is keyed by the session key, and a role
@@ -1339,6 +1345,14 @@ type ShiftRequest struct {
 	DirDev, DirIno uint64
 	// HandoffWritten is set on a failover request once its marker was read.
 	HandoffWritten bool `json:",omitempty"`
+	// AskedHandoff and AskedMarker are the declaration a failover request was
+	// asked under, and AskedOver the file already at its path then, zero for
+	// none. Superseded is set once the declaration changes: the request is
+	// then answered by nothing until the seat is asked again.
+	AskedHandoff string      `json:",omitempty"`
+	AskedMarker  string      `json:",omitempty"`
+	AskedOver    HandoffFile `json:",omitzero"`
+	Superseded   bool        `json:",omitempty"`
 	// PutAt is when the daemon wrote the seat's handoff for a handoff.put, zero
 	// until then. The daemon's receipt, not a seat's report, is what it records.
 	PutAt time.Time

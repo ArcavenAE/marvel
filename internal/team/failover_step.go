@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"os"
 	"slices"
 	"time"
 
@@ -27,6 +28,25 @@ type RoleHandoffs struct{ Written, Missing, Waiting []string }
 func (c *Controller) stepSeatGone(req api.ShiftRequest) bool {
 	sess, err := c.store.GetSession(req.Session)
 	return err != nil || !sess.State.CountsAsAlive() || !sess.CreatedAt.Before(req.RequestedAt)
+}
+
+// superseded reports whether the role no longer declares what req was asked
+// under.
+func superseded(role *api.Role, req api.ShiftRequest) bool {
+	return req.Superseded || role == nil || role.Shift == nil ||
+		role.Shift.Handoff != req.AskedHandoff || role.Shift.HandoffMarker != req.AskedMarker
+}
+
+// written reports whether every request of the role is answered under what it
+// declares now, and names one that is not.
+func written(t *api.Team, role *api.Role, name string) (string, bool) {
+	reqs := stepRequests(t, name)
+	for _, key := range slices.Sorted(maps.Keys(reqs)) {
+		if req := reqs[key]; !req.HandoffWritten || superseded(role, req) {
+			return key, false
+		}
+	}
+	return "", true
 }
 
 // stepRequests are the role's failover requests, by session key.
@@ -90,10 +110,18 @@ func (c *Controller) AskRoleHandoffs(teamKey, roleName string) error {
 	for _, sess := range seats {
 		key := sess.Key()
 		if req, ok := t.ShiftRequests[key]; ok {
-			if req.Cause == api.HandoffCauseFailover && !c.stepSeatGone(req) {
+			if req.Cause == api.HandoffCauseFailover && !c.stepSeatGone(req) && !superseded(role, req) {
 				continue
 			}
 			c.dropShiftRequest(&t, key, "")
+		}
+		// What is at the path now answers an earlier ask, or none. It is
+		// read before the notice goes, so a quick seat is not refused.
+		ask.handoff, ask.marker, ask.over = role.Shift.Handoff, role.Shift.HandoffMarker, api.HandoffFile{}
+		if path, err := handoffPath(role.Shift.Handoff, sess); err == nil {
+			if info, err := os.Lstat(path); err == nil {
+				ask.over = handoffFile(info)
+			}
 		}
 		c.requestHandoff(&t, role, cond, sess, ask, now)
 		if req, ok := t.ShiftRequests[key]; !ok || req.Cause != api.HandoffCauseFailover {
@@ -109,6 +137,7 @@ func (c *Controller) record(t *api.Team, role *api.Role, req api.ShiftRequest) b
 	if err := c.store.UpdateTeam(t.Key(), func(live *api.Team) error {
 		if cur, ok := live.ShiftRequests[req.Session]; ok {
 			cur.HandoffWritten, cur.Escalated, cur.EscalatedAt = req.HandoffWritten, req.Escalated, req.EscalatedAt
+			cur.Superseded = req.Superseded
 			live.ShiftRequests[req.Session] = cur
 		}
 		return nil
@@ -122,24 +151,29 @@ func (c *Controller) record(t *api.Team, role *api.Role, req api.ShiftRequest) b
 
 // advanceStepRequest reads the marker of one asked seat. It never shifts: it
 // records the handoff as written, or as missing when the window ends, and
-// either answer stays.
+// either answer stays while the declaration it was asked under does. The
+// window is judged at a read: a complete handoff found at the first read
+// after it counts as written, since a late handoff is safer kept than thrown
+// away.
 func (c *Controller) advanceStepRequest(t *api.Team, role *api.Role, req api.ShiftRequest, now time.Time) {
-	if req.HandoffWritten || c.stepSeatGone(req) {
+	if req.Superseded || c.stepSeatGone(req) {
+		return
+	}
+	// An apply may have changed or taken away the role's handoff since the
+	// ask. The answer, given or not, was for the old one: the seat is missing
+	// until it is asked again.
+	if superseded(role, req) {
+		req.Superseded, req.HandoffWritten = true, false
+		if c.record(t, role, req) {
+			log.Printf("shift: %s session %s: role %s no longer declares the handoff asked for; missing", t.Key(), req.Session, role.Name)
+		}
+		return
+	}
+	if req.HandoffWritten {
 		return
 	}
 	sess, err := c.store.GetSession(req.Session)
 	if err != nil {
-		return
-	}
-	// An apply may have taken the role's handoff away since the ask. With no
-	// path there is nothing to read and no window: the seat is missing.
-	if role.Shift == nil || role.Shift.Handoff == "" {
-		if !req.Escalated {
-			req.Escalated, req.EscalatedAt = true, now
-			if c.record(t, role, req) {
-				log.Printf("shift: %s session %s: role %s no longer declares a handoff; missing", t.Key(), req.Session, role.Name)
-			}
-		}
 		return
 	}
 	if req.Escalated {
@@ -151,7 +185,9 @@ func (c *Controller) advanceStepRequest(t *api.Team, role *api.Role, req api.Shi
 	var read handoffProbeResult
 	var haveRead bool
 	if pathErr == nil {
-		read, haveRead = c.handoffProbes.complete(sess.Key(), path, role.Shift.HandoffMarker, req.RequestedAt.Truncate(time.Second), now)
+		// A file's time may be coarser than the ask's, so the bound is the
+		// whole second, and AskedOver refuses what was there before.
+		read, haveRead = c.handoffProbes.completeOver(sess.Key(), path, role.Shift.HandoffMarker, req.RequestedAt.Truncate(time.Second), req.AskedOver, now)
 	}
 	window := role.Shift.HandoffWindowOrDefault()
 	switch {
@@ -184,10 +220,11 @@ func (c *Controller) RoleHandoffsOf(teamKey, role string) RoleHandoffs {
 	if err != nil {
 		return out
 	}
+	declared := roleOf(&t, role)
 	reqs := stepRequests(&t, role)
 	for _, key := range slices.Sorted(maps.Keys(reqs)) {
 		switch req := reqs[key]; {
-		case c.stepSeatGone(req):
+		case c.stepSeatGone(req), superseded(declared, req):
 			out.Missing = append(out.Missing, key)
 		case req.HandoffWritten:
 			out.Written = append(out.Written, key)
@@ -205,7 +242,7 @@ func (c *Controller) RoleHandoffsOf(teamKey, role string) RoleHandoffs {
 func (c *Controller) ShiftAskedRole(teamKey, roleName string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	t, _, err := c.stepRole(teamKey, roleName)
+	t, role, err := c.stepRole(teamKey, roleName)
 	if err != nil {
 		return err
 	}
@@ -214,7 +251,7 @@ func (c *Controller) ShiftAskedRole(teamKey, roleName string) error {
 		return fmt.Errorf("team %s: role %s has no seat asked for a handoff", teamKey, roleName)
 	}
 	for key, req := range reqs {
-		if !req.HandoffWritten || c.stepSeatGone(req) {
+		if !req.HandoffWritten || c.stepSeatGone(req) || superseded(role, req) {
 			return fmt.Errorf("team %s: the handoff of %s is not written", teamKey, key)
 		}
 	}
@@ -223,7 +260,15 @@ func (c *Controller) ShiftAskedRole(teamKey, roleName string) error {
 			return fmt.Errorf("team %s: %s was not asked for a handoff", teamKey, sess.Key())
 		}
 	}
-	if err := c.initiateShiftLocked(teamKey, roleName); err != nil {
+	// An apply does not take c.mu, so the answers are judged again under the
+	// store's lock, as the shift is stored.
+	stillWritten := func(live *api.Team) error {
+		if key, ok := written(live, roleOf(live, roleName), roleName); !ok {
+			return fmt.Errorf("team %s: the handoff of %s is not written", teamKey, key)
+		}
+		return nil
+	}
+	if err := c.initiateShiftIfLocked(teamKey, roleName, stillWritten); err != nil {
 		return fmt.Errorf("shift the asked role: %w", err)
 	}
 	return nil
