@@ -21,12 +21,19 @@ func (f fakeSecrets) SeatSecretName(need string) (string, bool) {
 // reads its own key.
 func wrapFreehandSecrets(t *testing.T, needs ...string) (command, note, fifos string) {
 	t.Helper()
+	return wrapFreehandSecretsWait(t, 5*time.Second, needs...)
+}
+
+// wrapFreehandSecretsWait is wrapFreehandSecrets with the hand-over wait named.
+func wrapFreehandSecretsWait(t *testing.T, wait time.Duration, needs ...string) (command, note, fifos string) {
+	t.Helper()
 	mgr := NewManager(api.NewStore(), nil)
 	mgr.SeatSecrets = fakeSecrets{
 		"bedrock": {"AWS_BEARER_TOKEN_BEDROCK", "stand-in"},
 		"bd":      {"BEADS_DOLT_PASSWORD", "stand-in"},
 	}
-	mgr.SeatSecretDir, mgr.SeatSecretWait = t.TempDir(), 5*time.Second
+	mgr.SeatSecretDir, mgr.SeatSecretWait = t.TempDir(), wait
+	finishHandOvers(t, mgr.SeatSecretDir)
 	rt := api.Runtime{Name: "freehand", Command: "wrapper", Freehand: &api.FreehandRuntime{KeySource: api.FreehandKeyCommand}}
 	sess := &api.Session{Name: "seat-g1-0", Workspace: "w", Runtime: rt}
 	plan := &launchPlan{command: "true"}

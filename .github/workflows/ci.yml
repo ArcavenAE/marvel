@@ -95,10 +95,11 @@ jobs:
         env:
           MARVEL_REQUIRED_TOOLS: nats-server,sideshow
         # The default shell has no pipefail, so go test's status survives tee
-        # only because the step asks for it.
+        # only because the step asks for it. -timeout 20m is the pre-push
+        # hook's per-package limit; Go's default is 10m.
         run: |
           set -o pipefail
-          go test ./... -v -count=1 -race -coverprofile=coverage.out -covermode=atomic | tee "${RUNNER_TEMP}/go-test.log"
+          go test ./... -v -count=1 -race -timeout 20m -coverprofile=coverage.out -covermode=atomic | tee "${RUNNER_TEMP}/go-test.log"
 
       - name: Print skip counts per package
         # Information only: nothing here has a threshold or sets the exit code.
