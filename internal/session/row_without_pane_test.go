@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/events"
@@ -678,5 +679,234 @@ func TestDeletingAHeldRowKeepsARunningSeatsHome(t *testing.T) {
 				t.Errorf("a sweep removed the home: %v", err)
 			}
 		})
+	}
+}
+
+// Before launch ids neither the row nor the pane has one. Two empty ids are not
+// a match: they say nothing about which launch made the pane.
+func TestTwoMissingLaunchIDsAreNotAMatch(t *testing.T) {
+	h := newHalfStarted(t, "test-no-ids")
+	key := h.row("worker-0", "")
+	if err := h.store.UpdateSession(key, func(s *api.Session) error { s.LaunchID = ""; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	pane := h.pane("worker-0", key)
+	h.tmux("set-option", "-p", "-u", "-t", pane, paneLaunchOption)
+	h.restart()
+	h.held(key)
+	if !h.alive(pane) {
+		t.Errorf("pane %s was killed", pane)
+	}
+}
+
+// The daemon stops after the pane is made and before the row records it, here
+// with a hook that takes the marks of the window call. The row already has the
+// launch's id, the second marking put it on the seat's own pane, and a restart
+// takes that pane over only when no other pane shares the key.
+func TestARowHasItsLaunchIDBeforeItsPane(t *testing.T) {
+	for name, hooked := range map[string]bool{"plain": false, "hooked": true} {
+		t.Run(name, func(t *testing.T) {
+			h := newHalfStarted(t, "test-id-first-"+name)
+			if hooked {
+				h.tmux("set-hook", "-t", "=marvel-"+h.ws+":", "after-new-window", "new-window -d -a -t '{end}' 'sleep 300'")
+			}
+			before := map[string]bool{}
+			panes, err := h.mgr.driver.ListPanes("marvel-" + h.ws)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range panes {
+				before[p.ID] = true
+			}
+			driver, made := h.mgr.driver, ""
+			h.store.SessionUpdateFault = func() error {
+				now, err := driver.ListPanes("marvel-" + h.ws)
+				if err != nil {
+					return err
+				}
+				for _, p := range now {
+					if !before[p.ID] && p.Title == "worker-0" {
+						made = p.ID
+						return errors.New("the daemon stops here")
+					}
+				}
+				return nil
+			}
+			t.Cleanup(func() { h.store.SessionUpdateFault = nil })
+			sess := &api.Session{
+				Name: "worker-0", Workspace: h.ws, Team: "squad", Role: "worker",
+				Runtime: api.Runtime{Name: "sleep", Command: "sleep", Args: []string{"300"}},
+			}
+			if err := h.mgr.Create(sess); err == nil || made == "" {
+				t.Fatalf("Create gave %v with pane %q, want a stop once the pane is made", err, made)
+			}
+			h.store.SessionUpdateFault = nil
+			row, err := h.store.GetSession(sess.Key())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := h.tmux("display-message", "-p", "-t", made, "#{"+paneLaunchOption+"}"); row.LaunchID == "" || got != row.LaunchID {
+				t.Errorf("pane %s carries launch %q, the row stored before it has %q", made, got, row.LaunchID)
+			}
+			if hooked {
+				return
+			}
+			h.restart()
+			if got, err := h.store.GetSession(sess.Key()); err != nil || got.PaneID != made {
+				t.Errorf("the restart left the row with pane %q (%v), want %s", got.PaneID, err, made)
+			}
+		})
+	}
+}
+
+// The row can still be there when the write fails: a full disk, not a delete.
+func TestNoPaneWhenTheStoreRefusesTheLaunchRecord(t *testing.T) {
+	full := func() error { return errors.New("the disk is full") }
+	for name, set := range map[string]func(s *api.Store, f func() error){
+		"refused":    func(s *api.Store, f func() error) { s.SessionUpdateFault = f },
+		"not stored": func(s *api.Store, f func() error) { s.SessionPersistFault = f },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHalfStarted(t, "test-full-"+strconv.Itoa(len(name)))
+			t.Cleanup(func() { set(h.store, nil) })
+			h.mgr.SpawnGate = func() string { set(h.store, full); return "" }
+			sess := &api.Session{
+				Name: "worker-0", Workspace: h.ws, Team: "squad", Role: "worker",
+				Runtime: api.Runtime{Name: "sleep", Command: "sleep", Args: []string{"300"}},
+			}
+			if err := h.mgr.Create(sess); err == nil {
+				t.Error("Create succeeded with its launch record not stored")
+			}
+			set(h.store, nil)
+			panes, err := h.mgr.driver.ListPanes("marvel-" + h.ws)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range panes {
+				if p.Created {
+					t.Errorf("pane %s was made", p.ID)
+				}
+			}
+			// No pane follows, so a row left here would hold the seat's place.
+			h.removed(sess.Key())
+		})
+	}
+}
+
+// homeFor makes the home marvel gives the key, and stores it on the key's row.
+func (h *halfStarted) homeFor(key string) string {
+	h.t.Helper()
+	base := h.t.TempDir()
+	if err := os.Chmod(base, 0o700); err != nil {
+		h.t.Fatal(err)
+	}
+	h.mgr.HarnessHomeDir = base
+	home := h.mgr.harnessHomeFor(key)
+	if err := os.Mkdir(home, 0o700); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := h.store.UpdateSession(key, func(s *api.Session) error { s.HarnessHome = home; return nil }); err != nil {
+		h.t.Fatal(err)
+	}
+	return home
+}
+
+// The pane of an earlier marvel, or one whose home mark failed, carries its key
+// and no home. Its seat runs in that home all the same.
+func TestDeletingAHeldRowKeepsTheHomeOfAPaneThatNamesNone(t *testing.T) {
+	h := newHalfStarted(t, "test-home-unnamed")
+	key := h.row("worker-0", "")
+	home := h.homeFor(key)
+	pane := h.pane("worker-0", key)
+	if err := h.mgr.DeleteAndReap(key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(home); err != nil {
+		t.Fatalf("the delete removed the home of pane %s, which runs: %v", pane, err)
+	}
+	h.mgr.SweepHomes(true)
+	if _, err := os.Stat(home); err != nil {
+		t.Errorf("a sweep removed the home of pane %s, which runs: %v", pane, err)
+	}
+}
+
+// A pane that ended runs nothing, so it keeps no home once its row is gone.
+func TestADeadPaneDoesNotKeepAHome(t *testing.T) {
+	h := newHalfStarted(t, "test-home-dead")
+	key := h.row("worker-0", "")
+	home := h.homeFor(key)
+	pane, err := h.mgr.driver.NewPaneAt("marvel-"+h.ws, "true", "worker-0", "", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.tmux("set-option", "-p", "-t", pane, paneSessionOption, key)
+	h.tmux("set-option", "-p", "-t", pane, paneLaunchOption, launchOf(key))
+	h.tmux("set-option", "-p", "-t", pane, paneHomeOption, home)
+	for i := 0; h.tmux("display-message", "-p", "-t", pane, "#{pane_dead}") != "1"; i++ {
+		if i == 100 {
+			t.Fatal("the pane did not end")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := h.mgr.DeleteAndReap(key); err != nil {
+		t.Fatal(err)
+	}
+	h.mgr.SweepHomes(true)
+	if _, err := os.Stat(home); err == nil {
+		t.Errorf("the home is kept for pane %s, which ended", pane)
+	}
+}
+
+// No tmux server, or none of the workspace's session, is an answer: no pane
+// runs there, so nothing holds a home.
+func TestNoServerAndNoTmuxSessionKeepNoHome(t *testing.T) {
+	for _, name := range []string{"server", "session"} {
+		t.Run(name, func(t *testing.T) {
+			if name == "server" {
+				skipIfNoTmux(t)
+				t.Setenv(tmux.SocketEnv, "marvel-test-absent-"+strconv.Itoa(os.Getpid()))
+			}
+			store := api.NewStore()
+			mgr, ring := newTmuxManager(t, store)
+			h := &halfStarted{t: t, ws: "test-gone-" + name, store: store, mgr: mgr, ring: ring}
+			if err := store.CreateWorkspace(&api.Workspace{Name: h.ws}); err != nil {
+				t.Fatal(err)
+			}
+			key := h.row("worker-0", "")
+			home := h.homeFor(key)
+			unused := filepath.Join(filepath.Dir(home), "0123456789ab")
+			if err := os.Mkdir(unused, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := mgr.DeleteAndReap(key); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(home); err == nil {
+				t.Error("the delete kept a home no pane can be using")
+			}
+			mgr.SweepHomes(true)
+			if _, err := os.Stat(unused); err == nil {
+				t.Error("the sweep kept a home no pane can be using")
+			}
+		})
+	}
+}
+
+// The mark the home checks read is one a launch really sets.
+func TestCreatePutsTheHomeOnThePane(t *testing.T) {
+	// No t.Parallel: startingManager sets CODEX_HOME for the process.
+	skipIfNoTmux(t)
+	driver, err := tmux.NewDriver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr, sess := startingManager(t, driver)
+	t.Cleanup(func() { _ = mgr.CleanupWorkspace(sess.Workspace) })
+	if err := mgr.Create(sess); err != nil {
+		t.Fatal(err)
+	}
+	h := &halfStarted{t: t, ws: sess.Workspace, mgr: mgr}
+	if got := h.tmux("display-message", "-p", "-t", sess.PaneID, "#{"+paneHomeOption+"}"); sess.HarnessHome == "" || got != sess.HarnessHome {
+		t.Errorf("pane %s carries home %q, want %q", sess.PaneID, got, sess.HarnessHome)
 	}
 }
