@@ -137,3 +137,14 @@ func TestCreateRefusesWhenTheBootstrapRefuses(t *testing.T) {
 		t.Errorf("standing refusals = %+v, want none after a spawn", standing)
 	}
 }
+
+// A role that is gone, or wants no spawn, keeps no bootstrap refusal.
+func TestClearPlacementRefusalDropsABootstrapRefusal(t *testing.T) {
+	t.Parallel()
+	mgr, sess := bootManager(t, &bootSpy{})
+	_ = mgr.refuseBootstrap(sess, &runtime.BootstrapRefusal{Step: "trust", Reason: "cannot be set"})
+	mgr.ClearPlacementRefusal(sess.Workspace, sess.Team, sess.Role)
+	if standing := mgr.PlacementRefusals(); len(standing) != 0 {
+		t.Errorf("standing refusals = %+v, want none", standing)
+	}
+}

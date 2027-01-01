@@ -109,6 +109,10 @@ func TestBootstrapSettlesWhatAnAdapterReports(t *testing.T) {
 			if refused != nil && (refused.Step == "" || refused.Reason == "") {
 				t.Errorf("refusal = %+v, want a step and a reason", refused)
 			}
+			// Marvel's own refusal carries what the adapter said went wrong.
+			if refused != nil && tc.err == broke && !strings.Contains(refused.Reason, broke.Error()) {
+				t.Errorf("refusal reason = %q, want it to mention %q", refused.Reason, broke)
+			}
 			if tc.lost != "" && !strings.Contains(strings.Join(res.Lost, "; "), tc.lost) {
 				t.Errorf("lost = %q, want it to mention %q", res.Lost, tc.lost)
 			}
@@ -120,8 +124,18 @@ func TestBootstrapSettlesWhatAnAdapterReports(t *testing.T) {
 func TestBootstrapKeepsTheAdaptersAccount(t *testing.T) {
 	t.Parallel()
 	steps := []Step{{Name: "trust", Lever: "file", Target: "/d", Outcome: OutcomeDegraded, Reason: "locked", Wrote: true}}
-	for _, err := range []error{nil, errors.New("config is locked"), &BootstrapRefusal{Step: "trust", Reason: "cannot be set"}} {
-		res, _ := Bootstrap(fakeBootstrapper{Adapter: &Generic{}, res: BootstrapResult{Outcome: OutcomeDegraded, Steps: steps, Lost: []string{"hooks"}}, err: err}, &LaunchContext{}, "/d")
+	for _, tc := range []struct {
+		outcome Outcome
+		err     error
+	}{
+		{OutcomeDone, nil},
+		{OutcomeDone, errors.New("config is locked")},
+		{OutcomeDegraded, nil},
+		{OutcomeDegraded, &BootstrapRefusal{Step: "trust", Reason: "cannot be set"}},
+		{OutcomeRefused, nil},
+	} {
+		err := tc.err
+		res, _ := Bootstrap(fakeBootstrapper{Adapter: &Generic{}, res: BootstrapResult{Outcome: tc.outcome, Steps: steps, Lost: []string{"hooks"}}, err: err}, &LaunchContext{}, "/d")
 		if !reflect.DeepEqual(res.Steps, steps) {
 			t.Errorf("with error %v: steps = %+v, want %+v", err, res.Steps, steps)
 		}
