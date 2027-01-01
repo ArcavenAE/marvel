@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -53,15 +54,19 @@ func readProc(pid int) (procInfo, error) {
 	if err != nil {
 		return procInfo{}, err
 	}
-	ticks, err := strconv.ParseUint(f[19], 10, 64)
+	ticks, err := strconv.ParseInt(f[19], 10, 64)
 	if err != nil {
 		return procInfo{}, err
+	}
+	const tick = time.Second / clockTicks
+	if ticks < 0 || ticks > math.MaxInt64/int64(tick) {
+		return procInfo{}, errors.New("stat start time is out of range")
 	}
 	booted, err := boot.time()
 	if err != nil {
 		return procInfo{}, err
 	}
-	p := procInfo{pid: pid, ppid: ppid, start: booted.Add(time.Duration(ticks) * (time.Second / clockTicks))}
+	p := procInfo{pid: pid, ppid: ppid, start: booted.Add(time.Duration(ticks) * tick)}
 	if dev != 0 {
 		major, minor := unix.Major(uint64(dev)), unix.Minor(uint64(dev))
 		if major >= ptsMajor && major < ptsMajor+ptsMajors {

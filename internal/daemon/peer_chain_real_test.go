@@ -19,11 +19,12 @@ import (
 const peerDialArg = "peer-chain-dial"
 
 // TestPeerChainDialHelper is the caller in TestTracePeerReadsARealCaller. It
-// dials the socket named in its arguments and waits for it to close.
+// dials the socket named in its arguments and waits for it to close. In an
+// ordinary run it does nothing and passes: CI fails a run with a skipped test.
 func TestPeerChainDialHelper(t *testing.T) {
 	args := flag.Args()
 	if len(args) != 2 || args[0] != peerDialArg {
-		t.Skip("runs only as the helper process")
+		return
 	}
 	conn, err := net.Dial("unix", args[1])
 	if err != nil {
