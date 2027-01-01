@@ -10,7 +10,10 @@ import (
 // it dials: cp is not for key material, and a file that is sent rests where
 // the other side's seats can read it. The source is judged by the local name
 // and by the path the walk reaches. There is no flag that lets it through.
-func TestCpPushOfACredentialSourceIsRefusedBeforeTheDial(t *testing.T) {
+//
+// The test and case names go into t.TempDir, so none may hold a listed name:
+// "ACredentialSource" holds "credentials".
+func TestCpPushOfASecretSourceIsRefusedBeforeTheDial(t *testing.T) {
 	content := []byte("made up, not a key\n")
 	for label, source := range map[string]func(t *testing.T) string{
 		"by its own name": func(t *testing.T) string {
@@ -19,7 +22,7 @@ func TestCpPushOfACredentialSourceIsRefusedBeforeTheDial(t *testing.T) {
 		"reached through a link": func(t *testing.T) string {
 			return cpLink(t, "id_ed25519", content)
 		},
-		"under a folder named credentials": func(t *testing.T) string {
+		"under a listed folder": func(t *testing.T) string {
 			file := filepath.Join(t.TempDir(), "credentials", "notes.txt")
 			cpWrite(t, file, content)
 			return file
