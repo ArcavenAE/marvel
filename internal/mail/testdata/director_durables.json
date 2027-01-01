@@ -1,5 +1,5 @@
 {
-  "_source": "The consumers director's shim creates for one seat on the local stream. ArcavenAE/director cmd/director-mcp: durableOf in localrecover.go makes the names, and the connect path in bus.go gives each one its filter subject. A change there is a change to this file.",
+  "_source": "The two consumers director's shim reads a seat's inboxes with on the local stream; the ones it makes to take over old mail (-a<n>, -o<n>, -inherit) are not listed. ArcavenAE/director cmd/director-mcp: durableOf in localrecover.go makes the names, and the connect path in bus.go gives each one its filter subject. A change there is a change to this file.",
   "name": "mcp_{id}_{instance}",
   "durables": [
     {"inbox": "own", "suffix": "", "filter": "agent.{workspace}.{team}.{id}.inbox"},

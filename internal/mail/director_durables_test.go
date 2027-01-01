@@ -33,7 +33,7 @@ func directorNames(t *testing.T) (names, filters map[string]string) {
 		t.Fatal(err)
 	}
 	fill := strings.NewReplacer("{workspace}", seat.Workspace, "{team}", seat.Team,
-		"{id}", seat.Name, "{role}", seat.Role, "{instance}", "i1")
+		"{id}", seat.Name, "{role}", seat.Role, "{instance}", "01000000000000000000000001")
 	names, filters = map[string]string{}, map[string]string{}
 	for _, d := range f.Durables {
 		names[d.Inbox] = fill.Replace(f.Name) + d.Suffix
@@ -187,7 +187,7 @@ func TestAnotherSeatsRoleConsumerIsNotThisSeatsReader(t *testing.T) {
 	f.publish(roleInbox, 1, 2)
 	n, s := directorNames(t)
 	f.durable(n["own"], true, 0, s["own"])
-	f.durable("mcp_builder-1_i1-role", true, 2, s["role"])
+	f.durable("mcp_builder-1_01000000000000000000000001-role", true, 2, s["role"])
 
 	wantMail(t, f, 2, 59*time.Minute, []string{"no durable on the role inbox"}, "no durable")
 }
@@ -253,7 +253,7 @@ func TestADepartedCombinedReaderCountsOnlyTheInboxWithNoLiveReader(t *testing.T)
 			f.publish(inbox, 1, 2, 3)
 			f.publish(roleInbox, tc.role...)
 			n, s := directorNames(t)
-			f.durable("mcp_builder-0_old", false, 0, s["own"], s["role"])
+			f.durable("mcp_builder-0_0100000000000000000000000D", false, 0, s["own"], s["role"])
 			f.durable(n["own"], true, 3, s["own"])
 
 			wantMail(t, f, tc.depth, tc.age, []string{"no live durable on the role inbox"}, "no durable")
@@ -282,7 +282,7 @@ func TestANarrowedDepartedReaderWithNothingAboveItsFloorCountsNothing(t *testing
 	f.publish(roleInbox, 1, 2)
 	f.publish(inbox, 6, 7, 8)
 	n, s := directorNames(t)
-	f.durable("mcp_builder-0_old", false, 5, s["own"], s["role"])
+	f.durable("mcp_builder-0_0100000000000000000000000D", false, 5, s["own"], s["role"])
 	f.durable(n["own"], true, 8, s["own"])
 
 	wantMail(t, f, 0, 0, []string{"no live durable on the role inbox"}, "no durable")
@@ -295,5 +295,84 @@ func TestANarrowedDepartedReaderWithNothingAboveItsFloorCountsNothing(t *testing
 	}
 	if v, ok := got.Depth.Value(); ok {
 		t.Errorf("Depth = %d after a failed read, want unknown", v)
+	}
+}
+
+// Every reader that counts mail needs an oldest message for the age to be
+// known: one readable inbox does not speak for the other.
+func TestOneReadableOldestDoesNotGiveTheAge(t *testing.T) {
+	f := newFixture(t)
+	f.publish(inbox, 59)
+	n, s := directorNames(t)
+	f.durable(n["own"], true, 0, s["own"])
+	f.q.AddDurable(stream, mailtest.DurableSpec{Name: n["role"], Live: true, AckPending: 2, Filters: []string{s["role"]}})
+
+	got := read(t, f.reader(nil))
+
+	if v := need[int64](t, "Depth", got.Depth); v != 3 {
+		t.Errorf("Depth = %d, want 3", v)
+	}
+	if v, ok := got.OldestAge.Value(); ok {
+		t.Errorf("OldestAge = %v while one inbox's oldest was not read, want unknown", v)
+	}
+}
+
+// A consumer director makes to take over old mail ("-a<n>", "-o<n>",
+// "-inherit") owes a fixed set of messages and is not the seat's reader.
+func TestATakeOverConsumerIsSkipped(t *testing.T) {
+	for _, suffix := range []string{"-a1", "-o2", "-inherit"} {
+		t.Run(suffix+" beside the role reader", func(t *testing.T) {
+			f := newFixture(t)
+			f.publish(roleInbox, 1, 2)
+			n, s := directorNames(t)
+			f.durable(n["own"], true, 0, s["own"])
+			f.durable(n["role"], true, 2, s["role"])
+			f.durable(n["own"]+suffix, true, 0, s["role"])
+
+			wantMail(t, f, 0, 0, nil, noReaderNotes...)
+		})
+		t.Run(suffix+" alone", func(t *testing.T) {
+			f := newFixture(t)
+			f.publish(roleInbox, 1, 2)
+			n, s := directorNames(t)
+			f.durable(n["own"], true, 0, s["own"])
+			f.durable(n["own"]+suffix, true, 2, s["role"])
+
+			wantMail(t, f, 2, 59*time.Minute, []string{"no durable on the role inbox"}, "no durable")
+		})
+	}
+}
+
+// The plain name reads the own inbox or both, and "-role" the role inbox. A
+// name with the other's filter is not that reader.
+func TestANameAndFilterThatDisagreeAreNotAReader(t *testing.T) {
+	f := newFixture(t)
+	f.publish(roleInbox, 1)
+	n, s := directorNames(t)
+	f.durable(n["own"], true, 0, s["own"])
+	f.durable(n["own"], true, 1, s["role"])
+
+	wantMail(t, f, 1, 59*time.Minute, []string{"no durable on the role inbox"}, "no durable")
+}
+
+// A name that claims the seat and is not director's shape is not read past:
+// the seat's mail is unknown.
+func TestAMalformedNameThatClaimsTheSeatIsUnknown(t *testing.T) {
+	n, s := directorNames(t)
+	for _, name := range []string{"mcp_builder-0_unexpected", n["own"] + "-more", n["own"] + "X"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.publish(inbox, 1)
+			f.durable(name, false, 1, s["own"])
+
+			got, err := f.reader(nil).Read(context.Background(), seat)
+
+			if err == nil {
+				t.Error("Read gave no error for a name that claims the seat")
+			}
+			if v, ok := got.Depth.Value(); ok {
+				t.Errorf("Depth = %d, want unknown", v)
+			}
+		})
 	}
 }

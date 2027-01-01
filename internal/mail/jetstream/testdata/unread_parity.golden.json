@@ -1,6 +1,6 @@
 [
   {
-    "durable": "mcp_c10_i1",
+    "durable": "mcp_c10_01000000000000000000000001",
     "filters": [
       "agent.ws.squad.c10.inbox"
     ],
@@ -11,7 +11,7 @@
     "live": true
   },
   {
-    "durable": "mcp_c1_i1",
+    "durable": "mcp_c1_01000000000000000000000001",
     "filters": [
       "agent.ws.squad.c1.inbox"
     ],
@@ -22,7 +22,7 @@
     "live": true
   },
   {
-    "durable": "mcp_c2_a",
+    "durable": "mcp_c2_0100000000000000000000000A",
     "filters": [
       "agent.ws.squad.c2.inbox"
     ],
@@ -33,7 +33,7 @@
     "live": true
   },
   {
-    "durable": "mcp_c2_b",
+    "durable": "mcp_c2_0100000000000000000000000B",
     "filters": [
       "agent.ws.squad.c2.inbox"
     ],
@@ -44,7 +44,7 @@
     "live": true
   },
   {
-    "durable": "mcp_c3_new",
+    "durable": "mcp_c3_0100000000000000000000000C",
     "filters": [
       "agent.ws.squad.c3.inbox"
     ],
@@ -55,7 +55,7 @@
     "live": true
   },
   {
-    "durable": "mcp_c3_old",
+    "durable": "mcp_c3_0100000000000000000000000D",
     "filters": [
       "agent.ws.squad.c3.inbox"
     ],
@@ -66,7 +66,7 @@
     "live": false
   },
   {
-    "durable": "mcp_c4_gone",
+    "durable": "mcp_c4_0100000000000000000000000E",
     "filters": [
       "agent.ws.squad.c4.inbox"
     ],
@@ -77,7 +77,7 @@
     "live": false
   },
   {
-    "durable": "mcp_c5_i1",
+    "durable": "mcp_c5_01000000000000000000000001",
     "filters": [
       "agent.ws.squad.c5.inbox",
       "agent.ws.squad.role.worker.inbox"
@@ -89,7 +89,7 @@
     "live": true
   },
   {
-    "durable": "mcp_c6_i1",
+    "durable": "mcp_c6_01000000000000000000000001",
     "filters": [
       "agent.ws.squad.c6.inbox"
     ],
@@ -100,7 +100,7 @@
     "live": true
   },
   {
-    "durable": "mcp_c7_i1",
+    "durable": "mcp_c7_01000000000000000000000001",
     "filters": [
       "agent.ws.squad.c7.inbox"
     ],
@@ -111,7 +111,7 @@
     "live": true
   },
   {
-    "durable": "mcp_c8_i1",
+    "durable": "mcp_c8_01000000000000000000000001",
     "filters": [
       "agent.ws.squad.c8.inbox"
     ],
@@ -122,7 +122,7 @@
     "live": true
   },
   {
-    "durable": "mcp_global_director_g1",
+    "durable": "mcp_global_director_010000000000000000000000G1",
     "filters": [
       "global.director.inbox"
     ],
