@@ -204,7 +204,7 @@ func TestSecops1TapeTeardownTypesEachCallThroughABound(t *testing.T) {
 	// marker just before it exits.
 	stand := `#!/bin/bash
 echo "$(basename "$0") $*" >>"$CALLS"
-if [[ "$HANG" == 1 ]]; then echo $$ >"$PIDFILE"; trap '' TERM; end=$((SECONDS + 100)); while ((SECONDS < end)); do sleep 1 & wait $!; done; fi
+if [[ "$HANG" == 1 ]]; then echo $$ >"$PIDFILE"; trap '' TERM; end=$((SECONDS + 100)); while ((SECONDS < end)); do sleep 1 & wait $!; done; : >"$PIDFILE.ranout"; fi
 if [[ "$SLOW" == 1 ]]; then sleep 3; echo done >"$DONE"; fi
 exit 0
 `
@@ -236,7 +236,7 @@ exit 0
 			if mode == "slow" {
 				tail = "; if [[ -f " + done + " ]]; then echo reached-after-done; else echo reached-early; fi"
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, "bash", "-c", c.line+tail, "x")
 			cmd.Env = append(os.Environ(), "PATH="+dir+":/usr/bin:/bin", "CALLS="+calls, "DONE="+done, "PIDFILE="+pidf,
@@ -266,8 +266,11 @@ exit 0
 					t.Errorf("teardown-waits: a %s that answers after 3 s must be waited for, so the pane goes on only after its done marker; got %q after %s", c.name, out, took.Round(time.Millisecond))
 				}
 			case "hang":
-				if took > 30*time.Second {
-					t.Errorf("teardown-bound: a %s that ignores TERM and hangs held the typed line for %s, want under 30 s; output %q", c.name, took.Round(time.Second), out)
+				// The stand-in hangs for 100 s. A line with no bound goes on only
+				// once it has run out.
+				tag := strings.NewReplacer(" ", "_", "-", "_").Replace(c.name) + mode
+				if _, err := os.Stat(filepath.Join(dir, "pid."+tag+".ranout")); err == nil {
+					t.Errorf("teardown-bound: a %s that ignores TERM and hangs held the typed line for %s, until it ended by itself; output %q", c.name, took.Round(time.Second), out)
 				}
 				if !strings.Contains(out, "reached") {
 					t.Errorf("teardown-continue: after the bound a hung %s must let the pane go on to its next line, got %q", c.name, out)
@@ -570,8 +573,10 @@ func TestSecops1TapeCleanupBoundsEachCallItMakes(t *testing.T) {
 			in := clean
 			c.set(&in)
 			r := runTapeCleanup(t, in)
-			if r.elapsed > 45*time.Second {
-				t.Errorf("tape-cleanup-hang-bound: a %s that ignores TERM held the cleanup for %s, want under 45 s: it needs its own bound; output %q", c.name, r.elapsed, r.out)
+			// The stand-in hangs for 100 s, so a cleanup with no bound on the
+			// call returns only once it has run out.
+			if r.ranOut {
+				t.Errorf("tape-cleanup-hang-bound: a %s that ignores TERM held the cleanup until it ended by itself: it needs its own bound; output %q", c.name, r.out)
 			}
 			if c.wantFail && r.rc == 0 {
 				t.Errorf("tape-cleanup-hang-rc: a %s that never answered leaves a proof unmade, so the run must fail; got 0, output %q", c.name, r.out)

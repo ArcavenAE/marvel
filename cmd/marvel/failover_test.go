@@ -115,3 +115,18 @@ func TestTheFailoverCommandHasTheThreeVerbs(t *testing.T) {
 		}
 	}
 }
+
+func TestTheClearHelpSaysItEndsAFaultAndRefusesARunningMove(t *testing.T) {
+	long := failoverCmd().Long
+	for _, want := range []string{"fault", "running"} {
+		if !strings.Contains(long, want) {
+			t.Errorf("failover help does not say %q:\n%s", want, long)
+		}
+	}
+}
+
+func TestTheClearHelpSaysItRefusesAnUnknownState(t *testing.T) {
+	if long := failoverCmd().Long; !strings.Contains(long, "does not know") {
+		t.Errorf("failover help does not say clear refuses an unknown state:\n%s", long)
+	}
+}
