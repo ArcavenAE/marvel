@@ -635,7 +635,13 @@ jobs:
   release:
     name: Create Release
     needs: [build-binaries, sign-and-notarize]
-    if: github.event_name == 'push' && !cancelled() && needs.build-binaries.result == 'success'
+    # A failed or cancelled signing job publishes nothing. The unsigned path is
+    # only for SIGNING_ENABLED not set to 'true'.
+    if: >-
+      github.event_name == 'push' && !cancelled() &&
+      needs.build-binaries.result == 'success' &&
+      (needs.sign-and-notarize.result == 'success' ||
+      (needs.sign-and-notarize.result == 'skipped' && vars.SIGNING_ENABLED != 'true'))
     # Release jobs for successive pushes queue rather than interleave. The
     # group name dates from when this job also pushed the tap (finding-070).
     concurrency:
