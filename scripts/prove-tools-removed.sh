@@ -265,6 +265,7 @@ removed() {
 }
 
 [[ "$max" =~ ^[1-9][0-9]*$ ]] || usage
+[[ "$limit" =~ ^[1-9][0-9]*$ ]] || usage # perl reads anything else as no limit
 
 echo "records: $out"
 run control "${control[@]}"
