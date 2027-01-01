@@ -25,12 +25,10 @@ func TestAFailedMarkIsSetAgainByPaneID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{
-		"set-option -p -t %7 " + PaneMarker + " " + paneMarkerValue,
-		"set-option -p -t %7 " + PaneSessionMarker + " ws/worker-0",
-	} {
-		if !strings.Contains(string(calls), want) {
-			t.Errorf("no call %q in:\n%s", want, calls)
-		}
+	// One call, by the pane's id.
+	want := "set-option -p -t %7 " + PaneMarker + " " + paneMarkerValue +
+		" ; set-option -p -t %7 " + PaneSessionMarker + " ws/worker-0"
+	if !strings.Contains(string(calls), want) {
+		t.Errorf("no call %q in:\n%s", want, calls)
 	}
 }

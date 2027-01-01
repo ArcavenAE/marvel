@@ -186,6 +186,35 @@ func TestCreateStampsThePaneWithItsSessionKey(t *testing.T) {
 	}
 }
 
+// A hook that opens a window makes that one the last, so the marks in the
+// launch call land on it. The seat's pane still carries its key, and a restart
+// that finds the row without a pane holds it: no seat is started twice.
+func TestAWindowOpenedMidLaunchDoesNotTakeTheKey(t *testing.T) {
+	h := newHalfStarted(t, "test-hooked")
+	h.tmux("set-hook", "-t", "=marvel-"+h.ws+":", "after-new-window", "new-window -d -a -t '{end}' 'sleep 300'")
+	sess := &api.Session{
+		Name: "worker-0", Workspace: h.ws, Team: "squad", Role: "worker",
+		Runtime: api.Runtime{Name: "sleep", Command: "sleep", Args: []string{"300"}},
+	}
+	if err := h.mgr.Create(sess); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.tmux("display-message", "-p", "-t", sess.PaneID, "#{"+paneSessionOption+"}"); got != sess.Key() {
+		t.Errorf("pane %s carries %q, want %q", sess.PaneID, got, sess.Key())
+	}
+	if err := h.store.UpdateSession(sess.Key(), func(s *api.Session) error {
+		s.PaneID, s.State = "", api.SessionPending
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	h.restart()
+	h.held(sess.Key())
+}
+
+// reapWarning is what a report that names panes to kill says about reap.
+const reapWarning = "`marvel reap` does not know a held row and kills these panes"
+
 type rowAtSpawn struct {
 	TmuxDriver
 	look func()
@@ -381,7 +410,7 @@ func TestTwoPanesWithOneKeyHoldTheRow(t *testing.T) {
 			h.held(key)
 			// Killing only one would leave the other beside the seat that starts.
 			all := h.said(key)
-			for _, want := range []string{h.killCommand(first), h.killCommand(second), "marvel delete session " + key} {
+			for _, want := range []string{h.killCommand(first), h.killCommand(second), "marvel delete session " + key, reapWarning} {
 				if !strings.Contains(all, want) {
 					t.Errorf("the report %q does not say %q", all, want)
 				}
@@ -461,7 +490,7 @@ func TestAHeldRowSettlesOnceThePersonRemovesItsPane(t *testing.T) {
 	h.restart()
 	h.held(key)
 	all := h.said(key)
-	for _, want := range []string{"look at the pane first", key, h.killCommand(pane), "marvel delete session " + key} {
+	for _, want := range []string{"look at the pane first", key, h.killCommand(pane), "marvel delete session " + key, reapWarning} {
 		if !strings.Contains(all, want) {
 			t.Errorf("the report %q does not say %q", all, want)
 		}
