@@ -34,6 +34,8 @@ const (
 	// a handoff (marvel#1447).
 	NoticeManual     = "manual-shift"
 	NoticeViewNotice = "view-notice"
+	// NoticeFailover is the handoff ask ahead of an account move.
+	NoticeFailover = "failover"
 )
 
 // shortCommit is how many characters of a commit the notice names.
