@@ -2,7 +2,9 @@ package session
 
 import (
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -17,7 +19,14 @@ import (
 // the seat again, and its pane, if one was made, is matched to nothing. The
 // pane carries its row's key in paneSessionOption, which a restart reads.
 
-const paneSessionOption = "@marvel_session"
+const (
+	paneSessionOption = "@marvel_session"
+	paneLaunchOption  = "@marvel_launch"
+	paneHomeOption    = "@marvel_home"
+)
+
+// launchOf is the launch id the helpers give a key's row and its pane.
+func launchOf(key string) string { return "launch-" + key }
 
 type halfStarted struct {
 	t     *testing.T
@@ -63,7 +72,7 @@ func (h *halfStarted) row(name, paneID string) string {
 	h.t.Helper()
 	sess := &api.Session{
 		Name: name, Workspace: h.ws, Team: "squad", Role: "worker",
-		State: api.SessionPending, PaneID: paneID,
+		State: api.SessionPending, PaneID: paneID, LaunchID: launchOf(h.ws + "/" + name),
 		Runtime: api.Runtime{Name: "sleep", Command: "sleep", Args: []string{"300"}},
 	}
 	if err := h.store.CreateSession(sess); err != nil {
@@ -85,6 +94,7 @@ func (h *halfStarted) pane(title, key string) string {
 	}
 	if key != "" {
 		h.tmux("set-option", "-p", "-t", id, paneSessionOption, key)
+		h.tmux("set-option", "-p", "-t", id, paneLaunchOption, launchOf(key))
 	}
 	return id
 }
@@ -210,6 +220,16 @@ func TestAWindowOpenedMidLaunchDoesNotTakeTheKey(t *testing.T) {
 	}
 	h.restart()
 	h.held(sess.Key())
+	// The hook's window may share the key, but marvel does not claim it made it.
+	panes, err := h.mgr.driver.ListPanes("marvel-" + h.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range panes {
+		if p.ID != sess.PaneID && p.Created {
+			t.Errorf("pane %s, opened by a hook, is marked as marvel's", p.ID)
+		}
+	}
 }
 
 // reapWarning is what a report that names panes to kill says about reap.
@@ -498,4 +518,165 @@ func TestAHeldRowSettlesOnceThePersonRemovesItsPane(t *testing.T) {
 	h.tmux("kill-pane", "-t", pane)
 	h.restart()
 	h.removed(key)
+}
+
+// A key names a seat, not one launch: nextIndex hands a name out again once its
+// row is gone, and a marked pane can outlive its row. Only a pane carrying this
+// launch's id is taken over.
+func TestAnotherLaunchsPaneIsNotTakenOver(t *testing.T) {
+	for name, set := range map[string]func(h *halfStarted, key, pane string){
+		"an earlier launch's id": func(h *halfStarted, _, pane string) {
+			h.tmux("set-option", "-p", "-t", pane, paneLaunchOption, "an-earlier-launch")
+		},
+		"no launch id on the pane": func(h *halfStarted, _, pane string) {
+			h.tmux("set-option", "-p", "-u", "-t", pane, paneLaunchOption)
+		},
+		// A row stored before rows had launch ids.
+		"no launch id on the row": func(h *halfStarted, key, _ string) {
+			if err := h.store.UpdateSession(key, func(s *api.Session) error { s.LaunchID = ""; return nil }); err != nil {
+				h.t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHalfStarted(t, "test-launch-"+strconv.Itoa(len(name)))
+			key := h.row("worker-0", "")
+			pane := h.pane("worker-0", key)
+			set(h, key, pane)
+			h.restart((*Manager).AdoptOrReclaim)
+			h.held(key)
+			if !h.alive(pane) {
+				t.Errorf("pane %s was killed", pane)
+			}
+			if all := h.said(key); !strings.Contains(all, pane) {
+				t.Errorf("the report %q does not name pane %s", all, pane)
+			}
+		})
+	}
+}
+
+func TestCreateGivesEachLaunchItsOwnID(t *testing.T) {
+	h := newHalfStarted(t, "test-launch-id")
+	var ids []string
+	for range 2 {
+		sess := &api.Session{
+			Name: "worker-0", Workspace: h.ws, Team: "squad", Role: "worker",
+			Runtime: api.Runtime{Name: "sleep", Command: "sleep", Args: []string{"300"}},
+		}
+		if err := h.mgr.Create(sess); err != nil {
+			t.Fatal(err)
+		}
+		row, err := h.store.GetSession(sess.Key())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := h.tmux("display-message", "-p", "-t", sess.PaneID, "#{"+paneLaunchOption+"}"); row.LaunchID == "" || got != row.LaunchID {
+			t.Errorf("pane carries launch %q, row has %q", got, row.LaunchID)
+		}
+		ids = append(ids, row.LaunchID)
+		if err := h.mgr.Delete(sess.Key()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ids[0] == ids[1] {
+		t.Errorf("two launches of one key share the id %q", ids[0])
+	}
+}
+
+// At most one of several unmarked panes is the held row's seat, and the rest
+// may be live seats.
+func TestTwoUnmarkedPanesAreNotBothOfferedForKilling(t *testing.T) {
+	h := newHalfStarted(t, "test-two-unmarked")
+	key := h.row("worker-0", "")
+	h.pane("worker-0", "")
+	h.pane("worker-1", "")
+	h.restart()
+	h.held(key)
+	all := h.said(key)
+	for _, want := range []string{"at most one of them is this seat's", "leave the others"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("the report %q does not say %q", all, want)
+		}
+	}
+}
+
+// A pane made with no home on its row could lose that home while it runs, so
+// no pane is made when the launch record cannot be stored.
+func TestNoPaneWhenTheLaunchRecordCannotBeStored(t *testing.T) {
+	h := newHalfStarted(t, "test-unstored")
+	sess := &api.Session{
+		Name: "worker-0", Workspace: h.ws, Team: "squad", Role: "worker",
+		Runtime: api.Runtime{Name: "sleep", Command: "sleep", Args: []string{"300"}},
+	}
+	h.mgr.SpawnGate = func() string {
+		if err := h.store.DeleteSession(sess.Key()); err != nil {
+			t.Error(err)
+		}
+		return ""
+	}
+	if err := h.mgr.Create(sess); err == nil {
+		t.Error("Create succeeded with no row to store the launch on")
+	}
+	panes, err := h.mgr.driver.ListPanes("marvel-" + h.ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range panes {
+		if p.Created {
+			t.Errorf("pane %s was made", p.ID)
+		}
+	}
+}
+
+// Deleting a held row, as a scale-down does, must not take the home of a seat
+// that still runs, and neither must a later home sweep.
+func TestDeletingAHeldRowKeepsARunningSeatsHome(t *testing.T) {
+	for name, c := range map[string]struct{ pane, unlisted, kept bool }{
+		"its pane runs":    {pane: true, kept: true},
+		"panes not listed": {unlisted: true, kept: true},
+		"control: nothing": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHalfStarted(t, "test-home-"+strconv.Itoa(len(name)))
+			base := t.TempDir()
+			if err := os.Chmod(base, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			h.mgr.HarnessHomeDir = base
+			home := filepath.Join(base, "0123456789ab")
+			if err := os.Mkdir(home, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			key := h.row("worker-0", "")
+			if err := h.store.UpdateSession(key, func(s *api.Session) error { s.HarnessHome = home; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			if c.pane {
+				pane := h.pane("worker-0", key)
+				h.tmux("set-option", "-p", "-t", pane, paneHomeOption, home)
+			}
+			if c.unlisted {
+				real := h.mgr.driver
+				h.mgr.driver = unlistable{real}
+				t.Cleanup(func() { h.mgr.driver = real })
+			}
+			if err := h.mgr.DeleteAndReap(key); err != nil {
+				t.Fatal(err)
+			}
+			_, err := os.Stat(home)
+			if kept := err == nil; kept != c.kept {
+				t.Fatalf("home kept %v, want %v", kept, c.kept)
+			}
+			if !c.kept {
+				return
+			}
+			if all := h.said(key); !strings.Contains(all, "kept its harness home") {
+				t.Errorf("the report %q does not say the home was kept", all)
+			}
+			h.mgr.SweepHomes(true)
+			if _, err := os.Stat(home); err != nil {
+				t.Errorf("a sweep removed the home: %v", err)
+			}
+		})
+	}
 }
