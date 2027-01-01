@@ -80,6 +80,10 @@ type Supervisor struct {
 	adoptProvisionWait time.Duration
 	// leafPoll is the /leafz cadence (R-56, 30s).
 	leafPoll time.Duration
+	// hubLookup resolves a configured hub name, and hubRetry is the least
+	// time between two attempts to recover a lost link; tests replace them.
+	hubLookup func(ctx context.Context, host string) ([]string, error)
+	hubRetry  time.Duration
 	// leafRepeatEvery is how long an enrolled leaf stays down before the
 	// event is repeated, and how often after that (defaultLeafDownRepeat).
 	leafRepeatEvery time.Duration

@@ -565,7 +565,13 @@ const (
 	KindBusReloadUnanswered Kind = "bus.reload-unanswered"
 	KindBusLeafUp           Kind = "bus.leaf.up"
 	KindBusLeafDown         Kind = "bus.leaf.down"
-	KindBusLeafUnenrolled   Kind = "bus.leaf.unenrolled"
+	// KindBusHubAddressUsed reports a new hub address given to the broker
+	// because the computer there showed the approved host key.
+	KindBusHubAddressUsed Kind = "bus.hub-address.used"
+	// KindBusHubAddressWrongKey reports a remembered hub address where a
+	// different host key answered; it is dropped.
+	KindBusHubAddressWrongKey Kind = "bus.hub-address.wrong-key"
+	KindBusLeafUnenrolled     Kind = "bus.leaf.unenrolled"
 	// KindBusLeafDropped reports a hub leaf credential that did not survive a
 	// daemon change: the running broker was started with a leaf seed and this
 	// daemon's store holds none, or holds a different one. The link is gone or
@@ -781,6 +787,8 @@ var allKinds = []Kind{
 	KindBusReloadUnanswered,
 	KindBusLeafUp,
 	KindBusLeafDown,
+	KindBusHubAddressUsed,
+	KindBusHubAddressWrongKey,
 	KindBusLeafUnenrolled,
 	KindBusLeafDropped,
 	KindBusGlobalRoleUnadmitted,

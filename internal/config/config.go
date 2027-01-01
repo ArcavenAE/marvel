@@ -791,6 +791,12 @@ type Hub struct {
 	// CAFile trusts the hub's TLS listener from the rendered leaf remote
 	// (aae-orc-i9i23). Empty for a plaintext hub.
 	CAFile string `yaml:"ca_file,omitempty"`
+	// HostKey is the SHA256 fingerprint of the hub's SSH host key, as a person
+	// read it on the hub. With it the daemon may reach the hub at a new
+	// address whose computer shows that key; without it nothing changes.
+	HostKey string `yaml:"host_key,omitempty"`
+	// HostKeyPort is the SSH port the key is read from; zero is 6785.
+	HostKeyPort int `yaml:"host_key_port,omitempty"`
 	// Extra keeps the keys this release does not know, so Save writes them
 	// back.
 	Extra map[string]any `yaml:",inline"`
@@ -1118,6 +1124,10 @@ type ResolvedBus struct {
 	HubURLs []string
 	// HubCAFile is ~-expanded, since the broker process reads it.
 	HubCAFile string
+	// HubHostKey and HubHostKeyPort are the Hub fields of the same names,
+	// the port filled in.
+	HubHostKey     string
+	HubHostKeyPort int
 	// Seat is copied through when declared.
 	Seat *Seat
 	// GlobalRoles is the admitted set as declared, without the implicit
