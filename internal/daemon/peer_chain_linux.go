@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -56,11 +57,11 @@ func readProc(pid int) (procInfo, error) {
 	if err != nil {
 		return procInfo{}, err
 	}
-	boot, err := bootTime()
+	booted, err := boot.time()
 	if err != nil {
 		return procInfo{}, err
 	}
-	p := procInfo{pid: pid, ppid: ppid, start: boot.Add(time.Duration(ticks) * (time.Second / clockTicks))}
+	p := procInfo{pid: pid, ppid: ppid, start: booted.Add(time.Duration(ticks) * (time.Second / clockTicks))}
 	if dev != 0 {
 		major, minor := unix.Major(uint64(dev)), unix.Minor(uint64(dev))
 		if major >= ptsMajor && major < ptsMajor+ptsMajors {
@@ -72,8 +73,34 @@ func readProc(pid int) (procInfo, error) {
 	return p, nil
 }
 
-// bootTime is the btime line of /proc/stat.
-func bootTime() (time.Time, error) {
+// bootClock holds one reading of the boot time. The kernel derives btime from
+// the realtime clock, so it moves when that clock is stepped. Two readings
+// would give a parent and child started close together different bases, and
+// could put the parent after the child. A failed read is not kept.
+type bootClock struct {
+	mu   sync.Mutex
+	at   time.Time
+	read func() (time.Time, error)
+}
+
+var boot = bootClock{read: procStatBootTime}
+
+func (b *bootClock) time() (time.Time, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.at.IsZero() {
+		return b.at, nil
+	}
+	at, err := b.read()
+	if err != nil {
+		return time.Time{}, err
+	}
+	b.at = at
+	return at, nil
+}
+
+// procStatBootTime is the btime line of /proc/stat.
+func procStatBootTime() (time.Time, error) {
 	b, err := os.ReadFile("/proc/stat")
 	if err != nil {
 		return time.Time{}, err
