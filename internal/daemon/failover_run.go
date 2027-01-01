@@ -41,6 +41,8 @@ type failoverRunner struct {
 	teams  roleStepper
 	events *events.Ring
 	on     bool
+	// dir is where the before and after records of a move are written.
+	dir string
 
 	mu sync.Mutex
 	// mine are the records this runner began. Any other running record was
