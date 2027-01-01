@@ -19,13 +19,17 @@ build-sim:
     go build -o bin/simulator ./cmd/simulator/
     go build -o bin/marvel-simulator ./cmd/simulator/
 
+# Tests that type-check source at run time find the standard library through GOROOT, which -trimpath leaves out of the binary.
+# It is the root of the toolchain go.mod selects; a different GOROOT of yours stops the recipe instead of being replaced.
+with_goroot := 'if ! want=$(env -u GOROOT go env GOROOT) || [ -z "$want" ]; then echo "not run: go env GOROOT gave no folder" >&2; exit 1; fi; if [ -n "${GOROOT:-}" ] && [ "$GOROOT" != "$want" ]; then echo "not run: GOROOT is $GOROOT but go.mod selects the toolchain at $want; unset GOROOT and retry" >&2; exit 1; fi; export GOROOT="$want";'
+
 # Run all tests
 test:
-    go test ./... -v
+    {{ with_goroot }} go test ./... -v
 
 # Run tests with race detector
 test-race:
-    go test ./... -race -v
+    {{ with_goroot }} go test ./... -race -v
 
 # Rewrite docs/reference from the cobra command tree
 reference:

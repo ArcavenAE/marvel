@@ -70,7 +70,19 @@ pre-push:
           fi
         done
         if [ "$run" = 1 ]; then
-          GOFLAGS="${GOFLAGS:+$GOFLAGS }-trimpath" go test ./... -race -count=1 -timeout 20m
+          # Tests that type-check source at run time find the standard library through GOROOT, which -trimpath leaves out of the binary.
+          # It is the root of the toolchain go.mod selects; a different GOROOT of yours stops the run instead of being replaced.
+          if ! want=$(env -u GOROOT go env GOROOT) || [ -z "$want" ]; then
+            echo "test-race: not run, go env GOROOT gave no folder" >&2
+            exit 1
+          fi
+          if [ -n "${GOROOT:-}" ] && [ "$GOROOT" != "$want" ]; then
+            echo "test-race: not run, GOROOT is $GOROOT but go.mod selects the toolchain at $want; unset GOROOT and retry" >&2
+            exit 1
+          fi
+          export GOROOT="$want"
+          export GOFLAGS="${GOFLAGS:+$GOFLAGS }-trimpath"
+          go test ./... -race -count=1 -timeout 20m
         else
           echo "test-race: skipped, ${why:-nothing pushed}"
         fi
