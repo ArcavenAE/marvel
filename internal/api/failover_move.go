@@ -17,7 +17,8 @@ import (
 // aae-orc-4kpzt): design sections 4 and 5.1. Nothing here moves a seat, and
 // nothing outside the tests writes a move record yet.
 
-// Move states. A state this build does not know blocks the policy.
+// Move states. A state this build does not know blocks every policy over the
+// record's roles.
 const (
 	FailoverMoveRunning = "running"
 	FailoverMoveDone    = "done"
@@ -62,7 +63,7 @@ func (m FailoverMove) Key() string {
 
 func (m FailoverMove) of(p Failover) bool { return m.Workspace == p.Workspace && m.Policy == p.Name }
 
-// open reports whether the record stops another move of its policy.
+// open reports whether the record stops another move over its roles.
 func (m FailoverMove) open() bool {
 	return m.State != FailoverMoveDone && m.State != FailoverMoveStopped
 }
@@ -183,12 +184,23 @@ func (s *Store) PutFailoverMove(m *FailoverMove) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.putMoveLocked(m)
+}
+
+func (s *Store) putMoveLocked(m *FailoverMove) error {
 	c := *m
 	c.Roles = slices.Clone(m.Roles)
-	s.fillLocked(&c)
-	if prev, ok := s.failoverMoves[c.Key()]; ok && prev.State != FailoverMoveRunning && c.State == FailoverMoveRunning {
+	prev, replacing := s.failoverMoves[c.Key()]
+	switch {
+	case !replacing && c.Team == "" && len(c.Roles) > 0:
+		// The team and the roles are taken from the policy together.
+		return fmt.Errorf("failover move: roles %v with no team", c.Roles)
+	case replacing && prev.unknown():
+		return fmt.Errorf("failover move: %w", prev.unknownError())
+	case replacing && prev.State != FailoverMoveRunning && c.State == FailoverMoveRunning:
 		return fmt.Errorf("failover move: the record is %s, and a running move does not replace it", prev.State)
 	}
+	s.fillLocked(&c)
 	if err := c.check(); err != nil {
 		return fmt.Errorf("failover move: %w", err)
 	}
@@ -202,6 +214,69 @@ func (s *Store) PutFailoverMove(m *FailoverMove) error {
 	}
 	s.failoverMoves[c.Key()] = &c
 	return nil
+}
+
+// BeginFailoverMove judges a move and writes its running record under one
+// lock, so nothing changes between the two. The record's team, roles and
+// direction are the ones judged, whatever the caller set.
+func (s *Store) BeginFailoverMove(p Failover, m *FailoverMove) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case m.Workspace != p.Workspace || m.Policy != p.Name:
+		return fmt.Errorf("failover move: the record is of policy %s/%s, not %s", m.Workspace, m.Policy, p.Key())
+	case m.State != FailoverMoveRunning:
+		return fmt.Errorf("failover move: a move begins running, not %q", m.State)
+	}
+	if _, ok := s.failoverMoves[m.Key()]; ok {
+		return fmt.Errorf("failover move %s: that start is already recorded", p.Key())
+	}
+	if err := s.refusalLocked(p, m.From, m.To); err != nil {
+		return err
+	}
+	stored := s.failovers[p.Key()]
+	c := *m
+	c.Team, c.Roles, c.Direction = stored.Team, p.Roles, FailoverDirectionFailover
+	if len(c.Roles) == 0 {
+		c.Roles = stored.Roles
+	}
+	if m.To == stored.Accounts[0] {
+		c.Direction = FailoverDirectionFailback
+	}
+	return s.putMoveLocked(&c)
+}
+
+// ClearFailover removes the policy's override and ends its faulted moves under
+// one lock, and reports which of the two there was. It refuses while a move of
+// the policy is running or one is in a state this release does not know. The
+// override goes first: a daemon stopped between the two leaves the fault, which
+// blocks.
+func (s *Store) ClearFailover(workspace, policy string) (removed *FailoverOverride, fault bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := Failover{Workspace: workspace, Name: policy}
+	for _, m := range s.failoverMoves {
+		if m.of(p) && m.State == FailoverMoveRunning {
+			return nil, false, fmt.Errorf("has a move running; clear does not end it; run it again when the move has ended")
+		}
+	}
+	if err := s.unknownLocked(p); err != nil {
+		return nil, false, fmt.Errorf("%w; upgrade marvel to the release that wrote it", err)
+	}
+	var had *FailoverOverride
+	if o, ok := s.failoverOverrides[FailoverOverride{Workspace: workspace, Policy: policy}.Key()]; ok {
+		c := cloneFailoverOverride(o)
+		had = &c
+	}
+	was, err := s.clearOverrideLocked(workspace, policy)
+	if err != nil {
+		return nil, false, err
+	}
+	fault, err = s.endFaultLocked(p)
+	if was {
+		removed = had
+	}
+	return removed, fault, err
 }
 
 // ListFailoverMoves returns snapshots of the stored move records, sorted by
@@ -229,6 +304,10 @@ func (s *Store) EndFailoverFault(workspace, policy string) (bool, error) {
 	if err := s.unknownLocked(p); err != nil {
 		return false, err
 	}
+	return s.endFaultLocked(p)
+}
+
+func (s *Store) endFaultLocked(p Failover) (bool, error) {
 	ended := false
 	for key, m := range s.failoverMoves {
 		if !m.of(p) || m.State != FailoverMoveFault {
@@ -301,6 +380,10 @@ func switchRefusal(p Failover, from, to string) error {
 func (s *Store) FailoverMoveRefusal(p Failover, from, to string) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.refusalLocked(p, from, to)
+}
+
+func (s *Store) refusalLocked(p Failover, from, to string) error {
 	refuse := func(err error) error { return fmt.Errorf("failover move %s: %w", p.Key(), err) }
 
 	stored, ok := s.failovers[p.Key()]
@@ -413,8 +496,48 @@ func (s *Store) FailoverMoveRefusal(p Failover, from, to string) error {
 		if configHomeSpelling(now) == configHomeSpelling(next) {
 			return refuse(fmt.Errorf("account %s changes nothing for role %s: it would stay on the login it is on", to, name))
 		}
+		// A definition's env reaches a seat and not the role's runtime env, so
+		// the home a live seat recorded is judged too. A role with no live
+		// seat, or a seat that recorded no home, shows nothing here. The home
+		// judged is the target's, or the role's own where the target declares
+		// none; an empty one is never matched.
+		if seat := s.seatOnHomeLocked(p.Workspace, p.Team, name, configHomeSpelling(next)); seat != "" {
+			return refuse(fmt.Errorf("account %s changes nothing for role %s: seat %s is already on that login; if the role's own setting does not name it, run marvel shift %s/%s --role %s and try again", to, name, seat, p.Workspace, p.Team, name))
+		}
+	}
+	// The account each role is on: the stored policy's own override where it
+	// covers the role, else the primary. An apply can leave an override over
+	// another team or fewer roles than the move holds.
+	for _, name := range roles {
+		on := stored.Accounts[0]
+		if override != nil && override.covers(p.Workspace, p.Team, name) {
+			on = override.To
+		}
+		if from == on {
+			continue
+		}
+		err := fmt.Errorf("role %s is on %s, not %s", name, on, from)
+		if override != nil {
+			err = fmt.Errorf("%w; if that override is left over, run marvel failover clear %s", err, p.Key())
+		}
+		return refuse(err)
 	}
 	return nil
+}
+
+// seatOnHomeLocked names a live seat of the role whose recorded home is the
+// one given, or "".
+func (s *Store) seatOnHomeLocked(workspace, team, role, home string) string {
+	if home == "" {
+		return ""
+	}
+	for _, key := range slices.Sorted(maps.Keys(s.sessions)) {
+		x := s.sessions[key]
+		if x.Workspace == workspace && x.Team == team && x.Role == role && x.State.CountsAsAlive() && configHomeSpelling(x.HomePath) == home {
+			return x.Name
+		}
+	}
+	return ""
 }
 
 // configHomeSpelling is one spelling per directory; unset stays empty.
