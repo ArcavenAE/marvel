@@ -173,8 +173,8 @@ func (s *Store) fillLocked(m *FailoverMove) {
 }
 
 // PutFailoverMove stores a move record, replacing the one with its policy and
-// start time. A running move is refused while another record over the same
-// roles is running or faulted.
+// start time. A running record replaces only a running one, and is refused
+// while another record over the same roles is running or faulted.
 func (s *Store) PutFailoverMove(m *FailoverMove) error {
 	switch m.State {
 	case FailoverMoveRunning, FailoverMoveDone, FailoverMoveStopped, FailoverMoveFault:
@@ -186,7 +186,7 @@ func (s *Store) PutFailoverMove(m *FailoverMove) error {
 	c := *m
 	c.Roles = slices.Clone(m.Roles)
 	s.fillLocked(&c)
-	if prev, ok := s.failoverMoves[c.Key()]; ok && prev.open() && prev.State != FailoverMoveRunning && c.State == FailoverMoveRunning {
+	if prev, ok := s.failoverMoves[c.Key()]; ok && prev.State != FailoverMoveRunning && c.State == FailoverMoveRunning {
 		return fmt.Errorf("failover move: the record is %s, and a running move does not replace it", prev.State)
 	}
 	if err := c.check(); err != nil {
