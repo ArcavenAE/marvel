@@ -111,6 +111,7 @@ func init() {
 		// bus.hubkey reads, sets and clears the approved hub fingerprint. It is
 		// admin only: the value decides which computer marvel reconnects to.
 		daemonrpc.MethodBusHubKey: {
+			Record: recordYes,
 			Handle: func(d *Daemon, p json.RawMessage, _ caller) daemonrpc.Response { return d.handleBusHubKey(p) },
 		},
 		daemonrpc.MethodBusLeafConnect: {
