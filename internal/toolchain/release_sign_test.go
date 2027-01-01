@@ -34,6 +34,14 @@ const signStubLog = `#!/bin/sh
 printf '%s %s\n' "$(basename "$0")" "$*" >> "$SCRATCH/calls"
 `
 
+// signStubXcrun logs like signStubLog. For "notarytool submit" asked for JSON
+// it also answers as the real tool does: exit 0 and one object with a status.
+const signStubXcrun = signStubLog + `case "$1 $2 $*" in
+"notarytool submit "*"--output-format json"*)
+	printf '{"id":"sub-123","status":"%s"}\n' "${NOTARY_STATUS:-Accepted}" ;;
+esac
+`
+
 // writeArchive writes a goreleaser-shaped archive: marvel, marvel-simulator,
 // LICENSE and README.md at the root.
 func writeArchive(t *testing.T, path string) {
@@ -76,8 +84,9 @@ func signStep(t *testing.T, job ciJob, name string) string {
 
 // runSignSteps runs the download, sign and upload steps in one scratch
 // directory, each as the runner's `bash -e` would, and returns each step's exit
-// error, the scratch directory and the tool calls recorded.
-func runSignSteps(t *testing.T, platforms []string) (errs map[string]error, scratch string) {
+// error, the scratch directory and the tool calls recorded. As on a runner, the
+// steps after a failed one do not run. extraEnv is added for every step.
+func runSignSteps(t *testing.T, platforms []string, extraEnv ...string) (errs map[string]error, scratch string) {
 	t.Helper()
 	jobs, err := ciJobs(filepath.Join("..", "..", ".github", "workflows", "release.yml"))
 	if err != nil {
@@ -106,7 +115,7 @@ func runSignSteps(t *testing.T, platforms []string) (errs map[string]error, scra
 	}
 	write(filepath.Join(stubs, "gh"), signStubGH)
 	write(filepath.Join(stubs, "codesign"), signStubLog)
-	write(filepath.Join(stubs, "xcrun"), signStubLog)
+	write(filepath.Join(stubs, "xcrun"), signStubXcrun)
 	// The packaging scripts make the file they are asked for.
 	write(filepath.Join(work, "scripts", "create-app.sh"), "#!/bin/sh\nmkdir -p \"$3/Marvel.app\"\n")
 	write(filepath.Join(work, "scripts", "create-dmg.sh"), "#!/bin/sh\n: > \"$3\"\n")
@@ -117,6 +126,7 @@ func runSignSteps(t *testing.T, platforms []string) (errs map[string]error, scra
 		"SCRATCH="+scratch, "FIXTURES="+fixtures, "VERSION=1.0.0", "TAG=v1.0.0", "GH_TOKEN=unused",
 		"APPLE_SIGNING_IDENTITY=id", "APPLE_INSTALLER_IDENTITY=id",
 		"APPLE_NOTARIZATION_APPLE_ID=id", "APPLE_NOTARIZATION_PASSWORD=pw", "APPLE_NOTARIZATION_TEAM_ID=team")
+	env = append(env, extraEnv...)
 	errs = map[string]error{}
 	for _, name := range []string{"Download release archives", "Sign, package, and notarize", "Upload signed artifacts to release"} {
 		cmd := exec.Command("/bin/bash", "-e", "-c", signStep(t, job, name))
@@ -130,6 +140,7 @@ func runSignSteps(t *testing.T, platforms []string) (errs map[string]error, scra
 				t.Fatalf("step %q did not run: %v", name, err)
 			}
 			t.Logf("step %q: %v\n%s", name, err, out)
+			break
 		}
 	}
 	return errs, scratch
@@ -159,6 +170,34 @@ func TestSignJobSignsAndUploadsEveryDarwinArchive(t *testing.T) {
 	want := []string{"marvel-amd64.dmg", "marvel-amd64.pkg", "marvel-arm64.dmg", "marvel-arm64.pkg", "marvel-darwin-amd64", "marvel-darwin-arm64"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("uploaded %v, want %v", got, want)
+	}
+}
+
+func TestSignJobUploadsNothingWhenNotarizationIsRefused(t *testing.T) {
+	t.Parallel()
+	errs, scratch := runSignSteps(t, []string{"darwin_arm64", "darwin_amd64"}, "NOTARY_STATUS=Invalid")
+	if errs["Sign, package, and notarize"] == nil {
+		t.Error("the sign step reported success on an Invalid answer")
+	}
+	calls, _ := os.ReadFile(filepath.Join(scratch, "calls"))
+	if !strings.Contains(string(calls), "notarytool submit") {
+		t.Errorf("nothing was submitted, so the refusal was not reached:\n%s", calls)
+	}
+	if strings.Contains(string(calls), "stapler") {
+		t.Errorf("stapled a refused artifact:\n%s", calls)
+	}
+	if _, err := os.Stat(filepath.Join(scratch, "uploaded")); err == nil {
+		t.Error("uploaded assets after a refused notarization")
+	}
+	// The runner skips the upload after a failed step only while it has no "if".
+	jobs, err := ciJobs(filepath.Join("..", "..", ".github", "workflows", "release.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range jobs["sign-release"].Steps {
+		if s.Name == "Upload signed artifacts to release" && s.If != "" {
+			t.Errorf("the upload step has if %q, so it may run after a failure", s.If)
+		}
 	}
 }
 
