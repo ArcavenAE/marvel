@@ -1062,3 +1062,37 @@ func TestAPaneNamedForItsLaunch(t *testing.T) {
 		}
 	})
 }
+
+// A live pane with no session mark, in a window named for a launch, is a seat
+// whose home is not known: no row may be left to say, so every home is kept.
+func TestAnUnmarkedLaunchPaneKeepsEveryHome(t *testing.T) {
+	for name, c := range map[string]struct {
+		window string
+		kept   bool
+	}{
+		"a launch id":          {"0123456789abcdef0123456789abcdef", true},
+		"control: shorter hex": {"cafe", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHalfStarted(t, "test-unknown-home-"+strconv.Itoa(len(c.window)))
+			key := h.row("worker-0", "")
+			if err := h.store.UpdateSession(key, func(s *api.Session) error { s.LaunchID = c.window; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			home := h.homeFor(key)
+			pane := h.pane(c.window, "")
+			h.tmux("set-option", "-p", "-u", "-t", pane, "@marvel_pane")
+			if err := h.mgr.DeleteAndReap(key); err != nil {
+				t.Fatal(err)
+			}
+			got := h.mgr.SweepHomes(true)
+			_, err := os.Stat(home)
+			if kept := err == nil; kept != c.kept {
+				t.Fatalf("home kept %v, want %v", kept, c.kept)
+			}
+			if notes := strings.Join(got.Notes, "\n"); c.kept && !strings.Contains(notes, pane) {
+				t.Errorf("the sweep notes %q do not name pane %s", notes, pane)
+			}
+		})
+	}
+}
