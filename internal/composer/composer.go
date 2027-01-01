@@ -112,7 +112,7 @@ var codexHazards = []*regexp.Regexp{
 	// The end of the option's command, which a narrow pane puts on its own line.
 	regexp.MustCompile(`CODEX_NON_INTERACTIVE=1\s+sh\b`),
 	// The installer's progress line.
-	regexp.MustCompile(menuLine + `Updating\s+Codex[ \t]*(?:$|\.\.\.|…|via\b)`),
+	regexp.MustCompile(menuLine + `Updating\s+Codex[ \t]*(?:$|\.\.\.|…|via\b|(?:to\s+)?v?\d)`),
 }
 
 // codexReader reads codex. It recognizes the one state research has measured as
