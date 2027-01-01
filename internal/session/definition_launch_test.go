@@ -112,7 +112,8 @@ func launchedLine(t *testing.T, mgr *Manager) (string, map[string]string, *api.S
 // checkEnded waits for the role's background check without asking to launch.
 func checkEnded(t *testing.T, mgr *Manager) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	// Longer than loadedStartLimit, so the check's own limit ends a slow one.
+	deadline := time.Now().Add(45 * time.Second)
 	for time.Now().Before(deadline) {
 		mgr.libraryMu.Lock()
 		c := mgr.libraryChecks["acme/squad/builder"]
