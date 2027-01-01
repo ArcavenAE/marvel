@@ -1407,6 +1407,7 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 			if sessKey, ok := recordedByPane[p.ID]; ok {
 				adopted++
 				m.recordPanePID(sessKey, p.PID)
+				m.noteAdoptedBootstrap(sessKey)
 				if rec, gerr := m.store.GetSession(sessKey); gerr == nil {
 					m.restoreSecretFilesFor(rec)
 				}
@@ -2786,9 +2787,11 @@ func (m *Manager) planLaunchBase(sess *api.Session, definition *runtime.Definiti
 	if hold := m.prepareSessionHome(lctx, adapter); hold != nil {
 		return launchPlan{homeRefusal: hold.why, homeRefusalKind: hold.kind}
 	}
-	if _, refused := runtime.Bootstrap(adapter, lctx, sess.WorkDir); refused != nil {
+	boot, refused := runtime.Bootstrap(adapter, lctx, sess.WorkDir)
+	if refused != nil {
 		return launchPlan{bootstrapRefusal: refused}
 	}
+	sess.Bootstrap = m.bootstrapRecord(boot)
 
 	// Ask before building: an adapter that never streams (or one asked
 	// for an interactive launch) should cost no filesystem work.
