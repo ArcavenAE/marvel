@@ -46,7 +46,7 @@ func TestTheRefusalNamesTheWaitBeforeClear(t *testing.T) {
 	if err == nil {
 		t.Fatal("setup: the move is not refused")
 	}
-	wait, clear := strings.Index(err.Error(), "wait until any shift"), strings.Index(err.Error(), "marvel failover clear")
+	wait, clear := strings.Index(err.Error(), "wait until the team's shift or seat replacement"), strings.Index(err.Error(), "marvel failover clear")
 	if wait < 0 || wait > clear {
 		t.Errorf("refusal = %q, want the wait before clear", err)
 	}

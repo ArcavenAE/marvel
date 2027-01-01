@@ -180,13 +180,13 @@ func TestAFaultDuringAShiftSaysToWaitForItFirst(t *testing.T) {
 	if m.State != api.FailoverMoveFault {
 		t.Fatalf("setup: move = %s, want a fault", m.State)
 	}
-	wait := strings.Index(m.Detail, "wait until the team's shift has ended")
+	wait := strings.Index(m.Detail, "wait until the team's shift or seat replacement has ended")
 	if wait < 0 || wait > strings.Index(m.Detail, "marvel failover clear") {
 		t.Errorf("detail = %q, want the wait named before clear", m.Detail)
 	}
 	for _, ev := range failoverEvents(x.d, events.KindFailoverFault) {
 		said := ev.Message
-		wait := strings.Index(said, "wait until the team's shift has ended")
+		wait := strings.Index(said, "wait until the team's shift or seat replacement has ended")
 		if wait < 0 || wait > strings.Index(said, "marvel failover clear") {
 			t.Errorf("event = %q, want the wait named before clear", said)
 		}

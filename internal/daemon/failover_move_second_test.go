@@ -48,7 +48,7 @@ func TestTheRefusalAfterAStopSaysWhatTheWayBackCosts(t *testing.T) {
 	if err == nil {
 		t.Fatal("setup: the move is not refused")
 	}
-	says(t, "refusal", err.Error(), "wait until any shift of the team has ended",
+	says(t, "refusal", err.Error(), "wait until the team's shift or seat replacement has ended",
 		"asks only the role's oldest live seat", "ends the others unasked", "save their work first",
 		"after the cooldown and, with the default limit of one move in a window, not before the recorded reset")
 }
@@ -66,7 +66,7 @@ func TestAStandingReplacementSaysToWaitToo(t *testing.T) {
 	if got := x.state(); got != api.FailoverMoveStopped {
 		t.Fatalf("setup: move = %s, want stopped", got)
 	}
-	says(t, "way back", theMove(t, x).Detail, "wait until the team's shift has ended")
+	says(t, "way back", theMove(t, x).Detail, "wait until the team's shift or seat replacement has ended")
 }
 
 // An apply that omits a policy disables it and keeps it, so clear still finds

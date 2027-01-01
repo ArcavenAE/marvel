@@ -16,7 +16,7 @@ import (
 // Added cases for failed writes and for a fault during a shift: what a wrong
 // fix could do and still pass failover_move_faults_test.go.
 
-const waitForShift = "wait until the team's shift has ended"
+const waitForShift = "wait until the team's shift or seat replacement has ended"
 
 // endShift ends the running shift as the controller would: the role's seats
 // are replaced by one on the login the store gives it, or on home when set.
