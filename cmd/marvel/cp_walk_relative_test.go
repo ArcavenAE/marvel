@@ -64,7 +64,7 @@ func TestCpWalkNamesARelativePathByTheWholePathWalked(t *testing.T) {
 	}
 }
 
-// K3: a file under a K1 directory is refused when it is named relatively, from
+// K4: a file under a K1 directory is refused when it is named relatively, from
 // inside the directory or through a ".." out of it, and the same name outside
 // one still goes. A scratch HOME holds a fake credentials directory.
 func TestCpPushOfARelativeSourceUnderAK1DirectoryPrintsNoDigest(t *testing.T) {
@@ -89,7 +89,7 @@ func TestCpPushOfARelativeSourceUnderAK1DirectoryPrintsNoDigest(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Chdir(c.cwd)
 			d := newCPDaemon(t, cpPutAnswers(cpSum(content), len(content)))
-			// A source under a K1 directory is refused (K3).
+			// A source under a K1 directory is refused (K4).
 			if !c.digest {
 				wantCpSourceRefused(t, d, content, c.local, "lab:copy.json")
 				return

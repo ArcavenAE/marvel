@@ -343,14 +343,14 @@ func TestCpK1PushThatTimesOutPrintsNoDigest(t *testing.T) {
 	}
 }
 
-// K3: a local K1 name is refused by the client, and its digest is not printed.
+// K4: a local K1 name is refused by the client, and its digest is not printed.
 func TestCpPushOfAK1LocalFilePrintsNoDigest(t *testing.T) {
 	content := []byte("a token\n")
 	d := newCPDaemon(t, cpPutAnswers(cpSum(content), len(content)))
 	wantCpSourceRefused(t, d, content, cpSource(t, "auth.json", content), "lab:notes.txt")
 }
 
-// K3: the client refuses before the dial, whatever the daemon would have done.
+// K4: the client refuses before the dial, whatever the daemon would have done.
 func TestCpPushOfAK1LocalFileThatFailsPrintsNoDigest(t *testing.T) {
 	content := []byte("a token\n")
 	for name, reply := range map[string]func(daemonrpc.Request) any{
@@ -392,7 +392,7 @@ func TestCpPullOfAK1NamePrintsNoDigest(t *testing.T) {
 	}
 }
 
-// K3: a push reads through a local link, so the file the link resolves to is
+// K4: a push reads through a local link, so the file the link resolves to is
 // judged too, and a link with an ordinary name to a K1 file is refused.
 func TestCpPushThroughALinkToAK1FilePrintsNoDigest(t *testing.T) {
 	content := []byte("a private key\n")
@@ -482,7 +482,7 @@ func TestCpDaemonErrorThatIsNotARefusalPrintsAnUnknownLine(t *testing.T) {
 	}
 }
 
-// K3: the link may be a chain, sit in a parent directory, or name its target
+// K4: the link may be a chain, sit in a parent directory, or name its target
 // relatively. The subtest names go into t.TempDir, so none is a K1 name.
 func TestCpPushThroughAnyShapeOfLinkToAK1FilePrintsNoDigest(t *testing.T) {
 	content := []byte("a private key\n")
@@ -511,7 +511,7 @@ func TestCpPushThroughAnyShapeOfLinkToAK1FilePrintsNoDigest(t *testing.T) {
 	}
 }
 
-// K3: --replace and the daemon's other answers change nothing for a link to a
+// K4: --replace and the daemon's other answers change nothing for a link to a
 // K1 file, which is refused before the dial.
 func TestCpPushThroughALinkPrintsNoDigestOnOtherOutcomes(t *testing.T) {
 	content := []byte("a private key\n")
@@ -575,7 +575,7 @@ func cpSymlink(t *testing.T, target, link string) {
 }
 
 // U3: a put reply with another digest still has a client line, and on a K1
-// remote name neither digest is printed. A K1 local name is refused (K3).
+// remote name neither digest is printed. A K1 local name is refused (K4).
 func TestCpPushWithAMismatchedReplyPrintsItsLine(t *testing.T) {
 	content := []byte("to the daemon\n")
 	other := cpSum([]byte("as written"))
