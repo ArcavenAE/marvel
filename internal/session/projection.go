@@ -206,7 +206,8 @@ func (m *Manager) reprojectContext(sess api.Session) (*runtime.LaunchContext, ru
 // finding-011 and aae-orc-g698.
 func (m *Manager) projectPolicy(lctx *runtime.LaunchContext, adapter runtime.Adapter) (runtime.ProjectionTarget, bool, bool, []string, error) {
 	feed := lctx.Session.Runtime.ContextFeed == api.ContextFeedStatusline
-	if m.ProjectionDir == "" || (lctx.Role.Policy == "" && !feed) {
+	backend := backendOverlayEnabled(lctx.Session.Runtime.Backend)
+	if m.ProjectionDir == "" || (lctx.Role.Policy == "" && !feed && !backend) {
 		return runtime.ProjectionTarget{}, false, false, nil, nil
 	}
 
@@ -242,7 +243,15 @@ func (m *Manager) projectPolicy(lctx *runtime.LaunchContext, adapter runtime.Ada
 			settings[k] = v
 		}
 	}
-	policyEmpty := len(settings) == 0
+	// A declared backend goes into the same file, because the harness keeps
+	// one --settings. It is merged here so a re-projection keeps it.
+	if backend {
+		if err := mergeBackendOverlay(settings, lctx.Session); err != nil {
+			return target, false, false, nil, err
+		}
+	}
+	// With a backend the file may not be dropped: the seat would run without it.
+	policyEmpty := len(settings) == 0 && !backend
 	var shadowed []string
 	if feed {
 		shadowed = injectStatuslineFeed(settings, adapter, lctx.Session.Key(), lctx.Role.Policy)
@@ -260,6 +269,34 @@ func (m *Manager) projectPolicy(lctx *runtime.LaunchContext, adapter runtime.Ada
 		return target, false, false, nil, err
 	}
 	return target, true, changed, shadowed, nil
+}
+
+// mergeBackendOverlay lays the session's backend overlay over settings. The
+// overlay wins wherever both set a value, the env block key by key, so a
+// policy cannot move a seat off the backend its role declares.
+func mergeBackendOverlay(settings map[string]any, sess *api.Session) error {
+	overlay, err := api.BuildBackendOverlay(backendOverlayFor(sess))
+	if err != nil {
+		return err
+	}
+	env := map[string]any{}
+	if have, ok := settings["env"].(map[string]any); ok {
+		for k, v := range have {
+			env[k] = v
+		}
+	}
+	for k, v := range overlay {
+		if k != "env" {
+			settings[k] = v
+		}
+	}
+	if add, ok := overlay["env"].(map[string]string); ok {
+		for k, v := range add {
+			env[k] = v
+		}
+	}
+	settings["env"] = env
+	return nil
 }
 
 // shellQuote wraps s for a POSIX shell. The statusline value is handed to

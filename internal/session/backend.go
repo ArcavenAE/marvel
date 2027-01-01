@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/runtime"
 )
 
 // The Layer A interim attach (design-backend-swaps.md, BT3): marvel writes a
@@ -97,6 +98,10 @@ func (m *Manager) applyBackendOverlay(sess *api.Session, plan *launchPlan) (map[
 			return nil, &privateDirError{dir: m.BackendOverlayDir, why: why}
 		}
 	}
+	passed, err := m.passedSettings(sess, plan.command)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := writeProjectionFile(path, settings); err != nil {
 		return nil, fmt.Errorf("write backend overlay %s: %w", path, err)
 	}
@@ -109,6 +114,10 @@ func (m *Manager) applyBackendOverlay(sess *api.Session, plan *launchPlan) (map[
 	// launched with is the one to remove and the one to classify, even if
 	// BackendOverlayDir has moved since (design R5).
 	sess.BackendOverlayPath = path
+	if passed != "" {
+		// The file the harness was given is the one to verify against.
+		sess.BackendOverlayPath = passed
+	}
 
 	// Return the env block the harness will actually see through --settings, so
 	// the caller classifies the effective backend, not the pane env alone.
@@ -116,6 +125,28 @@ func (m *Manager) applyBackendOverlay(sess *api.Session, plan *launchPlan) (map[
 		return raw, nil
 	}
 	return nil, nil
+}
+
+// passedSettings returns the settings file command hands the harness, which
+// carries the backend (projectPolicy). It refuses a launch that would start
+// without it: an adapter with no settings surface, a command that lacks the
+// file, or a role that passes a --settings of its own, since the harness keeps
+// one. A plan with no command starts nothing and returns "".
+func (m *Manager) passedSettings(sess *api.Session, command string) (string, error) {
+	if command == "" {
+		return "", nil
+	}
+	own := append(strings.Fields(sess.Runtime.Command), sess.Runtime.Args...)
+	for _, word := range own {
+		if strings.Contains(word, "--settings") {
+			return "", fmt.Errorf("backend %s: the role passes its own --settings, and the harness keeps one; remove it or drop the backend", sess.Runtime.Backend)
+		}
+	}
+	target := m.adapters.Resolve(sess.Runtime.Name).ProjectionFor(&runtime.LaunchContext{Session: sess}, m.ProjectionDir)
+	if !target.Supported || !strings.Contains(command, shellQuote("--settings")+" "+shellQuote(target.Path)) {
+		return "", fmt.Errorf("backend %s: the %s launch cannot be handed the settings file that selects it", sess.Runtime.Backend, sess.Runtime.Name)
+	}
+	return target.Path, nil
 }
 
 // backendExtraEnv is the role's declared env minus the reserved settings-pointer
@@ -198,6 +229,13 @@ func (m *Manager) VerifyBackend(sess api.Session) api.BackendVerification {
 		}
 	}
 	v := api.VerifyBackend(in)
+	// A seat recorded with the overlay file, not a projected settings file, was
+	// started without --settings (before marvel passed the backend that way).
+	if m.ProjectionDir != "" && api.BackendOverlayWarranted(in.Intended) &&
+		sess.BackendOverlayPath != "" && !strings.HasSuffix(sess.BackendOverlayPath, ".settings.json") {
+		v.Problems = append(v.Problems, "the harness was not passed the file that selects this backend; restart the seat")
+		v.OK = false
+	}
 	if readErr != nil {
 		// An unreadable overlay is not a pass. The file is what the harness
 		// launched with, so being unable to read it means the verdict cannot
@@ -235,14 +273,18 @@ func readBackendOverlay(path string) (map[string]any, error) {
 func (m *Manager) sweepBackendOverlay(sess api.Session) {
 	// A definition launch's files go where the overlay goes.
 	m.sweepLaunchFiles(sess.Key())
-	path := sess.BackendOverlayPath
-	if path == "" {
-		if m.BackendOverlayDir == "" {
-			return
-		}
-		path = m.backendOverlayPath(sess.Key())
+	paths := []string{sess.BackendOverlayPath}
+	// The overlay itself, when the record names the projected file it was
+	// merged into or nothing at all.
+	if m.BackendOverlayDir != "" && (sess.BackendOverlayPath == "" || strings.HasSuffix(sess.BackendOverlayPath, ".settings.json")) {
+		paths = append(paths, m.backendOverlayPath(sess.Key()))
 	}
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		log.Printf("warning: sweep backend overlay %s: %v", path, err)
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			log.Printf("warning: sweep backend overlay %s: %v", path, err)
+		}
 	}
 }
