@@ -32,6 +32,8 @@ type ledgerCase struct {
 	changelog string
 	// bugs and typeBugs are the open issue numbers under each label.
 	bugs, typeBugs []int
+	// closed are the issue numbers gh reports as closed.
+	closed []int
 	// gh replaces the stub's body when set.
 	gh string
 	// tag replaces ledgerTag when set; extraTag is a second tag on the same
@@ -55,7 +57,8 @@ func goodLedger() ledgerCase {
 	}
 }
 
-const goodChangelog = "# Changelog\n\n## v0.1.0-rc.1\n\n- #92 fixed\n- #317 holds\n- #371 rescoped\n- #372 known gap\n"
+const goodChangelog = "# Changelog\n\n## v0.1.0-rc.1\n\n- #92 fixed\n- #317 holds\n- #371 rescoped\n- #372 known gap\n" +
+	"\n### Known reading gaps\n\n- #953: a seat with no bus connection reads healthy\n- #813: rows read running while the daemon refuses verbs\n"
 
 // runLedgerCheck builds a repository holding the ledger and changelog, tags it,
 // moves the checkout on past the tag, and runs the script there. It returns the
@@ -132,7 +135,11 @@ func runLedgerCheck(t *testing.T, c ledgerCase) (int, string) {
 	// than --limit, which is 30 when not given.
 	body := c.gh
 	if body == "" {
-		body = `[[ "$1 $2" == "issue list" && "$* " == *"--state open "* ]] || exit 3
+		body = `if [[ "$1 $2" == "issue view" && "$* " == *"--json state "* ]]; then
+	case " ` + list(c.closed) + `" in *" $3 "*) echo CLOSED ;; *) echo OPEN ;; esac
+	exit 0
+fi
+[[ "$1 $2" == "issue list" && "$* " == *"--state open "* ]] || exit 3
 case "$* " in
 *"--label type.bug "*) all="` + list(c.typeBugs) + `" ;;
 *"--label bug "*) all="` + list(c.bugs) + `" ;;
@@ -379,4 +386,64 @@ func TestReleaseLedgerWorkflowRunsTheCheckOnATag(t *testing.T) {
 	}
 	same("checkouts with full history", fullHistory, 1)
 	same("steps that run the check", checks, 1)
+}
+
+// The tag's section names the known reading gaps, and each one it names is
+// still open: a closed one would tell a reader of the release about a fault
+// that is gone.
+func TestReleaseLedgerNeedsOpenKnownReadingGaps(t *testing.T) {
+	t.Parallel()
+	const heading = "\n### Known reading gaps\n"
+	without, _, _ := strings.Cut(goodChangelog, heading)
+	for name, tc := range map[string]struct {
+		changelog string
+		closed    []int
+		want      []string
+	}{
+		"no gaps heading": {changelog: without, want: []string{"no Known reading gaps"}},
+		"a heading with nothing under it": {
+			changelog: without + heading, want: []string{"no Known reading gaps"},
+		},
+		// Gaps listed in an older release's section do not count for this tag.
+		"the gaps are in another section": {
+			changelog: without + "\n## v0.0.1\n" + heading + "\n- #953\n", want: []string{"no Known reading gaps"},
+		},
+		"a closed issue":        {closed: []int{813}, want: []string{"#813", "is not open"}},
+		"the first one is open": {closed: []int{953}, want: []string{"#953", "is not open"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c := goodLedger()
+			c.changelog, c.closed = tc.changelog, tc.closed
+			expectRefusal(t, c, tc.want...)
+		})
+	}
+}
+
+// A release with no gap to name says so in one line.
+func TestReleaseLedgerAcceptsNoReadingGaps(t *testing.T) {
+	t.Parallel()
+	c := goodLedger()
+	without, _, _ := strings.Cut(goodChangelog, "\n### Known reading gaps\n")
+	c.changelog = without + "\n### Known reading gaps\n\nNone.\n"
+	if code, out := runLedgerCheck(t, c); code != 0 {
+		t.Errorf("exit = %d, want 0\n%s", code, out)
+	}
+}
+
+// A HEALTH cell is read as more than it says, so the README says what it means.
+func TestReadmeSaysHealthMeansLiveness(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(raw), "\n## Healthchecks\n")
+	if !ok {
+		t.Fatal("README.md has no Healthchecks section")
+	}
+	section, _, _ := strings.Cut(rest, "\n## ")
+	if !strings.Contains(section, "HEALTH means liveness") {
+		t.Error("the Healthchecks section of README.md does not say that HEALTH means liveness")
+	}
 }
