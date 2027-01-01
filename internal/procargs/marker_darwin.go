@@ -14,3 +14,12 @@ func ReadMarker(pid int) (Marker, error) {
 	}
 	return ParseProcargs2Marker(b)
 }
+
+// ReadMarkerStrict is ReadMarker that refuses an empty environment.
+func ReadMarkerStrict(pid int) (Marker, error) {
+	b, err := unix.SysctlRaw("kern.procargs2", pid)
+	if err != nil {
+		return Marker{}, err
+	}
+	return ParseProcargs2MarkerStrict(b)
+}

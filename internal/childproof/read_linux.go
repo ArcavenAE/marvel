@@ -30,7 +30,7 @@ func readIdentity(pid int) (Identity, error) {
 	if err != nil {
 		return Identity{}, err
 	}
-	start := fmt.Sprintf("linux:%s:%d", strings.TrimSpace(string(boot)), ticks)
+	start := LinuxStart(string(boot), ticks)
 	exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid))
 	if err != nil {
 		return Identity{Start: start}, err
