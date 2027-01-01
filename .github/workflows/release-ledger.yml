@@ -1,0 +1,47 @@
+# Release Ledger
+# Triggers: a v* tag, and by hand with a tag.
+# Checks the tag's bug ledger, CHANGELOG.md section and fixed commits
+# (scripts/check-release-ledger.sh). It reports on the tag. It does not hold
+# back the release, which release.yml publishes on the same push.
+name: Release Ledger
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The v* tag to check"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release-ledger:
+    name: Release ledger
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The tag, and the history its commits are looked up in.
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the bug ledger, changelog and fixed commits of the tag
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          scripts/check-release-ledger.sh "$TAG"
