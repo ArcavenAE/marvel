@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Every workflow step that submits to Apple's notary service must pass only on a
+# zero exit and an answer that is one JSON object whose status is exactly
+# "Accepted". Each such step's own script is run here with stand-ins for the
+# signing tools. No credential is used and nothing leaves the machine.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+command -v yq >/dev/null || { echo "yq is required" >&2; exit 2; }
+command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
+
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+mkdir -p "$scratch/bin"
+
+printf '#!/usr/bin/env bash\nexit 0\n' > "$scratch/bin/ditto"
+cp "$scratch/bin/ditto" "$scratch/bin/codesign"
+cat > "$scratch/bin/xcrun" <<'STUB'
+#!/usr/bin/env bash
+if [[ "$1" == stapler ]]; then echo stapled >> "$STAPLED"; exit 0; fi
+[[ " $* " == *" --output-format json "* ]] || exit 64
+printf %s "$STUB_OUT"
+printf %s stderr-marker >&2
+exit "$STUB_RC"
+STUB
+chmod +x "$scratch/bin/"*
+
+fails=0
+check() { # check <label> <got> <want>
+  if [[ "$2" == "$3" ]]; then echo "ok: $1"; else echo "FAIL: $1 (got $2, want $3)"; fails=$((fails + 1)); fi
+}
+
+answer() { printf '{"id":"sub-123","status":"%s"}' "$1"; }
+
+# run <step script> <xcrun stdout> <xcrun rc>: prints "<rc> <output>"
+run() {
+  local work out rc=0
+  work="$(mktemp -d "$scratch/work.XXXXXX")"
+  mkdir -p "$work/scripts" "$work/tool_1_darwin_arm64" "$work/marvel_1_darwin_arm64"
+  : > "$work/marvel_1_darwin_arm64/marvel"
+  : > "$work/marvel-arm64.pkg"
+  : > "$work/marvel-arm64.dmg"
+  local s
+  for s in create-app create-dmg create-pkg; do
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$work/scripts/$s.sh"
+  done
+  : > "$scratch/stapled"
+  out="$(cd "$work" && env -i PATH="$scratch/bin:$PATH" STAPLED="$scratch/stapled" \
+    STUB_OUT="$2" STUB_RC="$3" VERSION=0.0.0 \
+    APPLE_SIGNING_IDENTITY=cred-identity APPLE_INSTALLER_IDENTITY=cred-installer \
+    APPLE_NOTARIZATION_APPLE_ID=cred-apple-id APPLE_NOTARIZATION_PASSWORD=cred-password \
+    APPLE_NOTARIZATION_TEAM_ID=cred-team \
+    bash --noprofile --norc -e -c "$1" 2>&1)" || rc=$?
+  printf '%s %s' "$rc" "$out"
+}
+
+check_step() { # check_step <label> <step script>
+  local where="$1" script="$2" got ok_answer
+  ok_answer="$(answer Accepted)"
+  got="$(run "$script" "$ok_answer" 0)"
+  check "$where: Accepted passes" "${got%% *}" 0
+  check "$where: Accepted prints the submission id" "$([[ "$got" == *sub-123* ]] && echo 1 || echo 0)" 1
+  check "$where: no credential or diagnostic is printed" \
+    "$([[ "$got" == *cred-* || "$got" == *stderr-marker* ]] && echo 1 || echo 0)" 0
+
+  refuses() { # refuses <case> <stdout> <rc>
+    local got; got="$(run "$script" "$2" "$3")"
+    check "$where: $1 fails with an error" \
+      "$([[ "${got%% *}" != 0 && "$got" == *"::error"* ]] && echo 1 || echo 0)" 1
+    check "$where: $1 staples nothing and prints no answer text" \
+      "$([[ -s "$scratch/stapled" || "$got" == *cred-* || "$got" == *marker* || "$got" == *Invalid* ]] && echo 1 || echo 0)" 0
+  }
+  refuses "Invalid" "$(answer Invalid)" 0
+  refuses "Rejected" "$(answer Rejected)" 0
+  refuses "In Progress" "$(answer 'In Progress')" 0
+  refuses "another status" '{"id":"sub-123","status":"status-marker"}' 0
+  refuses "empty output" "" 0
+  refuses "broken output" '{"id":"sub-123","status":"Accep' 0
+  refuses "a second document" "$ok_answer {}" 0
+  refuses "trailing garbage" "$ok_answer garbage" 0
+  refuses "a status with a newline" '{"id":"sub-123","status":"Accepted\n"}' 0
+  refuses "a nested status only" '{"id":"sub-123","x":{"status":"Accepted"}}' 0
+  refuses "an array" "[$ok_answer]" 0
+  refuses "a nonzero exit with Accepted" "$ok_answer" 1
+  refuses "a nonzero exit with no output" "" 69
+
+  got="$(run "$script" "$(answer Invalid)" 0)"
+  check "$where: a refusal prints a well formed submission id" "$([[ "$got" == *sub-123* ]] && echo 1 || echo 0)" 1
+  got="$(run "$script" '{"id":"bad id marker","status":"Invalid"}' 0)"
+  check "$where: a refusal does not print an unexpected id" "$([[ "$got" == *marker* ]] && echo 1 || echo 0)" 0
+}
+
+steps=0
+for wf in "$root"/.github/workflows/*.yml; do
+  while IFS= read -r job; do
+    [[ -n "$job" ]] || continue
+    count="$(yq -r ".jobs.\"$job\".steps // [] | length" "$wf")"
+    for ((i = 0; i < count; i++)); do
+      script="$(yq -r ".jobs.\"$job\".steps[$i].run // \"\"" "$wf")"
+      [[ "$script" == *"notarytool submit"* ]] || continue
+      steps=$((steps + 1))
+      check_step "$(basename "$wf") $job" "$script"
+    done
+  done < <(yq -r '.jobs | keys | .[]' "$wf")
+done
+
+check "every notarizing step was found" "$steps" "${EXPECTED_STEPS:-2}"
+
+[[ "$fails" -eq 0 ]] || { echo "$fails check(s) failed" >&2; exit 1; }
+echo "all notarize checks passed"
