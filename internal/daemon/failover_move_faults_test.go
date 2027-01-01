@@ -173,7 +173,7 @@ func TestAFaultDuringAShiftSaysToWaitForItFirst(t *testing.T) {
 	if tm.Shift.Phase == api.ShiftNone {
 		t.Fatalf("setup: no shift running, calls %v", l.calls)
 	}
-	x.r = &failoverRunner{store: x.d.store, teams: l, events: x.d.events, on: true}
+	x.r = &failoverRunner{store: x.d.store, teams: l, events: x.d.events, on: true, dir: t.TempDir()}
 	x.run(1)
 
 	m := theMove(t, x)

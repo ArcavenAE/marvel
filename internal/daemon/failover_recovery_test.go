@@ -20,7 +20,7 @@ func TestAfterClearAndShiftAStoppedMoveCanBeMadeAgain(t *testing.T) {
 		f.seat(role, role+"-g1-0", "/logins/a")
 	}
 	f.now = foT0
-	r := &failoverRunner{store: d.store, teams: f, events: d.events, on: true}
+	r := &failoverRunner{store: d.store, teams: f, events: d.events, on: true, dir: t.TempDir()}
 
 	over(t, d, foT0)
 	r.tick(d.failoverProposals(), foT0)

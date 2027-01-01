@@ -249,7 +249,7 @@ func (r *failoverRunner) wayBack(m *api.FailoverMove, fault bool) string {
 	if r.shiftRuns(m) {
 		run = shiftFirst + ", then run"
 	}
-	return fmt.Sprintf("; to go back, %s marvel failover clear %s/%s, then these one at a time, each after the last has finished: %s", run, m.Workspace, m.Policy, strings.Join(shifts, ", "))
+	return fmt.Sprintf("; to go back, %s marvel failover clear %s/%s, then these one at a time, each after the last has finished: %s; %s", run, m.Workspace, m.Policy, strings.Join(shifts, ", "), api.ManualShiftCost)
 }
 
 // shiftFirst comes before clear while a shift runs: its later seats would
@@ -258,7 +258,11 @@ const shiftFirst = "wait until the team's shift has ended"
 
 func (r *failoverRunner) shiftRuns(m *api.FailoverMove) bool {
 	tm, err := r.store.GetTeam(m.Workspace + "/" + m.Team)
-	return err == nil && tm.Shift.Phase != api.ShiftNone
+	if err != nil {
+		return false
+	}
+	_, standing := team.ReplacementRefusal(&tm)
+	return standing || tm.Shift.Phase != api.ShiftNone
 }
 
 // offFrom is why a live seat of the scope is not shown to be on from, or "".
@@ -338,7 +342,7 @@ func (r *failoverRunner) step(m *api.FailoverMove, now time.Time) {
 func (r *failoverRunner) next(m *api.FailoverMove, key string, now time.Time) {
 	i := slices.IndexFunc(m.Roles, func(name string) bool { return !slices.Contains(m.Moved, name) })
 	if i < 0 {
-		m.State = api.FailoverMoveDone
+		m.State, m.EndedAt = api.FailoverMoveDone, now
 		if r.save(m) {
 			r.after(m)
 			r.emit(events.KindFailoverCompleted, *m, "", fmt.Sprintf("moved %s from %s to %s", strings.Join(m.Moved, ", "), m.From, m.To))
@@ -346,7 +350,7 @@ func (r *failoverRunner) next(m *api.FailoverMove, key string, now time.Time) {
 		return
 	}
 	if why := r.stopReason(m); why != "" {
-		m.State, m.Detail = api.FailoverMoveStopped, why+"; "+m.Placed()+r.wayBack(m, false)
+		m.State, m.EndedAt, m.Detail = api.FailoverMoveStopped, now, why+"; "+m.Placed()+r.wayBack(m, false)
 		if r.save(m) {
 			r.after(m)
 			r.emit(events.KindFailoverStopped, *m, "", "stopped: "+m.Detail+r.recordNote(m))
@@ -557,7 +561,7 @@ func (r *failoverRunner) fail(m *api.FailoverMove, why string) {
 	if len(roles) == 0 {
 		roles = m.Roles
 	}
-	m.State, m.Failing, m.Detail = api.FailoverMoveFault, "", why+"; "+m.Placed()+r.wayBack(m, true)
+	m.State, m.EndedAt, m.Failing, m.Detail = api.FailoverMoveFault, time.Now().UTC(), "", why+"; "+m.Placed()+r.wayBack(m, true)
 	if r.save(m) {
 		delete(r.ending, m.Key())
 		r.after(m)

@@ -376,7 +376,7 @@ func TestARestartDropsWhatTheLastDaemonAsked(t *testing.T) {
 				t.Fatalf("calls = %v, want builder asked", g.calls)
 			}
 			g.calls, g.dropErr = nil, errors.New("store write")
-			x.r = &failoverRunner{store: x.d.store, teams: g, events: x.d.events, on: on}
+			x.r = &failoverRunner{store: x.d.store, teams: g, events: x.d.events, on: on, dir: t.TempDir()}
 			x.run(2)
 			if x.state() != api.FailoverMoveRunning || len(g.calls) == 0 {
 				t.Fatalf("state = %s, calls = %v, want running while the drop fails", x.state(), g.calls)

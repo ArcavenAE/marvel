@@ -431,8 +431,8 @@ func (s *Store) stoppedAdviceLocked(p Failover, err error) error {
 	for i, role := range back {
 		shifts[i] = fmt.Sprintf("marvel shift %s/%s --role %s", p.Workspace, last.Team, role)
 	}
-	return fmt.Errorf("%w; a move stopped after %s: run marvel failover clear %s, then these one at a time, each after the last has finished: %s; that puts the whole team back on its first login, and marvel can propose the move again",
-		err, strings.Join(last.Moved, ", "), p.Key(), strings.Join(shifts, ", "))
+	return fmt.Errorf("%w; a move stopped after %s: wait until any shift of the team has ended, run marvel failover clear %s, then these one at a time, each after the last has finished: %s; %s. That puts the whole team back on its first login, and marvel can propose the move again after the cooldown and, with the default limit of one move in a window, not before the recorded reset",
+		err, strings.Join(last.Moved, ", "), p.Key(), strings.Join(shifts, ", "), ManualShiftCost)
 }
 
 func (s *Store) refusalLocked(p Failover, from, to string) error {
@@ -499,6 +499,29 @@ func (s *Store) refusalLocked(p Failover, from, to string) error {
 	var override *FailoverOverride
 	if o, ok := s.failoverOverrides[p.Key()]; ok {
 		override = o
+	}
+	// A role the standing override holds and this move does not cover would be
+	// listed as waiting, and taken to this move's from, which may be spent. A
+	// waiting role is judged against the scope handed in, a moved one against
+	// the stored scope, which an edit has to narrow to leave it behind.
+	if override != nil && override.Team == p.Team && len(stored.Accounts) > 0 {
+		for _, name := range append(slices.Clone(override.Roles), override.Pending...) {
+			scope := roles
+			if slices.Contains(override.Roles, name) {
+				// A stored policy that names no role covers the whole team.
+				if len(stored.Roles) == 0 {
+					continue
+				}
+				scope = stored.Roles
+			}
+			on := override.accountOf(name)
+			if on == "" {
+				on = stored.Accounts[0]
+			}
+			if on != from && !slices.Contains(scope, name) {
+				return refuse(fmt.Errorf("role %s is on %s outside this scope; run marvel failover clear %s first", name, on, p.Key()))
+			}
+		}
 	}
 	for _, name := range roles {
 		if len(stored.Roles) > 0 && !slices.Contains(stored.Roles, name) {
@@ -645,3 +668,6 @@ func (m *FailoverMove) Placed() string {
 	}
 	return out
 }
+
+// ManualShiftCost is what a way back by marvel shift does that a move does not.
+const ManualShiftCost = "a manual shift asks only the role's oldest live seat for its handoff and ends the others unasked, so save their work first"

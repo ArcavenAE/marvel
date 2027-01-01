@@ -112,7 +112,7 @@ func newRunFixture(t *testing.T) *runFixture {
 		f.seat(role, role+"-g1-0", "/logins/a")
 	}
 	f.now = now
-	return &runFixture{r: &failoverRunner{store: d.store, teams: f, events: d.events, on: true}, f: f, p: p, now: now, d: d}
+	return &runFixture{r: &failoverRunner{store: d.store, teams: f, events: d.events, on: true, dir: t.TempDir()}, f: f, p: p, now: now, d: d}
 }
 
 // run ticks the runner, a few seconds apart, with the policy proposing.
@@ -260,7 +260,7 @@ func TestARunningMoveAtStartBecomesAFault(t *testing.T) {
 		}
 	}
 	x.f.calls = nil
-	x.r = &failoverRunner{store: x.d.store, teams: x.f, events: x.d.events, on: true}
+	x.r = &failoverRunner{store: x.d.store, teams: x.f, events: x.d.events, on: true, dir: t.TempDir()}
 	x.run(3)
 	if x.state() != api.FailoverMoveFault {
 		t.Errorf("state = %s, want fault", x.state())

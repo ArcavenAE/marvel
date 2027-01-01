@@ -50,6 +50,15 @@ func printFailovers(data json.RawMessage) error {
 		if p.Move == nil {
 			continue
 		}
+		// Once cleared, where the move left the roles and the way back are old.
+		if p.MoveCleared {
+			ended := ""
+			if !p.Move.EndedAt.IsZero() {
+				ended = ", ended " + p.Move.EndedAt.UTC().Format(time.RFC3339)
+			}
+			_, _ = fmt.Fprintf(w, "%s: last move %s%s\n", tally.key(p.Name), tally.draw(p.Move.State), ended)
+			continue
+		}
 		// A stopped or faulted move's detail already says where each role is.
 		said := p.Move.Detail
 		if said == "" {

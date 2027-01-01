@@ -296,6 +296,10 @@ func (s *Store) ListFailoverViews() []FailoverView {
 				v.Move = &c
 			}
 		}
+		if m := v.Move; m != nil && (m.State == FailoverMoveDone || m.State == FailoverMoveStopped) {
+			_, stands := s.failoverOverrides[FailoverOverride{Workspace: f.Workspace, Policy: f.Name}.Key()]
+			v.MoveCleared = !stands
+		}
 		if h, ok := s.failoverHolds[FailoverHold{Kind: FailoverHoldPolicy, Workspace: f.Workspace, Name: f.Name}.Key()]; ok {
 			c := *h
 			v.Hold = &c

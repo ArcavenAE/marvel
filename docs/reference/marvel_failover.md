@@ -21,7 +21,9 @@ clear <workspace/name>   remove the policy's account override record and end its
                          oldest live seat of the role for its handoff and ends
                          the others unasked, so save their work first. Then
                          release or enable the policy if it is held or disabled,
-                         and marvel can propose the move again
+                         and marvel can propose the move again after the cooldown
+                         and, with the default limit of one move in a window, not
+                         before the recorded reset
 
 hold and release are local only, and an apply never clears a hold.
 

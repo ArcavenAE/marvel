@@ -72,7 +72,7 @@ func (r *failoverRunner) seats(m *api.FailoverMove) []moveSeat {
 func (r *failoverRunner) writeRecord(m *api.FailoverMove, kind string, reading *moveReading) error {
 	path := r.recordPath(m, kind)
 	if path == "" {
-		return nil
+		return errors.New("the daemon has no record directory")
 	}
 	data, err := json.MarshalIndent(moveRecord{Move: *m, Reading: reading, Seats: r.seats(m)}, "", "  ")
 	if err != nil {
