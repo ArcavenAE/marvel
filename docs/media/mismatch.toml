@@ -8,8 +8,8 @@ name = "desk"
   [[team.role]]
   name = "helper"
   replicas = 1
-  backend = "default"
-  env = { CLAUDE_CODE_USE_BEDROCK = "1" }
   [team.role.runtime]
   image = "claude"
   command = "claude"
+  backend = "default"
+  env = { CLAUDE_CODE_USE_BEDROCK = "1" }

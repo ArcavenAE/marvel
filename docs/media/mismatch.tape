@@ -33,7 +33,7 @@ Wait+Screen@2m /\A\$\n*\z/
 Sleep 500ms
 Show
 
-Type "marvel get sessions --columns name,state,health,llm" Enter
+Type "marvel get sessions --columns name,state,health,backend" Enter
 Sleep 4s
 Type "marvel backend verify" Enter
 Sleep 6s
