@@ -780,3 +780,14 @@ func TestRelaunchWithANewIdKeepsTheLowerBound(t *testing.T) {
 	r.u.Once()
 	r.want(107, true)
 }
+
+// A file of exactly one read is still counted whole.
+func TestLaunchedSeatWithExactlyOneReadIsExact(t *testing.T) {
+	r := newUsageRig(t)
+	r.launched(time.Minute)
+	first := msg("m1", 1000) + "\n"
+	const head, tail = `{"type":"user","text":"`, `"}` + "\n"
+	r.append(first + head + strings.Repeat("x", usageReadCap-len(first)-len(head)-len(tail)) + tail)
+	r.u.Once()
+	r.want(1000, false)
+}

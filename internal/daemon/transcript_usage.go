@@ -20,8 +20,11 @@ import (
 //     marvel assigned and the seat's config dir, so nothing comes from the seat;
 //   - usage counts once per message id, at the largest figure seen for it, and
 //     only the growth is added, so a total is never recomputed from records;
-//   - the first sight of a file with history starts at its end and marks the sum
-//     partial; a shrunk file or a changed inode resets the offset, never the
+//   - a seat this daemon launched (its record was created after the daemon
+//     started) has only its own replies in its file, so it is read from byte 0
+//     and the sum is exact;
+//   - for any other seat, the first sight of a file with history starts at its
+//     end and marks the sum partial; a shrunk file or a changed inode resets the offset, never the
 //     total, and marks it partial; a daemon restart keeps the stored sum and
 //     marks it partial, because the per-id figures lived in memory;
 //   - the main transcript only: subagent transcripts are not counted;
@@ -100,7 +103,7 @@ func accountantOwned(s api.Session) bool {
 }
 
 func newTxUsage(store *api.Store, client func(string) (bool, error)) *txUsage {
-	u := &txUsage{store: store, client: client, tailRead: readUsageTail, now: time.Now, seats: map[string]*usageTail{}}
+	u := &txUsage{store: store, client: client, tailRead: readUsageTail, now: time.Now, since: time.Now().UTC(), seats: map[string]*usageTail{}}
 	u.write = store.UpdateSessionSpend
 	return u
 }
@@ -200,7 +203,7 @@ func (u *txUsage) visit(key string, s api.Session) {
 			// when the file only appeared after the first pass.
 			t.seeded = false
 			u.seed(t, path, ino, fi.Size())
-		} else if first && fi.Size() > 0 {
+		} else if first && fi.Size() > 0 && !u.fromStart(s, fi.Size()) {
 			// History already there at first sight: start at its end, so the
 			// sum is a lower bound.
 			t.offset, t.partial = fi.Size(), true
@@ -236,6 +239,17 @@ func (u *txUsage) visit(key string, s api.Session) {
 		t.count(line, true)
 	}
 	u.publish(key, t)
+}
+
+// fromStart reports whether a file with content at first sight may be counted
+// whole. Marvel records a harness session id only when it mints one (a launch
+// whose args resume or name a session records none, and is not read), so a
+// record created after the daemon started names a transcript that began with
+// this launch. An older record may have run, or been adopted, before this
+// daemon did. A file longer than one read is left as a lower bound, because a
+// sum published part way through it would read as exact.
+func (u *txUsage) fromStart(s api.Session, size int64) bool {
+	return s.CreatedAt.After(u.since) && size <= usageReadCap
 }
 
 // newTail starts the memory of a seat. A stored sum from before a restart is
@@ -347,7 +361,9 @@ func (u *txUsage) publish(key string, t *usageTail) {
 
 // newTxUsageReader builds the reader this daemon runs.
 func (d *Daemon) newTxUsageReader() *txUsage {
-	return newTxUsage(d.store, d.workspaceIsClient)
+	u := newTxUsage(d.store, d.workspaceIsClient)
+	u.since = d.startedAt
+	return u
 }
 
 // startTxUsage runs the transcript usage reader beside the watchdog. It reads
