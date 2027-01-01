@@ -316,3 +316,28 @@ func TestAReapLeavesAPendingRowWithNoPane(t *testing.T) {
 		t.Errorf("row %+v (%v), want it still pending with no pane", got.State, err)
 	}
 }
+
+// A held row has a way out: the report names the row, the pane and the command
+// that removes it, and the next start then settles the row.
+func TestAHeldRowSettlesOnceThePersonRemovesItsPane(t *testing.T) {
+	h := newHalfStarted(t, "test-way-out")
+	key := h.row("worker-0", "")
+	pane := h.pane("worker-0", "")
+	h.restart()
+	h.held(key)
+	var said []string
+	for _, ev := range h.ring.Snapshot(events.Filter{}, 0) {
+		if ev.Session == key && ev.Severity == events.SeverityWarning {
+			said = append(said, ev.Message)
+		}
+	}
+	all := strings.Join(said, "\n")
+	for _, want := range []string{key, "kill-pane -t " + pane} {
+		if !strings.Contains(all, want) {
+			t.Errorf("the report %q does not name %q", all, want)
+		}
+	}
+	h.tmux("kill-pane", "-t", pane)
+	h.restart()
+	h.removed(key)
+}
