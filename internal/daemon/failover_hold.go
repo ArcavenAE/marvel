@@ -149,7 +149,11 @@ func (d *Daemon) handleFailoverClear(params json.RawMessage) daemonrpc.Response 
 	}
 	ended, err := d.store.EndFailoverFault(ws, name)
 	if err != nil {
-		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: %v", err)}
+		gone := ""
+		if was {
+			gone = "the override is already removed, and the fault is not ended: "
+		}
+		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: %s%v", gone, err)}
 	}
 	var did []string
 	if was {

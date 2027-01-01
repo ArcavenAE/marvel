@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -185,6 +186,9 @@ func (s *Store) PutFailoverMove(m *FailoverMove) error {
 	c := *m
 	c.Roles = slices.Clone(m.Roles)
 	s.fillLocked(&c)
+	if prev, ok := s.failoverMoves[c.Key()]; ok && prev.open() && prev.State != FailoverMoveRunning && c.State == FailoverMoveRunning {
+		return fmt.Errorf("failover move: the record is %s, and a running move does not replace it", prev.State)
+	}
 	if err := c.check(); err != nil {
 		return fmt.Errorf("failover move: %w", err)
 	}
@@ -241,8 +245,8 @@ func (s *Store) EndFailoverFault(workspace, policy string) (bool, error) {
 // moveStateLocked adds what the policy's move records say to its state.
 func (s *Store) moveStateLocked(p Failover, st *FailoverState, now time.Time) {
 	for _, m := range s.failoverMoves {
-		// The cooldown and the window count are the policy's own history. An
-		// open record bears on every policy over its roles.
+		// The cooldown and the window count are the policy's own history,
+		// stopped and faulted moves included. An open record bears on every policy over its roles.
 		if m.of(p) {
 			if m.StartedAt.After(st.LastMoveAt) {
 				st.LastMoveAt = m.StartedAt
@@ -275,6 +279,8 @@ func switchRefusal(p Failover, from, to string) error {
 		return fmt.Errorf("the policy is not in mode enabled (dry-run, unset or unknown)")
 	case p.Action != FailoverActionRelogin:
 		return fmt.Errorf("the policy's action is not relogin")
+	case from == to:
+		return fmt.Errorf("from and to are the same account, %s", to)
 	case !slices.Contains(p.Accounts, from):
 		return fmt.Errorf("account %s is not in the policy's list", from)
 	case !slices.Contains(p.Accounts, to):
@@ -349,6 +355,9 @@ func (s *Store) FailoverMoveRefusal(p Failover, from, to string) error {
 	if err := s.blockLocked(Failover{Workspace: p.Workspace, Name: p.Name, Team: stored.Team, Roles: roles}, ""); err != nil {
 		return refuse(err)
 	}
+	if len(roles) == 0 {
+		return refuse(fmt.Errorf("the scope holds no role"))
+	}
 	var override *FailoverOverride
 	if o, ok := s.failoverOverrides[p.Key()]; ok {
 		override = o
@@ -377,6 +386,14 @@ func (s *Store) FailoverMoveRefusal(p Failover, from, to string) error {
 			return refuse(fmt.Errorf("role %s is hibernated", name))
 		case !stored.AllowNoHandoff && (r.Shift == nil || r.Shift.Handoff == ""):
 			return refuse(fmt.Errorf("role %s declares no handoff", name))
+		}
+		// Every spawn reads the lowest-keyed override covering the seat, so
+		// another policy's override would decide this role, during the move
+		// or after it.
+		for _, key := range slices.Sorted(maps.Keys(s.failoverOverrides)) {
+			if o := s.failoverOverrides[key]; key != p.Key() && o.covers(p.Workspace, p.Team, name) {
+				return refuse(fmt.Errorf("policy %s overrides role %s; run marvel failover clear %s first", o.Policy, name, key))
+			}
 		}
 		// The login the role is on now: its own env, under the override that
 		// covers it. A move must change that.
