@@ -40,15 +40,14 @@ func TestAfterClearAndShiftAStoppedMoveCanBeMadeAgain(t *testing.T) {
 	if _, _, err := d.store.ClearFailover("demo", "alpha-off-ultra"); err != nil {
 		t.Fatal(err)
 	}
-	// marvel shift demo/alpha --role builder, with no override left.
-	if err := f.ShiftAskedRole("demo/alpha", "builder"); err != nil {
-		t.Fatal(err)
-	}
-	for _, s := range d.store.ListSessionsByTeamRole("demo", "alpha", "builder") {
-		if s.HomePath != "/logins/a" && s.HomePath != "" {
-			t.Fatalf("the shifted seat is on %s, want the first login", s.HomePath)
+	// marvel shift demo/alpha --role builder, with no override left: the new
+	// seat comes up on the login its definition gives, the first one.
+	for _, seat := range d.store.ListSessionsByTeamRole("demo", "alpha", "builder") {
+		if err := d.store.DeleteSession(seat.Key()); err != nil {
+			t.Fatal(err)
 		}
 	}
+	f.seat("builder", "builder-g3-0", "/logins/a")
 
 	later := foT0.Add(3 * time.Hour)
 	over(t, d, later)

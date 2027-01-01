@@ -50,6 +50,9 @@ type failoverRunner struct {
 	// mine are the records this runner began. Any other running record was
 	// left by a daemon that stopped.
 	mine map[string]bool
+	// said is the last reason each policy's move was not started, so it is
+	// reported once.
+	said map[string]string
 }
 
 func (r *failoverRunner) tick(proposals []failoverProposal, now time.Time) {
@@ -96,6 +99,15 @@ func (r *failoverRunner) start(pr failoverProposal, now time.Time) {
 		}
 	}
 	p.Roles = append(first, last...)
+	// What the store refuses stays unsaid here: the proposal stands in the view.
+	if r.store.FailoverMoveRefusal(p, pr.From, pr.To) != nil {
+		return
+	}
+	if why := r.offFrom(p, pr.From); why != "" {
+		r.notStarted(p, why)
+		return
+	}
+	delete(r.said, p.Key())
 	m := api.FailoverMove{
 		Workspace: p.Workspace, Policy: p.Name, From: pr.From, To: pr.To, Why: pr.Why,
 		State: api.FailoverMoveRunning, StartedAt: now, ResetAt: pr.ResetsAt,
@@ -112,6 +124,41 @@ func (r *failoverRunner) start(pr failoverProposal, now time.Time) {
 	}
 	r.emit(events.KindFailoverStarted, m, "", fmt.Sprintf("moving %s from %s to %s: %s", strings.Join(m.Roles, ", "), m.From, m.To, m.Why))
 	r.step(&m, now)
+}
+
+// offFrom is why a live seat of the scope is not shown to be on from, or "".
+// An apply that changes the primary leaves from naming an account the seats
+// are not on, which the store cannot see.
+func (r *failoverRunner) offFrom(p api.Failover, from string) string {
+	home := ""
+	for _, a := range r.store.ListAccounts() {
+		if a.Name == from {
+			home = a.Env["CLAUDE_CONFIG_DIR"]
+		}
+	}
+	for _, role := range p.Roles {
+		for _, s := range r.store.ListSessionsByTeamRole(p.Workspace, p.Team, role) {
+			switch {
+			case !s.State.CountsAsAlive() || s.State == api.SessionPending:
+			case s.HomePath == "":
+				return fmt.Sprintf("seat %s of role %s recorded no login", s.Name, role)
+			case home == "" || filepath.Clean(s.HomePath) != filepath.Clean(home):
+				return fmt.Sprintf("seat %s of role %s is not on %s's login", s.Name, role, from)
+			}
+		}
+	}
+	return ""
+}
+
+func (r *failoverRunner) notStarted(p api.Failover, why string) {
+	if r.said[p.Key()] == why {
+		return
+	}
+	if r.said == nil {
+		r.said = map[string]string{}
+	}
+	r.said[p.Key()] = why
+	r.emit(events.KindFailoverStopped, api.FailoverMove{Workspace: p.Workspace, Policy: p.Name, Team: p.Team}, "", "not started: "+why)
 }
 
 // save keeps the record, and reports whether it was stored.

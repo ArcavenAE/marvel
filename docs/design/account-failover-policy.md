@@ -200,6 +200,13 @@ The `relogin` executor is narrower than this table: it refuses every unmetered t
 4. **Stop on a missing handoff.** If the marker does not arrive in the window (`team.shift-handoff-missing`), marvel stops the move there. The roles already moved stay moved, the rest stay where they were, and the policy enters the fault state "part done" with the record pointing at both sets. It never retries with `--no-handoff`.
 5. **After record.** `...-after.json`: the same fields, the seats now running, and each role's account as resolved from its new session.
 
+What the executor adds to these steps:
+
+- It runs only where the cluster entry sets `failover_moves: true`, and only for a policy whose `scope.roles` names the roles.
+- A move does not start while a live seat of those roles records no login, or one that is not the home of `from`. The event names the role and the seat.
+- No move starts when the before record cannot be written. An after record is written for a done, stopped or faulted move.
+- After a stopped move the scope cannot be narrowed to the roles not yet moved, because the override makes the evaluator take the whole scope to be on the target. The way back is `marvel failover clear`, then `marvel shift` for each moved role; the whole team is then on its first login and the move can be proposed again, after the cooldown.
+
 ### 5.2 `swap-team`
 
 The executor uses the hibernate and wake that marvel already has, not a new replica hold and not a scale to 0. A hibernated team cannot be respawned by `apply`, `scale`, `converge` or reconcile, so the hazard in section 1 is closed by a built mechanism. And hibernate never ends a seat that has not written its handoff, where a scale to 0 retires a seat when its window ends, with or without one.
