@@ -16,3 +16,6 @@ func (c *Controller) RoleHandoffsOf(teamKey, role string) RoleHandoffs { return 
 
 // ShiftAskedRole shifts the role once every asked handoff is written.
 func (c *Controller) ShiftAskedRole(teamKey, role string) error { return nil }
+
+// DropRoleHandoffs drops the handoffs asked of a role's seats.
+func (c *Controller) DropRoleHandoffs(teamKey, role string) error { return nil }
