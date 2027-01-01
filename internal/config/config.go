@@ -713,7 +713,9 @@ type Bus struct {
 	// false adopts an existing broker at URL (the phase-0 path). It is the
 	// spelling brief 10's examples use and keeps parsing; Mode is the
 	// record.
-	Managed bool `yaml:"managed"`
+	// An unwritten key stays unwritten on a save: `managed: false` beside
+	// mode: managed is refused at the next load.
+	Managed bool `yaml:"managed,omitempty"`
 	// managedSet records whether the managed key was present, so a
 	// disagreement with mode can be told from an absent bool.
 	managedSet bool
