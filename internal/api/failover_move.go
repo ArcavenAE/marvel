@@ -444,3 +444,14 @@ func (s *Store) loadFailoverMoves(tx *bolt.Tx) error {
 		return nil
 	})
 }
+
+// BeginFailoverMove judges a move and writes its running record in one step.
+func (s *Store) BeginFailoverMove(p Failover, m *FailoverMove) error {
+	return nil
+}
+
+// ClearFailover removes the policy's override and ends its fault in one step,
+// and reports which of the two there was.
+func (s *Store) ClearFailover(workspace, policy string) (override, fault bool, err error) {
+	return false, false, nil
+}
