@@ -44,7 +44,11 @@ func (d *Daemon) heldCells(s api.Session) register.Held {
 	h := register.Held{
 		Role: s.Role, Team: s.Team, Harness: s.Runtime.Name, Since: s.CreatedAt,
 		Version: s.HarnessVersion, VersionAt: s.HarnessVersionAt,
-		Beat: s.LastHeartbeat, DaemonStart: d.startedAt,
+		DaemonStart: d.startedAt,
+	}
+	// A stamp after the time of this read is no beat that has arrived.
+	if !s.HeartbeatArrivedAt.After(d.watcherClock()) {
+		h.Beat = s.HeartbeatArrivedAt
 	}
 	if d.readHostName != nil {
 		if name, err := d.readHostName(); err == nil {

@@ -49,7 +49,7 @@ func TestRegisterCarriesTheSessionRecordsCells(t *testing.T) {
 	now := time.Now().UTC()
 	created, beat, read := now.Add(-time.Hour), now.Add(-5*time.Second), now.Add(-9*time.Second)
 	row := identityRow(t, now.Add(-2*time.Hour), "Node-A.example.net", func(s *api.Session) {
-		s.CreatedAt, s.LastHeartbeat = created, beat
+		s.CreatedAt, s.HeartbeatArrivedAt = created, beat
 		s.Role, s.Team = "worker", "squad"
 		s.Runtime.Name = "claude"
 		s.HarnessVersion, s.HarnessVersionAt = "2.1.200", read
@@ -75,7 +75,7 @@ func TestRegisterLeavesUnheldCellsUnmeasured(t *testing.T) {
 	now := time.Now().UTC()
 	row := identityRow(t, now.Add(-time.Hour), "", func(s *api.Session) {
 		s.CreatedAt = now.Add(-time.Minute)
-		s.LastHeartbeat, s.Runtime.Name = time.Time{}, ""
+		s.HeartbeatArrivedAt, s.Runtime.Name = time.Time{}, ""
 		s.HarnessVersion, s.HarnessVersionAt = "", time.Time{}
 	})
 	for name, c := range map[string]register.Cell{
@@ -94,7 +94,7 @@ func TestRegisterLeavesUnheldCellsUnmeasured(t *testing.T) {
 func TestABeatFromBeforeTheDaemonStartedIsExpired(t *testing.T) {
 	now := time.Now().UTC()
 	beat := now.Add(-10 * time.Second)
-	row := identityRow(t, now.Add(-2*time.Second), "", func(s *api.Session) { s.LastHeartbeat = beat })
+	row := identityRow(t, now.Add(-2*time.Second), "", func(s *api.Session) { s.HeartbeatArrivedAt = beat })
 	wantCell(t, "alive", row.Alive, "a heartbeat arrived", beat, beat, "heartbeat")
 }
 
@@ -102,7 +102,7 @@ func TestABeatFromBeforeTheDaemonStartedIsExpired(t *testing.T) {
 func TestAnOldBeatIsExpired(t *testing.T) {
 	now := time.Now().UTC()
 	beat := now.Add(-2 * time.Minute)
-	row := identityRow(t, now.Add(-time.Hour), "", func(s *api.Session) { s.LastHeartbeat = beat })
+	row := identityRow(t, now.Add(-time.Hour), "", func(s *api.Session) { s.HeartbeatArrivedAt = beat })
 	wantCell(t, "alive", row.Alive, "a heartbeat arrived", beat, beat.Add(45*time.Second), "heartbeat")
 	if !row.Alive.ValidUntil.Before(now) {
 		t.Errorf("valid_until %v is not past", row.Alive.ValidUntil)
