@@ -129,10 +129,12 @@ func TestAskErrorsCarryNoOutputText(t *testing.T) {
 	}
 }
 
-// The bound alone ends a child that never answers. Nothing here depends on how
-// far the child got.
+// The bound alone ends a child that never answers, and takes its grandchild
+// with it. The bound does not wait for the shell, so a slow host can be cut off
+// before the grandchild is recorded; that run checks the bound only.
 func TestAskBoundsAHungChild(t *testing.T) {
-	prog := stub(t, `exec sleep 60`)
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	prog := stub(t, `sleep 60 & echo $! > `+pidFile+`; wait`)
 	start := time.Now()
 	_, err := Ask(context.Background(), prog, "", time.Second)
 	var re *ReadError
@@ -143,13 +145,18 @@ func TestAskBoundsAHungChild(t *testing.T) {
 	if d := time.Since(start); d > 30*time.Second {
 		t.Errorf("returned after %v, want about the bound", d)
 	}
+	if recorded(pidFile) {
+		assertGone(t, pidFile)
+	} else {
+		t.Log("the bound came before the grandchild was recorded, so the group kill was not checked")
+	}
 }
 
 // The harness forks the keychain reader, so the stub forks a grandchild: a
 // kill of the child alone leaves it running, only a kill of the group ends it.
 // The read is cut off only once the grandchild is recorded, so a host that is
 // slow to start the shell cannot be read as a grandchild left running. The
-// cut is the caller's cancel, which takes the same path as the bound.
+// cut is the caller's cancel.
 func TestAskCutOffKillsTheChildsGroup(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	// The first sleep stands in for a loaded host, where the shell takes a
@@ -173,7 +180,7 @@ func TestAskCutOffKillsTheChildsGroup(t *testing.T) {
 	_, err := Ask(ctx, prog, "", 2*time.Minute)
 	returned := time.Now()
 	if !<-started {
-		t.Fatal("the grandchild was never started, so nothing was tested")
+		t.Fatalf("the grandchild was never started, so nothing was tested; Ask returned %v", err)
 	}
 	var re *ReadError
 	if !errors.As(err, &re) || re.Reason != ReasonTimedOut {

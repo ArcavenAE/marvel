@@ -28,9 +28,10 @@ func TestNoSecretHandOverOutlivesItsTest(t *testing.T) {
 		plan("seat-g1-0")
 	})
 	t.Run("freehand command", func(t *testing.T) {
-		wrapFreehandSecrets(t, "bd")
+		wrapFreehandSecretsWait(t, time.Second, "bd")
 	})
-	// Longer than the one and two second bounds above allow a hand-over.
+	// Each rig above waits one second and Deliver one more, so an unended
+	// hand-over has logged by now.
 	time.Sleep(2500 * time.Millisecond)
 	if strings.Contains(logs.String(), "hand-over") {
 		t.Errorf("a hand-over outlived the test that started it: %s", logs.String())

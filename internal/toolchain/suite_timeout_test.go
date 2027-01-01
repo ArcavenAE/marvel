@@ -8,20 +8,23 @@ import (
 	"time"
 )
 
-// wholeSuiteTimeout returns the -timeout of the one command in script that
-// tests ./..., and fails when there is not exactly one such command or it
-// passes none. Only words before a pipe or a redirect belong to go test.
-func wholeSuiteTimeout(t *testing.T, where, script string) time.Duration {
-	t.Helper()
+// suiteBounds returns, for each command in script that tests ./..., the
+// -timeout it passes, or zero. go test's words end at a shell operator, a
+// comment or -args. Only a line that begins "go test" is read, so "time go
+// test" and "VAR=x go test" are not counted.
+func suiteBounds(script string) []time.Duration {
 	var found []time.Duration
 	for _, line := range strings.Split(strings.ReplaceAll(script, "\\\n", " "), "\n") {
+		if i := strings.IndexAny(line, "|;&<>"); i >= 0 {
+			line = line[:i]
+		}
 		words := strings.Fields(line)
 		if len(words) < 3 || words[0] != "go" || words[1] != "test" {
 			continue
 		}
 		var whole bool
 		var bound time.Duration
-		for i := 2; i < len(words) && words[i] != "|" && words[i] != ">"; i++ {
+		for i := 2; i < len(words) && words[i] != "-args" && !strings.HasPrefix(words[i], "#"); i++ {
 			switch {
 			case words[i] == "./...":
 				whole = true
@@ -35,6 +38,15 @@ func wholeSuiteTimeout(t *testing.T, where, script string) time.Duration {
 			found = append(found, bound)
 		}
 	}
+	return found
+}
+
+// wholeSuiteTimeout returns the -timeout of the one command in script that
+// tests ./..., and fails when there is not exactly one such command or it
+// passes none.
+func wholeSuiteTimeout(t *testing.T, where, script string) time.Duration {
+	t.Helper()
+	found := suiteBounds(script)
 	if len(found) != 1 {
 		t.Fatalf("%s: %d commands test ./..., want 1", where, len(found))
 	}
@@ -45,9 +57,8 @@ func wholeSuiteTimeout(t *testing.T, where, script string) time.Duration {
 }
 
 // TestCIGivesTheSuiteTheHookBound: the Quality Gate test step gives a package
-// as long as the pre-push hook does. A hosted runner is no faster than the
-// hosts the hook runs on, and Go's 10m default ended a package there with no
-// test failing.
+// as long as the pre-push hook does. Go's 10m default ended a package on a
+// loaded host with no test failing.
 func TestCIGivesTheSuiteTheHookBound(t *testing.T) {
 	jobs, err := ciJobs(filepath.Join("..", "..", ".github", "workflows", "ci.yml"))
 	if err != nil {
@@ -72,5 +83,22 @@ func TestCIGivesTheSuiteTheHookBound(t *testing.T) {
 	hook := wholeSuiteTimeout(t, "lefthook.yml", string(raw))
 	if ci != hook {
 		t.Errorf("ci.yml gives a package %v and the pre-push hook %v, want the same", ci, hook)
+	}
+}
+
+// A -timeout that go test never sees must not count.
+func TestSuiteBoundsReadOnlyGoTestsWords(t *testing.T) {
+	for _, tail := range []string{
+		"-args -timeout 20m", "# -timeout 20m", "&& x -timeout 20m",
+		"; x -timeout 20m", "|tee -timeout 20m", "| x -timeout 20m",
+	} {
+		got := suiteBounds("go test ./... " + tail)
+		if len(got) != 1 || got[0] != 0 {
+			t.Errorf("go test ./... %s: bounds %v, want one of zero", tail, got)
+		}
+	}
+	got := suiteBounds("go test ./... -timeout=20m|tee log")
+	if len(got) != 1 || got[0] != 20*time.Minute {
+		t.Errorf("a bound before an unspaced pipe: %v, want 20m", got)
 	}
 }
