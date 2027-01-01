@@ -159,6 +159,61 @@ func TestDoctorLoginTimeoutIsUnknown(t *testing.T) {
 	}
 }
 
+// The group kill does not reach every member at once. A status command whose
+// child dies first can go on to print an answer and exit 0 before its own kill
+// arrives. The limit fired while it was still running, so the answer is unknown
+// whatever it then prints.
+func TestDoctorLoginAnswerPrintedDuringTheKillIsATimeout(t *testing.T) {
+	dir := t.TempDir()
+	childFile := filepath.Join(dir, "child")
+	fakeHarness(t, dir, "codex", "sleep 30 &\necho $! >'"+childFile+".tmp'\nmv '"+childFile+".tmp' '"+childFile+"'\nwait $!\necho 'Logged in using ChatGPT'")
+
+	oldLimit, oldKill := doctorLimit, doctorKillGroup
+	t.Cleanup(func() { doctorLimit, doctorKillGroup = oldLimit, oldKill })
+	// The limit passes once the program has started its child.
+	doctorLimit = func() (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() {
+			for ctx.Err() == nil {
+				if _, err := os.Stat(childFile); err == nil {
+					cancel()
+					return
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}()
+		return ctx, cancel
+	}
+	// The kill takes the child first and the leader only after the leader has
+	// exited on its own.
+	doctorKillGroup = func(pid int) error {
+		b, err := os.ReadFile(childFile)
+		if err != nil {
+			t.Error(err)
+			return oldKill(pid)
+		}
+		child, err := strconv.Atoi(strings.TrimSpace(string(b)))
+		if err != nil {
+			t.Error(err)
+			return oldKill(pid)
+		}
+		_ = syscall.Kill(child, syscall.SIGKILL)
+		for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			state, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+			if err != nil || strings.HasPrefix(strings.TrimSpace(string(state)), "Z") {
+				return oldKill(pid)
+			}
+		}
+		t.Error("the status command did not exit after its child was killed")
+		return oldKill(pid)
+	}
+
+	out, _ := loginDoctor(t, dir, "codex")
+	if l := lineWith(out, "login codex"); !strings.HasPrefix(l, "WARN") || !strings.Contains(l, "did not answer") {
+		t.Errorf("login line = %q, want a WARN that says the command did not answer\n%s", l, out)
+	}
+}
+
 // Goose and crush have no status command that only reads, so doctor runs
 // nothing for them. This holds before the change and after it.
 func TestDoctorLoginRunsNothingWithoutAStatusCommand(t *testing.T) {

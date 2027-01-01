@@ -101,8 +101,12 @@ func cancelGroup(p *os.Process) error {
 	if err := p.Signal(syscall.Signal(0)); err != nil {
 		return os.ErrProcessDone
 	}
-	return syscall.Kill(-p.Pid, syscall.SIGKILL)
+	return doctorKillGroup(p.Pid)
 }
+
+// doctorKillGroup kills the process group led by pid. A test replaces it to
+// force the order in which the group's members die.
+var doctorKillGroup = func(pid int) error { return syscall.Kill(-pid, syscall.SIGKILL) }
 
 const loginNotFound = "unknown: not found on PATH, so its login was not asked"
 

@@ -66,6 +66,15 @@ func TestC3WaitHelperExecsMarvelWithoutASubshell(t *testing.T) {
 // the script as written, points them at a stub marvel that records its pid and
 // sleeps, and checks that pid after bounded returns 124.
 func TestC3BoundedEndsMarvelItselfWhenItsTimeRunsOut(t *testing.T) {
+	// "slow to start" stands for a loaded host: the stub takes longer than
+	// bounded's limit to record its pid (marvel#1689).
+	for name, delay := range map[string]string{"prompt": "", "slow to start": "sleep 3\n"} {
+		t.Run(name, func(t *testing.T) { c3BoundedEndsMarvel(t, delay) })
+	}
+}
+
+func c3BoundedEndsMarvel(t *testing.T, delay string) {
+	t.Helper()
 	script := readC3Script(t)
 	name := c3WaitHelper(t, script)
 	helper, ok := c3Func(script, name)
@@ -88,7 +97,7 @@ func TestC3BoundedEndsMarvelItselfWhenItsTimeRunsOut(t *testing.T) {
 		}
 	}
 	pidFile := filepath.Join(dir, "pid")
-	stub := "#!/bin/sh\necho $$ >\"" + pidFile + "\"\nexec sleep 30\n"
+	stub := "#!/bin/sh\n" + delay + "echo $$ >\"" + pidFile + "\"\nexec sleep 30\n"
 	if err := os.WriteFile(filepath.Join(dir, "bin", "marvel"), []byte(stub), 0o700); err != nil {
 		t.Fatal(err)
 	}
