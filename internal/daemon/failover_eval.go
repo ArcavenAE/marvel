@@ -509,7 +509,14 @@ func (d *Daemon) evaluateFailovers(now time.Time) {
 	if e == nil {
 		return
 	}
-	// Deferred calls run last first, so the lock is released before drain.
+	// Deferred calls run last first, so the lock is released before drain, and
+	// the executor ticks after both. It ticks with no policy too, to end what
+	// a stopped daemon left.
+	defer func() {
+		if d.failoverRun != nil {
+			d.failoverRun.tick(d.failoverProposals(), now)
+		}
+	}()
 	defer e.drain()
 	e.mu.Lock()
 	defer e.mu.Unlock()

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -239,7 +240,7 @@ func (s *Store) BeginFailoverMove(p Failover, m *FailoverMove) error {
 		return fmt.Errorf("failover move %s: that start is already recorded", p.Key())
 	}
 	if err := s.refusalLocked(p, m.From, m.To); err != nil {
-		return err
+		return s.stoppedAdviceLocked(p, err)
 	}
 	stored := s.failovers[p.Key()]
 	c := *m
@@ -392,7 +393,34 @@ func switchRefusal(p Failover, from, to string) error {
 func (s *Store) FailoverMoveRefusal(p Failover, from, to string) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.refusalLocked(p, from, to)
+	return s.stoppedAdviceLocked(p, s.refusalLocked(p, from, to))
+}
+
+// stoppedAdviceLocked adds the way back to a refusal of a policy whose newest
+// move was stopped part way and whose override still stands: the moved roles
+// are on the target, and no narrower move can be proposed.
+func (s *Store) stoppedAdviceLocked(p Failover, err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := s.failoverOverrides[FailoverOverride{Workspace: p.Workspace, Policy: p.Name}.Key()]; !ok {
+		return err
+	}
+	var last *FailoverMove
+	for _, m := range s.failoverMoves {
+		if m.of(p) && (last == nil || m.StartedAt.After(last.StartedAt)) {
+			last = m
+		}
+	}
+	if last == nil || last.State != FailoverMoveStopped || len(last.Moved) == 0 {
+		return err
+	}
+	shifts := make([]string, len(last.Moved))
+	for i, role := range last.Moved {
+		shifts[i] = fmt.Sprintf("marvel shift %s/%s --role %s", p.Workspace, last.Team, role)
+	}
+	return fmt.Errorf("%w; a move stopped after %s: run marvel failover clear %s, then %s; that puts the whole team back on its first login, and marvel can propose the move again",
+		err, strings.Join(last.Moved, ", "), p.Key(), strings.Join(shifts, " and "))
 }
 
 func (s *Store) refusalLocked(p Failover, from, to string) error {

@@ -328,6 +328,7 @@ type Daemon struct {
 	// failoverEval evaluates the failover policies and records the decisions
 	// (aae-orc-s4gir). It moves nothing.
 	failoverEval *failoverEvaluator
+	failoverRun  *failoverRunner
 	// failoverDir is Options.FailoverDir.
 	failoverDir string
 	// accountEvents emits the account window events (aae-orc-pugqi).
@@ -875,6 +876,7 @@ func (d *Daemon) Start(socketPath string) (err error) {
 	d.loadAccountWarn(socketPath)
 	d.loadSeatEnv(socketPath)
 	d.loadLoginExpiry(socketPath)
+	d.loadFailoverMoves(socketPath)
 	d.identifyCluster(socketPath)
 	d.loadSuspendRecord(socketPath)
 	d.loadResumeJournal(socketPath)

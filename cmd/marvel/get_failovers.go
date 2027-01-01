@@ -45,6 +45,11 @@ func printFailovers(data json.RawMessage) error {
 		}
 		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", tally.key(p.Name), scope, tally.draw(p.Status()), holdCell(p, &tally), on, decision, reading, proposed, strings.Join(accounts, ","), tally.draw(p.Action))
 	}
+	for _, p := range policies {
+		if p.Move != nil && p.Move.Detail != "" {
+			_, _ = fmt.Fprintf(w, "%s: last move %s: %s\n", tally.key(p.Name), tally.draw(p.Move.State), tally.draw(p.Move.Detail))
+		}
+	}
 	return flushWithNote(w, os.Stdout, &tally)
 }
 

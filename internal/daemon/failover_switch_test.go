@@ -227,7 +227,7 @@ func TestTheRefusalAfterAStoppedMoveSaysWhatToDo(t *testing.T) {
 	if err == nil {
 		t.Fatal("a move of the whole scope is allowed with one role already on the target")
 	}
-	for _, want := range []string{"move only the roles not yet moved", "marvel failover clear"} {
+	for _, want := range []string{"run marvel failover clear demo/alpha-off-ultra", "marvel shift demo/alpha --role builder", "first login", "propose the move again"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal lacks %q: %v", want, err)
 		}

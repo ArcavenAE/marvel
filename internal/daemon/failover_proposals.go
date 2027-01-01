@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
 )
@@ -27,7 +28,22 @@ func (d *Daemon) failoverProposals() []failoverProposal {
 		if ev.Percent != nil {
 			why = fmt.Sprintf("%s of %s at %.0f percent", p.Window, ev.From, *ev.Percent)
 		}
-		out = append(out, failoverProposal{Policy: p, From: ev.From, To: ev.To, Why: why, ResetsAt: ev.ResetsAt})
+		reading := &moveReading{Account: ev.From, Window: p.Window, Percent: ev.Percent, ResetsAt: stamp(ev.ResetsAt), ObservedAt: stamp(ev.ReadAt)}
+		for _, a := range d.store.ListAccounts() {
+			if a.Name == ev.From && d.accounts != nil {
+				got, _ := d.accounts.Reading(a.AccountKey(), ev.At)
+				reading.Session = got.Session
+			}
+		}
+		out = append(out, failoverProposal{Policy: p, From: ev.From, To: ev.To, Why: why, ResetsAt: ev.ResetsAt, Reading: reading})
 	}
 	return out
+}
+
+// stamp is a time as a record shows it, or "" when there is none.
+func stamp(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
 }

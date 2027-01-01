@@ -29,7 +29,10 @@ func TestFailoverClearHelpSaysMovedRolesGoBack(t *testing.T) {
 			help += "\n" + sub.Short + "\n" + sub.Long
 		}
 	}
-	if !strings.Contains(strings.Join(strings.Fields(help), " "), "back at their next start") {
-		t.Errorf("the help of failover clear does not say moved roles go back at their next start:\n%s", help)
+	flat := strings.Join(strings.Fields(help), " ")
+	for _, want := range []string{"back at their next start", "marvel shift <team> --role <role>", "first login"} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the help of failover clear lacks %q:\n%s", want, help)
+		}
 	}
 }

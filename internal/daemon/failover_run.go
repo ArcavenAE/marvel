@@ -28,6 +28,8 @@ type failoverProposal struct {
 	From, To string
 	Why      string
 	ResetsAt time.Time
+	// Reading is what the proposal was made on, for the before record.
+	Reading *moveReading
 }
 
 // failoverShiftBound is how long a role's shift may take before the move is
@@ -103,6 +105,11 @@ func (r *failoverRunner) start(pr failoverProposal, now time.Time) {
 	}
 	r.mine[m.Key()] = true
 	m.Team, m.Roles, m.Direction = p.Team, p.Roles, api.FailoverDirectionFailover
+	// The before record is on disk before any seat is asked.
+	if err := r.writeRecord(&m, "before", pr.Reading); err != nil {
+		r.fail(&m, "the before record could not be written: "+err.Error())
+		return
+	}
 	r.emit(events.KindFailoverStarted, m, "", fmt.Sprintf("moving %s from %s to %s: %s", strings.Join(m.Roles, ", "), m.From, m.To, m.Why))
 	r.step(&m, now)
 }
@@ -146,6 +153,7 @@ func (r *failoverRunner) next(m *api.FailoverMove, key string) {
 	if i < 0 {
 		m.State = api.FailoverMoveDone
 		if r.save(m) {
+			r.after(m)
 			r.emit(events.KindFailoverCompleted, *m, "", fmt.Sprintf("moved %s from %s to %s", strings.Join(m.Moved, ", "), m.From, m.To))
 		}
 		return
@@ -153,7 +161,8 @@ func (r *failoverRunner) next(m *api.FailoverMove, key string) {
 	if why := r.stopReason(m); why != "" {
 		m.State, m.Detail = api.FailoverMoveStopped, why+"; "+placed(m)
 		if r.save(m) {
-			r.emit(events.KindFailoverStopped, *m, "", "stopped: "+m.Detail)
+			r.after(m)
+			r.emit(events.KindFailoverStopped, *m, "", "stopped: "+m.Detail+r.recordNote(m))
 		}
 		return
 	}
@@ -331,6 +340,11 @@ func (r *failoverRunner) fail(m *api.FailoverMove, why string) {
 	if m.Step == "" {
 		roles = m.Roles
 	}
+	// A team that is gone has no request left to drop, and clear does not end
+	// a running record, so the move ends here.
+	if _, err := r.store.GetTeam(key); err != nil {
+		roles = nil
+	}
 	var dropErr error
 	for _, role := range roles {
 		if err := r.teams.DropRoleHandoffs(key, role); err != nil {
@@ -344,9 +358,13 @@ func (r *failoverRunner) fail(m *api.FailoverMove, why string) {
 		return
 	}
 	role := m.Step
+	if len(roles) == 0 {
+		roles = m.Roles
+	}
 	m.State, m.Failing, m.Detail = api.FailoverMoveFault, "", why+"; "+placed(m)
 	if r.save(m) {
-		r.emit(events.KindFailoverFault, *m, role, fmt.Sprintf("role %s: %s; run marvel failover clear %s/%s after looking", orNone(roles), m.Detail, m.Workspace, m.Policy))
+		r.after(m)
+		r.emit(events.KindFailoverFault, *m, role, fmt.Sprintf("role %s: %s%s; run marvel failover clear %s/%s after looking", orNone(roles), m.Detail, r.recordNote(m), m.Workspace, m.Policy))
 	}
 }
 

@@ -258,6 +258,9 @@ type FailoverView struct {
 	Evaluation *FailoverEvaluation `json:"evaluation,omitempty"`
 	// OwedLines is how many lines the policy's logs could not yet be written.
 	OwedLines int `json:"owed_lines,omitempty"`
+	// Move is the policy's newest move record, which says where a stopped or
+	// faulted move left each role.
+	Move *FailoverMove `json:"move,omitempty"`
 }
 
 // FailoverEvaluation is one evaluation of a policy: the decision, the reading
@@ -284,6 +287,12 @@ func (s *Store) ListFailoverViews() []FailoverView {
 	out := make([]FailoverView, 0, len(s.failovers))
 	for _, f := range s.failovers {
 		v := FailoverView{Failover: cloneFailover(f)}
+		for _, m := range s.failoverMoves {
+			if m.of(*f) && (v.Move == nil || m.StartedAt.After(v.Move.StartedAt)) {
+				c := cloneMove(m)
+				v.Move = &c
+			}
+		}
 		if h, ok := s.failoverHolds[FailoverHold{Kind: FailoverHoldPolicy, Workspace: f.Workspace, Name: f.Name}.Key()]; ok {
 			c := *h
 			v.Hold = &c
