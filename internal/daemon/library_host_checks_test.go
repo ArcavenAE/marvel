@@ -16,7 +16,13 @@ func TestTheLibraryHostReadsTheAllowedChecks(t *testing.T) {
 	if !ok {
 		t.Fatal("the daemon's library host says nothing about pre-flight checks")
 	}
-	t.Setenv(paths.HomeEnv, t.TempDir())
+	// Under /tmp: a home under a long TMPDIR leaves no room for the socket path.
+	home, err := os.MkdirTemp("/tmp", "mh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	t.Setenv(paths.HomeEnv, home)
 	layout, err := paths.Default()
 	if err != nil {
 		t.Fatal(err)

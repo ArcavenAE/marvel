@@ -249,7 +249,7 @@ func TestPreflightALiveSeatUnderTheSameKeyKeepsItsFile(t *testing.T) {
 // A daemon killed between the write and the removal leaves a file no record
 // names, and the next start's sweep removes it.
 func TestPreflightPassFileLeftByAKilledDaemonIsSwept(t *testing.T) {
-	t.Setenv(paths.HomeEnv, t.TempDir())
+	t.Setenv(paths.HomeEnv, shortHome(t))
 	layout, err := paths.Default()
 	if err != nil {
 		t.Fatal(err)
