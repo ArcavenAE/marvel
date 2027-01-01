@@ -46,6 +46,8 @@ type Library struct {
 type holder struct {
 	root     string
 	versions map[string]bool
+	// unread is the first read that failed in this root, or nil.
+	unread error
 }
 
 // Resolve finds the pinned library in the roots and resolves its version
@@ -72,7 +74,7 @@ func Resolve(env Env, pin Pin) (Library, error) {
 				failed = err
 			}
 			if len(vs) > 0 {
-				holders = append(holders, holder{root: root, versions: vs})
+				holders = append(holders, holder{root: root, versions: vs, unread: err})
 			}
 		}
 	}
@@ -85,6 +87,14 @@ func Resolve(env Env, pin Pin) (Library, error) {
 		return Library{}, absent(pin, roots)
 	}
 	h := holders[0]
+	// notHeld answers for a version the root was not seen to hold: with a read
+	// that failed there it may be the one not read, so it is the read error.
+	notHeld := func(refusal error) error {
+		if h.unread != nil {
+			return fmt.Errorf("read the company roots for %s: %w", pin.Name, h.unread)
+		}
+		return refusal
+	}
 	version := pin.Version
 	if version == "" {
 		target, err := readLink(filepath.Join(h.root, pin.Name, "current"))
@@ -99,11 +109,11 @@ func Resolve(env Env, pin Pin) (Library, error) {
 			return Library{}, refuse("N10", pin.Name, h.root, pin.Name)
 		}
 		if !h.versions[target] {
-			return Library{}, refuse("N9a", pin.Team, pin.Key, pin.Name, target)
+			return Library{}, notHeld(refuse("N9a", pin.Team, pin.Key, pin.Name, target))
 		}
 		version = target
 	} else if !h.versions[version] {
-		return Library{}, absent(pin, roots)
+		return Library{}, notHeld(absent(pin, roots))
 	}
 	dir := filepath.Join(h.root, pin.Name, version)
 	data, err := os.ReadFile(filepath.Join(dir, "company.toml"))
@@ -152,7 +162,8 @@ func Versions(nameDir string) map[string]bool {
 // readVersions lists the version directories of one name under a root. The name
 // directory must itself be a real directory. A version is a real directory, not
 // a dot name and not current, that holds a regular file company.toml. What is
-// not there is not held; any other failure to read is the error.
+// not there is not held. A version that cannot be read is skipped, and the
+// first such failure comes back beside the versions that were read.
 func readVersions(nameDir string) (map[string]bool, error) {
 	fi, err := os.Lstat(nameDir)
 	switch {
@@ -168,19 +179,20 @@ func readVersions(nameDir string) (map[string]bool, error) {
 		return nil, err
 	}
 	out := map[string]bool{}
+	var unread error
 	for _, e := range entries {
 		n := e.Name()
 		if strings.HasPrefix(n, ".") || n == "current" || !e.IsDir() {
 			continue
 		}
 		fi, err := os.Lstat(filepath.Join(nameDir, n, "company.toml"))
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, err
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && unread == nil {
+			unread = err
 		}
 		if err != nil || !fi.Mode().IsRegular() {
 			continue
 		}
 		out[n] = true
 	}
-	return out, nil
+	return out, unread
 }

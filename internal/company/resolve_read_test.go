@@ -56,3 +56,37 @@ func TestResolveReportsACurrentItCannotRead(t *testing.T) {
 		t.Fatalf("with an unreadable link: %v, want the read error", err)
 	}
 }
+
+// One version that cannot be read does not hide the others.
+func TestResolveKeepsTheVersionsItCanRead(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root reads every folder")
+	}
+	root := t.TempDir()
+	installVersion(t, root, "x", "1", map[string]string{"company.toml": stubToml})
+	bad := installVersion(t, root, "x", "2", map[string]string{"company.toml": stubToml})
+	if err := os.Chmod(bad, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(bad, 0o700) })
+	env := &fakeEnv{roots: []string{root}}
+
+	if _, err := Resolve(env, exactPin("x", "1")); err != nil {
+		t.Errorf("a healthy pinned version: %v", err)
+	}
+	setCurrent(t, root, "1")
+	if _, err := Resolve(env, namePin()); err != nil {
+		t.Errorf("a healthy version through current: %v", err)
+	}
+	var path *fs.PathError
+	if _, err := Resolve(env, exactPin("x", "2")); !errors.As(err, &path) {
+		t.Errorf("a pin of the unreadable version: %v, want the read error", err)
+	}
+	if err := os.Chmod(bad, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Control: with nothing failing to read, an absent pin keeps its refusal.
+	if _, err := Resolve(env, exactPin("x", "3")); err == nil || errors.As(err, &path) {
+		t.Errorf("an absent pin: %v, want its refusal", err)
+	}
+}
