@@ -38,6 +38,11 @@ func TestLoginCell(t *testing.T) {
 			"?",
 		},
 		{
+			"expiring whose expiry passed since the read", &LoginInput{State: "expiring", ReadAt: read, ExpiresAt: renderNow.Add(-time.Minute)},
+			Cell{Value: "expiring", ObservedAt: read, ValidUntil: renderNow.Add(-time.Minute), Source: "login-status"},
+			"?",
+		},
+		{
 			"reads failing since", &LoginInput{State: "ok", ReadAt: read, ExpiresAt: far, FailingSince: renderNow.Add(-time.Minute)},
 			Cell{Value: "ok", ObservedAt: read, ValidUntil: renderNow.Add(-time.Minute), Source: "login-status"},
 			"?",

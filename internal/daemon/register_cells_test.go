@@ -158,3 +158,62 @@ func TestRegisterLoginStateWithoutAReading(t *testing.T) {
 		})
 	}
 }
+
+// Each tmux session is listed for its own seats, and only a pane id that is the
+// seat's own counts: neither a longer nor a shorter id that shares its start.
+func TestRegisterPaneAliveIsReadPerWorkspaceByExactPane(t *testing.T) {
+	d, _ := paneFixture(t, map[string]string{seatWorker0: "%2", seatPlain: "%30"}, nil, nil)
+	if err := d.store.CreateSession(&api.Session{Name: "other-g1-0", Workspace: "zzws", State: api.SessionRunning, PaneID: "%7"}); err != nil {
+		t.Fatal(err)
+	}
+	d.listPanes = func(session string) ([]tmux.PaneInfo, error) {
+		if session == "marvel-zzws" {
+			return []tmux.PaneInfo{{ID: "%7"}}, nil
+		}
+		return []tmux.PaneInfo{{ID: "%20"}, {ID: "%3"}}, nil
+	}
+	rows, _ := getRegister(t, d)
+	for seat, want := range map[string]string{seatWorker0: "pane not listed", seatPlain: "pane not listed", "zzws/other-g1-0": "pane listed"} {
+		if got := rowFor(t, rows, seat).PaneAlive; got.Value != want {
+			t.Errorf("%s pane.alive = %+v, want %q", seat, got, want)
+		}
+	}
+}
+
+// A failure that is not a timeout is one tmux session's own: the next one is
+// still listed.
+func TestRegisterListsTheNextWorkspaceAfterAListingError(t *testing.T) {
+	d, _ := paneFixture(t, map[string]string{seatWorker0: "%1"}, nil, nil)
+	if err := d.store.CreateSession(&api.Session{Name: "other-g1-0", Workspace: "zzws", State: api.SessionRunning, PaneID: "%7"}); err != nil {
+		t.Fatal(err)
+	}
+	d.listPanes = func(session string) ([]tmux.PaneInfo, error) {
+		if session == "marvel-regws" {
+			return nil, errors.New("list-panes: exit status 1")
+		}
+		return []tmux.PaneInfo{{ID: "%7"}}, nil
+	}
+	rows, _ := getRegister(t, d)
+	wantCell(t, "pane.alive", rowFor(t, rows, seatWorker0).PaneAlive, "", time.Time{}, time.Time{}, "tmux-unread")
+	if got := rowFor(t, rows, "zzws/other-g1-0").PaneAlive; got.Value != "pane listed" {
+		t.Errorf("the second workspace's pane.alive = %+v, want pane listed", got)
+	}
+}
+
+// The watch's expiry and its run of failed reads reach the cell.
+func TestRegisterLoginStateEndsWithTheExpiryOrTheFailure(t *testing.T) {
+	d := newHandlerDaemon(t)
+	registerFixture(t, d)
+	d.logins = newLoginService(true, nil, d.store.ListSessions, nil)
+	expiring := registerClaudeSeat(t, d, seatWorker0, "/scratch/acct-a")
+	failing := registerClaudeSeat(t, d, seatWorker1, "/scratch/acct-b")
+	read := time.Now().UTC().Add(-time.Hour)
+	expiry, failed := read.Add(30*time.Minute), read.Add(10*time.Minute)
+	d.logins.tracker.Observe(expiring, loginexpiry.Reading{LoggedIn: true, ExpiresAt: expiry}, nil, read)
+	d.logins.tracker.Observe(failing, loginexpiry.Reading{LoggedIn: true, ExpiresAt: read.Add(30 * 24 * time.Hour)}, nil, read)
+	d.logins.tracker.Observe(failing, loginexpiry.Reading{}, errors.New("exit status 1"), failed)
+
+	rows, _ := getRegister(t, d)
+	wantCell(t, "login.state", rowFor(t, rows, seatWorker0).LoginState, "expiring", read, expiry, "login-status")
+	wantCell(t, "login.state", rowFor(t, rows, seatWorker1).LoginState, "ok", read, failed, "login-status")
+}
