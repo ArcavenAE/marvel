@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/arcavenae/marvel/internal/config"
 	"github.com/arcavenae/marvel/internal/daemonrpc"
 )
 
@@ -26,23 +27,37 @@ func TestRevokeNoticeNamesTheShiftCommandAndTheHealthcheck(t *testing.T) {
 // caller, and is safe to paste.
 func TestRevokeNoticeShiftCommandKeepsTheTarget(t *testing.T) {
 	const base = "marvel shift ws/squad --session ws/squad-worker-g1-0 --no-handoff"
-	for name, c := range map[string]struct{ cluster, socket, identity, want string }{
-		"nothing given": {want: base + "\n"},
-		"a cluster":     {cluster: "lab", want: base + " --cluster lab\n"},
-		"a socket":      {socket: "/tmp/a dir/m.sock", want: base + " --socket '/tmp/a dir/m.sock'\n"},
-		"an identity":   {cluster: "lab", identity: "/keys/it's", want: base + ` --cluster lab --identity '/keys/it'\''s'` + "\n"},
+	for name, c := range map[string]struct {
+		ownHome                   bool
+		cluster, socket, identity string
+		// want is what follows base; DEFAULT is the default socket of the
+		// home in effect and HOMEDIR a marvel home given for the call.
+		want string
+	}{
+		"nothing given":            {want: " --socket DEFAULT"},
+		"a marvel home":            {ownHome: true, want: " --socket DEFAULT --marvel-home HOMEDIR"},
+		"a marvel home and a name": {ownHome: true, cluster: "lab", want: " --cluster lab --marvel-home HOMEDIR"},
+		"a cluster":                {cluster: "lab", want: " --cluster lab"},
+		"a socket":                 {socket: "/tmp/a dir/m.sock", want: " --socket '/tmp/a dir/m.sock'"},
+		"an identity":              {cluster: "lab", identity: "/keys/it's", want: ` --cluster lab --identity '/keys/it'\''s'`},
 	} {
 		t.Run(name, func(t *testing.T) {
+			home := ""
+			if c.ownHome {
+				home = t.TempDir()
+			}
+			t.Setenv("HOME", t.TempDir())
 			t.Setenv("MARVEL_SOCKET", "")
-			t.Setenv("MARVEL_HOME", t.TempDir())
+			t.Setenv("MARVEL_HOME", home)
 			was := []string{clusterName, socketPath, identityPath}
 			t.Cleanup(func() { clusterName, socketPath, identityPath = was[0], was[1], was[2] })
 			clusterName, socketPath, identityPath = c.cluster, c.socket, c.identity
+			want := base + strings.NewReplacer("DEFAULT", config.ResolveSocket(), "HOMEDIR", home).Replace(c.want) + "\n"
 
 			got := revokeNotice(daemonrpc.SessionRevokeResult{SessionKey: "ws/squad-worker-g1-0", Team: "ws/squad", State: "running"})
 
-			if !strings.Contains(got, c.want) {
-				t.Errorf("notice = %q, want it to contain %q", got, c.want)
+			if !strings.Contains(got, want) {
+				t.Errorf("notice = %q, want it to contain %q", got, want)
 			}
 		})
 	}

@@ -269,7 +269,7 @@ func TestARevokeSaysWhetherTheSeatCanBeReplaced(t *testing.T) {
 		{"an ordinary seat", func(*api.Session) {}, "running", true},
 		{"no team", func(s *api.Session) { s.Team = "" }, "running", false},
 		{"ended", func(s *api.Session) { s.State = api.SessionFailed }, "failed", false},
-		{"ending", func(s *api.Session) { s.Ending = true }, "ending", false},
+		{"ending", func(s *api.Session) { s.Ending = true }, "ending", true},
 		{"a role that is not replaced", func(s *api.Session) { s.Role = "batch" }, "running", false},
 	}
 	for i, c := range cases {
