@@ -70,8 +70,10 @@ func TestOnlyTerminalStopsReapAHome(t *testing.T) {
 		// the finished-run drop, the health restart, the shift abort and the
 		// rolling-shift drain, a per-seat replacement's end of its predecessor, a
 		// hibernate's end of a seat (the same key comes
-		// back on wake, so its home stays), and the schedule clock.
-		".": {"controller.go:abortStuckShift", "controller.go:applyRolePlan", "controller.go:restartSession", "controller.go:shiftDrain", "hibernate.go:endHibernated", "replace.go:removeSeat", "schedule_clock.go:stepScheduleClock"},
+		// back on wake, so its home stays), the schedule clock, and a shift's
+		// removal of the successors of a role it leaves out (a later repair can
+		// take the same name, so the home stays).
+		".": {"check_stage.go:leaveOutRole", "controller.go:abortStuckShift", "controller.go:applyRolePlan", "controller.go:restartSession", "controller.go:shiftDrain", "hibernate.go:endHibernated", "replace.go:removeSeat", "schedule_clock.go:stepScheduleClock"},
 	}
 	for dir, want := range reaping {
 		got := callSites(t, dir, "DeleteAndReap")

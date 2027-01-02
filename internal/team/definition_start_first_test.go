@@ -110,6 +110,8 @@ type refusingDriver struct {
 	dies atomic.Bool
 	// stuck is a pane whose kill fails while it is set.
 	stuck atomic.Value
+	// onPane, when set, is told each time a pane is made.
+	onPane func()
 }
 
 func (d *refusingDriver) KillPane(id string) error {
@@ -137,6 +139,9 @@ func (d *refusingDriver) NewPaneAt(sess, command, title, dir string, envs map[st
 	id, err := d.Driver.NewPaneAt(sess, command, title, dir, envs, keep)
 	if err == nil && d.dies.Load() {
 		err = d.Driver.KillPane(id)
+	}
+	if err == nil && d.onPane != nil {
+		d.onPane()
 	}
 	return id, err
 }
