@@ -90,6 +90,10 @@ Error:* | FATAL* | Panic* | eRRoR*) echo "$mode" >&2 ;;
 twoperline)
 	echo '{"type":"item.completed","item":{"type":"reasoning"}}{"type":"item.completed","item":{"type":"command_execution"}}'
 	;;
+newtype)
+	if [[ "$name" == codex ]]; then echo '{"type":"tool.completed"}'; else echo '{"type":"tool_progress"}'; fi
+	;;
+stuck) chmod 500 "${marker%/*}" ;;
 unknownblock) say '{"type":"zz_made_up_block","name":"fetch"}' ;;
 thinking)
 	say '{"type":"thinking","thinking":"hm"}'
@@ -552,4 +556,29 @@ func TestToolRemovalProofGivesItsOwnErrorItsOwnCode(t *testing.T) {
 	if r.log != "" {
 		t.Error("a model run was made")
 	}
+}
+
+// A record no filter reads could be a call, so a kind the harness is not known
+// to write does not pass.
+func TestToolRemovalProofDoesNotPassAnUnknownKindOfRecord(t *testing.T) {
+	for h, kind := range map[string]string{"codex": "tool.completed", "claude": "tool_progress"} {
+		prove(t, "newtype", h).expect(t, 2, "removed: NOT-SHOWN unknown record type "+kind)
+	}
+}
+
+func TestToolRemovalProofSaysThatItCouldNotRemoveItsMarker(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes a file from a folder of mode 500, so the cleanup cannot be made to fail")
+	}
+	r := prove(t, "stuck", "codex")
+	// Open the folder again, or the test's own cleanup cannot empty it.
+	for _, line := range strings.Split(r.log, "\n") {
+		if p, ok := strings.CutPrefix(line, "MARKER-FILE: "); ok {
+			if err := os.Chmod(filepath.Dir(p), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			break
+		}
+	}
+	r.expect(t, 70, "RESULT pass", "could not be removed")
 }
