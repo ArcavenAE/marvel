@@ -190,7 +190,10 @@ func (p *Parser) handleLine(line []byte, emit func(events.Event)) {
 		p.calls++
 		id := strconv.Itoa(p.calls)
 		// freehand runs one tool at a time, so a call still open here never
-		// got its result.
+		// got its result, and what it said was not read.
+		if len(p.open) > 0 {
+			p.lost = true
+		}
 		p.open = append(p.open[:0], id)
 		emit(p.newEvent(events.KindToolCall, events.ToolCallData{Tool: l.Name, CallID: id, Input: bounded(l.Args)}, nil))
 	case "tool_end":
@@ -224,8 +227,9 @@ func (p *Parser) handleLine(line []byte, emit func(events.Event)) {
 		}, nil))
 	case "result":
 		p.handleResult(raw, emit)
-	case "retry", "compaction_start", "compaction", "compaction_failed":
-		// Diagnostics of the run, with no event of their own.
+	case "retry", "compaction_start", "compaction", "compaction_failed", "context_edit", "transport_fallback":
+		// Diagnostics of the run, with no event of their own. None carries a
+		// tool result.
 	case "reasoning":
 		// From freehand's source, not from a fixture: an ordinary event that
 		// may come often. Dropped, as goose's thinking is, since a warning for
@@ -271,7 +275,7 @@ func (p *Parser) handleResult(raw json.RawMessage, emit func(events.Event)) {
 	data := events.SessionEndedData{
 		Reason:       res.Status,
 		Usage:        events.Usage{In: usage.InputTokens, Out: usage.OutputTokens},
-		RefusalsRead: !p.lost,
+		RefusalsRead: !p.lost && len(p.open) == 0,
 	}
 	// A denial does not make a done run unclean, as with goose.
 	if res.Status != statusDone {

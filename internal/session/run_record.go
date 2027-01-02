@@ -59,7 +59,8 @@ func (d *usageDrain) note(ev rtevents.Event) {
 			d.tail.result = data.Text
 		}
 	case rtevents.SessionEndedData:
-		d.tail.ended, d.tail.endAt, d.tail.refused = true, ev.TS, nil
+		d.tail.ended, d.tail.endAt = true, ev.TS
+		d.tail.denials, d.tail.refused = 0, nil
 		if data.Metering != nil {
 			d.tail.denials = len(data.Metering.PermissionDenials)
 			d.tail.refused = slices.Clone(data.Metering.PermissionDenials)

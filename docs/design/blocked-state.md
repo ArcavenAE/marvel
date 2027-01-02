@@ -44,8 +44,11 @@ One record on the session, beside `HarnessState`, and not a new session state: s
 
 For a one-off run, "did not finish" is the end event's failure mark and nothing else:
 
+The failure and refusal-count rows below apply only when the adapter reports `refusals_read: true`. If it cannot establish a complete reading of refused calls, the run is not measurable, even if it observed some refusals. Claude Code requires an explicit denial array. Freehand requires that every potentially relevant line and tool result was read. An unknown line type makes that reading incomplete.
+
 | Harness | The end event reports failure when | Refusals in it | Blocked? |
 |---|---|---|---|
+| either | `refusals_read` is absent or false | any | not measurable |
 | Claude Code | the result line's `is_error` is true, or its `subtype` starts with `error_` (`internal/runtime/claudecode/parser.go`) | one or more | yes |
 | Freehand | the result's `status` is not `done` (`internal/runtime/freehand/parser.go`) | one or more | yes. The count is likely the guard's and not proven: the parser matches a prefix that a command can print itself |
 | either | it reports failure | none | no: an ordinary failed run |

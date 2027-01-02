@@ -42,7 +42,8 @@ type seatView struct {
 // recordView is a run record's blocked fields, absent when the run could not
 // be measured.
 type recordView struct {
-	Blocked *struct {
+	PermissionDenials int `json:"permission_denials"`
+	Blocked           *struct {
 		Cause    *api.BlockedCause `json:"cause"`
 		Refusals *[]refusalView    `json:"refusals"`
 	} `json:"blocked"`
@@ -472,6 +473,8 @@ func TestALostFreehandLineIsNotMeasurable(t *testing.T) {
 		"unknown line type":   `{"type": "tool_done", "name": "bash", "result": "bash: blocked by hook: x"}` + "\n",
 		"no tool name":        `{"type": "tool_end", "result": "bash: blocked by hook: x"}` + "\n",
 		"null result":         `{"type": "tool_end", "name": "bash", "result": null}` + "\n",
+		"call with no result": "",
+		"overtaken call":      `{"type": "tool_start", "name": "bash", "args": {}}` + "\n" + lines[at],
 		"no string result":    `{"type": "tool_end", "name": "bash", "result": {"text": "bash: blocked by hook: x"}}` + "\n",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -479,6 +482,32 @@ func TestALostFreehandLineIsNotMeasurable(t *testing.T) {
 			changed[at] = lost
 			got := parsed(t, freehand.NewParser(freehand.Config{}), strings.Join(changed, ""))
 			reaped(t, finishedRun{harness: "freehand", events: got, scheduled: true}).wantNotMeasurable()
+		})
+	}
+}
+
+// The count and the list are the same end event's, so a second one replaces
+// both.
+func TestASecondEndEventReplacesTheCount(t *testing.T) {
+	stream := append(claudeEnd(t, true, "c1"), claudeEnd(t, true)...)
+	b := reaped(t, finishedRun{harness: "claude", events: stream, scheduled: true})
+	r := b.record()
+	if r.Blocked == nil || r.Blocked.Refusals == nil || len(*r.Blocked.Refusals) != 0 || r.PermissionDenials != 0 {
+		t.Fatalf("run record = %d denials beside %+v, want none of either", r.PermissionDenials, r.Blocked)
+	}
+}
+
+// Lines that cannot hold a refusal leave the run measured.
+func TestFreehandDiagnosticLinesKeepTheRunMeasured(t *testing.T) {
+	stream := freehandStream(t, "denial.stdout.jsonl")
+	at := strings.LastIndex(stream, `{"type": "result"`)
+	for _, kind := range []string{"context_edit", "transport_fallback"} {
+		t.Run(kind, func(t *testing.T) {
+			with := stream[:at] + `{"type": "` + kind + `"}` + "\n" + stream[at:]
+			b := reaped(t, finishedRun{harness: "freehand", events: parsed(t, freehand.NewParser(freehand.Config{}), with), scheduled: true})
+			if got := b.wantUnblockedButFed(); len(got) != 1 {
+				t.Fatalf("refusals = %+v, want the guard's one", got)
+			}
 		})
 	}
 }
