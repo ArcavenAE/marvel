@@ -3,6 +3,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"math"
@@ -798,6 +799,12 @@ type Hub struct {
 	// CAFile trusts the hub's TLS listener from the rendered leaf remote
 	// (aae-orc-i9i23). Empty for a plaintext hub.
 	CAFile string `yaml:"ca_file,omitempty"`
+	// HostKey is the SHA256 fingerprint of the hub's SSH host key, as a person
+	// read it on the hub. With it the daemon may reach the hub at a new
+	// address whose computer shows that key; without it nothing changes.
+	HostKey string `yaml:"host_key,omitempty"`
+	// HostKeyPort is the SSH port the key is read from; zero is 6785.
+	HostKeyPort int `yaml:"host_key_port,omitempty"`
 	// Extra keeps the keys this release does not know, so Save writes them
 	// back.
 	Extra map[string]any `yaml:",inline"`
@@ -954,6 +961,19 @@ func ParseStoreSize(s string) (int64, error) {
 	return n * mult, nil
 }
 
+// defaultHubHostKeyPort is the port of marvel's SSH listener.
+const defaultHubHostKeyPort = 6785
+
+// wholeFingerprint reports whether s is an SSH SHA256 fingerprint, all of it.
+func wholeFingerprint(s string) bool {
+	rest, ok := strings.CutPrefix(s, "SHA256:")
+	if !ok {
+		return false
+	}
+	sum, err := base64.RawStdEncoding.DecodeString(rest)
+	return err == nil && len(sum) == 32
+}
+
 // ValidateBus checks a bus section. A managed broker needs an explicit
 // listen host:port; a url or hub url must parse with a nats scheme.
 func ValidateBus(cluster string, b *Bus) error {
@@ -1035,6 +1055,12 @@ func ValidateBus(cluster string, b *Bus) error {
 		}
 		if b.Hub.CAFile != "" && !filepath.IsAbs(cleanPath(b.Hub.CAFile)) {
 			errs = append(errs, fmt.Errorf("%w: cluster %q: hub.ca_file %q must be an absolute path (or ~-relative); the broker resolves it, not the daemon", ErrInvalidBus, cluster, b.Hub.CAFile))
+		}
+		if b.Hub.HostKey != "" && !wholeFingerprint(b.Hub.HostKey) {
+			errs = append(errs, fmt.Errorf("%w: cluster %q: hub.host_key %q is not a whole SHA256 fingerprint, as marvel keys host-fingerprint prints it", ErrInvalidBus, cluster, b.Hub.HostKey))
+		}
+		if b.Hub.HostKeyPort < 0 || b.Hub.HostKeyPort > 65535 {
+			errs = append(errs, fmt.Errorf("%w: cluster %q: hub.host_key_port %d is not a port", ErrInvalidBus, cluster, b.Hub.HostKeyPort))
 		}
 	}
 	if b.LeafClass != "" && b.LeafClass != LeafClassDirector {
@@ -1125,6 +1151,10 @@ type ResolvedBus struct {
 	HubURLs []string
 	// HubCAFile is ~-expanded, since the broker process reads it.
 	HubCAFile string
+	// HubHostKey and HubHostKeyPort are the Hub fields of the same names,
+	// the port filled in.
+	HubHostKey     string
+	HubHostKeyPort int
 	// Seat is copied through when declared.
 	Seat *Seat
 	// GlobalRoles is the admitted set as declared, without the implicit
@@ -1174,6 +1204,12 @@ func (b *Bus) Resolve(stateDir string) ResolvedBus {
 		}
 		if b.Hub.CAFile != "" {
 			r.HubCAFile = cleanPath(b.Hub.CAFile)
+		}
+		if b.Hub.HostKey != "" {
+			r.HubHostKey, r.HubHostKeyPort = b.Hub.HostKey, b.Hub.HostKeyPort
+			if r.HubHostKeyPort == 0 {
+				r.HubHostKeyPort = defaultHubHostKeyPort
+			}
 		}
 	}
 	return r

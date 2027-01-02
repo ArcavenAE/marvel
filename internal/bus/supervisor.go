@@ -41,11 +41,14 @@ type Supervisor struct {
 	// spawning is set while the spawn-time render runs, so ServerName reads a
 	// pidfile left by the child Process just stopped as gone, not as unseen.
 	spawning atomic.Bool
-	mgr      *Manager
-	binary   string
-	pidFile  string
-	logPath  string
-	ring     *events.Ring
+	// renderFailed says the last render before a start failed, so the broker
+	// started on an older conf.
+	renderFailed atomic.Bool
+	mgr          *Manager
+	binary       string
+	pidFile      string
+	logPath      string
+	ring         *events.Ring
 
 	// Env supplies the secrets the daemon minted for the child, read fresh at
 	// every spawn. The child's environment is these plus the message-bus
@@ -80,6 +83,23 @@ type Supervisor struct {
 	adoptProvisionWait time.Duration
 	// leafPoll is the /leafz cadence (R-56, 30s).
 	leafPoll time.Duration
+	// hubLookup resolves a configured hub name, and hubRetry is the least
+	// time between two attempts to recover a lost link; tests replace them.
+	hubLookup func(ctx context.Context, host string) ([]string, error)
+	hubRetry  time.Duration
+	// hubMu is held while a probing round writes; the rest is under mu. A
+	// round is due again by its own last start, and hubDown counts the down
+	// readings in a row.
+	hubMu                      sync.Mutex
+	hubBusy, hubStopped        bool
+	hubDown                    int
+	hubCollected, hubRecovered time.Time
+	// Under hubMu: the new addresses not yet reported.
+	hubUnreported []string
+	// settling is under mu; quietReload silences a reload that repeats one
+	// already warned about.
+	settling    bool
+	quietReload atomic.Bool
 	// leafRepeatEvery is how long an enrolled leaf stays down before the
 	// event is repeated, and how often after that (defaultLeafDownRepeat).
 	leafRepeatEvery time.Duration
@@ -207,7 +227,8 @@ type Status struct {
 	// (removed, nothing signalled), legacy (no identity record) or none.
 	Pidfile string `json:"pidfile,omitempty"`
 	// HubStatus is the hub's leaf list as diagnostic lines, empty when no
-	// hub_monitor is configured (aae-orc-stqn9).
+	// hub_monitor is configured (aae-orc-stqn9). It also holds a line for
+	// each remembered hub address when hub.host_key is set.
 	HubStatus []string `json:"hub_status,omitempty"`
 	// Seat is "<workspace>/<team>" when a director seat is declared; the
 	// user is always director and its password sits at SeatPassFile.
@@ -324,6 +345,8 @@ func NewSupervisor(mgr *Manager, runDir, logDir string, ring *events.Ring) (*Sup
 		dialTimeout:        defaultDialTimeout,
 		adoptProvisionWait: defaultAdoptProvisionWait,
 		leafPoll:           defaultLeafPoll,
+		hubLookup:          net.DefaultResolver.LookupHost,
+		hubRetry:           defaultHubRetry,
 		leafRepeatEvery:    defaultLeafDownRepeat,
 		now:                time.Now,
 		prober:             childproof.New(),
@@ -390,7 +413,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	s.proc.Store(proc)
 	s.mu.Lock()
 	s.parent = ctx
-	s.stopping = false
+	s.stopping, s.hubStopped = false, false
 	s.mu.Unlock()
 
 	v := s.classifyPidfile()
@@ -415,8 +438,10 @@ func (s *Supervisor) Start(ctx context.Context) error {
 			// are the ones the broker knows. Connected clients are kept.
 			// A refusal is reported and the broker is still adopted: it
 			// serves what it already had.
-			if _, err := s.signalReload(v.child, v.pid); err != nil {
+			if read, err := s.signalReload(v.child, v.pid); err != nil {
 				log.Printf("bus: reload adopted nats-server pid %d: %v", v.pid, err)
+			} else {
+				s.mgr.remoteSent(read)
 			}
 			return proc.Adopt(ctx, v.child)
 		}
@@ -438,7 +463,27 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	if s.listenerAnswers(500 * time.Millisecond) {
 		return errors.New(strangerRefusal(s.mgr.bus.Listen))
 	}
-	return proc.Spawn(ctx)
+	return s.spawnFresh(ctx, proc.Spawn)
+}
+
+// spawnFresh starts a new broker, which reads the conf as it now is, so what
+// was owed before it started is settled, if the render worked. hubMu is held
+// until then, so that a poll during the start asks for no reload of what the
+// start is about to read.
+func (s *Supervisor) spawnFresh(ctx context.Context, spawn func(context.Context) error) error {
+	if s.mgr.hubs == nil {
+		return spawn(ctx)
+	}
+	s.hubMu.Lock()
+	defer s.hubMu.Unlock()
+	rendered := s.mgr.hubs.count()
+	if err := spawn(ctx); err != nil {
+		return err
+	}
+	if !s.renderFailed.Load() {
+		s.mgr.hubs.settled(rendered)
+	}
+	return nil
 }
 
 // strangerRefusal is the refusal for a port answered by a process no pidfile
@@ -702,16 +747,22 @@ func (s *Supervisor) signalReload(child childproof.Child, pid int) (read bool, e
 	reason, refused, answered := s.reloadRefusal(offset, reloadVerdictWait)
 	if refused {
 		msg := fmt.Sprintf("nats-server pid %d refused the reload and kept its old configuration: %s", pid, reason)
-		s.emit(events.KindBusReloadRefused, events.SeverityError, msg)
+		if !s.quietReload.Load() {
+			s.emit(events.KindBusReloadRefused, events.SeverityError, msg)
+		}
 		return false, fmt.Errorf("bus: %s: %w", msg, ErrReloadRefused)
 	}
 	if !answered {
-		s.emit(events.KindBusReloadUnanswered, events.SeverityWarning, fmt.Sprintf("nats-server pid %d was signalled to reload and no answer was read from %s", pid, s.logPath))
+		if !s.quietReload.Load() {
+			s.emit(events.KindBusReloadUnanswered, events.SeverityWarning, fmt.Sprintf("nats-server pid %d was signalled to reload and no answer was read from %s", pid, s.logPath))
+		}
 		return false, nil
 	}
 	s.emit(events.KindBusReloaded, events.SeverityInfo, fmt.Sprintf("nats-server pid %d reloaded authorization", pid))
 	return true, nil
 }
+
+func (s *Supervisor) setQuiet(quiet bool) { s.quietReload.Store(quiet) }
 
 // ErrReloadRefused marks a reload the broker declined. Callers match it with
 // errors.Is, through the Manager's wrapping, and never by its text.
@@ -827,6 +878,7 @@ func (s *Supervisor) Stop(keep bool) {
 	s.mu.Lock()
 	s.stopping = true
 	s.mu.Unlock()
+	s.stopHubAddrs()
 	proc := s.proc.Load()
 	if proc == nil {
 		return
@@ -941,6 +993,7 @@ func (s *Supervisor) checkStructureLocked(ctx context.Context, snap workload.Sta
 		return
 	}
 	s.appliedSeq = seq
+	hupped := false
 	if !st.Authorized && !s.authReloaded && child.Pid() != 0 {
 		// One reload per authorized miss; then hold. Never a restart.
 		s.authReloaded = true
@@ -948,6 +1001,7 @@ func (s *Supervisor) checkStructureLocked(ctx context.Context, snap workload.Sta
 			log.Printf("bus: SIGHUP pid %d after an authorization miss: %v", child.Pid(), kerr)
 		} else {
 			log.Printf("bus: authorization not loaded on pid %d; sent one SIGHUP, re-checking on the next tick", child.Pid())
+			hupped = true
 		}
 	}
 	if st.Authorized {
@@ -964,6 +1018,13 @@ func (s *Supervisor) checkStructureLocked(ctx context.Context, snap workload.Sta
 	}
 	s.probeWritesLocked(ctx)
 	s.checkHeadroomLocked(ctx)
+	if hupped {
+		// No answer is read for that reload, so the conf counts as sent only.
+		// A render can hold the manager's lock for a while: s.mu is let go.
+		s.mu.Unlock()
+		s.mgr.remoteSent(false)
+		s.mu.Lock()
+	}
 }
 
 // probeWritesLocked takes one write-probe reading and reports it: one
@@ -1206,26 +1267,43 @@ func (s *Supervisor) pollLeaf() {
 	if s.mgr.bus.HubURL == "" {
 		return
 	}
-	mon, err := MonitorAddr(s.mgr.bus.Listen)
-	if err != nil {
+	n, farEnds, ok := s.readLeafz()
+	if !ok {
 		return
 	}
+	s.observeLeaf(n, s.now())
+	s.tendHubAddrs(n > 0, farEnds)
+}
+
+// readLeafz is the broker's leaf count and the address of each link's far
+// end. ok is false when the monitor could not be read.
+func (s *Supervisor) readLeafz() (n int, farEnds []string, ok bool) {
+	mon, err := MonitorAddr(s.mgr.bus.Listen)
+	if err != nil {
+		return 0, nil, false
+	}
 	if checkDial(mon) != nil {
-		return
+		return 0, nil, false
 	}
 	cli := &http.Client{Timeout: 3 * time.Second}
 	resp, err := cli.Get("http://" + mon + "/leafz")
 	if err != nil {
-		return
+		return 0, nil, false
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var body struct {
 		Leafnodes int `json:"leafnodes"`
+		Leafs     []struct {
+			IP string `json:"ip"`
+		} `json:"leafs"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return
+		return 0, nil, false
 	}
-	s.observeLeaf(body.Leafnodes, s.now())
+	for _, l := range body.Leafs {
+		farEnds = append(farEnds, l.IP)
+	}
+	return body.Leafnodes, farEnds, true
 }
 
 // observeLeaf records one /leafz reading taken at now and reports it. It

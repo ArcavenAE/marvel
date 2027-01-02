@@ -68,6 +68,7 @@ func (s *Supervisor) newProcess() *workload.Process {
 				s.spawning.Store(true)
 				_, rerr := s.mgr.Render()
 				s.spawning.Store(false)
+				s.renderFailed.Store(rerr != nil)
 				if rerr != nil {
 					log.Printf("bus: render before start: %v", rerr)
 				}
