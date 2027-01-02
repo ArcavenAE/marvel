@@ -19,6 +19,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// write is the write call Deliver uses; a test replaces it to see the buffer.
+var write = unix.Write
+
 // Handover is the private directory and FIFO for one seat.
 type Handover struct {
 	dir  string
@@ -87,16 +90,17 @@ func (h *Handover) Deliver(value []byte, wait time.Duration) error {
 		time.Sleep(20 * time.Millisecond)
 	}
 	defer unix.Close(fd) //nolint:errcheck
-	line := append(append([]byte(nil), value...), '\n')
-	defer func() {
-		for i := range line {
-			line[i] = 0
-		}
-	}()
-	for len(line) > 0 {
-		n, err := unix.Write(fd, line)
+	// One allocation: appending could leave a first array holding the value.
+	line := make([]byte, len(value)+1)
+	copy(line, value)
+	line[len(value)] = '\n'
+	// rest moves forward as the line is written; line stays whole, so the
+	// clear reaches every byte however the write ends.
+	defer clear(line)
+	for rest := line; len(rest) > 0; {
+		n, err := write(fd, rest)
 		if n > 0 {
-			line = line[n:]
+			rest = rest[n:]
 		}
 		if err == nil {
 			continue

@@ -1840,6 +1840,12 @@ type Credential struct {
 	// serialized (json:"-"), never logged, and is zeroed on delete. Reveal is
 	// a separate local-socket-only path (brief 9 S3).
 	Value []byte `json:"-"`
+	// Bytes is the length of Value, for a bus seed only. A seed has a fixed
+	// form, so its length says nothing about it. A seat secret can be a short
+	// password, whose length narrows it, so it carries none. The read surface
+	// fills the field from Value when it copies the record, and nothing stores
+	// it.
+	Bytes int `json:"bytes,omitempty"`
 }
 
 // Key returns the namespaced key for a resource.
