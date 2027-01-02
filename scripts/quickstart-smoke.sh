@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run the README quick start with the marvel in a directory, in a HOME of its
-# own, and check that each step did what it says.
+# own, and check that each step did what it says. It runs the README's commands,
+# with `get sessions` once instead of watching.
 #
 #   scripts/quickstart-smoke.sh <directory holding marvel>
 #
@@ -20,12 +21,33 @@ unset MARVEL_SOCKET TMUX
 cd "$work"
 
 daemon=""
+# The sockets of this run's tmux servers: TMUX_TMPDIR is ours alone.
+tmux_sockets() {
+  local s
+  for s in "$TMUX_TMPDIR"/tmux-"$(id -u)"/*; do
+    [[ -e "$s" ]] && printf '%s\n' "$s"
+  done
+  return 0
+}
+tmux_answers() {
+  local s
+  while IFS= read -r s; do
+    [[ -n "$s" ]] && tmux -S "$s" list-sessions >/dev/null 2>&1 && return 0
+  done <<<"$(tmux_sockets)"
+  return 1
+}
+
+# A daemon that died leaves its tmux server, so that is ended either way.
 cleanup() {
-  [[ -z "$daemon" ]] && return
-  kill -0 "$daemon" 2>/dev/null || return 0
-  marvel stop --teardown >/dev/null 2>&1 || true
-  kill "$daemon" 2>/dev/null || true
-  wait "$daemon" 2>/dev/null || true
+  local s
+  if [[ -n "$daemon" ]] && kill -0 "$daemon" 2>/dev/null; then
+    marvel stop --teardown >/dev/null 2>&1 || true
+    kill "$daemon" 2>/dev/null || true
+    wait "$daemon" 2>/dev/null || true
+  fi
+  while IFS= read -r s; do
+    [[ -z "$s" ]] || tmux -S "$s" kill-server >/dev/null 2>&1 || true
+  done <<<"$(tmux_sockets)"
 }
 trap cleanup EXIT
 
@@ -59,7 +81,8 @@ two_running() { [[ "$(sessions 'map(select(.State == "running")) | length')" == 
 shifted() { [[ "$(sessions "[length, (map(select(.State == \"running\" and .Generation > $1)) | length)] | join(\" \")")" == "2 2" ]]; }
 gone() { ! kill -0 "$daemon" 2>/dev/null; }
 
-marvel example >/dev/null || die "marvel example failed"
+listed="$(marvel example)" || die "marvel example failed"
+grep -qx demo <<<"$listed" || die "marvel example does not list demo"
 marvel daemon >"$work/daemon.log" 2>&1 &
 daemon=$!
 until_true "the daemon to answer" answers
@@ -67,8 +90,11 @@ until_true "the daemon to answer" answers
 marvel example demo >demo.toml || die "marvel example demo failed"
 marvel work demo.toml || die "marvel work demo.toml failed"
 until_true "2 running sessions" two_running
-marvel get sessions || die "marvel get sessions failed"
+table="$(marvel get sessions)" || die "marvel get sessions failed"
+printf '%s\n' "$table"
+[[ "$(grep -c squad <<<"$table")" -ge 2 ]] || die "marvel get sessions does not show the two sessions"
 before="$(sessions 'map(.Generation) | max')"
+[[ "$before" =~ ^[0-9]+$ ]] || die "could not read the generation before the shift: '${before}'"
 
 marvel shift demo/squad || die "marvel shift demo/squad failed"
 until_true "2 running sessions, and no old one, after the shift" shifted "$before"
@@ -79,5 +105,9 @@ until gone; do
   ((SECONDS < end)) || die "the daemon is still running ${wait_for}s after marvel stop --teardown"
   sleep 0.5
 done
+wait "$daemon" || die "the marvel daemon exited with an error after marvel stop --teardown"
 daemon=""
+if tmux_answers; then
+  die "a tmux server still answers after marvel stop --teardown"
+fi
 echo "the quick start works"
