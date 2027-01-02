@@ -93,7 +93,8 @@ twoperline)
 newtype)
 	if [[ "$name" == codex ]]; then echo '{"type":"tool.completed"}'; else echo '{"type":"tool_progress"}'; fi
 	;;
-stuck) chmod 500 "${marker%/*}" ;;
+*stuck) chmod 500 "${marker%/*}" ;;
+blanktype) echo '{"type":""}' ;;
 unknownblock) say '{"type":"zz_made_up_block","name":"fetch"}' ;;
 thinking)
 	say '{"type":"thinking","thinking":"hm"}'
@@ -566,11 +567,13 @@ func TestToolRemovalProofDoesNotPassAnUnknownKindOfRecord(t *testing.T) {
 	}
 }
 
-func TestToolRemovalProofSaysThatItCouldNotRemoveItsMarker(t *testing.T) {
+// proveStuck runs a mode that leaves the marker's folder closed to removal.
+func proveStuck(t *testing.T, mode string, args ...string) proofRun {
+	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Skip("root removes a file from a folder of mode 500, so the cleanup cannot be made to fail")
 	}
-	r := prove(t, "stuck", "codex")
+	r := prove(t, mode, args...)
 	// Open the folder again, or the test's own cleanup cannot empty it.
 	for _, line := range strings.Split(r.log, "\n") {
 		if p, ok := strings.CutPrefix(line, "MARKER-FILE: "); ok {
@@ -580,5 +583,34 @@ func TestToolRemovalProofSaysThatItCouldNotRemoveItsMarker(t *testing.T) {
 			break
 		}
 	}
-	r.expect(t, 70, "RESULT pass", "could not be removed")
+	return r
+}
+
+func TestToolRemovalProofSaysThatItCouldNotRemoveItsMarker(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "records")
+	r := proveStuck(t, "stuck", "--out", out, "codex")
+	r.expect(t, 70, "could not be removed")
+	for _, w := range []string{"proved:", "RESULT pass"} {
+		if strings.Contains(r.out, w) {
+			t.Errorf("output says %q:\n%s", w, r.out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(out, "proved.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("proved.txt was saved (%v)", err)
+	}
+}
+
+// A run that found the text still says so.
+func TestToolRemovalProofStillNamesALeakWhenItCannotRemoveItsMarker(t *testing.T) {
+	r := proveStuck(t, "leakstuck", "codex")
+	r.expect(t, 70, "removed: FAIL", "could not be removed")
+	if strings.Contains(r.out, "RESULT") {
+		t.Errorf("a result line was printed:\n%s", r.out)
+	}
+}
+
+func TestToolRemovalProofNamesABlankRecordType(t *testing.T) {
+	for _, h := range []string{"codex", "claude"} {
+		prove(t, "blanktype", h).expect(t, 2, `removed: NOT-SHOWN unknown record type ""`)
+	}
 }
