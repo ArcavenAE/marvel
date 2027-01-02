@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -25,15 +24,16 @@ const (
 	adapterPath = "github.com/arcavenae/marvel/internal/mail/jetstream"
 )
 
-// repoRoot is the module root, found from this file so the test does not
-// depend on the working directory it is run from.
+// repoRoot is the module root. go test runs a test in its package's directory,
+// two levels below the root. The source path runtime.Caller reports is not a
+// path on disk in a build with -trimpath.
 func repoRoot(t *testing.T) string {
 	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot locate this test file")
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("cannot tell the working directory: %v", err)
 	}
-	return filepath.Join(filepath.Dir(file), "..", "..")
+	return filepath.Join(wd, "..", "..")
 }
 
 // forbiddenDeps lists the dependencies of one package, by path relative to the
