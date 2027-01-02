@@ -75,7 +75,7 @@ func TestRevokeIsRefusedFromInsideMarvel(t *testing.T) {
 			name:  "a caller that cannot be read",
 			host:  fakeHost{peer: 300, peerErr: errors.New("peer gone")},
 			class: "unknown",
-			why:   "peer gone",
+			why:   "peer pid unreadable",
 		},
 		{
 			name:  "a pane whose process is not the recorded one",
