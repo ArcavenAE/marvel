@@ -1365,6 +1365,9 @@ A value that is the literal redaction marker a tracked copy of a manifest carrie
 shows as unset (placeholder) in the workdir, home, login and account cells, and marvel doctor
 warns for each seat whose env holds it.
 
+BLOCKED (opt-in) is why a session is blocked. A - there speaks of trust and permission
+dialogs only, and n/m means marvel cannot tell.
+
 AGE is the time since the session was created, as 45s, 9m, 2h9m or 3d4h; a - means
 the row has no creation time.
 

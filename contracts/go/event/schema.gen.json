@@ -195,7 +195,8 @@
         "reason": { "type": "string" },
         "exit_code": { "type": "integer" },
         "usage": { "$ref": "#/$defs/usage" },
-        "metering": { "$ref": "#/$defs/metering" }
+        "metering": { "$ref": "#/$defs/metering" },
+        "refusals_read": { "type": "boolean", "description": "True when the adapter saw every refused call of the run, none included." }
       }
     },
     "turnData": {

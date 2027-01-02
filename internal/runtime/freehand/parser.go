@@ -64,6 +64,8 @@ type Parser struct {
 	reported int
 	// denied lists the calls the guard blocked, in stream order.
 	denied []events.PermissionDenial
+	// lost says a line that could have held a refusal was not read.
+	lost bool
 	// started and ended are set by the session and result lines.
 	started, ended bool
 }
@@ -94,6 +96,7 @@ func (p *Parser) Parse(ctx context.Context, r io.Reader, emit func(events.Event)
 		line, size, err := events.ReadLine(br)
 		switch {
 		case size > 0:
+			p.lost = true
 			emit(p.newEvent(events.KindError, events.ErrorData{
 				Kind:    events.ErrKindParse,
 				Message: events.LongLineMessage(line, size),
@@ -162,6 +165,7 @@ func (p *Parser) handleLine(line []byte, emit func(events.Event)) {
 
 	var l streamLine
 	if err := json.Unmarshal(raw, &l); err != nil {
+		p.lost = true
 		emit(p.parseError(err, raw))
 		return
 	}
@@ -194,9 +198,17 @@ func (p *Parser) handleLine(line []byte, emit func(events.Event)) {
 		if len(p.open) > 0 {
 			id, p.open = p.open[0], p.open[1:]
 		}
-		// A result that is not a string leaves text empty.
+		// A result that is not a string leaves text empty. A null one decodes
+		// with no error and leaves result nil.
+		var result *string
 		var text string
-		_ = json.Unmarshal(l.Result, &text)
+		err := json.Unmarshal(l.Result, &result)
+		if err == nil && result != nil {
+			text = *result
+		}
+		if l.Name == "" || (l.Name == "bash" && (err != nil || result == nil)) {
+			p.lost = true
+		}
 		// The guard is a pre_bash hook, so only a bash result is a denial.
 		denied := l.Name == "bash" && strings.HasPrefix(text, hookDenialPrefix)
 		if denied {
@@ -219,6 +231,8 @@ func (p *Parser) handleLine(line []byte, emit func(events.Event)) {
 		// may come often. Dropped, as goose's thinking is, since a warning for
 		// each would push real events out of the ring.
 	default:
+		// It may be a result line under a new name.
+		p.lost = true
 		emit(p.newEvent(events.KindError, events.ErrorData{
 			Kind:    events.ErrKindUnmapped,
 			Message: fmt.Sprintf("unknown freehand line type: %q", l.Type),
@@ -255,8 +269,9 @@ func (p *Parser) handleResult(raw json.RawMessage, emit func(events.Event)) {
 	// The reading goes first, so session.ended is the last event.
 	p.readUsage(emit)
 	data := events.SessionEndedData{
-		Reason: res.Status,
-		Usage:  events.Usage{In: usage.InputTokens, Out: usage.OutputTokens},
+		Reason:       res.Status,
+		Usage:        events.Usage{In: usage.InputTokens, Out: usage.OutputTokens},
+		RefusalsRead: !p.lost,
 	}
 	// A denial does not make a done run unclean, as with goose.
 	if res.Status != statusDone {

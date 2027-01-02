@@ -7,9 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
-	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/events"
@@ -355,7 +353,7 @@ func TestAStreamWithNoEndEventIsNotMeasurable(t *testing.T) {
 // goose lists failed tools with declined ones, and codex gives no end event.
 func TestAStreamThatDoesNotTellARefusalIsNotMeasurable(t *testing.T) {
 	end := []rtevents.Event{{Event: rtevents.KindSessionEnded, Data: rtevents.SessionEndedData{
-		ExitCode: 1,
+		ExitCode: 1, RefusalsRead: true,
 		Metering: &rtevents.Metering{PermissionDenials: []rtevents.PermissionDenial{{Tool: "shell", CallID: "c1"}}},
 	}}}
 	for _, harness := range []string{"goose", "codex", "opencode"} {
@@ -373,41 +371,24 @@ func TestARunWhoseDrainIsStillRunningIsNotMeasurable(t *testing.T) {
 	reaped(t, finishedRun{harness: "claude", events: claudeEnd(t, true, "c1"), scheduled: true, drain: drainWedged}).wantNotMeasurable()
 }
 
-// A reader never sees a finished run without its block. The reader here asks
-// while the update that marks the run holds the store, so it is served when
-// that update ends and before any later write: a sync.RWMutex lets waiting
-// readers in ahead of the next writer.
-// On a loaded computer the reader may not be waiting in time, and then the test
-// can miss a fault; it cannot report one that is not there.
+// A reader never sees a finished run without its block, so every write that
+// holds the run finished holds its cause too.
 func TestTheCauseIsSetBeforeTheRunIsMarkedSucceeded(t *testing.T) {
 	b := newBlockedRun(t, finishedRun{harness: "claude", events: claudeEnd(t, true, "c1"), scheduled: true})
-	seen := make(chan api.Session, 8)
-	var readers sync.WaitGroup
-	b.store.SessionPersistFault = func() error {
-		readers.Add(1)
-		go func() {
-			defer readers.Done()
-			if s, err := b.store.GetSession(b.key); err == nil {
-				seen <- s
-			}
-		}()
-		// Time for the reader to be waiting on the lock this update holds.
-		time.Sleep(100 * time.Millisecond)
-		return nil
+	finished := 0
+	b.store.SessionWritten = func(s api.Session) {
+		if s.State != api.SessionSucceeded {
+			return
+		}
+		finished++
+		if s.Blocked == nil || len(s.Blocked.Causes) != 1 || s.Blocked.Causes[0].Source != api.BlockedFromStream {
+			t.Errorf("as the run turned finished its record was %+v, want the stream's cause", s.Blocked)
+		}
 	}
 	b.mgr.ReapDead()
-	readers.Wait()
-	close(seen)
-	for s := range seen {
-		if s.State != api.SessionSucceeded {
-			continue
-		}
-		if s.Blocked == nil || len(s.Blocked.Causes) != 1 || s.Blocked.Causes[0].Source != api.BlockedFromStream {
-			t.Fatalf("as the run turned finished its record was %+v, want the stream's cause", s.Blocked)
-		}
-		return
+	if finished == 0 {
+		t.Fatal("no write marked the run finished")
 	}
-	t.Fatal("no reader saw the run turn finished")
 }
 
 // A run deleted after it ended and before it was reaped is recorded the same.
@@ -442,7 +423,9 @@ func TestAFinishedRunReadAfterARestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = b.store.CloseBolt() })
-			b.ring = events.NewRing(8)
+			b.ring = events.NewRing(64)
+			b.mgr = NewManager(b.store, b.tmux)
+			b.mgr.Events = b.ring
 			if s := b.seat(); s.Blocked != nil {
 				t.Fatalf("a restarted daemon holds %+v on the session", s.Blocked)
 			}
@@ -451,9 +434,51 @@ func TestAFinishedRunReadAfterARestart(t *testing.T) {
 					t.Fatalf("run record = %+v, want the cause and the list", r.Blocked)
 				}
 			}
+			b.mgr.ReapDead()
 			if n := b.ring.Len(); n != 0 {
 				t.Fatalf("events after the restart = %d, want none", n)
 			}
+		})
+	}
+}
+
+// A result line that does not carry the list of denials says nothing of them,
+// so the run is not measurable. A list that is empty does say.
+func TestAResultWithoutItsDenialListIsNotMeasurable(t *testing.T) {
+	for name, field := range map[string]string{
+		"absent":  "",
+		"null":    `,"permission_denials":null`,
+		"renamed": `,"permission_denied":[{"tool_name":"Bash","tool_use_id":"c1"}]`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			line := `{"type":"result","subtype":"success","is_error":true,"session_id":"run-1"` + field + "}\n"
+			reaped(t, finishedRun{harness: "claude", events: parsed(t, claudecode.NewParser(claudecode.Config{}), line), scheduled: true}).wantNotMeasurable()
+		})
+	}
+}
+
+// A freehand line that is not read may have been a refusal, so a good result
+// after it does not make the run measured.
+func TestALostFreehandLineIsNotMeasurable(t *testing.T) {
+	stream := freehandStream(t, "denial.stdout.jsonl")
+	lines := strings.SplitAfter(stream, "\n")
+	at := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, `"tool_end"`) })
+	if at < 0 {
+		t.Fatal("the fixture has no tool_end line")
+	}
+	for name, lost := range map[string]string{
+		"damaged":             lines[at][:len(lines[at])/2] + "\n",
+		"over the line limit": `{"type": "tool_end", "name": "bash", "result": "` + strings.Repeat("x", rtevents.MaxLine) + `"}` + "\n",
+		"unknown line type":   `{"type": "tool_done", "name": "bash", "result": "bash: blocked by hook: x"}` + "\n",
+		"no tool name":        `{"type": "tool_end", "result": "bash: blocked by hook: x"}` + "\n",
+		"null result":         `{"type": "tool_end", "name": "bash", "result": null}` + "\n",
+		"no string result":    `{"type": "tool_end", "name": "bash", "result": {"text": "bash: blocked by hook: x"}}` + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			changed := slices.Clone(lines)
+			changed[at] = lost
+			got := parsed(t, freehand.NewParser(freehand.Config{}), strings.Join(changed, ""))
+			reaped(t, finishedRun{harness: "freehand", events: got, scheduled: true}).wantNotMeasurable()
 		})
 	}
 }

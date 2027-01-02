@@ -31,7 +31,7 @@ One record on the session, beside `HarnessState`, and not a new session state: s
 - The same observation twice changes nothing and emits nothing. `since` is the first one.
 - When two causes stand, the column in `marvel get sessions` shows the dialog, since that is what holds the seat now, with `+1`.
 - All sources are read before anything is emitted. If several causes appear in one pass, one `session.blocked` and one notice go out, with the cause the column would show: the dialog first, then the stream, then the session record.
-- `reason` is always one of a fixed set of values (section 3). The record never holds a command, its input, or any text a model or a control wrote, except the category of section 3.
+- `reason` is always one of a fixed set of values (section 3). The record never holds a command, its input or its output. Tool names and call ids are kept only when short and made of a fixed set of characters, and the category of section 3 is kept as letters and spaces.
 - The kind `waiting-on` and the source "the seat itself" are reserved. No feeder for them is in this build (section 8).
 
 ## 3. What sets it and what clears it

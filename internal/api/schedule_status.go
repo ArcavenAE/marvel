@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"slices"
 	"time"
 	"unicode/utf8"
 )
@@ -35,9 +36,8 @@ type RunRecord struct {
 	Outcome    RunOutcome `json:"outcome"`
 	ExitStatus string     `json:"exit_status,omitempty"`
 	Tokens     RunTokens  `json:"tokens"`
-	// PermissionDenials counts the tool calls the harness refused, from
-	// the stream's final result line. A denied call does not fail a run,
-	// so this is the only place a denial shows in the record.
+	// PermissionDenials is the count from the final result line; Blocked also
+	// keeps the cause and the newest refused calls.
 	PermissionDenials int `json:"permission_denials,omitempty"`
 	// Blocked is the run's blocked cause and refused calls, read from its
 	// stream. It is absent when the run could not be measured.
@@ -226,7 +226,22 @@ func (p SchedulePolicy) HistoryBound() ScheduleHistory {
 func cloneScheduleStatus(st *ScheduleStatus) ScheduleStatus {
 	out := *st
 	out.History = append([]RunRecord(nil), st.History...)
+	for i := range out.History {
+		out.History[i].Blocked = cloneRunBlocked(out.History[i].Blocked)
+	}
 	return out
+}
+
+func cloneRunBlocked(b *RunBlocked) *RunBlocked {
+	if b == nil {
+		return nil
+	}
+	out := RunBlocked{Refusals: slices.Clone(b.Refusals)}
+	if b.Cause != nil {
+		cause := *b.Cause
+		out.Cause = &cause
+	}
+	return &out
 }
 
 // GetScheduleStatus returns a copy of one role's schedule status.

@@ -245,6 +245,9 @@ type SessionEndedData struct {
 	ExitCode int       `json:"exit_code"`
 	Usage    Usage     `json:"usage,omitzero"`
 	Metering *Metering `json:"metering,omitempty"`
+	// RefusalsRead says the adapter saw every refused call of the run, none
+	// included. False means it cannot tell.
+	RefusalsRead bool `json:"refusals_read,omitempty"`
 }
 
 // Metering carries the accounting a harness reports at session end

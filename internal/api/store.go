@@ -57,6 +57,9 @@ type Store struct {
 	// SessionPersistFault, set by a test, fails UpdateSession's write after the
 	// row in memory has changed, as a full disk does.
 	SessionPersistFault func() error
+	// SessionWritten, set by a test, is given the row as UpdateSession writes
+	// it, under the store's lock.
+	SessionWritten func(Session)
 	// afterFailoverCheck is a test seam: called between the source check and the
 	// policy writes of an apply, so a test can show what stands between them.
 	afterFailoverCheck func()
@@ -631,6 +634,9 @@ func (s *Store) UpdateSession(key string, fn func(*Session) error) error {
 			return nil
 		}
 		return err
+	}
+	if s.SessionWritten != nil {
+		s.SessionWritten(cloneSession(sess))
 	}
 	if s.SessionPersistFault != nil {
 		if err := s.SessionPersistFault(); err != nil {

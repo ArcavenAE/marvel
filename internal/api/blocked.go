@@ -31,8 +31,9 @@ const (
 var BlockedSources = []BlockedSource{BlockedFromScreen, BlockedFromStream, BlockedFromSessionRecord}
 
 // BlockedCause is one source's reason the seat is blocked. Reason is one of a
-// fixed set of values. Nothing here holds a command, its input, or text a model
-// or a control wrote.
+// fixed set of values. Nothing here holds a command, its input or its output.
+// Tool names and call ids are kept only when short and made of a fixed set of
+// characters.
 type BlockedCause struct {
 	Kind   BlockedKind   `json:"kind"`
 	Source BlockedSource `json:"source"`

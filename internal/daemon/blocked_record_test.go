@@ -634,3 +634,18 @@ func TestACauseStandsWhileAReplacedRecordIsReadAgain(t *testing.T) {
 	r.wantCause("c2")
 	r.wantEdges(1, 0)
 }
+
+// A seat that is no longer followed loses its listed refusals with its cause.
+func TestASeatNoLongerFollowedLosesItsListedRefusals(t *testing.T) {
+	r := followRig(t)
+	r.add(recCall(r.ago(9*time.Minute), "c1", "Bash"), recRefused(r.ago(8*time.Minute), "c1", "Deploy"))
+	r.pass()
+	if b := r.get("a").Blocked; b == nil || len(b.Refusals) != 1 {
+		t.Fatalf("record = %+v, want one listed refusal", b)
+	}
+	r.w.client = func(string) (bool, error) { return true, nil }
+	r.w.Once()
+	if b := r.get("a").Blocked; b != nil && len(b.Refusals) != 0 {
+		t.Fatalf("refusals = %+v, want none", b.Refusals)
+	}
+}

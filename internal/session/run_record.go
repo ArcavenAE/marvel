@@ -38,6 +38,8 @@ type runTail struct {
 	ended   bool
 	endAt   time.Time
 	refused []rtevents.PermissionDenial
+	// refusalsRead is the end event's word that refused holds every one.
+	refusalsRead bool
 }
 
 // spendReader is the accountant's per-session spend. Optional on the
@@ -46,8 +48,8 @@ type spendReader interface {
 	SessionSpend(agentID string) (usage.Spend, bool)
 }
 
-// note keeps the parts of ev a run record needs. It runs on every event,
-// so it does no more than copy a string or a length.
+// note keeps the parts of ev a run record needs. It runs on every event, and
+// it copies the end event's fields, its refused calls included.
 func (d *usageDrain) note(ev rtevents.Event) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -62,6 +64,7 @@ func (d *usageDrain) note(ev rtevents.Event) {
 			d.tail.denials = len(data.Metering.PermissionDenials)
 			d.tail.refused = slices.Clone(data.Metering.PermissionDenials)
 		}
+		d.tail.refusalsRead = data.RefusalsRead
 		d.tail.endReason = data.Reason
 		d.tail.endFailed = data.ExitCode != 0
 	}

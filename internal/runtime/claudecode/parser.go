@@ -519,6 +519,9 @@ func (p *Parser) handleResult(raw json.RawMessage, emit func(events.Event)) {
 			Cost: &cost,
 		},
 		Metering: body.metering(),
+		// An empty list decodes to a non-nil slice. An absent, null or renamed
+		// field leaves it nil: the refusals were not read.
+		RefusalsRead: body.PermissionDenials != nil,
 	}
 	emit(p.newEvent(events.KindSessionEnded, data, nil))
 }

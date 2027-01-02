@@ -81,7 +81,7 @@ func (w *watchdog) record(now time.Time, s api.Session) blocked.Reading {
 	if follow, known := w.follows(s); !follow {
 		delete(w.rec, key)
 		if known {
-			out.Op = blocked.Clear
+			out.Op, out.Refusals = blocked.Clear, &[]api.RefusedCall{}
 		}
 		return out
 	}
