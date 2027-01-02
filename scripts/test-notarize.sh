@@ -109,6 +109,7 @@ check_step() { # check_step <label> <step script>
   refuses "a status with a newline" '{"id":"sub-123","status":"Accepted\n"}' 0
   refuses "a nested status only" '{"id":"sub-123","x":{"status":"Accepted"}}' 0
   refuses "an array" "[$ok_answer]" 0
+  refuses "Accepted for another id" '{"id":"sub-999","status":"Accepted"}' 0
   refuses "a nonzero exit with Accepted" "$ok_answer" 1
   refuses "a nonzero exit with no output" "" 69
 

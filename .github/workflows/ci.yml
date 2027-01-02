@@ -481,9 +481,10 @@ jobs:
     needs: build-binaries
     if: github.event_name == 'push' && vars.SIGNING_ENABLED == 'true'
     environment: release
-    # Four notarytool waits of at most 20m each (80m), plus 10m for setup,
-    # signing, stapling and uploads, which take under 3m when healthy.
-    timeout-minutes: 90
+    # Four artifacts, each at most 5m to submit and 21m to wait
+    # (scripts/notarize.sh, 104m), plus setup, signing, stapling and uploads,
+    # which take under 3m when healthy.
+    timeout-minutes: 120
     runs-on: macos-latest
     steps:
       - name: Harden the runner (Audit all outbound calls)
@@ -589,29 +590,7 @@ jobs:
           APPLE_NOTARIZATION_PASSWORD: ${{ secrets.APPLE_NOTARIZATION_PASSWORD }}
           APPLE_NOTARIZATION_TEAM_ID: ${{ secrets.APPLE_NOTARIZATION_TEAM_ID }}
         run: |
-          for artifact in marvel-*.pkg marvel-*.dmg; do
-            [ -f "$artifact" ] || continue
-            echo "Notarizing $artifact..."
-            # Only a zero exit and one JSON object with status exactly "Accepted"
-            # passes. A refusal prints the submission id when it has the expected
-            # form, and nothing else from the answer.
-            rc=0
-            result="$(xcrun notarytool submit "$artifact" \
-              --apple-id "$APPLE_NOTARIZATION_APPLE_ID" \
-              --password "$APPLE_NOTARIZATION_PASSWORD" \
-              --team-id "$APPLE_NOTARIZATION_TEAM_ID" \
-              --wait --timeout 20m --output-format json 2>/dev/null)" || rc=$?
-            id="$(jq -rs 'if length == 1 then (.[0] | objects | .id | strings) else empty end' <<<"$result" 2>/dev/null || true)"
-            [[ "$id" =~ ^[A-Za-z0-9-]{1,64}$ ]] || id=unreadable
-            if [[ "$rc" -ne 0 ]] || ! jq -es 'length == 1 and (.[0] | type == "object" and .status == "Accepted")' \
-              <<<"$result" >/dev/null 2>&1; then
-              echo "::error title=Notarization not accepted::notarytool did not return a single Accepted answer; submission id: $id"
-              exit 1
-            fi
-            echo "notarytool status: Accepted; submission id: $id"
-            xcrun stapler staple "$artifact"
-            echo "Notarized: $artifact"
-          done
+          bash scripts/notarize.sh marvel-*.pkg marvel-*.dmg
 
       - name: Upload signed binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
