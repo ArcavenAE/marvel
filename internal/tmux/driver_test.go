@@ -922,10 +922,16 @@ func waitPaneStatusWithin(t *testing.T, d paneStatusReader, paneID string, done 
 	}
 }
 
-// waitExitStatus waits for a kept pane's process to have ended.
-func waitExitStatus(t *testing.T, d paneStatusReader, paneID string, lossy bool, limit time.Duration) PaneStatus { //nolint:unparam // the fix reads lossy
+// waitExitStatus waits until a kept pane reads dead and its exit status is
+// there. tmux marks the pane dead when its terminal closes and records the
+// status when it reaps the process, so the status can be late. On a lossy
+// tmux it may never come, so the first dead read is returned. A status that
+// has not arrived within limit is returned empty, for the caller to judge.
+func waitExitStatus(t *testing.T, d paneStatusReader, paneID string, lossy bool, limit time.Duration) PaneStatus {
 	t.Helper()
-	return waitPaneStatusWithin(t, d, paneID, func(s PaneStatus) bool { return s.Dead }, limit)
+	return waitPaneStatusWithin(t, d, paneID, func(s PaneStatus) bool {
+		return s.Dead && (lossy || s.ExitStatus != "")
+	}, limit)
 }
 
 // keptExitStatusError is the verdict on the status of a kept pane that ran
@@ -953,13 +959,15 @@ func (p *scriptedPane) PaneStatus(string) (PaneStatus, error) {
 // tmux closes a pane's terminal and reaps its process on separate events, so
 // a pane can read dead before its exit status is there (marvel#1324).
 func TestWaitExitStatusReadsOnUntilALateStatusArrives(t *testing.T) {
+	// Late by several reads, so that a single retry is not enough.
+	empty := PaneStatus{Exists: true, Dead: true}
 	d := &scriptedPane{answers: []PaneStatus{
-		{Exists: true, Dead: true},
+		empty, empty, empty, empty,
 		{Exists: true, Dead: true, ExitStatus: "3"},
 	}}
 	st := waitExitStatus(t, d, "%1", false, 3*time.Second)
 	if err := keptExitStatusError(st, false); err != nil {
-		t.Fatalf("a status that arrives on the second read: %v", err)
+		t.Fatalf("a status that arrives on the fifth read: %v", err)
 	}
 }
 
@@ -971,6 +979,17 @@ func TestWaitExitStatusStillFailsAStatusThatNeverArrives(t *testing.T) {
 	}
 	if err := keptExitStatusError(st, false); err == nil {
 		t.Fatalf("a status that never arrives passed: %+v", st)
+	}
+}
+
+func TestWaitExitStatusDoesNotWaitOnALossyTmux(t *testing.T) {
+	d := &scriptedPane{answers: []PaneStatus{{Exists: true, Dead: true}}}
+	st := waitExitStatus(t, d, "%1", true, 3*time.Second)
+	if d.reads != 1 {
+		t.Fatalf("read the pane %d time(s), want 1", d.reads)
+	}
+	if err := keptExitStatusError(st, true); err != nil {
+		t.Fatalf("an empty status below tmux 3.5: %v", err)
 	}
 }
 
