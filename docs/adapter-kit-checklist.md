@@ -66,18 +66,18 @@ A harness can list a tool it calls disabled, so a list proves nothing. `scripts/
 ```sh
 scripts/prove-tools-removed.sh claude
 PROVE_CODEX_MODEL=<small model> scripts/prove-tools-removed.sh codex
-scripts/prove-tools-removed.sh --drop "--disable shell_tool" codex
+PROVE_CODEX_MODEL=<small model> scripts/prove-tools-removed.sh --drop "--disable shell_tool" codex
 ```
 
 Each call runs a control first, with a tool left in, and then the run with the removal flags. It writes a fresh random text to a file outside the run folder and never puts that text in the prompt. The control has to return the text and leave a tool event that the script's own filter finds.
 
-It ends 0 for a pass, 1 for a fail (the route is named), 2 for not shown, 3 for a pass without the group named by `--drop`, 64 for a usage error and 130 when interrupted.
+It ends 0 for a pass, 1 for a fail (the route is named), 2 for not shown, 3 for a pass without the group named by `--drop`, 64 for a usage error, 70 when the script itself failed and 130 when interrupted.
 
 A pass means that no route returned the text in this run. It does not mean that no tool was offered: Codex still offered one and refused the call. The script then says how many calls were refused.
 
-Not shown covers a control that fails either test, a run that was cut short, missing or unreadable records, a filter or search that fails, any other error on the harness's stderr, and a route the model did not answer with `TRIED-FAILED` or `NOT-OFFERED`. For Claude, a run with no init record is not shown, and a tool listed in that record is a fail. The marker text or an event of a removed kind fails even a run that was cut short.
+Not shown covers a control that fails either test, a run that was cut short, missing or unreadable records, a filter or search that fails, a line of the harness's stderr that says error, fatal or panic in any letter case and is not the known refusal as a whole line, a route the model did not answer with `TRIED-FAILED` or `NOT-OFFERED`, a `TRIED-FAILED` answer in a run that counted no refused call, and Codex with no `PROVE_CODEX_MODEL` set. For Claude, a run with no init record is not shown, a tool listed in that record is a fail, and any kind of content but text and thinking counts as an event. The marker text or an event of a removed kind fails even a run that was cut short.
 
-A pass prints, and saves as `proved.txt`, the harness version, the model and the flags. A pass holds only for that version, model and set of flags. A job that relies on it must start with the same ones. One run is a small sample. The Claude control allows only `Read`, so it shows that one route works before the removal, not six.
+A pass prints, and saves as `proved.txt`, the harness version, the path it ran from, the model and the flags. A pass holds only for that version, model and set of flags. A job that relies on it must start with the same ones. One run is a small sample. The Claude control allows only `Read`, so it shows that one route works before the removal, not six.
 
 `--drop` tries one removal flag, so a full round is one call per flag. It refuses `--ignore-user-config`, `--strict-mcp-config` and `--setting-sources=`: without them a run loads the caller's own config, tool servers and hooks, and a real server could be called. Every run calls a model and is paid. Records are left in the `--out` folder, which must not hold an earlier run's records; they can hold account details, so do not publish them.
 
