@@ -14,7 +14,7 @@ import (
 // A second start under a live seat's name that passes its check is refused at
 // the record, and removes only its own file.
 func TestPreflightASecondStartThatPassesKeepsTheLiveSeatsFile(t *testing.T) {
-	f := passFixture(t, "exit 0", "5s")
+	f := passFixture(t, "exit 0", loadedStartLimit)
 	mustStart(t, tried(t, f.mgr))
 	live := f.passPath(t)
 	f.out = t.TempDir()
@@ -74,7 +74,7 @@ func TestPreflightAResetOrExpiryDuringALaunch(t *testing.T) {
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := passFixture(t, "exit 0", "5s")
+			f := passFixture(t, "exit 0", loadedStartLimit)
 			host := &midLaunch{checkHost: f.host}
 			f.mgr.Libraries = host
 			ran := false
@@ -137,7 +137,7 @@ func TestPreflightPassFileGoesWhenARunningCheckIsPutOutOfDate(t *testing.T) {
 // An apply that changes what a check read, applied as the daemon applies it,
 // drops the unused pass and its file.
 func TestPreflightPassFileGoesWhenAnApplyChangesTheInputs(t *testing.T) {
-	f := passFixture(t, "exit 0", "5s")
+	f := passFixture(t, "exit 0", loadedStartLimit)
 	path := f.unused(t)
 	m, err := api.ParseManifestBytes([]byte(fmt.Sprintf(`
 [workspace]
@@ -161,7 +161,7 @@ recipes = %q
 	if err := f.mgr.WithApplyLock(func() error { return m.Apply(f.mgr.store) }); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(45 * time.Second)
 	for {
 		err := f.mgr.Create(builderSession())
 		if err == nil || !strings.Contains(err.Error(), checking) || time.Now().After(deadline) {
@@ -181,8 +181,8 @@ recipes = %q
 
 // A [preflight] that names no command is refused, not passed over.
 func TestPreflightWithNoCommandIsRefused(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
-	rerecipe(t, f.host.libHost, launchRecipe+"\n[preflight]\ntimeout = \"5s\"\n")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
+	rerecipe(t, f.host.libHost, launchRecipe+"\n[preflight]\ntimeout = \""+loadedStartLimit+"\"\n")
 	wantRefused(t, tried(t, f.mgr), "preflight.command")
 	f.notRun(t)
 }

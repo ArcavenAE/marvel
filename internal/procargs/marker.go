@@ -40,27 +40,36 @@ func (m Marker) Marvel() bool { return m.Session != "" || m.MarvelPath }
 // skipped, not read, so text in argv never counts; only the environment is
 // scanned, and only for the two variables the Marker names.
 func ParseProcargs2Marker(b []byte) (Marker, error) {
+	env, err := procargs2Env(b)
+	if err != nil {
+		return Marker{}, err
+	}
+	return scanEnv(env), nil
+}
+
+// procargs2Env is the part of a kern.procargs2 buffer after the arguments.
+func procargs2Env(b []byte) ([]byte, error) {
 	if len(b) < 4 {
-		return Marker{}, errors.New("kern.procargs2 returned too few bytes")
+		return nil, errors.New("kern.procargs2 returned too few bytes")
 	}
 	argc := int32(binary.LittleEndian.Uint32(b))
 	if argc < 1 {
-		return Marker{}, fmt.Errorf("kern.procargs2 reports %d arguments", argc)
+		return nil, fmt.Errorf("kern.procargs2 reports %d arguments", argc)
 	}
 	rest := b[4:]
 	end := bytes.IndexByte(rest, 0)
 	if end < 0 {
-		return Marker{}, errors.New("kern.procargs2 has no executable path")
+		return nil, errors.New("kern.procargs2 has no executable path")
 	}
 	rest = bytes.TrimLeft(rest[end:], "\x00")
 	for range argc {
 		end := bytes.IndexByte(rest, 0)
 		if end < 0 {
-			return Marker{}, errors.New("kern.procargs2 ends inside the arguments")
+			return nil, errors.New("kern.procargs2 ends inside the arguments")
 		}
 		rest = rest[end+1:]
 	}
-	return scanEnv(rest), nil
+	return rest, nil
 }
 
 // ParseEnviron reads the marker out of /proc/<pid>/environ, NUL separated.

@@ -11,7 +11,7 @@ import (
 )
 
 // failover.clear ends a fault (design sections 2.2 and 4).
-func TestClearEndsAFaultAndSaysWhereSeatsAre(t *testing.T) {
+func TestClearEndsAFaultAndSaysWhatTheOverrideDeclared(t *testing.T) {
 	t.Parallel()
 	for name, override := range map[string]bool{"with an override": true, "with no override": false} {
 		d := failoverDaemon(t)

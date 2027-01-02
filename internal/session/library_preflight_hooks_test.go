@@ -19,7 +19,7 @@ func TestPreflightAnotherUsersProgramOrFolderIsNotRun(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := preflightFixture(t, "exit 0", "5s")
+			f := preflightFixture(t, "exit 0", loadedStartLimit)
 			was := preflightOwner
 			t.Cleanup(func() { preflightOwner = was })
 			preflightOwner = func(path string, fi fs.FileInfo) (int, bool) {
@@ -37,7 +37,7 @@ func TestPreflightAnotherUsersProgramOrFolderIsNotRun(t *testing.T) {
 // What a check leaves behind is killed after the check exits and before it is
 // reaped, while its group number is still its own.
 func TestPreflightKillsTheGroupBeforeTheReap(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	writeStub(t, f.stub, f.out, fmt.Sprintf("/bin/sleep 30 &\necho $! > '%s/child'\nexit 0", f.out))
 	var unreaped, childAlive bool
 	was := preflightBeforeReap

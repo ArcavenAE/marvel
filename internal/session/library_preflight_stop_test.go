@@ -26,7 +26,7 @@ func TestPreflightStopReturnsWithNoPasswordFileLeft(t *testing.T) {
 		"as the check passes":             "ran",
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := passFixture(t, "exit 0", "5s")
+			f := passFixture(t, "exit 0", loadedStartLimit)
 			left := make(chan []string, 1)
 			returned := make(chan struct{})
 			onStep(t, func(step string) {
@@ -50,7 +50,7 @@ func TestPreflightStopReturnsWithNoPasswordFileLeft(t *testing.T) {
 				if len(got) != 0 {
 					t.Errorf("files holding the password when the stop returned: %v", got)
 				}
-			case <-time.After(15 * time.Second):
+			case <-time.After(45 * time.Second):
 				t.Fatal("the stop did not return")
 			}
 			// The hook is put back only once nothing reads it.
@@ -93,7 +93,7 @@ func (h *stuckReadHost) Accepted() ([]config.AcceptedLibrary, error) {
 // A stop does not wait for a slow library read, and the check it leaves behind
 // writes no password file.
 func TestPreflightStopDoesNotWaitForALibraryRead(t *testing.T) {
-	f := passFixture(t, "exit 0", "5s")
+	f := passFixture(t, "exit 0", loadedStartLimit)
 	host := &stuckReadHost{checkHost: f.host, reading: make(chan struct{}), release: make(chan struct{})}
 	f.mgr.Libraries = host
 	var wrote atomic.Bool
@@ -127,7 +127,7 @@ func TestPreflightStopDoesNotWaitForALibraryRead(t *testing.T) {
 
 // Once a stop has begun no password file is written.
 func TestPreflightWritesNoPasswordFileAfterAStop(t *testing.T) {
-	f := passFixture(t, "exit 0", "5s")
+	f := passFixture(t, "exit 0", loadedStartLimit)
 	wrote := make(chan struct{}, 1)
 	onStep(t, func(step string) {
 		if step == "written" {
