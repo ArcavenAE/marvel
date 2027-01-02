@@ -70,7 +70,10 @@ for artifact in "$@"; do
     'length == 1 and (.[0] | type == "object" and .id == $id and .status == "Accepted")' \
     <<<"$answer" >/dev/null 2>&1; then
     echo "::error title=Notarization not accepted::notarytool did not return a single Accepted answer for $artifact; exit code $rc (124 is this script's ${wait_seconds}s limit); submission id: $id"
-    echo "Apple may still accept this submission later. To look it up: xcrun notarytool info $id (or log $id) with the same Apple ID and team. Running the job again makes a new submission, which does no harm."
+    # Only a wait that did not finish leaves the answer open.
+    if [[ "$rc" -ne 0 ]]; then
+      echo "Apple may still accept this submission later. To look it up: xcrun notarytool info $id (or log $id) with the same Apple ID and team. Running the job again makes a new submission, which does no harm."
+    fi
     exit 1
   fi
   echo "notarytool status: Accepted; submission id: $id"

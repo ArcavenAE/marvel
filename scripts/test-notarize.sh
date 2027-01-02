@@ -125,7 +125,7 @@ check_step() { # check_step <label> <step script>
     check "$where: $1 fails with an error" \
       "$([[ "${got%% *}" != 0 && "$got" == *"::error"* ]] && echo 1 || echo 0)" 1
     check "$where: $1 waits for nothing, staples nothing, prints no answer text" \
-      "$([[ -s "$scratch/stapled" || "$got" == *cred-* || "$got" == *marker* ]] || grep -q '^notarytool wait' "$scratch/calls" && echo 1 || echo 0)" 0
+      "$([[ -s "$scratch/stapled" || "$got" == *cred-* || "$got" == *marker* ]] || grep '^notarytool wait' "$scratch/calls" >/dev/null && echo 1 || echo 0)" 0
   }
   stops "a failed submit" "$ok_answer" 0 "$submitted" 69
   stops "an empty submit answer" "$ok_answer" 0 "" 0
