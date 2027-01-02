@@ -14,12 +14,15 @@ import (
 var streamRefusalReason = map[string]string{"claude": "denied", "freehand": "guard"}
 
 // streamReading is what a finished run's stream says. ok is false when it
-// cannot be measured: no stream, no end event, or a harness that does not tell
-// a refusal. The run is blocked when it reported failure and holds a refusal,
+// cannot be measured: no stream, no end event, no adapter registry, or a
+// harness that does not tell a refusal. The run is blocked when it reported failure and holds a refusal,
 // and then the last refusal is the cause. The pane's exit status says nothing.
 func (m *Manager) streamReading(sess api.Session, tail runTail) (blocked.Reading, bool) {
+	if !tail.ended || sess.Runtime.Mode != api.RuntimeModeHeadless || m.adapters == nil {
+		return blocked.Reading{}, false
+	}
 	reason, known := streamRefusalReason[m.adapters.Resolve(sess.Runtime.Name).Name()]
-	if !known || !tail.ended || sess.Runtime.Mode != api.RuntimeModeHeadless {
+	if !known {
 		return blocked.Reading{}, false
 	}
 	at := tail.endAt
