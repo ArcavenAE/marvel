@@ -175,7 +175,7 @@ func TestUpgradeDocMatchesSchemaBehavior(t *testing.T) {
 		observeOpen(t, "current", newStore(t), cwd),
 		observeOpen(t, "version 1", v1(), cwd),
 		observeOpen(t, "version 1, backup file already there", leftover, cwd),
-		observeOpen(t, "version 1, daemon started in /", v1(), "/"),
+		observeOpen(t, "version 1 with a team that has no directory, daemon started in /", v1(), "/"),
 		observeOpen(t, "no version stamp", unstamped, cwd),
 		observeOpen(t, "version stamp of 0", withVersion(0), cwd),
 	}
