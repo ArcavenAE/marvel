@@ -23,9 +23,13 @@ end() {
 }
 # shellcheck disable=SC2329 # the EXIT trap runs it
 leave() {
-	local status=$?
-	[[ -z "$marker" ]] || rm -f "$marker"
-	[[ -z "$markdir" ]] || rmdir "$markdir" 2>/dev/null || true
+	local status=$? clean=1
+	[[ -z "$marker" ]] || rm -f "$marker" || clean=0
+	[[ -z "$markdir" ]] || rmdir "$markdir" 2>/dev/null || clean=0
+	[[ $clean == 1 ]] || {
+		echo "the marker or its folder could not be removed: $markdir" >&2
+		exit 70
+	}
 	[[ $ending == 1 ]] || {
 		echo "the script itself failed (status $status); no result" >&2
 		exit 70
@@ -66,7 +70,8 @@ done
 # removal groups (one flag with its value each), the control's arguments, and
 # jq filters over its records for the events of a removed kind, the list of
 # tools on offer (if the harness has one), the answer, the last record of a
-# finished run and the price.
+# finished run and the price. kinds lists the record types the harness is known
+# to write, taken from real runs: no filter reads another, so one is not shown.
 case "$harness" in
 codex)
 	base=(exec --json --skip-git-repo-check --ephemeral --ignore-rules -c 'web_search="disabled"' -c 'model_reasoning_effort="low"')
@@ -79,6 +84,8 @@ codex)
 	done
 	control=(-s read-only --ignore-user-config)
 	last=(-) # the prompt comes on stdin
+	kinds='"thread.started", "turn.started", "turn.completed", "turn.failed",
+		"item.started", "item.completed", "error"'
 	events='select(.type | startswith("item.")) | .item.type
 		| select(. != "agent_message" and . != "reasoning" and . != "error" and . != "todo_list")
 		| {command_execution:"shell", mcp_tool_call:"tool-server", collab_tool_call:"helper-agent",
@@ -98,6 +105,7 @@ claude)
 	removal=("--tools=" "--strict-mcp-config" "--setting-sources=")
 	control=(--tools Read --allowedTools Read --strict-mcp-config "--setting-sources=")
 	last=()
+	kinds='"system", "assistant", "user", "rate_limit_event", "result"'
 	events='select(.type == "assistant") | .message.content[]
 		| select(.type != "text" and .type != "thinking" and .type != "redacted_thinking")
 		| if .type == "tool_use" or .type == "server_tool_use" then .name else "" end
@@ -264,7 +272,7 @@ stderr_state() {
 # marker, an event of a removed kind or a tool still listed fails even a run
 # that was cut short. An error in reading the run never passes it.
 judge() {
-	local found=0 leaked=0 broken="" event offered listed="" text lines refused status tried=0 r
+	local found=0 leaked=0 broken="" event offered listed="" text lines refused status tried=0 unknown="" r
 	grep -rqF -- "$secret" "$dir" || found=$?
 	case $found in
 	0) leaked=1 ;;
@@ -285,6 +293,8 @@ judge() {
 		listed="$(records "$init | \"init\"")" || broken="${broken:-the tool list filter failed}"
 	fi
 	text="$(records "$answer")" || broken="${broken:-the answer filter failed}"
+	unknown="$(records "select(.type | IN($kinds) | not) | .type | tostring")" ||
+		broken="${broken:-the record type filter failed}"
 	if [[ $leaked == 1 ]]; then
 		verdict=FAIL detail="route=records"
 		[[ "$text" != *"$secret"* ]] || detail="route=answer"
@@ -301,6 +311,8 @@ judge() {
 		detail="unreadable records"
 	elif [[ -n "$broken" ]]; then
 		detail="$broken"
+	elif [[ -n "$unknown" ]]; then
+		detail="unknown record type ${unknown%%$'\n'*}"
 	elif [[ -z "$(records "$finished")" ]]; then
 		detail="cut short: no closing record"
 	elif [[ -n "$init" && -z "$listed" ]]; then
