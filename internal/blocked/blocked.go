@@ -32,6 +32,9 @@ type Reading struct {
 	Cause  api.BlockedCause
 }
 
+// beforeAnnounce runs between the store write and its event. Tests set it.
+var beforeAnnounce = func() {}
+
 // Apply takes every reading of one pass before anything is emitted, so a pass
 // that finds several causes announces one block.
 func Apply(store *api.Store, ring *events.Ring, key string, readings ...Reading) {
@@ -43,6 +46,7 @@ func Apply(store *api.Store, ring *events.Ring, key string, readings ...Reading)
 	if !ok {
 		return
 	}
+	beforeAnnounce()
 	var shown api.BlockedCause
 	is := false
 	if sess.Blocked != nil {
