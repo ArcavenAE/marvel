@@ -96,6 +96,17 @@ func (r *txRig) pass() {
 	}
 }
 
+// wait runs the watchdog over a refusal that does not block yet: no cause, and
+// the session record is not a fed source.
+func (r *txRig) wait() {
+	r.t.Helper()
+	r.w.Once()
+	r.wantNoCause()
+	if r.recordFed() {
+		r.t.Fatal("fed while a refusal stands and does not block yet")
+	}
+}
+
 func (r *txRig) wantNoCause() {
 	r.t.Helper()
 	if c, ok := r.recordCause(); ok {
@@ -116,8 +127,7 @@ func TestARecordRefusalBlocksOnceAfterFiveQuietMinutes(t *testing.T) {
 	r := followRig(t)
 	at := r.now.Add(-4 * time.Minute)
 	r.add(recCall(r.ago(4*time.Minute), "c1", "Bash"), recRefused(at.Format(time.RFC3339Nano), "c1", "Git Destructive"))
-	r.pass()
-	r.wantNoCause()
+	r.wait()
 
 	r.now = at.Add(5 * time.Minute)
 	r.pass()
@@ -191,12 +201,10 @@ func TestAnOpenCallHoldsARefusalAndAParallelOneDoneDoesNotHideIt(t *testing.T) {
 		recCall(r.ago(20*time.Minute), "c2", "Read"),
 		recRefused(r.ago(19*time.Minute), "c1", "Deploy"),
 	)
-	r.pass()
-	r.wantNoCause()
+	r.wait()
 
 	r.add(recDone(r.ago(2*time.Minute), "c2"))
-	r.pass()
-	r.wantNoCause()
+	r.wait()
 
 	r.now = r.now.Add(3 * time.Minute)
 	r.pass()
@@ -211,8 +219,7 @@ func TestASecondRefusalTakesTheFirstOnesPlace(t *testing.T) {
 		recCall(r.ago(20*time.Minute), "c2", "Write"),
 		recRefused(r.ago(19*time.Minute), "c1", "Deploy"),
 	)
-	r.pass()
-	r.wantNoCause()
+	r.wait()
 	r.add(recRefused(r.ago(10*time.Minute), "c2", "Exfiltration"))
 	r.pass()
 	if c := r.wantCause("c2"); c.Reason != "Exfiltration" || c.Tool != "Write" {
@@ -340,7 +347,7 @@ func TestNothingTheModelWroteReachesTheRecordAnEventOrALog(t *testing.T) {
 // also ends in a refusal.
 func dialogAndRecordSeat(t *testing.T) (*txRig, *wdPane) {
 	t.Helper()
-	r := &txRig{wdRig: parkedRig(t), cfg: t.TempDir()}
+	r := &txRig{wdRig: fullRig(t), cfg: t.TempDir()}
 	r.w.client = func(string) (bool, error) { return false, nil }
 	r.claude("a", txSession)
 	r.setContextAt("ws/a", r.now.Add(-11*time.Minute))

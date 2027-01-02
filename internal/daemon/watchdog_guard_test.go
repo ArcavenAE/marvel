@@ -15,7 +15,7 @@ import (
 // pane, injects, or restarts, and no store write but SetHarnessState,
 // SetTranscriptGap and, through internal/blocked, the blocked record.
 func TestWatchdogSourceNeverActsOnAPane(t *testing.T) {
-	files := []string{"watchdog.go", "../blocked/blocked.go"}
+	files := []string{"watchdog.go", "blocked_record.go", "../blocked/blocked.go"}
 	panestate, err := filepath.Glob("../panestate/*.go")
 	if err != nil {
 		t.Fatal(err)

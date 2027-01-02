@@ -1,6 +1,8 @@
 package panestate
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"time"
@@ -22,15 +24,18 @@ const plainMax = 64
 // NoCategory is the reason of a refusal whose category is absent or not plain.
 const NoCategory = "none"
 
-// RecordEntry is one entry's calls and results.
+// RecordEntry is one entry's calls and results. Message is the key of the
+// message they belong to, empty when the entry names none.
 type RecordEntry struct {
 	At      time.Time
+	Message string
 	Calls   []RecordCall
 	Results []RecordResult
 }
 
-// RecordCall is a tool call. ID is as the record has it, to match its result:
-// pass it through PlainName before it is shown. Tool is already plain.
+// RecordCall is a tool call. ID is the record's, in the form recordKey gives,
+// to match its result: pass it through PlainName before it is shown. Tool is
+// already plain.
 type RecordCall struct{ ID, Tool string }
 
 // RecordResult is a call's result. Category is set only on a refusal.
@@ -56,6 +61,7 @@ func ReadRecordLine(line []byte) (RecordEntry, bool) {
 		Type      string `json:"type"`
 		Timestamp string `json:"timestamp"`
 		Message   struct {
+			ID      string          `json:"id"`
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
 	}
@@ -71,13 +77,13 @@ func ReadRecordLine(line []byte) (RecordEntry, bool) {
 	if err := json.Unmarshal(raw.Message.Content, &blocks); err != nil {
 		return RecordEntry{}, false
 	}
-	out := RecordEntry{At: at}
+	out := RecordEntry{At: at, Message: recordKey(raw.Message.ID)}
 	for _, b := range blocks {
 		switch {
 		case raw.Type == "assistant" && b.Type == "tool_use":
-			out.Calls = append(out.Calls, RecordCall{ID: b.ID, Tool: PlainName(b.Name)})
+			out.Calls = append(out.Calls, RecordCall{ID: recordKey(b.ID), Tool: PlainName(b.Name)})
 		case raw.Type == "user" && b.Type == "tool_result":
-			res := RecordResult{CallID: b.ToolUseID}
+			res := RecordResult{CallID: recordKey(b.ToolUseID)}
 			if b.IsError {
 				res.Category, res.Refused = refusal(b.Content)
 			}
@@ -124,6 +130,17 @@ func refusal(content json.RawMessage) (category string, ok bool) {
 }
 
 func asciiLetter(r rune) bool { return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') }
+
+// recordKey is an id in the form it is held in: as written when short, and its
+// hash when long, so that no id of any length stays in memory. A hash is longer
+// than PlainName takes, so it is never shown.
+func recordKey(v string) string {
+	if len(v) <= plainMax {
+		return v
+	}
+	sum := sha256.Sum256([]byte(v))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
 
 // PlainName is v when it can be a tool name or a call id: at most 64 bytes of
 // letters, digits and "_.:-". A call to a tool that does not exist carries

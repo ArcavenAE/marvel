@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -766,10 +767,29 @@ func configuredQuietWindow() time.Duration {
 // bytes and nothing older matters.
 const transcriptTailCap = 1 << 20
 
+// openRecordFile opens a seat's record for both of its readers. It follows no
+// link, does not wait on a pipe, and refuses anything but a regular file, as
+// checked on what was opened.
+func openRecordFile(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = fmt.Errorf("%s is not a regular file", filepath.Base(path))
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 // readTranscriptTail returns the bytes of path from an offset to the end, at
 // most transcriptTailCap of them.
 func readTranscriptTail(path string, from int64) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := openRecordFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -911,7 +931,7 @@ func findTranscript(s api.Session, id string) (path, why string) {
 			continue
 		}
 		p := filepath.Join(projects, e.Name(), id+".jsonl")
-		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() {
 			found = append(found, p)
 		}
 	}
