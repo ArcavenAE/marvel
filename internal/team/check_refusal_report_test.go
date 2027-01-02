@@ -423,6 +423,12 @@ func TestARoleRefusedAtItsLaunchKeepsItsOldSeats(t *testing.T) {
 	if made.Load() != 1 {
 		t.Fatalf("control: successors made = %d, want 1", made.Load())
 	}
+	if n := f.said(events.KindShiftCompleted, "no role is left"); n != 1 {
+		t.Errorf("ending events = %d, want 1", n)
+	}
+	if n := f.said(events.KindSessionPlacementRefused, "shift leaves out role builder"); n != 1 {
+		t.Errorf("left-out events = %d, want 1", n)
+	}
 	if got := f.keys("check-launch"); !slices.Equal(got, old) {
 		t.Errorf("seats = %v, want the old seats %v", got, old)
 	}
@@ -494,4 +500,77 @@ func TestARestartWhileCheckingStillLeavesTheRefusedRole(t *testing.T) {
 		t.Fatal("the shift did not end after the restart")
 	}
 	f.keptTester("check-restart", builder, tester)
+}
+
+// said counts the warning events of kind whose message holds text.
+func (f *restartFixture) said(kind events.Kind, text string) int {
+	n := 0
+	for _, ev := range f.ring.Snapshot(events.Filter{Kind: kind}, 200) {
+		if ev.Severity == events.SeverityWarning && strings.Contains(ev.Message, text) {
+			n++
+		}
+	}
+	return n
+}
+
+// A role already held raises no new refusal, so each shift that leaves it out
+// has to say so itself.
+func TestEveryShiftSaysWhichRoleItLeftOut(t *testing.T) {
+	pub := &fakePublisher{}
+	f, key, _, _ := shiftWithARefusedSecondRole(t, "check-says", pub)
+	for shift := 1; shift <= 2; shift++ {
+		if shift > 1 {
+			if err := f.ctrl.InitiateShift(key, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !f.ended(key) {
+			t.Fatalf("shift %d did not end", shift)
+		}
+		if n := f.said(events.KindSessionPlacementRefused, "shift leaves out role tester: "); n != shift {
+			t.Errorf("after shift %d, left-out events = %d, want %d", shift, n, shift)
+		}
+	}
+	if n := sends(pub); n != 1 {
+		t.Errorf("sends = %d, want 1", n)
+	}
+}
+
+// A handoff already asked for moves on while the refusal stands; only a new
+// automatic ask is withheld.
+func TestAStandingRequestMovesOnWhileTheRefusalStands(t *testing.T) {
+	f, key, _, tester := shiftWithARefusedSecondRole(t, "check-standing", &fakePublisher{})
+	if !f.ended(key) {
+		t.Fatal("the shift did not end without the refused role")
+	}
+	policy := maxAgeRole(t.TempDir()).Shift
+	if err := f.store.UpdateTeam(key, func(tm *api.Team) error {
+		for i := range tm.Roles {
+			if tm.Roles[i].Name == "tester" {
+				tm.Roles[i].Shift = policy
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ctrl.InitiateShiftOpts(key, "tester", ShiftOpts{}); err != nil {
+		t.Fatal(err)
+	}
+	if tm, err := f.store.GetTeam(key); err != nil || tm.ShiftRequests[tester.Key()].Role != "tester" {
+		t.Fatalf("control: no standing request for %s (%v): %v", tester.Key(), err, tm.ShiftRequests)
+	}
+	started := len(f.ring.Snapshot(events.Filter{Kind: events.KindShiftStarted}, 200))
+	f.ctrl.now = func() time.Time { return time.Now().UTC().Add(240 * time.Hour) }
+	for range 5 {
+		f.passes(2)
+		f.ctrl.handoffProbes.wait()
+	}
+	if n := len(f.ring.Snapshot(events.Filter{Kind: events.KindShiftHandoffMissing}, 200)); n == 0 {
+		t.Error("the standing request never moved: no handoff-missing event")
+	}
+	f.passes(20)
+	if n := len(f.ring.Snapshot(events.Filter{Kind: events.KindShiftStarted}, 200)); n != started {
+		t.Errorf("shifts started since = %d, want 0", n-started)
+	}
 }
