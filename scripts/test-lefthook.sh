@@ -32,6 +32,8 @@ export GIT_CONFIG_GLOBAL=/dev/null
 export GIT_CONFIG_NOSYSTEM=1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
 export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+# The cases set GOROOT themselves; the caller's own would change their answers.
+unset GOROOT
 
 marker="SUITE-RAN-MARKER"
 fails=0
@@ -196,6 +198,102 @@ check "(xiii) bare sha pushed to a redgate/ remote name"   skipped build/marvel/
 check "(xiv) HEAD pushed to a redgate/ remote name"        skipped build/marvel/x a.go redgate/z head-src
 check "(xv) local redgate/ branch pushed to another name"  ran     redgate/x      a.go other
 check "(xvi) bare sha with docs only pushed to main"       ran     build/marvel/x doc.md main sha-src
+
+# check_goroot <label> <want: ran|refused> <GOROOT>: a Go file push with GOROOT
+# set in the pusher's environment. "refused" wants the hook's own stop: the push
+# fails, the remote ref is not made, the suite does not start, and the message
+# gives the line that works.
+check_goroot() {
+  local label=$1 want=$2 goroot=$3 cdpath=${4:-}
+  n=$((n + 1))
+  local d out rc=0
+  d=$(newrepo "case$n")
+  out=$(
+    cd "$d"
+    git switch -q -c build/marvel/x
+    commit_file a.go
+    lefthook install >/dev/null 2>&1 </dev/null || echo "LEFTHOOK-INSTALL-FAILED"
+    # With a CDPATH the case is about a relative GOROOT: a link in the repository.
+    [[ -z "$cdpath" ]] || ln -s "$selected" "$goroot" || echo "LINK-FAILED"
+    CDPATH="$cdpath" GOROOT="$goroot" git push origin build/marvel/x 2>&1 </dev/null || echo "PUSH-EXIT-NONZERO"
+  ) || rc=$?
+  if [[ "$want" == ran ]]; then
+    judge "$label" ran "$d" "$rc" "$out" "build/marvel/x=build/marvel/x"
+    return
+  fi
+  local why=""
+  if [[ $rc -ne 0 ]]; then why="case setup failed (rc=$rc)"
+  elif grep -q "LEFTHOOK-INSTALL-FAILED" <<<"$out"; then why="lefthook install failed"
+  elif ! grep -q "PUSH-EXIT-NONZERO" <<<"$out"; then why="the push was not refused"
+  elif grep -q "$marker" <<<"$out"; then why="the suite started"
+  elif git -C "$d.git" rev-parse -q --verify refs/heads/build/marvel/x >/dev/null 2>&1; then why="the remote ref was made"
+  elif ! grep -q "test-race: not run, " <<<"$out"; then why="no 'test-race: not run, ' line"
+  elif ! grep -q "env -u GOROOT git push" <<<"$out"; then why="the message gives no 'env -u GOROOT git push' line"
+  fi
+  if [[ -z "$why" ]]; then
+    echo "ok   $label: push refused"
+  else
+    echo "FAIL $label: $why (dir $d)"
+    fails=$((fails + 1))
+  fi
+}
+
+# The toolchain's real folder, a link to it, and another folder.
+selected=$(cd "$base" && go env GOROOT)
+selected=$(cd -P "$selected" && pwd -P)
+ln -s "$selected" "$base/goroot-link"
+mkdir "$base/goroot-other"
+
+check_goroot "(xvii) GOROOT is a link to the selected toolchain"    ran     "$base/goroot-link"
+check_goroot "(xviii) GOROOT is the selected one with a slash"      ran     "$selected/"
+check_goroot "(xix) GOROOT is another folder"                       refused "$base/goroot-other"
+
+# check_no_answer <label> <when: always|own> <how: fail|empty> <GOROOT>: a go
+# whose `env GOROOT` fails or prints nothing, either on every call or only when
+# a GOROOT is set (the hook's second question). The push must be refused.
+realgo=$(command -v go)
+check_no_answer() {
+  local label=$1 when=$2 how=$3 goroot=$4
+  n=$((n + 1))
+  local d out rc=0 code=0 why=""
+  d=$(newrepo "case$n")
+  mkdir "$base/fakego$n"
+  {
+    echo '#!/bin/sh'
+    [[ "$when" == own ]] && printf '[ -n "${GOROOT:-}" ] || exec "%s" "$@"\n' "$realgo"
+    [[ "$how" == fail ]] && code=1
+    echo "echo FAKE-GO-CALLED >&2"
+    echo "exit $code"
+  } >"$base/fakego$n/go"
+  chmod +x "$base/fakego$n/go"
+  out=$(
+    cd "$d"
+    git switch -q -c build/marvel/x
+    commit_file a.go
+    lefthook install >/dev/null 2>&1 </dev/null || echo "LEFTHOOK-INSTALL-FAILED"
+    PATH="$base/fakego$n:$PATH" GOROOT="$goroot" git push origin build/marvel/x 2>&1 </dev/null || echo "PUSH-EXIT-NONZERO"
+  ) || rc=$?
+  if [[ $rc -ne 0 ]]; then why="case setup failed (rc=$rc)"
+  elif grep -q "LEFTHOOK-INSTALL-FAILED" <<<"$out"; then why="lefthook install failed"
+  elif ! grep -q "FAKE-GO-CALLED" <<<"$out"; then why="the fake go was not reached"
+  elif ! grep -q "PUSH-EXIT-NONZERO" <<<"$out"; then why="the push was not refused"
+  elif grep -q "$marker" <<<"$out"; then why="the suite started"
+  elif git -C "$d.git" rev-parse -q --verify refs/heads/build/marvel/x >/dev/null 2>&1; then why="the remote ref was made"
+  elif ! grep -q "test-race: not run, go env GOROOT gave no folder" <<<"$out"; then why="no 'gave no folder' line"
+  fi
+  if [[ -z "$why" ]]; then
+    echo "ok   $label: push refused"
+  else
+    echo "FAIL $label: $why (dir $d)"
+    fails=$((fails + 1))
+  fi
+}
+
+check_no_answer "(xx) go env GOROOT fails"                          always fail  ""
+check_no_answer "(xxi) go env GOROOT prints nothing"                always empty ""
+check_no_answer "(xxii) it fails only with your GOROOT in place"    own    fail  "$base/goroot-link"
+check_no_answer "(xxiii) it is empty only with your GOROOT in place" own   empty "$base/goroot-link"
+check_goroot "(xxiv) GOROOT is a relative link and CDPATH is set"    ran     goroot-rel .
 
 if ((fails > 0)); then
   echo "$fails of $n cases failed"

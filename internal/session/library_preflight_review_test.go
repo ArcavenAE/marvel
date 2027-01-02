@@ -21,7 +21,12 @@ func TestPreflightFailedRecordWriteKeepsARunningSeatsPasswordFile(t *testing.T) 
 	checkEnded(t, f.mgr)
 	path := f.passPath(t)
 	launchDir := f.mgr.launchDir(builderSession().Key())
-	f.mgr.store.SessionUpdateFault = func() error { return errors.New("the disk is full") }
+	// Set once the pane is up: a write that fails before it makes no pane.
+	f.mgr.PreflightHook = func(call string) {
+		if call == "attach" {
+			f.mgr.store.SessionUpdateFault = func() error { return errors.New("the disk is full") }
+		}
+	}
 	err := f.mgr.Create(builderSession())
 	if err == nil || !strings.Contains(err.Error(), "the disk is full") {
 		t.Fatalf("the start returned %v, want the failed record write", err)

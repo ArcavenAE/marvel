@@ -380,7 +380,8 @@ type Cluster struct {
 	// (docs/design/native-checks.md section 2): a bounded read of each login's
 	// own status command, and an event 72 hours before it expires. Unset reads
 	// as DefaultLoginExpiry.
-	LoginExpiry *bool `yaml:"login_expiry,omitempty"`
+	LoginExpiry   *bool `yaml:"login_expiry,omitempty"`
+	FailoverMoves *bool `yaml:"failover_moves,omitempty"`
 	// AllowCredentialReveal lets the daemon answer credential.reveal on its
 	// local socket. Unset or false means reveal is refused.
 	AllowCredentialReveal bool `yaml:"allow_credential_reveal,omitempty"`
@@ -416,6 +417,12 @@ type Cluster struct {
 // of docs/design/native-checks.md section 2.7 that a daemon-run status read
 // raises no keychain dialog. Until that proof is recorded it stays off.
 const DefaultLoginExpiry = false
+
+// FailoverMovesOn reports whether this host lets marvel carry out an account
+// move. Off by default; off means proposals only.
+func (c *Cluster) FailoverMovesOn() bool {
+	return c != nil && c.FailoverMoves != nil && *c.FailoverMoves
+}
 
 // LoginExpiryOn resolves the cluster's login expiry switch: the cluster's own
 // setting, else the default. A nil cluster reads the default.

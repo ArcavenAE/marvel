@@ -72,6 +72,7 @@ func trustSeat(t *testing.T) (*wdRig, *wdPane) {
 
 func TestAScreenDialogBlocksOnceAndClears(t *testing.T) {
 	r, p := trustSeat(t)
+	r.withPattern("2.1.283", blPermissionYAML)
 	since := r.now
 	r.quiet()
 	r.w.Once()
@@ -127,9 +128,11 @@ func TestAVersionWithoutAParkedPatternIsNotMeasurable(t *testing.T) {
 		r.wantEdges(1, 1)
 	})
 	t.Run("only a logged-out pattern covers it", func(t *testing.T) {
-		r, _ := trustSeat(t)
-		if !r.screenFed() {
-			t.Fatal("control: a version with a parked pattern must read as fed")
+		full := fullRig(t)
+		full.seat("a", "claude", "2.1.283", 11*time.Minute, 0).screen = "> \n"
+		full.w.Once()
+		if !full.screenFed() {
+			t.Fatal("control: a version with both dialog patterns must read as fed")
 		}
 		only := newWDRig(t)
 		p := only.seat("a", "claude", "2.1.283", 11*time.Minute, 0)
@@ -234,15 +237,15 @@ func TestTheDevChannelsPromptBlocksOnlyIfItOutlivesTheAnswer(t *testing.T) {
 	})
 	t.Run("answered", func(t *testing.T) {
 		d, c := run(t, func(string) (string, error) { return "> \n", nil }, false)
-		if len(c) != 0 || !d.screenFed() {
-			t.Fatalf("causes = %+v, fed = %v, want no cause on a fed screen", c, d.screenFed())
+		if len(c) != 0 || d.screenFed() {
+			t.Fatalf("causes = %+v, fed = %v, want no cause, and no fed screen on this version", c, d.screenFed())
 		}
 		d.wantEdges(0, 0)
 	})
 	t.Run("unreadable after the answer", func(t *testing.T) {
 		d, c := run(t, func(string) (string, error) { return "", errors.New("no capture") }, true)
-		if len(c) != 1 || !strings.EqualFold(c[0].Reason, "trust") || !d.screenFed() {
-			t.Fatalf("causes = %+v, fed = %v, want the older cause to stand on a fed screen", c, d.screenFed())
+		if len(c) != 1 || !strings.EqualFold(c[0].Reason, "trust") || d.screenFed() {
+			t.Fatalf("causes = %+v, fed = %v, want the older cause to stand on a screen not fed", c, d.screenFed())
 		}
 	})
 }

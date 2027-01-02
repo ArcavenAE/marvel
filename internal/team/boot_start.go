@@ -101,6 +101,18 @@ func (c *Controller) decideBoot(cfg BootConfig) map[string]bootDecision {
 				snap.PaneSurvived = true
 			}
 		}
+		// A row adoption removed for want of a pane still shows the team was
+		// there.
+		if c.sessMgr != nil {
+			for _, s := range c.sessMgr.RemovedAtStart() {
+				if s.Workspace == t.Workspace && s.Team == t.Name {
+					snap.Seats = append(snap.Seats, bootSeat{
+						Role: s.Role, State: s.State,
+						LastHeartbeat: s.LastHeartbeat, CreatedAt: s.CreatedAt,
+					})
+				}
+			}
+		}
 		d := resumeOnBoot(snap, rc, now)
 		if d.Resume {
 			out[t.Key()] = d
