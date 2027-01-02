@@ -299,7 +299,7 @@ func (w *watchdog) Once() {
 		seen[key] = true
 		screen := blocked.Reading{Source: api.BlockedFromScreen}
 		w.visit(now, s, &screen)
-		w.applyReadings(key, screen, w.record(now, s))
+		w.applyReadings(s, screen, w.record(now, s))
 	}
 	for k := range w.lastCapture {
 		if !seen[k] {
@@ -318,27 +318,45 @@ func (w *watchdog) Once() {
 	w.rollup(now)
 }
 
-// applyReadings records what the pass read for the blocked record, both
-// sources at once, so that a pass that finds both announces one block. The
-// screen's cause lasts no longer than the parked mark, whatever ended it.
-func (w *watchdog) applyReadings(key string, screen, record blocked.Reading) {
+// applyReadings records what the pass read of the visited seat for the blocked
+// record, both sources at once, so that a pass that finds both announces one
+// block.
+func (w *watchdog) applyReadings(visited api.Session, screen, record blocked.Reading) {
+	key := visited.Key()
 	s, err := w.store.GetSession(key)
-	if err != nil {
+	if err != nil || !s.CreatedAt.Equal(visited.CreatedAt) {
 		return
 	}
-	if hs := s.HarnessState; screen.Op == blocked.Keep && (hs == nil || hs.State != api.HarnessStateParked) {
+	if screen.Op == blocked.Keep && endsScreenCause(s.HarnessState) {
 		screen.Op = blocked.Clear
 	}
 	blocked.Apply(w.store, w.ring, key, screen, record)
 }
 
-// parkedCovered reports whether a passing parked pattern covers the version. A
-// version covered only by a logged-out pattern cannot show a dialog, so its
-// screen is not a fed source.
-func (w *watchdog) parkedCovered(harness, version string) bool {
-	return slices.ContainsFunc(w.sets, func(p panestate.Pattern) bool {
-		return p.State == panestate.StateParked && p.Harness == harness && p.Covers(version)
-	})
+// endsScreenCause reports whether the mark says the screen's dialog is gone. A
+// partial match and a transcript's verdict are not looks that saw it gone.
+func endsScreenCause(hs *api.HarnessState) bool {
+	switch {
+	case hs == nil:
+		return true
+	case hs.Source == api.HarnessSourceTranscript:
+		return false
+	}
+	return hs.State != api.HarnessStateParked && hs.State != string(panestate.StateUnknown)
+}
+
+// dialogsCovered reports whether passing patterns cover both the trust and the
+// permission dialog of the version. Without both, a screen with no match may
+// still show a dialog, so it is not a fed source.
+func (w *watchdog) dialogsCovered(harness, version string) bool {
+	for _, reason := range []string{"trust", "permission"} {
+		if !slices.ContainsFunc(w.sets, func(p panestate.Pattern) bool {
+			return p.State == panestate.StateParked && p.Reason == reason && p.Harness == harness && p.Covers(version)
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 // dialogCause is the screen's cause for a parked verdict. The reason is one of
@@ -370,6 +388,8 @@ func (w *watchdog) visit(now time.Time, s api.Session, screen *blocked.Reading) 
 	// The transcript source reads before the quiet gate and before the did-work
 	// clear: a heartbeating seat never opens either.
 	if w.visitTranscript(now, &s) {
+		// The screen is not looked at: nothing is known about a dialog.
+		screen.Fed = new(bool)
 		return
 	}
 	// The did-work clear is for a state that describes the screen the seat was
@@ -395,6 +415,10 @@ func (w *watchdog) visit(now time.Time, s api.Session, screen *blocked.Reading) 
 	if last, ok := w.lastCapture[key]; ok && now.Sub(last) < w.window {
 		return
 	}
+	// A look is due from here on. The screen is fed only if it gives a
+	// definite verdict.
+	fed := false
+	screen.Fed = &fed
 	cmd, width, err := w.readPane(s.PaneID)
 	if err != nil {
 		return
@@ -407,20 +431,19 @@ func (w *watchdog) visit(now time.Time, s api.Session, screen *blocked.Reading) 
 	// Coverage is checked before the screen is read: a version with no passing
 	// pattern has nothing to match, so it is not captured, and only a covered
 	// version reaches Classify and its no-match clear.
-	fed := false
 	if state, ok := w.coverage(adapter.Name(), version); !ok {
-		screen.Fed = &fed
 		return
 	} else if state != "" {
-		screen.Fed = &fed
 		w.setCoverage(now, s, state, adapter.Name(), version, width)
 		return
 	}
-	fed = w.parkedCovered(adapter.Name(), version)
-	screen.Fed = &fed
 	raw, err := w.capture(s.PaneID)
 	if err != nil {
 		log.Printf("watchdog: %s: pane capture failed", key)
+		return
+	}
+	// The key may name another seat by now: what was read is not written to it.
+	if cur, err := w.store.GetSession(key); err != nil || !cur.CreatedAt.Equal(s.CreatedAt) {
 		return
 	}
 	rows, err := panestate.Normalize(s.PaneID, raw)
@@ -431,8 +454,10 @@ func (w *watchdog) visit(now time.Time, s api.Session, screen *blocked.Reading) 
 	res := panestate.Classify(w.sets, adapter.Name(), version, rows)
 	switch {
 	case res.Confidence == "":
+		fed = w.dialogsCovered(adapter.Name(), version)
 		w.clear(s, "the block no longer matches")
 	case res.State == panestate.StateLoggedOut, res.State == panestate.StateParked:
+		fed = w.dialogsCovered(adapter.Name(), version)
 		w.set(now, s, res, adapter.Name(), version, width)
 		again := func() (string, panestate.Result, error) {
 			var none panestate.Result
@@ -465,9 +490,17 @@ func (w *watchdog) visit(now time.Time, s api.Session, screen *blocked.Reading) 
 		if res.PatternID == devchan.PatternID {
 			_, after, err := again()
 			if err != nil {
+				fed = false
 				return
 			}
-			if after.State != panestate.StateParked || after.PatternID != devchan.PatternID {
+			switch {
+			case after.State == panestate.StateParked:
+				// The prompt, or the dialog that took its place.
+				cause = dialogCause(now, after)
+			case after.State == panestate.StateUnknown && after.Confidence != "":
+				fed = false
+				return
+			default:
 				screen.Op = blocked.Clear
 				return
 			}
