@@ -32,7 +32,14 @@ The broker tokens the seat already holds last until their own end, so replace
 the seat promptly.
 
 A role with a heartbeat healthcheck sees those beats stop, and its restart
-policy acts on the seat.`,
+policy acts on the seat.
+
+A local call is served only when the daemon classes it as outside its seats
+and children; a plain terminal on its computer is the usual way. An admin
+key may use the remote path. The daemon refuses a local caller it classes as
+inside a seat, detached from one, started by the daemon, or unknown. The
+class guards against a revoke made by mistake; it is not an access control
+between programs of the same user.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			params, err := json.Marshal(daemonrpc.SessionRevokeParams{SessionKey: args[0]})

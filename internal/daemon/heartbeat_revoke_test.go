@@ -16,9 +16,17 @@ import (
 	"github.com/arcavenae/marvel/internal/events"
 )
 
+// outsideCaller is a local caller the daemon classed as outside every pane,
+// the only local class a revoke is served to.
+func outsideCaller() caller {
+	c := localCaller()
+	c.seen = callerClass{class: classOutside}
+	return c
+}
+
 func revokeSeat(t *testing.T, d *Daemon, key string) {
 	t.Helper()
-	resp := d.handleSessionRevoke(mustMarshal(t, daemonrpc.SessionRevokeParams{SessionKey: key}), caller{scope: ScopeAdmin, local: true})
+	resp := d.handleSessionRevoke(mustMarshal(t, daemonrpc.SessionRevokeParams{SessionKey: key}), outsideCaller())
 	if resp.Error != "" {
 		t.Fatalf("revoke %s: %s", key, resp.Error)
 	}
@@ -277,7 +285,7 @@ func TestARevokeSaysWhetherTheSeatCanBeReplaced(t *testing.T) {
 		if err := d.store.UpdateSession(key, func(s *api.Session) error { c.change(s); return nil }); err != nil {
 			t.Fatal(err)
 		}
-		resp := d.handleSessionRevoke(mustMarshal(t, daemonrpc.SessionRevokeParams{SessionKey: key}), caller{scope: ScopeAdmin, local: true})
+		resp := d.handleSessionRevoke(mustMarshal(t, daemonrpc.SessionRevokeParams{SessionKey: key}), outsideCaller())
 		var got daemonrpc.SessionRevokeResult
 		if err := json.Unmarshal(resp.Result, &got); err != nil {
 			t.Fatalf("%s: %v (%s)", c.name, err, resp.Error)
