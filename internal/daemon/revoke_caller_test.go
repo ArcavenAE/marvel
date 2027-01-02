@@ -159,3 +159,58 @@ func TestRevokeIsServedFromOutsideAndOverTheTunnel(t *testing.T) {
 		}
 	})
 }
+
+// A call the daemon could not class, or could not write a caller line for, is
+// refused.
+func TestRevokeIsRefusedWithoutACallerRecord(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(d *Daemon) (caller, func())
+	}{
+		{
+			name:  "a local caller with no class",
+			setup: func(*Daemon) (caller, func()) { return localCaller(), func() {} },
+		},
+		{
+			name: "a panic while classing",
+			setup: func(d *Daemon) (caller, func()) {
+				store := d.store
+				d.store = nil
+				return localCaller(), func() { d.store = store }
+			},
+		},
+		{
+			name: "a panic writing the line of a caller classed outside",
+			setup: func(*Daemon) (caller, func()) {
+				probe.line = func(string) { panic("line") }
+				server, client := net.Pipe()
+				c := localCallerFor(server)
+				return c, func() { _ = server.Close(); _ = client.Close() }
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, _ := paneDaemon(t, "%1")
+			key, _ := registerSession(t, d, "agent-0", true)
+			h := &fakeHost{peer: 300}
+			h.install(t, proc(100, 1, 10), proc(300, 1, 30))
+			c, restore := tc.setup(d)
+
+			resp := d.dispatchAs(daemonrpc.Request{
+				Method: daemonrpc.MethodSessionRevoke,
+				Params: mustMarshal(t, daemonrpc.SessionRevokeParams{SessionKey: key}),
+			}, c)
+			restore()
+
+			if !strings.Contains(resp.Error, "session revoke is refused") {
+				t.Errorf("answer = %q, want a refusal", resp.Error)
+			}
+			if n := revokedCount(t, d, key); n != 0 {
+				t.Errorf("revoked on the record = %d, want 0", n)
+			}
+			if n := ringKinds(d, events.KindHeartbeatRevokeIssued); n != 0 {
+				t.Errorf("revoke issued events = %d, want 0", n)
+			}
+		})
+	}
+}
