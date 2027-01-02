@@ -37,6 +37,7 @@ still exercises the whole loop: manifest, reconcile, pane, session, teardown.
 | `claude` | The claude adapter: flags, permission mode, injected session identity. |
 | `claude-headless` | Headless Claude Code, the mode marvel can read a usage stream from. |
 | `mixed-adapters` | The harness matrix: three BYOA harnesses in one workspace. |
+| `mixed-team` | One team across harnesses: a claude supervisor drives an opencode seat. |
 | `generic-agent` | The fallback adapter managing any command. |
 | `forestage-team` | The five-primitive taxonomy (persona, identity, role) on the frozen forestage reference adapter. |
 
