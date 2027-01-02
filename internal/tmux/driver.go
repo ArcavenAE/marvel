@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"os/exec"
@@ -146,6 +147,13 @@ func NewDriver() (*Driver, error) {
 const (
 	PaneMarker      = "@marvel_pane"
 	paneMarkerValue = "1"
+
+	// PaneSessionMarker is the tmux user option holding the key of the
+	// session a pane was made for. PaneLaunchMarker holds the id of the one
+	// launch that made it, and PaneHomeMarker the harness home it was given.
+	PaneSessionMarker = "@marvel_session"
+	PaneLaunchMarker  = "@marvel_launch"
+	PaneHomeMarker    = "@marvel_home"
 )
 
 // SocketEnv is the environment variable that overrides the derived tmux
@@ -618,6 +626,19 @@ type PaneInfo struct {
 	// safe direction: an untagged pane is left alone rather than
 	// destroyed.
 	Created bool
+
+	// Stamp is the PaneSessionMarker read-back: the key of the session the
+	// pane was made for. Empty for a pane made without one, which includes
+	// every pane made by builds older than this field.
+	Stamp string
+	// Launch and Home are the PaneLaunchMarker and PaneHomeMarker read-backs.
+	Launch string
+	Home   string
+	// Dead reports a pane tmux kept after its command ended.
+	Dead bool
+	// Window is the name of the pane's window when it is all hex digits: a
+	// window is named for its launch until its pane is marked.
+	Window string
 }
 
 // NewPane creates a new window in the given session running the specified command.
@@ -650,6 +671,15 @@ var secretValueKeys = []string{seatenv.HeartbeatTokenEnv, "DIRECTOR_NATS_PASS"}
 // NewPaneAt is NewPane with a start directory (new-window -c). An empty dir
 // starts the pane where the tmux server is, as NewPane always did.
 func (d *Driver) NewPaneAt(session, command, title, dir string, envs map[string]string, keepOnExit bool) (string, error) {
+	return d.NewPaneStamped(session, command, title, dir, "", "", "", envs, keepOnExit)
+}
+
+// NewPaneStamped is NewPaneAt for a pane made for the session with this key,
+// launch id and harness home. The window is named for the launch by the call
+// that makes it, so a daemon that stops right after it leaves a pane a restart
+// can still match to its row. The marks are then set on that pane by its id, and
+// no other pane ever gets them; the window takes its title once they are set.
+func (d *Driver) NewPaneStamped(session, command, title, dir, key, launch, home string, envs map[string]string, keepOnExit bool) (string, error) {
 	// Every -e below is an argument of the tmux process, readable by any
 	// account on the host from the process table. The heartbeat token and the
 	// bus password travel by file (aae-orc-xs6om), so a caller that hands
@@ -665,8 +695,12 @@ func (d *Driver) NewPaneAt(session, command, title, dir string, envs map[string]
 		"-d",
 		"-P", "-F", "#{pane_id}",
 	}
-	if title != "" {
-		args = append(args, "-n", title)
+	name := title
+	if launch != "" {
+		name = launch
+	}
+	if name != "" {
+		args = append(args, "-n", name)
 	}
 	if dir != "" {
 		args = append(args, "-c", dir)
@@ -722,13 +756,36 @@ func (d *Driver) NewPaneAt(session, command, title, dir string, envs map[string]
 		_ = d.cmd("run-shell", "-b", d.earlyExitSwitchScript(paneID)).Run()
 	}
 
-	// Mark the pane as marvel's. Every destructive path checks this, so a
-	// pane marvel did not create is never a candidate. The mark lives in
-	// tmux rather than in marvel's store on purpose: it has to survive a
-	// daemon restart, and tmux is the thing that outlives the daemon.
-	_ = d.cmd("set-option", "-p", "-t", paneID, PaneMarker, paneMarkerValue).Run()
+	// Mark the created pane by its ID so unrecorded-pane reconciliation can
+	// recognize it. The mark is stored in tmux and survives a daemon restart.
+	if key == "" {
+		_ = d.cmd("set-option", "-p", "-t", paneID, PaneMarker, paneMarkerValue).Run()
+	} else if merr := d.MarkPane(paneID, key, launch, home, title); merr != nil {
+		log.Printf("new-pane in %s: %v", session, merr)
+	}
 
 	return paneID, nil
+}
+
+// MarkPane sets marvel's marks on the pane and, once they are set, gives its
+// window the title. One tmux call, which stops at the first command that fails,
+// so a window keeps its launch name while its pane lacks a mark.
+func (d *Driver) MarkPane(paneID, key, launch, home, title string) error {
+	args := []string{
+		"set-option", "-p", "-t", paneID, PaneMarker, paneMarkerValue,
+		";", "set-option", "-p", "-t", paneID, PaneSessionMarker, key,
+		";", "set-option", "-p", "-t", paneID, PaneLaunchMarker, launch,
+	}
+	if home != "" {
+		args = append(args, ";", "set-option", "-p", "-t", paneID, PaneHomeMarker, home)
+	}
+	if title != "" {
+		args = append(args, ";", "rename-window", "-t", paneID, title)
+	}
+	if out, err := d.cmd(args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("mark pane %s: %s: %w", paneID, strings.TrimSpace(string(out)), err)
+	}
+	return nil
 }
 
 // earlyExitSwitchScript is the shell command a delayed run-shell job runs to
@@ -1398,34 +1455,50 @@ func (d *Driver) ShowOption(session, option string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// ListPanes lists all panes across all windows in a session.
+// ListPanes lists all panes across all windows in a session. ListPanes reads
+// identity fields separately from command and title text. An identity row that
+// does not match the expected field layout returns an error.
 func (d *Driver) ListPanes(session string) ([]PaneInfo, error) {
+	// A window name is passed on only when it is all hex digits, as a launch
+	// id is.
 	out, err := d.cmd("list-panes", "-t", sessionScope(session), "-s",
-		"-F", "#{pane_id}\t#{pane_pid}\t#{pane_current_command}\t#{pane_title}\t#{"+PaneMarker+"}").CombinedOutput()
+		"-F", "#{pane_id}\t#{pane_pid}\t#{pane_dead}\t#{"+PaneMarker+"}\t#{"+PaneSessionMarker+"}\t#{"+PaneLaunchMarker+"}\t#{"+PaneHomeMarker+"}\t"+
+			"#{?#{m/r:^[0-9a-f]+$,#{window_name}},#{window_name},}\t.").CombinedOutput()
 	if err != nil {
 		return nil, fmt.Errorf("list-panes %s: %s: %w", session, string(out), err)
 	}
-	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	var panes []PaneInfo
-	for _, line := range lines {
+	byID := make(map[string]int)
+	for _, line := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "\t", 5)
-		p := PaneInfo{ID: parts[0]}
-		if len(parts) > 1 {
-			p.PID = parts[1]
+		parts := strings.Split(line, "\t")
+		if len(parts) != 9 || !strings.HasPrefix(parts[0], "%") || parts[8] != "." {
+			return nil, fmt.Errorf("list-panes %s: unreadable row %q", session, line)
 		}
-		if len(parts) > 2 {
-			p.Command = parts[2]
+		byID[parts[0]] = len(panes)
+		panes = append(panes, PaneInfo{
+			ID: parts[0], PID: parts[1], Dead: parts[2] == "1",
+			Created: parts[3] == paneMarkerValue,
+			Stamp:   parts[4], Launch: parts[5], Home: parts[6], Window: parts[7],
+		})
+	}
+	if len(panes) == 0 {
+		return nil, nil
+	}
+	// The command and title are for people. A line that names no listed pane is
+	// part of some other pane's title, and is skipped.
+	out, err = d.cmd("list-panes", "-t", sessionScope(session), "-s",
+		"-F", "#{pane_id}\t#{pane_current_command}\t#{pane_title}").CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("list-panes %s: %s: %w", session, string(out), err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		parts := strings.SplitN(line, "\t", 3)
+		if i, ok := byID[parts[0]]; ok && len(parts) == 3 {
+			panes[i].Command, panes[i].Title = parts[1], parts[2]
 		}
-		if len(parts) > 3 {
-			p.Title = parts[3]
-		}
-		if len(parts) > 4 {
-			p.Created = parts[4] == paneMarkerValue
-		}
-		panes = append(panes, p)
 	}
 	return panes, nil
 }

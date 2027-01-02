@@ -342,6 +342,10 @@ type Session struct {
 	// applied, or does not apply to the seat. A launch sets it fresh, so a
 	// re-plan does not carry the previous launch's reason.
 	TCCDenyNote string `json:"tcc_deny_note,omitempty" toml:"tcc_deny_note,omitempty"`
+	// Bootstrap is what this launch's bootstrap reported. Nil when no adapter
+	// launched the session; a daemon start that adopts its pane then writes
+	// `unknown`.
+	Bootstrap *SessionBootstrap `json:"bootstrap,omitempty" toml:"-"`
 	// SecretNote is why a seat that declares a seat secret started without it:
 	// the cluster maps no such need, the daemon does not hold the value, or no
 	// pane read the hand-over in time. It names the need and the variable, never
@@ -649,6 +653,11 @@ type Session struct {
 	HeartbeatIssuedAt   time.Time      `json:",omitzero" toml:"-"`
 	HeartbeatGeneration int64          `json:",omitempty" toml:"-"`
 	HeartbeatRevoked    []RevokedToken `json:",omitempty" toml:"-"`
+
+	// LaunchID names one launch of this session. A key is handed out again once
+	// its row is gone, so the pane a launch makes is matched by both. It is
+	// stored with the row, is shown with it, and is no secret.
+	LaunchID string `json:"launch_id,omitempty" toml:"-"`
 	// BusUser is the broker user the seat launched as: the team user, or the
 	// per-role user once the broker had accepted it. It is a name, never a
 	// secret. Restoring a missing bus password file looks the password up by

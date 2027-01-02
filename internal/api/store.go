@@ -238,6 +238,12 @@ func cloneSession(s *Session) Session {
 		hs.Covered = append([]string(nil), s.HarnessState.Covered...)
 		out.HarnessState = &hs
 	}
+	if s.Bootstrap != nil {
+		b := *s.Bootstrap
+		b.Steps = slices.Clone(s.Bootstrap.Steps)
+		b.Lost = slices.Clone(s.Bootstrap.Lost)
+		out.Bootstrap = &b
+	}
 	return out
 }
 
