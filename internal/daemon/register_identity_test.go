@@ -67,8 +67,9 @@ func TestRegisterCarriesTheSessionRecordsCells(t *testing.T) {
 	}
 	wantCell(t, "harness.version", row.HarnessVersion, "2.1.200", read, never, "statusline")
 	wantCell(t, "alive", row.Alive, "a heartbeat arrived", beat, beat.Add(45*time.Second), "heartbeat")
-	// A pane id says which pane, not that it was seen at any time.
-	wantCellUnmeasured(t, "pane.alive", row.PaneAlive)
+	// A pane id says which pane, not that it was seen: the fixture has no tmux
+	// session to list, so there is no reading.
+	wantCell(t, "pane.alive", row.PaneAlive, "", never, never, register.ReasonTmuxUnread)
 }
 
 // A cell with nothing held stays unmeasured.

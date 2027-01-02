@@ -502,9 +502,20 @@ func (e *failoverEvaluator) disabled(em events.Emitter, p api.Failover, now time
 	}
 }
 
-// evaluateFailovers runs one evaluation of every stored policy, then writes the
-// lines it owes. It reads the store and the readings and writes to neither.
+// evaluateFailovers judges every stored policy and then lets the executor
+// step. Only the daemon's own loop calls it: a step asks and shifts seats, and
+// shutdown waits for the loop, not for a connection's handler.
 func (d *Daemon) evaluateFailovers(now time.Time) {
+	d.judgeFailovers(now)
+	// With no policy too, to end what a stopped daemon left.
+	if d.failoverRun != nil && d.failoverEval != nil {
+		d.failoverRun.tick(d.failoverProposals(), now)
+	}
+}
+
+// judgeFailovers runs one evaluation of every stored policy, then writes the
+// lines it owes. It reads the store and the readings and writes to neither.
+func (d *Daemon) judgeFailovers(now time.Time) {
 	e := d.failoverEval
 	if e == nil {
 		return

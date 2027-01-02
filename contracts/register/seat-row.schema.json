@@ -20,7 +20,8 @@
     "bus.publish_scope",
     "mail.oldest_age",
     "mail.last_ack_at",
-    "mail.source"
+    "mail.source",
+    "login.state"
   ],
   "additionalProperties": false,
   "properties": {
@@ -74,6 +75,9 @@
       "$ref": "#/$defs/cell"
     },
     "mail.source": {
+      "$ref": "#/$defs/cell"
+    },
+    "login.state": {
       "$ref": "#/$defs/cell"
     },
     "duties": {

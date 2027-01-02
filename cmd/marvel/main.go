@@ -4050,6 +4050,11 @@ func newSessionRow(s api.Session, homes serviceHomes) sessionRow {
 	if s.State == api.SessionRunning && s.HarnessState != nil && isUnwatched(s.HarnessState.State) {
 		health += " (unwatched)"
 	}
+	// A launch whose bootstrap lost something (docs/design/seat-bootstrap.md
+	// section 5b); describe session lists what.
+	if s.State == api.SessionRunning && s.Bootstrap != nil && s.Bootstrap.Outcome == api.BootstrapDegraded {
+		health += " (bootstrap: degraded)"
+	}
 	// A seat marvel can watch that was handed no first message and has shown no
 	// work reads "(unprompted)". Only with no stored harness verdict, so it never
 	// shares a cell with (logged-out), (parked: x) or (unwatched); the watchdog's

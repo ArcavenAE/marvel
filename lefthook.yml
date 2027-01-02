@@ -1,5 +1,8 @@
 # lefthook git hooks for marvel.
 #
+# Every go command below runs with -trimpath, as the justfile's recipes do, so
+# checkouts share build cache entries.
+#
 # Install once per clone:
 #     lefthook install
 #
@@ -16,7 +19,7 @@ pre-commit:
 
     vet:
       glob: "*.go"
-      run: go vet ./...
+      run: GOFLAGS="${GOFLAGS:+$GOFLAGS }-trimpath" go vet ./...
 
     lint:
       glob: "*.go"
@@ -25,7 +28,7 @@ pre-commit:
       # GOLANGCI_LINT_CACHE already set: golangci-lint's default is one
       # directory per user, and a shared cache replays findings from other or
       # removed worktrees (finding-026), which is the defect.
-      run: GOLANGCI_LINT_CACHE="$(git rev-parse --absolute-git-dir)/golangci-lint-cache" golangci-lint run ./...
+      run: GOFLAGS="${GOFLAGS:+$GOFLAGS }-trimpath" GOLANGCI_LINT_CACHE="$(git rev-parse --absolute-git-dir)/golangci-lint-cache" golangci-lint run ./...
 
 pre-push:
   commands:
@@ -67,6 +70,26 @@ pre-push:
           fi
         done
         if [ "$run" = 1 ]; then
+          # Tests that type-check source at run time find the standard library through GOROOT, which -trimpath leaves out of the binary.
+          # It is the root of the toolchain go.mod selects. A GOROOT of yours is accepted when go, asked with it in
+          # place, answers that same folder under any name. A go that switches to the toolchain go.mod selects sets
+          # its own GOROOT, so yours is then replaced. Any other folder stops the run.
+          if ! want=$(env -u GOROOT go env GOROOT) || [ -z "$want" ]; then
+            echo "test-race: not run, go env GOROOT gave no folder" >&2
+            exit 1
+          fi
+          if [ -n "${GOROOT:-}" ]; then
+            if ! have=$(go env GOROOT) || [ -z "$have" ]; then
+              echo "test-race: not run, go env GOROOT gave no folder with GOROOT=$GOROOT; run: env -u GOROOT git push" >&2
+              exit 1
+            fi
+            if [ ! "$want" -ef "$have" ]; then
+              echo "test-race: not run, GOROOT is $GOROOT but go.mod selects the toolchain at $want; run: env -u GOROOT git push" >&2
+              exit 1
+            fi
+          fi
+          export GOROOT="$want"
+          export GOFLAGS="${GOFLAGS:+$GOFLAGS }-trimpath"
           go test ./... -race -count=1 -timeout 20m
         else
           echo "test-race: skipped, ${why:-nothing pushed}"
