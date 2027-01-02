@@ -261,6 +261,11 @@ tick while new-generation sessions are already running.
 
 ## Healthchecks
 
+HEALTH means liveness. A passed check says only what that check read: a fresh
+heartbeat, a live pane or a bus beat. It does not say the seat is logged in or
+doing its work. The known reading gaps of a release are listed in
+[the changelog](CHANGELOG.md).
+
 Roles can configure healthchecks. Currently supported: `heartbeat` (agent must
 send periodic heartbeats to the daemon) and `process-alive` (tmux pane exists).
 A passed heartbeat reads `healthy` in `marvel get sessions`; a `process-alive`

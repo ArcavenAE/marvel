@@ -1,0 +1,59 @@
+# Release bug ledger for v0.1.0.
+# Rule: every open issue labelled bug or type.bug has one row.
+# Verdicts: fixed, holds, rescoped, known gap. A verdict is given only where a
+# commit or a run shows it. "undecided" rows wait for a person, and the tag
+# check fails while any remains.
+# Rows were taken at main ad7f5665.
+issue	verdict	sha	evidence
+92	undecided	-	a person decides; commits that cite it: 589a9a2a, fd1cffad
+143	undecided	-	a person decides; no commit on main cites it
+186	undecided	-	a person decides; commits that cite it: 814df0a7
+203	undecided	-	a person decides; commits that cite it: 1443a56f
+312	undecided	-	a person decides; commits that cite it: 9009e899
+313	rescoped	3cb6101d	option 1 of the issue landed: the event says the change takes effect on next spawn; live revocation is not built
+317	undecided	-	a person decides; commits that cite it: e8fde2ea
+337	undecided	-	a person decides; no commit on main cites it
+343	undecided	-	a person decides; no commit on main cites it
+344	undecided	-	a person decides; no commit on main cites it
+345	rescoped	25d228ed	the drain is fixed with its regression test; the shift-role-ready message item is still open
+363	undecided	-	a person decides; commits that cite it: 025c87ac
+371	undecided	-	a person decides; commits that cite it: 025c87ac
+372	undecided	-	a person decides; no commit on main cites it
+383	undecided	-	a person decides; commits that cite it: 025c87ac
+385	undecided	-	a person decides; no commit on main cites it
+386	undecided	-	a person decides; no commit on main cites it
+387	undecided	-	a person decides; no commit on main cites it
+391	undecided	-	a person decides; commits that cite it: 51645fa8, feddf6f5, c1ab6bac
+394	undecided	-	a person decides; no commit on main cites it
+436	undecided	-	a person decides; no commit on main cites it
+442	undecided	-	a person decides; commits that cite it: ff52afe0, 75f5f8a2
+452	undecided	-	a person decides; commits that cite it: 2767e791, 3ebd6854, 5e786bfb
+477	undecided	-	a person decides; commits that cite it: bd44fa61
+514	undecided	-	a person decides; commits that cite it: 47f9beb2
+524	undecided	-	a person decides; commits that cite it: d8056ff4
+581	undecided	-	a person decides; no commit on main cites it
+608	fixed	c1364d02	marvel creates the handoff directory and the notice names the window
+636	undecided	-	a person decides; no commit on main cites it
+694	undecided	-	a person decides; no commit on main cites it
+703	undecided	-	a person decides; commits that cite it: 29e5ae60, 38286b6c
+706	undecided	-	a person decides; no commit on main cites it
+714	undecided	-	a person decides; commits that cite it: 7c9dafff
+756	undecided	-	a person decides; no commit on main cites it
+762	undecided	-	a person decides; commits that cite it: 469df060
+764	undecided	-	a person decides; no commit on main cites it
+801	undecided	-	a person decides; commits that cite it: d917bcd4, 64110519, 29e5ae60
+804	undecided	-	a person decides; no commit on main cites it
+805	undecided	-	a person decides; commits that cite it: 8951ca73
+813	undecided	-	a person decides; no commit on main cites it
+855	undecided	-	a person decides; no commit on main cites it
+871	undecided	-	a person decides; no commit on main cites it
+893	undecided	-	a person decides; no commit on main cites it
+917	undecided	-	a person decides; no commit on main cites it
+933	undecided	-	a person decides; no commit on main cites it
+951	undecided	-	a person decides; no commit on main cites it
+952	undecided	-	a person decides; no commit on main cites it
+953	undecided	-	a person decides; no commit on main cites it
+954	undecided	-	a person decides; no commit on main cites it
+955	undecided	-	a person decides; commits that cite it: dcdbd82c, c0dd5f28
+1125	undecided	-	a person decides; no commit on main cites it
+1131	undecided	-	a person decides; no commit on main cites it
