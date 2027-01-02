@@ -92,6 +92,9 @@ type Store struct {
 	// marker: reads then fail instead of reporting nothing exposed.
 	exposureLost bool
 
+	// sessionRemoved is told each session DeleteSession removes (blocked.go).
+	sessionRemoved func(Session)
+
 	// bolt is the optional L2 persistence backend. Nil means in-memory
 	// only (default for tests + the legacy daemon path). Populated by
 	// OpenBolt; cleared by CloseBolt. See bolt.go for the WAL discipline.
@@ -237,6 +240,7 @@ func cloneSession(s *Session) Session {
 		hs.Covered = append([]string(nil), s.HarnessState.Covered...)
 		out.HarnessState = &hs
 	}
+	out.Blocked = cloneBlocked(s.Blocked)
 	if s.Bootstrap != nil {
 		b := *s.Bootstrap
 		b.Steps = slices.Clone(s.Bootstrap.Steps)
@@ -571,19 +575,30 @@ func (s *Store) ListSessionsByTeamRoleGeneration(workspace, team, role string, g
 }
 
 func (s *Store) DeleteSession(key string) error {
+	gone, told, err := s.deleteSession(key)
+	if gone != nil && told != nil {
+		told(*gone)
+	}
+	return err
+}
+
+// deleteSession removes the session and returns it, with the hook to tell.
+func (s *Store) deleteSession(key string) (*Session, func(Session), error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.sessions[key]; !ok {
-		return fmt.Errorf("session %s: %w", key, ErrNotFound)
+	sess, ok := s.sessions[key]
+	if !ok {
+		return nil, nil, fmt.Errorf("session %s: %w", key, ErrNotFound)
 	}
 	if err := s.persistDelete(bucketSessions, key); err != nil {
-		return err
+		return nil, nil, err
 	}
+	gone := cloneSession(sess)
 	delete(s.sessions, key)
 	s.tasks.Delete(key)
 	s.forgetSpendLocked(key)
 	// A deleted seat's readiness goes with it: nothing is left to route to.
-	return s.deleteSeatDutiesLocked(key)
+	return &gone, s.sessionRemoved, s.deleteSeatDutiesLocked(key)
 }
 
 // UpdateSession applies fn to the live session under the write lock.

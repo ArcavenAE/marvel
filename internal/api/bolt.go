@@ -335,6 +335,9 @@ func (s *Store) rehydrate() error {
 			if err := json.Unmarshal(v, &sess); err != nil {
 				return fmt.Errorf("unmarshal session: %w", err)
 			}
+			// The blocked record is not carried over a restart: the feeders
+			// derive it again (docs/design/blocked-state.md section 5).
+			sess.Blocked = nil
 			// An ad hoc run (marvel run) can carry no team or role, so an
 			// empty field is not a name and passes; a set one must be in class.
 			if err := rehydrateNameError("sessions", sess.Key(), setFields(
@@ -517,6 +520,7 @@ func (s *Store) persistPut(bucket []byte, key string, value any) error {
 	if s.bolt == nil {
 		return nil
 	}
+	value = stored(value)
 	data, err := json.Marshal(value)
 	if err != nil {
 		return fmt.Errorf("marshal %s/%s: %w", bucket, key, err)
@@ -590,6 +594,7 @@ func (s *Store) persistPutIfChanged(bucket []byte, key string, value any) error 
 // only when the compare says it will be written. data is nil when changed is
 // false.
 func (s *Store) encodeIfChanged(value any, last []byte, seen bool) (data, image []byte, changed bool, err error) {
+	value = stored(value)
 	sess, isSession := value.(*Session)
 	if isSession && !sess.LastHealthCheck.IsZero() {
 		c := *sess
@@ -639,6 +644,18 @@ func compareImage(value any, data []byte) []byte {
 		return data
 	}
 	return img
+}
+
+// stored is the form of a record that is written: a session without its
+// blocked record, which is not persisted (blocked.go).
+func stored(value any) any {
+	sess, ok := value.(*Session)
+	if !ok || sess.Blocked == nil {
+		return value
+	}
+	c := *sess
+	c.Blocked = nil
+	return &c
 }
 
 // persistDelete removes a single record from bbolt and bumps the

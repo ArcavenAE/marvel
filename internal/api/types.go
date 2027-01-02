@@ -460,11 +460,13 @@ type Session struct {
 	// (docs/design/harness-state-watchdog-p1.md). Nil until it has looked and
 	// found something. Advisory and restart-neutral, like ActivityState: nothing
 	// in the restart or shift path reads it. Status, not spec.
-	HarnessState    *HarnessState `json:"harness_state,omitempty" toml:"-"`
-	FailureCount    int           `toml:"-"`
-	RestartCount    int           `toml:"-"`
-	LastHealthCheck time.Time     `toml:"-"`
-	CreatedAt       time.Time     `toml:"-"`
+	HarnessState *HarnessState `json:"harness_state,omitempty" toml:"-"`
+	// Blocked is the blocked record (blocked.go). Status only, not persisted.
+	Blocked         *Blocked  `json:"blocked,omitempty" toml:"-"`
+	FailureCount    int       `toml:"-"`
+	RestartCount    int       `toml:"-"`
+	LastHealthCheck time.Time `toml:"-"`
+	CreatedAt       time.Time `toml:"-"`
 	// TranscriptGap says why the watchdog's transcript reader has no reading
 	// for this seat, when it has none. Empty while it reads or does not apply.
 	// Status only, never persisted.
@@ -1470,7 +1472,12 @@ type ShiftPhase string
 const (
 	ShiftNone      ShiftPhase = ""
 	ShiftLaunching ShiftPhase = "launching"
-	ShiftDraining  ShiftPhase = "draining"
+	// ShiftChecking is a shift that has not yet had a verdict for every role
+	// it names. No role that names a definition is touched before every such
+	// role has its verdict; a role without one is repaired as usual, at the
+	// old generation.
+	ShiftChecking ShiftPhase = "checking"
+	ShiftDraining ShiftPhase = "draining"
 )
 
 // ShiftState tracks an in-progress shift operation on a team.
@@ -1494,6 +1501,9 @@ type ShiftState struct {
 	// (MARVEL_HANDOFF_REQUESTED_AT). Moved here from Team.ShiftRequests when
 	// the shift starts; clears with the shift.
 	HandoffRequests map[string]ShiftRequest
+	// Checked is the verdict on each role while the shift is checking: true
+	// for one that may start.
+	Checked map[string]bool `json:",omitempty"`
 }
 
 // Team declares desired state: a cohesive unit of agents with heterogeneous roles.

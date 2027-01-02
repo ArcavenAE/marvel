@@ -35,6 +35,7 @@ var sessionColumnRegistry = []sessionColumn{
 	{name: "name", header: "AGENT NAME", pick: func(r sessionRow) string { return r.name }},
 	{name: "state", header: "STATE", pick: func(r sessionRow) string { return r.state }},
 	{name: "health", header: "HEALTH", pick: func(r sessionRow) string { return r.health }},
+	{name: "blocked", header: "BLOCKED", pick: func(r sessionRow) string { return r.blocked }},
 	{name: "composer", header: "COMPOSER", pick: func(r sessionRow) string { return r.composer }},
 	{name: "pane", header: "PANE", pick: func(r sessionRow) string { return r.pane }},
 	{name: "context", header: "CTX%", pick: func(r sessionRow) string { return r.context }},
@@ -74,7 +75,7 @@ var sessionColumnRegistry = []sessionColumn{
 
 // optInColumns are registered and selectable but not in the default table.
 // The width fit's wide tier is where they show by default.
-var optInColumns = map[string]bool{"composer": true, "pane": true, "workdir": true, "tout": true, "rate": true, "tin": true, "cr": true, "cw": true, "prompt": true, "hit": true, "last-turn": true, "spec": true, "account": true, "5h": true, "7d": true, "5h-reset": true, "7d-reset": true, "read": true, "backend": true, "cred": true, "authhome": true, "login": true, "cluster": true, "hostname": true, "key": true, "cost": true, "cpu": true, "rss": true, "desk": true, "runtime": true}
+var optInColumns = map[string]bool{"blocked": true, "composer": true, "pane": true, "workdir": true, "tout": true, "rate": true, "tin": true, "cr": true, "cw": true, "prompt": true, "hit": true, "last-turn": true, "spec": true, "account": true, "5h": true, "7d": true, "5h-reset": true, "7d-reset": true, "read": true, "backend": true, "cred": true, "authhome": true, "login": true, "cluster": true, "hostname": true, "key": true, "cost": true, "cpu": true, "rss": true, "desk": true, "runtime": true}
 
 // wantsComposer reports whether the COMPOSER or PANE column is selected. Only
 // then does the listing ask the daemon to read each seat's pane; both are

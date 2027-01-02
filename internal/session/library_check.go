@@ -247,6 +247,12 @@ func (m *Manager) checkLibraries(sess *api.Session) (*passedCheck, error) {
 }
 
 func (m *Manager) libraryPass(sess *api.Session) (*passedCheck, error) {
+	return m.libraryPassFor(sess, false)
+}
+
+// libraryPassFor is libraryPass; with peek a fresh pass is left where it is and
+// nil is returned for it.
+func (m *Manager) libraryPassFor(sess *api.Session, peek bool) (*passedCheck, error) {
 	roleKey := sess.Workspace + "/" + sess.Team + "/" + sess.Role
 	req, inputs, ok, err := m.libraryRequestFor(sess)
 	if err != nil {
@@ -268,6 +274,7 @@ func (m *Manager) libraryPass(sess *api.Session) (*passedCheck, error) {
 		if err := m.store.DeleteLibraryHold(roleKey); err != nil {
 			log.Printf("session: %v", err)
 		}
+		m.endStanding(roleKey)
 	}
 	if c := m.libraryChecks[roleKey]; c != nil && c.inputs != inputs {
 		m.abandonCheck(roleKey)
@@ -283,10 +290,13 @@ func (m *Manager) libraryPass(sess *api.Session) (*passedCheck, error) {
 	if !c.running {
 		age := m.now().Sub(c.at)
 		pass := c.passed
+		if peek && pass != nil && m.now().Sub(pass.at) < libraryPassFresh {
+			return nil, nil
+		}
 		// A pass that ran a pre-flight check answers for its own session, and
 		// waits for it while it is fresh.
 		if pass != nil && pass.session.Name != "" && pass.session.Name != sess.Name && m.now().Sub(pass.at) < libraryPassFresh {
-			return nil, fmt.Errorf("refuse to start session %s: %s: %w", sess.Key(), libraryChecking, ErrPlacementRefused)
+			return nil, fmt.Errorf("refuse to start session %s: %w: %w", sess.Key(), errStillChecking, ErrPlacementRefused)
 		}
 		if pass != nil && pass.session.Name != "" && pass.session.Name != sess.Name {
 			m.dropPass(pass)
@@ -348,7 +358,7 @@ func (m *Manager) libraryPass(sess *api.Session) (*passedCheck, error) {
 		return nil, m.refuseLibrary(sess, withCheckLimit(libraryStuck, c.limit))
 	}
 	// The normal first step: no standing record and no event.
-	return nil, fmt.Errorf("refuse to start session %s: %s: %w", sess.Key(), libraryChecking, ErrPlacementRefused)
+	return nil, fmt.Errorf("refuse to start session %s: %w: %w", sess.Key(), errStillChecking, ErrPlacementRefused)
 }
 
 // abandonCheck drops a role's check. One still running is counted until it
@@ -553,6 +563,7 @@ func (m *Manager) ReleaseLibraryHold(workspace, team, role string) (released boo
 		released = released || !c.firstFail.IsZero() || (c.running && m.now().Sub(c.started) > libraryCheckLimit+c.limit)
 	}
 	m.abandonCheck(key)
+	m.endStanding(key)
 	return released, nil
 }
 
@@ -744,10 +755,17 @@ func (m *Manager) refuseLibrary(sess *api.Session, why string) error {
 	defer m.refusedMu.Unlock()
 	roleKey := sess.Workspace + "/" + sess.Team + "/" + sess.Role
 	_, held := m.store.LibraryHold(roleKey)
+	refusal := func() error { return fmt.Errorf("refuse to start session %s: %w", sess.Key(), &CheckRefusal{why}) }
+	if why != preflightStopped {
+		if m.standing == nil {
+			m.standing = map[string]string{}
+		}
+		m.standing[roleKey] = why
+	}
 	// A held role that is asked for again and again (a replacement) reports
 	// its hold once, even after its standing refusal was cleared.
 	if held && m.holdReported[roleKey] == msg {
-		return fmt.Errorf("refuse to start session %s: %s: %w", sess.Key(), why, ErrPlacementRefused)
+		return refusal()
 	}
 	if held {
 		if m.holdReported == nil {
@@ -760,11 +778,12 @@ func (m *Manager) refuseLibrary(sess *api.Session, why string) error {
 		m.refused[key] = m.refused[key+"#new"]
 		delete(m.refused, key+"#new")
 	}
-	return fmt.Errorf("refuse to start session %s: %s: %w", sess.Key(), why, ErrPlacementRefused)
+	return refusal()
 }
 
 func (m *Manager) clearLibraryRefusal(roleKey string) {
 	m.refusedMu.Lock()
 	defer m.refusedMu.Unlock()
+	delete(m.standing, roleKey)
 	delete(m.refused, roleKey+libraryRefusalSuffix)
 }

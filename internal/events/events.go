@@ -114,6 +114,10 @@ const (
 	KindSessionHarnessState Kind = "session.harness-state"
 	// KindSessionHarnessStateCleared records that state ending.
 	KindSessionHarnessStateCleared Kind = "session.harness-state-cleared"
+	// KindSessionBlocked records a seat becoming blocked, and
+	// KindSessionUnblocked its last cause ending (docs/design/blocked-state.md).
+	KindSessionBlocked   Kind = "session.blocked"
+	KindSessionUnblocked Kind = "session.unblocked"
 	// KindAccountLoggedOut rolls up three or more seats of one account reading
 	// logged-out within one watchdog window, so a fleet-wide expiry reads as
 	// one fact.
@@ -668,6 +672,8 @@ var allKinds = []Kind{
 	KindSessionKillFailed,
 	KindSessionHarnessState,
 	KindSessionHarnessStateCleared,
+	KindSessionBlocked,
+	KindSessionUnblocked,
 	KindAccountLoggedOut,
 	KindViewRefreshed,
 	KindViewRefreshFailed,

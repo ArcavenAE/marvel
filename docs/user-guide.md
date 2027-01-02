@@ -1111,8 +1111,8 @@ team dev/squad: shift in progress, cannot scale
 
 The daemon checks this before it reads the role, so a typo in `--role` shows
 the same refusal. To see whether a shift is running, read `Shift.Phase` in the
-JSON of `marvel describe team dev/squad` (`launching` or `draining`; empty means
-none), or watch the GEN column in `marvel get sessions -w`.
+JSON of `marvel describe team dev/squad` (`checking`, `launching` or `draining`; empty
+means none), or watch the GEN column in `marvel get sessions -w`.
 
 What to do: wait for the shift to finish, then run the same `marvel scale`
 again. A shift that does not reach readiness within its timeout is aborted and

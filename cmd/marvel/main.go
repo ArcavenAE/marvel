@@ -1997,6 +1997,11 @@ func describeCmd() *cobra.Command {
 				if result, err = withSecretRepairs(result); err != nil {
 					return err
 				}
+				if args[0] == "session" {
+					if result, err = withBlockedSources(result); err != nil {
+						return err
+					}
+				}
 			}
 
 			// Pretty print JSON.
@@ -3916,6 +3921,7 @@ type sessionRow struct {
 	cost                                                                                     string
 	// The cache split of PROMPT (I-477 slice 2).
 	tin, cr, cw, hit string
+	blocked          string
 	composer         string
 	pane             string
 	hostname         string
@@ -4124,6 +4130,7 @@ func newSessionRow(s api.Session, homes serviceHomes) sessionRow {
 		cluster:    clusterCell(s),
 		hostname:   dash(s.Host),
 		composer:   composerCell(s),
+		blocked:    blockedCell(s),
 		pane:       paneCell(s),
 		workspace:  s.Workspace, team: s.Team, role: s.Role, generation: gen,
 		name: s.Name, state: state, health: health, context: ctx,
