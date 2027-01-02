@@ -281,7 +281,7 @@ func refuseMarkingByPaneID(t *testing.T) {
 }
 
 // reapWarning is what a report that names panes to kill says about reap.
-const reapWarning = "`marvel reap` does not know a held row and kills these panes"
+const reapWarning = "`marvel reap` does not preserve this hold; it can kill unrecorded panes carrying the created marker"
 
 type rowAtSpawn struct {
 	TmuxDriver
@@ -1165,4 +1165,98 @@ func TestOnlyThisLaunchsPaneIsOfferedForKilling(t *testing.T) {
 			}
 		})
 	}
+}
+
+// launched stores a pending row under a launch id shaped like a real one.
+func (h *halfStarted) launched(name, launch string) string {
+	h.t.Helper()
+	key := h.row(name, "")
+	if err := h.store.UpdateSession(key, func(s *api.Session) error { s.LaunchID = launch; return nil }); err != nil {
+		h.t.Fatal(err)
+	}
+	return key
+}
+
+// reports asserts what the held row's report says and does not say.
+func (h *halfStarted) reports(key string, says, not []string) {
+	h.t.Helper()
+	h.held(key)
+	all := h.said(key)
+	for _, want := range says {
+		if !strings.Contains(all, want) {
+			h.t.Errorf("the report %q does not say %q", all, want)
+		}
+	}
+	for _, unwanted := range not {
+		if strings.Contains(all, unwanted) {
+			h.t.Errorf("the report %q says %q", all, unwanted)
+		}
+	}
+}
+
+// A pane in the launch's window that is marked with another key is another
+// seat's: it is held and named, and no line to kill it is offered.
+func TestAPaneWithAnotherKeyGetsNoKillLine(t *testing.T) {
+	const launch = "0123456789abcdef0123456789abcdef"
+	h := newHalfStarted(t, "test-foreign-key")
+	key := h.launched("worker-0", launch)
+	pane := h.pane(launch, "")
+	h.tmux("set-option", "-p", "-t", pane, paneSessionOption, "elsewhere/worker-9")
+	h.restart((*Manager).AdoptOrReclaim)
+	h.reports(key, []string{pane, "carries another seat's key", "marvel delete session " + key},
+		[]string{h.killCommand(pane)})
+	if !h.alive(pane) {
+		t.Errorf("pane %s was killed", pane)
+	}
+}
+
+// Where another row records this launch's pane, that row is named and no pane
+// is offered for killing.
+func TestThisLaunchsRecordedPaneOffersNoKill(t *testing.T) {
+	h := newHalfStarted(t, "test-ours-recorded")
+	key := h.row("worker-0", "")
+	ours, other := h.pane("worker-0", key), h.pane("worker-0", key)
+	h.tmux("set-option", "-p", "-t", other, paneLaunchOption, "an-earlier-launch")
+	recorder := h.row("worker-1", ours)
+	h.restart((*Manager).AdoptOrReclaim)
+	h.reports(key, []string{ours, recorder, "marvel delete session " + key}, []string{"kill-pane"})
+	if !h.alive(ours) || !h.alive(other) {
+		t.Errorf("a pane was killed: %s alive %v, %s alive %v", ours, h.alive(ours), other, h.alive(other))
+	}
+}
+
+// Of several panes of one launch at most one is the seat's, so the report says
+// to run only that one's line.
+func TestTwoPanesOfOneLaunchAreNotBothOfferedForKilling(t *testing.T) {
+	h := newHalfStarted(t, "test-two-ours")
+	key := h.row("worker-0", "")
+	h.pane("worker-0", key)
+	h.pane("worker-0", key)
+	h.restart()
+	h.reports(key, []string{"at most one of them is this seat's", "leave the others"}, nil)
+}
+
+// `marvel reap` kills neither a recorded pane nor one without the created mark,
+// so the report does not say it kills the panes it names.
+func TestTheReapSentenceClaimsOnlyWhatReapDoes(t *testing.T) {
+	t.Run("another pane is recorded", func(t *testing.T) {
+		h := newHalfStarted(t, "test-reap-recorded")
+		key := h.row("worker-0", "")
+		h.pane("worker-0", key)
+		other := h.pane("worker-1", key)
+		h.tmux("set-option", "-p", "-t", other, paneLaunchOption, "an-earlier-launch")
+		h.row("worker-1", other)
+		h.restart()
+		h.reports(key, []string{reapWarning}, []string{"kills these panes"})
+	})
+	t.Run("a pane without the created mark", func(t *testing.T) {
+		const launch = "0123456789abcdef0123456789abcdef"
+		h := newHalfStarted(t, "test-reap-uncreated")
+		key := h.launched("worker-0", launch)
+		pane := h.pane(launch, "")
+		h.tmux("set-option", "-p", "-u", "-t", pane, "@marvel_pane")
+		h.tmux("set-option", "-p", "-t", pane, paneLaunchOption, "an-earlier-launch")
+		h.restart()
+		h.reports(key, []string{reapWarning}, []string{"kills these panes"})
+	})
 }
