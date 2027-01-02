@@ -41,11 +41,14 @@ type Supervisor struct {
 	// spawning is set while the spawn-time render runs, so ServerName reads a
 	// pidfile left by the child Process just stopped as gone, not as unseen.
 	spawning atomic.Bool
-	mgr      *Manager
-	binary   string
-	pidFile  string
-	logPath  string
-	ring     *events.Ring
+	// renderFailed says the last render before a start failed, so the broker
+	// started on an older conf.
+	renderFailed atomic.Bool
+	mgr          *Manager
+	binary       string
+	pidFile      string
+	logPath      string
+	ring         *events.Ring
 
 	// Env supplies the secrets the daemon minted for the child, read fresh at
 	// every spawn. The child's environment is these plus the message-bus
@@ -462,8 +465,9 @@ func (s *Supervisor) Start(ctx context.Context) error {
 }
 
 // spawnFresh starts a new broker, which reads the conf as it now is, so what
-// was owed before it started is settled. hubMu is held until then, so that a
-// poll during the start asks for no reload of what the start is about to read.
+// was owed before it started is settled, if the render worked. hubMu is held
+// until then, so that a poll during the start asks for no reload of what the
+// start is about to read.
 func (s *Supervisor) spawnFresh(ctx context.Context, spawn func(context.Context) error) error {
 	if s.mgr.hubs == nil {
 		return spawn(ctx)
@@ -474,7 +478,10 @@ func (s *Supervisor) spawnFresh(ctx context.Context, spawn func(context.Context)
 	if err := spawn(ctx); err != nil {
 		return err
 	}
-	s.mgr.hubs.settled(rendered)
+	if !s.renderFailed.Load() {
+		s.mgr.hubs.settled(rendered)
+		s.mgr.remoteSent(true)
+	}
 	return nil
 }
 

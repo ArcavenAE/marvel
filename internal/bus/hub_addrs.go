@@ -62,6 +62,10 @@ type hubBook struct {
 	// Owed is saved while the broker has a reload to take, so that a restart
 	// keeps it.
 	Owed bool `json:"owed,omitempty"`
+	// Took is the hub list of the last conf the broker took, and Sent that of
+	// a reload since with no answer read.
+	Took *hubRemote `json:"took,omitempty"`
+	Sent *hubRemote `json:"sent,omitempty"`
 }
 
 // hubStore is the book in memory and on disk. Its lock is taken after the
@@ -78,12 +82,22 @@ type hubStore struct {
 	tried, warned uint64
 	pause         time.Duration
 	next          time.Time
-	// added is the count that gave each address; aged marks a given address
-	// that got too old; unproven counts the rounds a given far end showed no
-	// key; alias marks one a configured URL still leads to.
-	added       map[string]uint64
-	aged, alias map[string]bool
-	unproven    map[string]int
+	// gone is the last count that took a given address off.
+	gone uint64
+	// proven holds each address's last proof, also once it is no longer among
+	// those kept; aged marks a given address that got too old; unproven counts
+	// the rounds a given far end showed no key.
+	proven   map[string]time.Time
+	aged     map[string]bool
+	unproven map[string]int
+	// wrong is what showed another key, for the warnings and bus status.
+	wrong map[string]wrongHub
+}
+
+// wrongHub is an address that showed another key.
+type wrongHub struct {
+	shown               string
+	removed, configured bool
 }
 
 // zoneRE bounds an IPv6 zone, which netip takes as any text at all.
@@ -110,17 +124,20 @@ func hubHost(s string) (string, bool) {
 // proven under key is read as empty with a warning. A given address no longer
 // remembered is left out. Whatever the broker may hold is owed a reload: after
 // a file that listed given addresses, said one was owed, or could not be read.
+// A file that names no key proves nothing.
 func openHubStore(dir, key string) *hubStore {
 	h := &hubStore{
 		path: filepath.Join(dir, hubAddrsName), key: key,
-		added: map[string]uint64{}, aged: map[string]bool{}, alias: map[string]bool{}, unproven: map[string]int{},
+		proven: map[string]time.Time{}, aged: map[string]bool{}, unproven: map[string]int{}, wrong: map[string]wrongHub{},
 	}
 	book, err := readHubBook(h.path)
 	switch {
 	case err != nil:
 		log.Printf("bus: %s is not usable and is read as empty: %v", h.path, err)
 		h.oweLocked(true)
-	case book.Key != key:
+	case book.Key == "" || book.Key != key:
+		// What the broker took does not depend on the key.
+		h.book.Took, h.book.Sent = book.Took, book.Sent
 		if len(book.Addrs) > 0 || len(book.Given) > 0 {
 			log.Printf("bus: %s was proven under another host key, or names none, and is read as empty", h.path)
 		}
@@ -130,12 +147,18 @@ func openHubStore(dir, key string) *hubStore {
 		h.oweLocked(true)
 	default:
 		h.book = book
+		h.book.Addrs = pruneAddrs(book.Addrs, time.Now())
+		for _, a := range h.book.Addrs {
+			h.proven[a.Host] = a.LastProven
+		}
 		if len(book.Given) == 0 && !book.Owed {
+			if len(h.book.Addrs) != len(book.Addrs) {
+				h.saveLocked()
+			}
 			return h
 		}
-		kept := pruneAddrs(book.Addrs, time.Now())
 		h.book.Given = slices.DeleteFunc(h.book.Given, func(host string) bool {
-			return !slices.ContainsFunc(kept, func(a hubAddr) bool { return a.Host == host })
+			return !slices.ContainsFunc(h.book.Addrs, func(a hubAddr) bool { return a.Host == host })
 		})
 		h.oweLocked(true)
 	}
@@ -175,8 +198,9 @@ func readHubBook(path string) (hubBook, error) {
 	return book, nil
 }
 
-// saveLocked writes the book, whole or not at all. The caller holds h.mu.
-func (h *hubStore) saveLocked() {
+// saveLocked writes the book, whole or not at all, and reports whether it did.
+// The caller holds h.mu.
+func (h *hubStore) saveLocked() bool {
 	h.book.Key = h.key
 	body, err := json.Marshal(h.book)
 	if err == nil {
@@ -188,6 +212,7 @@ func (h *hubStore) saveLocked() {
 	if err != nil {
 		log.Printf("bus: %s was not written (%v); what it should say is held in memory", h.path, err)
 	}
+	return err == nil
 }
 
 // pruneAddrs drops addresses last proven too long ago and keeps the newest
@@ -228,7 +253,6 @@ func (h *hubStore) record(proven, wrong []string, now time.Time) (off, forgot []
 			h.book.Addrs = append(h.book.Addrs, hubAddr{Host: host, LastProven: now})
 		}
 		delete(h.aged, host)
-		delete(h.alias, host)
 		delete(h.unproven, host)
 	}
 	for _, host := range wrong {
@@ -241,16 +265,27 @@ func (h *hubStore) record(proven, wrong []string, now time.Time) (off, forgot []
 	}
 	h.book.Addrs = slices.DeleteFunc(h.book.Addrs, func(a hubAddr) bool { return slices.Contains(wrong, a.Host) })
 	for _, a := range h.book.Addrs {
-		if now.Sub(a.LastProven) > hubAddrMaxAge && slices.Contains(h.book.Given, a.Host) {
-			h.aged[a.Host] = true
+		h.proven[a.Host] = a.LastProven
+	}
+	for _, host := range h.book.Given {
+		if at, ok := h.proven[host]; ok && now.Sub(at) > hubAddrMaxAge {
+			h.aged[host] = true
 		}
 	}
 	h.book.Addrs = pruneAddrs(h.book.Addrs, now)
 	if len(off) > 0 {
 		h.book.Given = slices.DeleteFunc(h.book.Given, func(g string) bool { return slices.Contains(off, g) })
 		h.oweLocked(true)
+		h.gone = h.owed
 	}
-	h.saveLocked()
+	// A file that still holds what was just dropped would give it to the next
+	// start. Emptied, it is read as unusable and a reload is owed; a missing
+	// one would owe nothing.
+	if !h.saveLocked() && len(off)+len(forgot) > 0 {
+		if err := os.Truncate(h.path, 0); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Printf("bus: %s could not be emptied (%v)", h.path, err)
+		}
+	}
 	return off, forgot
 }
 
@@ -313,9 +348,9 @@ func (h *hubStore) setGiven(hosts []string) {
 	h.book.Given = next
 	if removed || len(added) > 0 {
 		h.oweLocked(removed)
-		for _, host := range added {
-			h.added[host] = h.owed
-		}
+	}
+	if removed {
+		h.gone = h.owed
 	}
 	h.saveLocked()
 }
@@ -333,8 +368,13 @@ func (h *hubStore) lines() []string {
 		}
 		out = append(out, fmt.Sprintf("hub address %s: proven %s, %s", a.Host, a.LastProven.UTC().Format(time.RFC3339), held))
 	}
-	for _, host := range slices.Sorted(maps.Keys(h.alias)) {
-		out = append(out, fmt.Sprintf("hub address %s: marvel's own entry is off the list; a configured URL still leads to an address that shows another key", host))
+	for _, host := range slices.Sorted(maps.Keys(h.wrong)) {
+		if h.wrong[host].configured {
+			out = append(out, fmt.Sprintf("hub address %s: a configured URL leads to it and it shows another key; a person has to look", host))
+		}
+	}
+	if h.gone > h.taken {
+		out = append(out, "hub list: the broker has not taken a removal yet")
 	}
 	return out
 }
@@ -454,23 +494,15 @@ func (s *Supervisor) tendHubAddrs(up bool, farEnds []string) {
 // every address the configured names resolve to, those that show the approved
 // key. The given ones are probed also when the link does not run through them.
 func (s *Supervisor) collectHubAddrs(farEnds []string) {
-	candidates := append(s.mgr.hubs.given(), farEnds...)
-	for _, raw := range s.mgr.bus.HubURLs {
-		u, err := url.Parse(raw)
-		if err != nil {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), hubLookupTimeout)
-		found, err := s.hubLookup(ctx, u.Hostname())
-		cancel()
-		if err == nil {
-			candidates = append(candidates, found...)
-		}
-	}
-	proven := s.probeAndRecord(hubHosts(candidates))
+	names := s.resolveConfigured()
+	candidates := append(append(s.mgr.hubs.given(), farEnds...), names.found...)
+	proven := s.probeRound(hubHosts(candidates), names, nil)
 	s.hubMu.Lock()
 	if !s.hubIsStopped() {
-		old, unproven := s.mgr.hubs.dropFarEnds(farEnds, proven)
+		old, stale, unproven := s.mgr.hubs.dropFarEnds(farEnds, proven)
+		for _, host := range stale {
+			s.emit(events.KindBusHubAddressUnproven, events.SeverityWarning, fmt.Sprintf("hub address %s was last proven more than 30 days ago; it is taken off the list at once, which reconnects the link once", host))
+		}
 		for _, host := range old {
 			s.emit(events.KindBusHubAddressUnproven, events.SeverityWarning, fmt.Sprintf("hub address %s, which the link runs through, was last proven more than 30 days ago; it is taken off the list at once, also with the link up, which drops the link for a moment", host))
 		}
@@ -494,70 +526,129 @@ func hubHosts(candidates []string) []string {
 	return hosts
 }
 
-// configuredLeadsTo reports whether a configured URL names host, by number or
-// through a name.
-func (s *Supervisor) configuredLeadsTo(host string) bool {
+// configuredNames is what the configured URLs name: by number, or through
+// names looked up once. found is what every lookup answered, and whole says
+// they all did.
+type configuredNames struct {
+	leads, found []string
+	whole        bool
+}
+
+func (s *Supervisor) resolveConfigured() configuredNames {
+	out := configuredNames{whole: true}
 	for _, raw := range s.mgr.bus.HubURLs {
 		u, err := url.Parse(raw)
 		if err != nil {
 			continue
 		}
-		found := []string{u.Hostname()}
-		if _, ok := hubHost(u.Hostname()); !ok {
-			ctx, cancel := context.WithTimeout(context.Background(), hubLookupTimeout)
-			found, err = s.hubLookup(ctx, u.Hostname())
-			cancel()
-			if err != nil {
-				continue
-			}
+		ctx, cancel := context.WithTimeout(context.Background(), hubLookupTimeout)
+		found, err := s.hubLookup(ctx, u.Hostname())
+		cancel()
+		if err == nil {
+			out.found = append(out.found, found...)
 		}
-		if slices.Contains(hubHosts(found), host) {
-			return true
+		switch _, numeric := hubHost(u.Hostname()); {
+		case numeric:
+			out.leads = append(out.leads, u.Hostname())
+		case err == nil:
+			out.leads = append(out.leads, found...)
+		default:
+			out.whole = false
 		}
 	}
-	return false
+	out.leads = hubHosts(out.leads)
+	return out
 }
 
-// probeAndRecord probes hosts, writes what it found, and warns of each that
-// showed another key, saying what was done about it.
+// noteWrong brings the record of addresses with another key up to this round,
+// and returns those whose warning is due: new, or changed. One that neither
+// showed another key now nor is still named is dropped, unless a lookup failed.
+func (h *hubStore) noteWrong(found hubProbe, off []string, names configuredNames) (warn map[string]bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	warn = map[string]bool{}
+	for _, host := range found.proven {
+		delete(h.wrong, host)
+	}
+	for _, host := range found.wrong {
+		was, known := h.wrong[host]
+		now := wrongHub{shown: found.shown[host], removed: was.removed || slices.Contains(off, host), configured: slices.Contains(names.leads, host)}
+		if !now.configured && !names.whole {
+			now.configured = was.configured
+		}
+		warn[host] = !known || was.shown != now.shown || was.configured != now.configured || slices.Contains(off, host)
+		h.wrong[host] = now
+	}
+	for host := range h.wrong {
+		if names.whole && !slices.Contains(found.wrong, host) && !slices.Contains(names.leads, host) {
+			delete(h.wrong, host)
+		}
+	}
+	return warn
+}
+
+func (h *hubStore) wasRemoved(host string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.wrong[host].removed
+}
+
+// probeAndRecord is one round over hosts alone.
 func (s *Supervisor) probeAndRecord(hosts []string) []string {
+	return s.probeRound(hosts, s.resolveConfigured(), nil)
+}
+
+// probeRound probes hosts, writes what it found, and warns of each that shows
+// another key, saying what was done about it. With keep set, only a proven
+// address in it is remembered and returned.
+func (s *Supervisor) probeRound(hosts []string, names configuredNames, keep []string) []string {
 	approved := s.mgr.bus.HubHostKey
 	found := probeHub(hosts, s.mgr.bus.HubHostKeyPort, approved)
-	configured := map[string]bool{}
-	for _, host := range found.wrong {
-		configured[host] = s.configuredLeadsTo(host)
-	}
 	s.hubMu.Lock()
 	defer s.hubMu.Unlock()
 	if s.hubIsStopped() {
 		return nil
 	}
-	off, forgot := s.mgr.hubs.record(found.proven, found.wrong, s.now())
+	proven := found.proven
+	if keep != nil {
+		proven = slices.DeleteFunc(slices.Clone(proven), func(h string) bool { return !slices.Contains(keep, h) })
+	}
+	off, forgot := s.mgr.hubs.record(proven, found.wrong, s.now())
+	warn := s.mgr.hubs.noteWrong(found, off, names)
 	for _, host := range found.wrong {
+		if !warn[host] {
+			continue
+		}
+		configured := slices.Contains(names.leads, host)
 		did := "marvel never gave it to the broker, so a person has to look"
 		switch {
-		case slices.Contains(off, host) && configured[host]:
-			s.mgr.hubs.markAlias(host)
+		case slices.Contains(off, host) && configured:
 			did = "marvel's own entry is off the list, and a configured URL still leads to an address that shows another key, so a person has to look"
 		case slices.Contains(off, host):
-			did = "it is taken off the list at once, also with the link up, which drops the link for a moment"
-		case slices.Contains(forgot, host) && configured[host]:
+			did = "it is taken off the list at once, also with the link up, which drops the link for a moment; it can stay in use until the broker takes the change"
+		case slices.Contains(forgot, host) && configured:
 			did = "marvel has forgotten it; it is configured by hand and stays, so a person has to look"
 		case slices.Contains(forgot, host):
 			did = "forgotten"
-		case configured[host]:
+		case configured:
 			did = "it is configured by hand and stays, so a person has to look"
+		case s.mgr.hubs.wasRemoved(host):
+			did = "marvel has taken it off its list"
 		}
 		s.emit(events.KindBusHubAddressWrongKey, events.SeverityWarning, fmt.Sprintf("hub address %s showed host key %s, not the approved %s; %s", host, found.shown[host], approved, did))
 	}
-	return found.proven
+	return proven
 }
 
 // recoverHubLink gives the broker the remembered addresses that showed the
 // approved key when probed in this round or an earlier one. It adds them only
 // when the link still reads down, since a change drops a link.
 func (s *Supervisor) recoverHubLink() {
-	proven := s.probeAndRecord(hubHosts(append(s.mgr.hubs.given(), s.mgr.hubs.hosts(s.now())...)))
+	// The configured names are probed too, so that one with another key is
+	// said; only what marvel already holds goes on to the list.
+	names := s.resolveConfigured()
+	held := hubHosts(append(s.mgr.hubs.given(), s.mgr.hubs.hosts(s.now())...))
+	proven := s.probeRound(hubHosts(append(slices.Clone(held), names.leads...)), names, append([]string{}, held...))
 	s.addToList(proven)
 	s.settle(false)
 }
@@ -594,6 +685,13 @@ func (s *Supervisor) settle(up bool) {
 		return
 	}
 	which, quiet, due := s.mgr.hubs.claim(s.now(), up)
+	if due && !up {
+		// The link may have come up since that reading; only a removal is
+		// still due then.
+		if n, _, ok := s.readLeafz(); !ok || n > 0 {
+			which, quiet, due = s.mgr.hubs.claim(s.now(), true)
+		}
+	}
 	if !due {
 		return
 	}
@@ -609,7 +707,7 @@ func (s *Supervisor) settle(up bool) {
 		return
 	}
 	s.mgr.hubs.settled(which)
-	s.reportHubAddrsLocked(s.hubUnreported)
+	s.reportHubAddrsLocked(s.hubUnreported, "leaf link was down; hub address %s showed the approved host key and was given to the broker")
 }
 
 // settleOwedReload is settle off the loop, one at a time.
@@ -633,17 +731,21 @@ func (s *Supervisor) settleOwedReload(up bool) {
 	}()
 }
 
-func (s *Supervisor) reportHubAddrsLocked(hosts []string) {
+// reportHubAddrsLocked reports each new address once, unless the daemon
+// restarts before the broker takes it. One taken off since is not reported.
+func (s *Supervisor) reportHubAddrsLocked(hosts []string, says string) {
+	given := s.mgr.hubs.given()
 	for _, host := range slices.Clone(hosts) {
-		s.emit(events.KindBusHubAddressUsed, events.SeverityInfo, fmt.Sprintf("leaf link was down; hub address %s showed the approved host key and was given to the broker", host))
+		if slices.Contains(given, host) {
+			s.emit(events.KindBusHubAddressUsed, events.SeverityInfo, fmt.Sprintf(says, host))
+		}
 		s.hubUnreported = slices.DeleteFunc(s.hubUnreported, func(h string) bool { return h == host })
 	}
 }
 
-// hubLinkCameUp takes a link whose far end is an address not yet reported as
-// proof that the broker read a list holding it. That settles only up to the
-// count that added the address: a removal owed since is not shown by a link
-// through an older addition, and must stay owed.
+// hubLinkCameUp reports an address not yet reported that the link runs through.
+// It settles nothing: the address can be the one a configured name leads to, so
+// the link does not show that the broker read the list marvel wrote.
 func (s *Supervisor) hubLinkCameUp(farEnds []string) {
 	s.hubMu.Lock()
 	defer s.hubMu.Unlock()
@@ -651,10 +753,9 @@ func (s *Supervisor) hubLinkCameUp(farEnds []string) {
 	for _, f := range farEnds {
 		if h, ok := hubHost(f); ok && slices.Contains(s.hubUnreported, h) {
 			through = append(through, h)
-			s.mgr.hubs.settled(s.mgr.hubs.addedAt(h))
 		}
 	}
-	s.reportHubAddrsLocked(through)
+	s.reportHubAddrsLocked(through, "leaf link is up through hub address %s, which showed the approved host key and is in the list marvel wrote")
 }
 
 func (s *Supervisor) hubIsStopped() bool {

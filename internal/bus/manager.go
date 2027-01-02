@@ -97,6 +97,10 @@ type Manager struct {
 	// puts a server_name into a conf the running broker would refuse to
 	// reload (aae-orc-a7h5h). Nil reads as no broker running.
 	Broker BrokerNamer
+	// rendered is the hub remote of the last render; baselineRead and
+	// heldLogged keep what listedOnly does once.
+	rendered                 hubRemote
+	baselineRead, heldLogged bool
 
 	// Events receives bus.global-role-unadmitted. Nil is safe: the daemon wires
 	// its ring, and a test may leave it unset.
@@ -414,6 +418,8 @@ func (m *Manager) regenerate() (changed, read bool, err error) {
 		if err != nil {
 			return changed, false, fmt.Errorf("reload broker after rewrite: %w", err)
 		}
+		_, reading := m.Reloader.(readingReloader)
+		m.remoteSent(read || !reading)
 	}
 	if m.Reloader != nil {
 		m.confirmAsync()
@@ -453,6 +459,7 @@ func (m *Manager) reloadHubList(quiet bool) (taken bool, err error) {
 	if err != nil {
 		return false, fmt.Errorf("reload broker after rewrite: %w", err)
 	}
+	m.remoteSent(taken)
 	m.confirmAsync()
 	return taken, nil
 }
@@ -504,6 +511,13 @@ func (m *Manager) Render() (bool, error) {
 		// What was given stays listed across renders and restarts, so a
 		// render for another reason never drops a good link.
 		spec.HubURLs = hubURLsWith(spec.HubURLs, m.hubs.given())
+	}
+	if spec.HubURL != "" && spec.LeafSeed && spec.LeafAttached {
+		urls := spec.HubURLs
+		if len(urls) == 0 {
+			urls = []string{spec.HubURL}
+		}
+		spec.ListedOnly = m.listedOnly(urls)
 	}
 	if m.bus.Seat != nil && m.seat != "" {
 		spec.Seat = &SeatUser{Workspace: m.bus.Seat.Workspace, Team: m.bus.Seat.Team, Password: m.seat}

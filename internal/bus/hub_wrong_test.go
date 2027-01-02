@@ -47,12 +47,11 @@ func TestADownRoundSaysWhichConfiguredAddressShowsAnotherKey(t *testing.T) {
 func TestTheLineForAConfiguredAddressFollowsTheName(t *testing.T) {
 	r := newHubRig(t)
 	r.serveHostKey(t, newSigner(t))
-	r.configured = "nats-leaf://localhost:" + strconv.Itoa(r.leafPort)
+	r.configured = "nats-leaf://hub.invalid:" + strconv.Itoa(r.leafPort)
 	const elsewhere = "127.0.0.2"
 	markStarted(net.JoinHostPort(elsewhere, strconv.Itoa(r.sshPort)))
 	var lookups atomic.Int32
 	var moved, failing atomic.Bool
-	f := r.forward(t)
 	s, _, _ := r.daemon(t, loopbackListen(t), r.approved, func(s *Supervisor) {
 		s.hubLookup = func(context.Context, string) ([]string, error) {
 			lookups.Add(1)
@@ -65,15 +64,10 @@ func TestTheLineForAConfiguredAddressFollowsTheName(t *testing.T) {
 			return []string{"::1"}, nil
 		}
 	})
-	waitFor(t, loadedBrokerWait, "the link to come up", leafIs(s, "up"))
-	roundDone(t, s)
 	waitFor(t, 15*time.Second, "the status line for the configured address", statusHolds(s, wrongAtConfigured))
 	failing.Store(true)
-	f.cut()
-	waitFor(t, loadedBrokerWait, "the link to read down", leafIs(s, "down"))
 	n := lookups.Load()
-	waitFor(t, 15*time.Second, "a down round with a failed lookup", func() bool { return lookups.Load() > n })
-	time.Sleep(time.Second)
+	waitFor(t, 15*time.Second, "two rounds with a failed lookup", func() bool { return lookups.Load() > n+1 })
 	if !statusHolds(s, wrongAtConfigured)() {
 		t.Error("a failed lookup dropped the line")
 	}

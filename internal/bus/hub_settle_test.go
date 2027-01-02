@@ -122,11 +122,11 @@ func TestADisplacedGivenAddressLeavesWhenItIsTooOld(t *testing.T) {
 		t.Fatal("the address was not displaced")
 	}
 	h.record(newer, nil, start.Add(29*24*time.Hour))
-	if old, _ := h.dropFarEnds([]string{oldFarEnd}, nil); len(old) != 0 {
+	if old, _, _ := h.dropFarEnds([]string{oldFarEnd}, nil); len(old) != 0 {
 		t.Errorf("taken off at 29 days: %q", old)
 	}
 	h.record(newer, nil, start.Add(31*24*time.Hour))
-	if old, _ := h.dropFarEnds([]string{oldFarEnd}, nil); !slices.Equal(old, []string{oldFarEnd}) {
+	if old, _, _ := h.dropFarEnds([]string{oldFarEnd}, nil); !slices.Equal(old, []string{oldFarEnd}) {
 		t.Errorf("taken off at 31 days: %q, want the displaced address", old)
 	}
 }

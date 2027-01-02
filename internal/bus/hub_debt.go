@@ -71,45 +71,44 @@ func (h *hubStore) settled(which uint64) {
 	}
 }
 
-// addedAt is the count that added host to the list, 0 when none did.
-func (h *hubStore) addedAt(host string) uint64 {
+// dropFarEnds takes off every given address that got too old, link up or not:
+// old are those a link runs through, stale the others. Of the far ends this
+// round did not prove, those unproven for hubUnprovenRounds rounds are
+// returned once.
+func (h *hubStore) dropFarEnds(farEnds, proven []string) (old, stale, unproven []string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.added[host]
-}
-
-// dropFarEnds looks at the given addresses a link runs through that this round
-// did not prove. One that is too old is taken off at once, link up or not. Of
-// the rest, those unproven for hubUnprovenRounds rounds are returned once.
-func (h *hubStore) dropFarEnds(farEnds, proven []string) (old, unproven []string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	var through []string
 	for _, far := range farEnds {
-		host, ok := hubHost(far)
-		if !ok || !slices.Contains(h.book.Given, host) || slices.Contains(proven, host) {
-			continue
+		if host, ok := hubHost(far); ok {
+			through = append(through, host)
 		}
-		if h.aged[host] {
-			h.book.Given = slices.DeleteFunc(h.book.Given, func(g string) bool { return g == host })
-			delete(h.aged, host)
+	}
+	for _, host := range h.book.Given {
+		switch {
+		case !h.aged[host] || slices.Contains(proven, host):
+		case slices.Contains(through, host):
 			old = append(old, host)
+		default:
+			stale = append(stale, host)
+		}
+	}
+	for _, host := range through {
+		if !slices.Contains(h.book.Given, host) || slices.Contains(proven, host) || h.aged[host] {
 			continue
 		}
 		if h.unproven[host]++; h.unproven[host] == hubUnprovenRounds {
 			unproven = append(unproven, host)
 		}
 	}
-	if len(old) > 0 {
+	if len(old)+len(stale) > 0 {
+		h.book.Given = slices.DeleteFunc(h.book.Given, func(g string) bool { return slices.Contains(old, g) || slices.Contains(stale, g) })
+		for _, host := range append(slices.Clone(old), stale...) {
+			delete(h.aged, host)
+		}
 		h.oweLocked(true)
+		h.gone = h.owed
 		h.saveLocked()
 	}
-	return old, unproven
-}
-
-// markAlias remembers that a configured URL still leads to host, which showed
-// another key, for bus status to say.
-func (h *hubStore) markAlias(host string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.alias[host] = true
+	return old, stale, unproven
 }
