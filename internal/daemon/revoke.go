@@ -12,9 +12,31 @@ import (
 	"github.com/arcavenae/marvel/internal/events"
 )
 
+// revokeRefusal says why this caller may not revoke, "" when it may. A caller
+// over the remote path is held to its key's scope; a local one must be outside
+// every pane. A caller with no class is refused as unknown.
+func revokeRefusal(c caller) string {
+	if !c.local || c.seen.class == classOutside {
+		return ""
+	}
+	seen := c.seen
+	if seen.class == "" {
+		seen = callerClass{class: classUnknown, reason: "the caller was not classified"}
+	}
+	why := ""
+	if seen.reason != "" {
+		why = fmt.Sprintf(" (%s)", seen.reason)
+	}
+	log.Printf("revoke refused: class=%s%s", seen.class, why)
+	return fmt.Sprintf("session revoke is refused, the caller is classed %s%s: run it from a plain terminal on the daemon's computer", seen.class, why)
+}
+
 // handleSessionRevoke revokes one session's heartbeat token. The answer, the
 // event and the log line name the seat and the caller, never a token or a hash.
 func (d *Daemon) handleSessionRevoke(params json.RawMessage, c caller) daemonrpc.Response {
+	if refusal := revokeRefusal(c); refusal != "" {
+		return daemonrpc.Response{Error: refusal}
+	}
 	var p daemonrpc.SessionRevokeParams
 	if err := json.Unmarshal(params, &p); err != nil {
 		return daemonrpc.Response{Error: fmt.Sprintf("bad params: %v", err)}

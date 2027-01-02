@@ -378,7 +378,7 @@ func recordMethods() {
 		}
 		handle := spec.Handle
 		spec.Handle = func(d *Daemon, p json.RawMessage, c caller) daemonrpc.Response {
-			d.recordCaller(name, c)
+			c.seen = d.recordCaller(name, c)
 			return handle(d, p, c)
 		}
 		methodTable[name] = spec

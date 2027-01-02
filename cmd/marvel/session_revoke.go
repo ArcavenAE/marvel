@@ -32,7 +32,11 @@ The broker tokens the seat already holds last until their own end, so replace
 the seat promptly.
 
 A role with a heartbeat healthcheck sees those beats stop, and its restart
-policy acts on the seat.`,
+policy acts on the seat.
+
+Run it from a plain terminal on the daemon's computer, or with an admin key
+over the remote path. The daemon refuses a local caller that is inside a seat,
+detached from one, started by the daemon, or that it cannot identify.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			params, err := json.Marshal(daemonrpc.SessionRevokeParams{SessionKey: args[0]})

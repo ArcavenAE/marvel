@@ -1085,7 +1085,13 @@ Up to eight revoked tokens are kept per session, and those are the ones named
 first one put in place. If a revoke reports that the record was not saved, run
 it again: until it succeeds, a daemon restart would accept the old token.
 
-Only an admin key or the local socket may revoke. `marvel describe session`
+Who may revoke: an admin key over the remote path, or a local caller in a plain
+terminal on the daemon's computer. The daemon refuses a local caller that is
+inside a seat, detached from one, started by the daemon, or that it cannot
+identify, and logs the refusal. Where the daemon is pid 1, as in a container, a
+local shell is refused too; use the remote admin path.
+
+`marvel describe session`
 shows when the token was issued and how many revoked tokens are kept (up to
 eight); it shows no token and no hash, and `get sessions` does not either.
 
