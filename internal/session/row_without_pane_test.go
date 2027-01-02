@@ -1096,3 +1096,74 @@ func TestAnUnmarkedLaunchPaneKeepsEveryHome(t *testing.T) {
 		})
 	}
 }
+
+// A window's name says which launch made the window. A mark on the pane that
+// names another key or another launch outweighs it: the row is held and the
+// pane's marks are left as they are.
+func TestAContradictingMarkOutweighsTheWindowName(t *testing.T) {
+	const launch = "0123456789abcdef0123456789abcdef"
+	for name, c := range map[string]struct {
+		key, launch string // marks on the pane; "" for the row's own key
+		taken       bool
+	}{
+		"another key":    {key: "elsewhere/worker-9", launch: launch},
+		"another launch": {launch: "an-earlier-launch"},
+		"control: empty": {taken: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHalfStarted(t, "test-mark-"+strconv.Itoa(len(name)))
+			key := h.row("worker-0", "")
+			if err := h.store.UpdateSession(key, func(s *api.Session) error { s.LaunchID = launch; return nil }); err != nil {
+				t.Fatal(err)
+			}
+			pane := h.pane(launch, "")
+			mark := c.key
+			if mark == "" && !c.taken {
+				mark = key
+			}
+			if !c.taken {
+				h.tmux("set-option", "-p", "-t", pane, paneSessionOption, mark)
+				h.tmux("set-option", "-p", "-t", pane, paneLaunchOption, c.launch)
+			}
+			h.restart((*Manager).AdoptOrReclaim)
+			if c.taken {
+				if got, err := h.store.GetSession(key); err != nil || got.PaneID != pane {
+					t.Fatalf("row has pane %q (%v), want %s", got.PaneID, err, pane)
+				}
+				return
+			}
+			h.held(key)
+			got := h.tmux("display-message", "-p", "-t", pane, "#{"+paneSessionOption+"} #{"+paneLaunchOption+"}")
+			if want := mark + " " + c.launch; got != want {
+				t.Errorf("the pane was marked again: it reads %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// Of several panes carrying a row's key, one of this launch is the one to look
+// at. The others may be another seat's, so no kill line is offered for them.
+func TestOnlyThisLaunchsPaneIsOfferedForKilling(t *testing.T) {
+	for name, pass := range startPasses {
+		t.Run(name, func(t *testing.T) {
+			h := newHalfStarted(t, "test-one-ours-"+name)
+			key := h.row("worker-0", "")
+			ours, other := h.pane("worker-0", key), h.pane("worker-0", key)
+			h.tmux("set-option", "-p", "-t", other, paneLaunchOption, "an-earlier-launch")
+			h.restart(pass)
+			h.held(key)
+			all := h.said(key)
+			for _, want := range []string{h.killCommand(ours), other, "may be another seat's", "marvel delete session " + key, reapWarning} {
+				if !strings.Contains(all, want) {
+					t.Errorf("the report %q does not say %q", all, want)
+				}
+			}
+			if strings.Contains(all, h.killCommand(other)) {
+				t.Errorf("the report %q offers to kill pane %s", all, other)
+			}
+			if !h.alive(ours) || !h.alive(other) {
+				t.Errorf("a pane was killed: %s alive %v, %s alive %v", ours, h.alive(ours), other, h.alive(other))
+			}
+		})
+	}
+}
