@@ -426,7 +426,17 @@ func TestReleaseLedgerNeedsOpenKnownReadingGaps(t *testing.T) {
 		"the gaps are in another section": {
 			changelog: without + "\n## v0.0.1\n" + heading + "\n- #953\n", want: []string{"no Known reading gaps"},
 		},
-		"prose with no issue":   {changelog: without + heading + "\n- TODO\n", want: []string{"no Known reading gaps"}},
+		"prose with no issue": {changelog: without + heading + "\n- TODO\n", want: []string{"no Known reading gaps"}},
+		// A list line in another form is not skipped once a good one is there.
+		"a star item": {
+			changelog: goodChangelog + "* #953\n", want: []string{"does not start with \"- #N\""},
+		},
+		"an item with a prefix": {
+			changelog: goodChangelog + "- marvel#953\n", want: []string{"does not start with \"- #N\""},
+		},
+		"a numbered item": {
+			changelog: goodChangelog + "1. #953\n", want: []string{"does not start with \"- #N\""},
+		},
 		"a closed issue":        {closed: []int{813}, want: []string{"#813", "is not open"}},
 		"the first one is open": {closed: []int{953}, want: []string{"#953", "is not open"}},
 	} {
@@ -443,7 +453,8 @@ func TestReleaseLedgerNeedsOpenKnownReadingGaps(t *testing.T) {
 func TestReleaseLedgerFailsWhenAGapCannotBeRead(t *testing.T) {
 	t.Parallel()
 	c := goodLedger()
-	c.gh = `if [[ "$2" == view ]]; then echo 'gh: HTTP 502' >&2; exit 1; fi
+	c.gh = `if [[ "$1 $2" == "label list" ]]; then printf '%s\n' bug type.bug; exit 0; fi
+if [[ "$2" == view ]]; then echo 'gh: HTTP 502' >&2; exit 1; fi
 case "$* " in *"--label bug "*) echo 92; echo 317 ;; *) echo 371; echo 372; echo 92 ;; esac`
 	expectRefusal(t, c, "could not read the state of #953")
 }
