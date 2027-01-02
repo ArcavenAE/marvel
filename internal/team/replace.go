@@ -190,9 +190,6 @@ func (c *Controller) ReplaceRefusal(sess api.Session) string {
 	if sess.Team == "" {
 		return "it belongs to no team"
 	}
-	if sess.Ending {
-		return "the session is ending"
-	}
 	t, err := c.store.GetTeam(sess.Workspace + "/" + sess.Team)
 	if err != nil {
 		return "its team is not declared"

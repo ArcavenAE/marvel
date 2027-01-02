@@ -11,6 +11,7 @@ import (
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/daemonrpc"
+	"github.com/arcavenae/marvel/internal/paths"
 )
 
 func sessionCmd() *cobra.Command {
@@ -96,10 +97,11 @@ func targetFlags() string {
 	case clusterName != "":
 		flag, value = "--cluster", clusterName
 	default:
+		// The environment and the built-in default are this shell's, so the
+		// address they gave is printed.
 		if addr, _, rung, err := resolveDaemonRung(); err == nil {
-			if rung == rungEnv {
-				flag, value = "--socket", addr
-			} else if name := clientClusterName(rung); name != "" {
+			flag, value = "--socket", addr
+			if name := clientClusterName(rung); name != "" {
 				flag, value = "--cluster", name
 			}
 		}
@@ -107,6 +109,11 @@ func targetFlags() string {
 	out := ""
 	if flag != "" {
 		out = " " + flag + " " + shellArg(value)
+	}
+	// A cluster name is read from the marvel home's config, so a home other
+	// than the usual one goes along.
+	if home := paths.NonDefaultHome(); home != "" {
+		out += " --marvel-home " + shellArg(home)
 	}
 	if identityPath != "" {
 		out += " --identity " + shellArg(identityPath)

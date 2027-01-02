@@ -44,7 +44,8 @@ func TestRevokeNoticeShiftCommandKeepsTheTarget(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			home := ""
 			if c.ownHome {
-				home = t.TempDir()
+				// Short, so its socket fits; nothing is written under it.
+				home = "/srv/made-up-marvel-home"
 			}
 			t.Setenv("HOME", t.TempDir())
 			t.Setenv("MARVEL_SOCKET", "")
