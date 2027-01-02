@@ -175,3 +175,28 @@ func serveHostKeyAt(t *testing.T, addr string, signer ssh.Signer) {
 		}
 	}()
 }
+
+// An address marvel once gave and took off is not later said never to have been
+// given, also after a round that did not probe it.
+func TestAWarningNeverDeniesAnAddressMarvelGave(t *testing.T) {
+	r := newHubRig(t)
+	r.serveHostKey(t, newSigner(t))
+	m, err := NewManager(r.dir, "t1", r.bus(t, loopbackListen(t), r.approved), &teams{}, func() bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	ring := events.NewRing(16)
+	s := &Supervisor{mgr: m, ring: ring, now: time.Now, hubLookup: noAddresses}
+	give(s, "::1")
+	m.hubs.settled(m.hubs.count())
+	s.probeAndRecord([]string{"::1"})
+	s.probeAndRecord(nil)
+	s.probeAndRecord([]string{"::1"})
+	got := messages(ring, events.KindBusHubAddressWrongKey)
+	if len(got) != 2 {
+		t.Fatalf("warnings = %q, want the removal and the later one", got)
+	}
+	if strings.Contains(got[1], "never gave") {
+		t.Errorf("%q says marvel never gave an address it gave", got[1])
+	}
+}
