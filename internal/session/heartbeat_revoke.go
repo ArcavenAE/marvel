@@ -14,6 +14,9 @@ func (m *Manager) RevokeHeartbeatToken(key, by string) (api.Session, error) {
 	if _, err := m.store.GetSession(key); err != nil {
 		return api.Session{}, err
 	}
+	if m.revokeRead != nil {
+		m.revokeRead()
+	}
 	var out api.Session
 	var err error
 	m.withSessionLock(key, func() {

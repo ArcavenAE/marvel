@@ -21,3 +21,57 @@ func TestRevokeNoticeNamesTheShiftCommandAndTheHealthcheck(t *testing.T) {
 		}
 	}
 }
+
+// The printed shift command goes to the daemon the revoke went to, as the same
+// caller, and is safe to paste.
+func TestRevokeNoticeShiftCommandKeepsTheTarget(t *testing.T) {
+	const base = "marvel shift ws/squad --session ws/squad-worker-g1-0 --no-handoff"
+	for name, c := range map[string]struct{ cluster, socket, identity, want string }{
+		"nothing given": {want: base + "\n"},
+		"a cluster":     {cluster: "lab", want: base + " --cluster lab\n"},
+		"a socket":      {socket: "/tmp/a dir/m.sock", want: base + " --socket '/tmp/a dir/m.sock'\n"},
+		"an identity":   {cluster: "lab", identity: "/keys/it's", want: base + ` --cluster lab --identity '/keys/it'\''s'` + "\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("MARVEL_SOCKET", "")
+			t.Setenv("MARVEL_HOME", t.TempDir())
+			was := []string{clusterName, socketPath, identityPath}
+			t.Cleanup(func() { clusterName, socketPath, identityPath = was[0], was[1], was[2] })
+			clusterName, socketPath, identityPath = c.cluster, c.socket, c.identity
+
+			got := revokeNotice(daemonrpc.SessionRevokeResult{SessionKey: "ws/squad-worker-g1-0", Team: "ws/squad", State: "running"})
+
+			if !strings.Contains(got, c.want) {
+				t.Errorf("notice = %q, want it to contain %q", got, c.want)
+			}
+		})
+	}
+}
+
+// The notice says only what holds for the record.
+func TestRevokeNoticeSaysOnlyWhatHoldsForTheRecord(t *testing.T) {
+	note := func(state, noReplace string) string {
+		return revokeNotice(daemonrpc.SessionRevokeResult{SessionKey: "ws/a-0", Team: "ws/squad", State: state, NoReplace: noReplace})
+	}
+	if got := note("running", ""); !strings.Contains(got, "keeps running") || !strings.Contains(got, "marvel shift ws/squad") {
+		t.Errorf("ordinary seat: notice = %q", got)
+	}
+	for _, state := range []string{"failed", "ending", "pending"} {
+		got := note(state, "the session is not a live seat to replace")
+		if strings.Contains(got, "keeps running") || strings.Contains(got, "marvel shift ws/") || !strings.Contains(got, state) {
+			t.Errorf("%s: notice = %q, want the state, no \"keeps running\" and no shift line", state, got)
+		}
+	}
+}
+
+// The help and the notice say what a revoke leaves in place.
+func TestRevokeSaysBrokerTokensLast(t *testing.T) {
+	const want = "broker tokens the seat already holds last until their own end"
+	long := sessionCmd().Commands()[0].Long
+	notice := revokeNotice(daemonrpc.SessionRevokeResult{SessionKey: "ws/a-0", Team: "ws/squad", State: "running"})
+	for name, text := range map[string]string{"help": long, "notice": notice} {
+		if !strings.Contains(strings.Join(strings.Fields(text), " "), want) {
+			t.Errorf("%s does not say %q", name, want)
+		}
+	}
+}

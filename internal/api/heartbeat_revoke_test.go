@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -28,6 +29,17 @@ func revoke(t *testing.T, s *Store, key, next string) Session {
 		t.Fatalf("revoke %s: %v", key, err)
 	}
 	return got
+}
+
+// held records token as one a seat holds, so the next revoke lists it.
+func held(t *testing.T, s *Store, key, token string) {
+	t.Helper()
+	if err := s.UpdateSession(key, func(sess *Session) error {
+		sess.HeartbeatTokenHash, sess.HeartbeatUnheld = HashHeartbeatToken(token), false
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestRevokedTokenIsNamedRevokedOnEveryReportPath(t *testing.T) {
@@ -70,6 +82,9 @@ func TestRevokedListSurvivesAStoreRoundTripAndCaps(t *testing.T) {
 	key := revokable(t, s, "token-0")
 	for i := 1; i <= MaxRevokedTokens+2; i++ {
 		revoke(t, s, key, fmt.Sprintf("token-%d", i))
+		if i <= MaxRevokedTokens+1 {
+			held(t, s, key, fmt.Sprintf("token-%d", i))
+		}
 	}
 	if err := s.CloseBolt(); err != nil {
 		t.Fatal(err)
@@ -110,5 +125,57 @@ func TestRevokeNeverLeavesARecordUnbound(t *testing.T) {
 	}
 	if _, err := s.RevokeHeartbeatToken(sess.Key(), "", "operator"); err == nil {
 		t.Errorf("a revoke with an empty hash was accepted")
+	}
+}
+
+// A revoke of a token nothing was given lists nothing, so repeats do not push
+// the seat's own token off the list.
+func TestRepeatRevokesKeepTheSeatsTokenNamedRevoked(t *testing.T) {
+	s := NewStore()
+	key := revokable(t, s, "real")
+	for i := range MaxRevokedTokens + 1 {
+		revoke(t, s, key, fmt.Sprintf("unheld-%d", i))
+	}
+	got, err := s.GetSession(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.HeartbeatRevoked) != 1 {
+		t.Errorf("listed = %d, want the one token a seat held", len(got.HeartbeatRevoked))
+	}
+	if _, err := s.UpdateSessionHeartbeat(NewHeartbeatRequestWithToken(key, "real", 10, "")); !errors.Is(err, ErrHeartbeatRevoked) {
+		t.Errorf("beat with the seat's token = %v, want revoked", err)
+	}
+}
+
+// A repeat after a revoke that was not saved saves it.
+func TestARepeatedRevokeSavesOneThatWasNotSaved(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.db")
+	s := NewStore()
+	if err := s.OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateWorkspace(&Workspace{Name: "ws"}); err != nil {
+		t.Fatal(err)
+	}
+	key := revokable(t, s, "real")
+	s.FailWritesForTest(func() error { return errors.New("disk full") })
+	_, err := s.RevokeHeartbeatToken(key, HashHeartbeatToken("unheld-1"), "operator")
+	if err == nil || !strings.Contains(err.Error(), "run the revoke again") {
+		t.Errorf("unsaved revoke = %v, want it to say to run the revoke again", err)
+	}
+	s.FailWritesForTest(nil)
+	revoke(t, s, key, "unheld-2")
+	if err := s.CloseBolt(); err != nil {
+		t.Fatal(err)
+	}
+
+	again := NewStore()
+	if err := again.OpenBolt(path); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = again.CloseBolt() })
+	if _, err := again.UpdateSessionHeartbeat(NewHeartbeatRequestWithToken(key, "real", 10, "")); !errors.Is(err, ErrHeartbeatRevoked) {
+		t.Errorf("beat after a reopen = %v, want revoked", err)
 	}
 }

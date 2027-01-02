@@ -653,6 +653,8 @@ type Session struct {
 	HeartbeatIssuedAt   time.Time      `json:",omitzero" toml:"-"`
 	HeartbeatGeneration int64          `json:",omitempty" toml:"-"`
 	HeartbeatRevoked    []RevokedToken `json:",omitempty" toml:"-"`
+	// HeartbeatUnheld says the current hash is of a token nothing was given.
+	HeartbeatUnheld bool `json:",omitempty" toml:"-"`
 
 	// LaunchID names one launch of this session. A key is handed out again once
 	// its row is gone, so the pane a launch makes is matched by both. It is

@@ -1,7 +1,9 @@
 package session
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
 )
@@ -30,4 +32,55 @@ func TestSecretRepairLeavesARevokedSeatAlone(t *testing.T) {
 		t.Errorf("pass wrote %d, repairs %d, fault %q, want it to leave a revoked seat alone", n, got.SecretRepairs, got.SecretRepairFailed)
 	}
 	assertPrivateFile(t, tokenPath, testToken)
+}
+
+// A revoke applies to the launch it read. Another launch under the key is left
+// as it was, and the caller is told to look again.
+func TestARevokeAppliesOnlyToTheLaunchItRead(t *testing.T) {
+	read := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for name, c := range map[string]struct{ first, next api.Session }{
+		"by launch id": {
+			first: api.Session{LaunchID: "first", CreatedAt: read},
+			next:  api.Session{LaunchID: "next", CreatedAt: read},
+		},
+		"by creation time, with no launch id": {
+			first: api.Session{CreatedAt: read},
+			next:  api.Session{CreatedAt: read.Add(time.Second)},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mgr := busTokenManager(t)
+			row := func(s api.Session, token string) *api.Session {
+				s.Name, s.Workspace, s.Team, s.Role = "seat-0", "ws", "squad", "worker"
+				s.State, s.HeartbeatTokenHash = api.SessionRunning, api.HashHeartbeatToken(token)
+				return &s
+			}
+			old := row(c.first, "old-token")
+			if err := mgr.store.CreateSession(old); err != nil {
+				t.Fatal(err)
+			}
+			key := old.Key()
+			mgr.revokeRead = func() {
+				if err := mgr.store.DeleteSession(key); err != nil {
+					t.Fatal(err)
+				}
+				if err := mgr.store.CreateSession(row(c.next, "next-token")); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			_, err := mgr.RevokeHeartbeatToken(key, "operator")
+
+			if err == nil || !strings.Contains(err.Error(), "look again") {
+				t.Errorf("revoke = %v, want an error that says to look again", err)
+			}
+			got := storedOf(t, mgr, key)
+			if got.HeartbeatTokenHash != api.HashHeartbeatToken("next-token") || len(got.HeartbeatRevoked) != 0 {
+				t.Errorf("the other launch's record changed: %d revoked", len(got.HeartbeatRevoked))
+			}
+			if _, err := mgr.store.UpdateSessionHeartbeat(api.NewHeartbeatRequestWithToken(key, "next-token", 10, "")); err != nil {
+				t.Errorf("the other launch's token is refused: %v", err)
+			}
+		})
+	}
 }

@@ -354,4 +354,8 @@ type SessionRevokeResult struct {
 	Team       string    `json:"team"`
 	IssuedAt   time.Time `json:"issued_at"`
 	Generation int64     `json:"generation"`
+	// State is the session's state at the revoke. NoReplace is why a shift
+	// would not replace the seat, empty when it would.
+	State     string `json:"state,omitempty"`
+	NoReplace string `json:"no_replace,omitempty"`
 }

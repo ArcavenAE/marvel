@@ -91,6 +91,9 @@ type Manager struct {
 	SeatSecrets    SeatSecretSource
 	SeatSecretDir  string
 	SeatSecretWait time.Duration
+	// revokeRead, when set, runs after a revoke has read its record. Tests use it.
+	revokeRead func()
+
 	// removedAtStart is the rows with no pane the last start pass removed.
 	removedAtStart []api.Session
 

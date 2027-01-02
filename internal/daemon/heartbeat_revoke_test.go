@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/daemonrpc"
@@ -242,5 +244,97 @@ func TestARevokeThatIsNotSavedIsLogged(t *testing.T) {
 	}
 	if resp := beatAs(t, d, key, token); resp.Code != daemonrpc.CodeHeartbeatRevoked {
 		t.Errorf("beat with the old token = code %q, want revoked in this daemon", resp.Code)
+	}
+}
+
+// A revoke answers with the session's state, and with why a shift would not
+// replace the seat when it would not.
+func TestARevokeSaysWhetherTheSeatCanBeReplaced(t *testing.T) {
+	d := newHandlerDaemon(t)
+	if err := d.store.CreateWorkspace(&api.Workspace{Name: "ws"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.store.CreateTeam(&api.Team{Name: "squad", Workspace: "ws", Roles: []api.Role{
+		{Name: "worker", Replicas: 1, Runtime: api.Runtime{Name: "simulator", Command: "simulator"}},
+		{Name: "batch", Replicas: 1, Runtime: api.Runtime{Name: "simulator", Command: "simulator", Mode: api.RuntimeModeHeadless}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name    string
+		change  func(*api.Session)
+		state   string
+		replace bool
+	}{
+		{"an ordinary seat", func(*api.Session) {}, "running", true},
+		{"no team", func(s *api.Session) { s.Team = "" }, "running", false},
+		{"ended", func(s *api.Session) { s.State = api.SessionFailed }, "failed", false},
+		{"ending", func(s *api.Session) { s.Ending = true }, "ending", false},
+		{"a role that is not replaced", func(s *api.Session) { s.Role = "batch" }, "running", false},
+	}
+	for i, c := range cases {
+		key, _ := registerSession(t, d, fmt.Sprintf("agent-%d", i), true)
+		if err := d.store.UpdateSession(key, func(s *api.Session) error { c.change(s); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		resp := d.handleSessionRevoke(mustMarshal(t, daemonrpc.SessionRevokeParams{SessionKey: key}), caller{scope: ScopeAdmin, local: true})
+		var got daemonrpc.SessionRevokeResult
+		if err := json.Unmarshal(resp.Result, &got); err != nil {
+			t.Fatalf("%s: %v (%s)", c.name, err, resp.Error)
+		}
+		if got.State != c.state || (got.NoReplace == "") != c.replace {
+			t.Errorf("%s: state %q, no replace %q; want state %q, replaceable %t", c.name, got.State, got.NoReplace, c.state, c.replace)
+		}
+	}
+}
+
+// A reading refused for its time is not a use of the token.
+func TestARefusedReadingTimeRecordsNoUseAfterEnd(t *testing.T) {
+	d := newHandlerDaemon(t)
+	key, token := registerSession(t, d, "agent-0", true)
+	if err := d.store.UpdateSession(key, func(s *api.Session) error { s.State = api.SessionFailed; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	req := api.AccountLimitsRequest{
+		Session: key, SessionToken: token, ObservedAt: now.Add(48 * time.Hour),
+		Windows: []api.AccountWindow{{Name: "seven_day", UsedPercent: acctPct(42)}},
+	}
+
+	if resp := d.recordAccountLimits(req, now); resp.Error == "" {
+		t.Fatalf("setup: a time two days ahead was accepted")
+	}
+	if n := ringKinds(d, events.KindHeartbeatAfterEnd); n != 0 {
+		t.Errorf("after-end events after a refused reading = %d, want none", n)
+	}
+	req.ObservedAt = now
+	if resp := d.recordAccountLimits(req, now); resp.Error != "" {
+		t.Fatalf("setup: a good reading was refused: %s", resp.Error)
+	}
+	if n := ringKinds(d, events.KindHeartbeatAfterEnd); n != 1 {
+		t.Errorf("after-end events after a good reading = %d, want 1", n)
+	}
+}
+
+// The events name the command for a revoked seat and say when a use counts.
+func TestTheTokenEventsSayWhatToDoAndWhen(t *testing.T) {
+	d := newHandlerDaemon(t)
+	revoked, token := registerSession(t, d, "agent-0", true)
+	revokeSeat(t, d, revoked)
+	beatAs(t, d, revoked, token)
+	ended, endedToken := registerSession(t, d, "agent-1", true)
+	if err := d.store.UpdateSession(ended, func(s *api.Session) error { s.Ending = true; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	beatAs(t, d, ended, endedToken)
+
+	for kind, want := range map[events.Kind]string{
+		events.KindHeartbeatRevoked:  "marvel shift --no-handoff",
+		events.KindHeartbeatAfterEnd: "or while it was ending",
+	} {
+		got := d.events.Snapshot(events.Filter{Kind: kind}, 0)
+		if len(got) != 1 || !strings.Contains(got[0].Message, want) {
+			t.Errorf("%s events = %v, want one that says %q", kind, got, want)
+		}
 	}
 }
