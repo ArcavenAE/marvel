@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -134,6 +135,10 @@ func (d *Daemon) handleFailoverClear(params json.RawMessage) daemonrpc.Response 
 	}
 	removed, ended, err := d.store.ClearFailover(ws, name)
 	was := removed != nil
+	var unrecorded error
+	if errors.Is(err, api.ErrClearNotRecorded) {
+		unrecorded, err = err, nil
+	}
 	if err != nil {
 		gone, again := "", ""
 		if was {
@@ -148,8 +153,18 @@ func (d *Daemon) handleFailoverClear(params json.RawMessage) daemonrpc.Response 
 	if ended {
 		did = append(did, "fault ended")
 	}
+	if unrecorded != nil {
+		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s %s%s; %v", ws, name, strings.Join(did, ", "), failoverDeclared(removed), unrecorded)}
+	}
 	if len(did) == 0 {
-		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s has no override or fault", ws, name)}
+		marked, err := d.store.RecordFailoverClear(ws, name)
+		if err != nil {
+			return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s: the clear was not recorded on the move: %v; run clear again", ws, name, err)}
+		}
+		if !marked {
+			return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s has no override or fault", ws, name)}
+		}
+		did = append(did, "clear recorded")
 	}
 	return respond(map[string]string{"state": fmt.Sprintf("policy %s/%s %s%s", ws, name, strings.Join(did, ", "), failoverDeclared(removed))})
 }
@@ -162,8 +177,11 @@ func failoverDeclared(o *api.FailoverOverride) string {
 		return ""
 	}
 	roles := "every role"
-	if len(o.Roles) > 0 {
+	switch {
+	case len(o.Roles) > 0:
 		roles = "roles " + strings.Join(o.Roles, ", ")
+	case len(o.Pending) > 0:
+		roles = "no role yet"
 	}
 	return fmt.Sprintf("; the removed override put %s of team %s on %s in place of %s; a seat's next start uses the configuration in force then", roles, o.Team, o.To, o.From)
 }

@@ -18,8 +18,14 @@ type Input struct {
 	// Mail is the watcher's reading of the seat's mail; nil leaves the mail
 	// cells unmeasured.
 	Mail *MailInput
+	// Login is the seat's login as the login watch has it; nil leaves the
+	// cell unmeasured.
+	Login *LoginInput
+	// Pane is the listing's answer for the seat's pane; nil, for a seat with
+	// no pane, leaves pane.alive unmeasured.
+	Pane *PaneInput
 	// Held is what the daemon holds on the session record and about its own
-	// host. pane.alive has no field: nothing stored says when a pane was seen.
+	// host.
 	Held Held
 }
 
@@ -47,9 +53,16 @@ func Build(in Input) Row {
 		HarnessVersion: unmeasured(), HarnessCovered: unmeasured(), HarnessReader: unmeasured(),
 		InterruptKey: unmeasured(), EmptyCCExits: unmeasured(), BusPublishScope: unmeasured(),
 		MailOldestAge: unmeasured(), MailLastAckAt: unmeasured(), MailSource: unmeasured(),
+		LoginState: unmeasured(),
 	}
 	if in.Mail != nil {
 		row.MailOldestAge, row.MailLastAckAt, row.MailSource = MailCells(*in.Mail)
+	}
+	if in.Login != nil {
+		row.LoginState = loginCell(*in.Login)
+	}
+	if in.Pane != nil {
+		row.PaneAlive = paneCell(*in.Pane)
 	}
 	h := in.Held
 	row.Role = heldCell(h.Role, h.Since, sourceSessionStore)

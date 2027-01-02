@@ -241,6 +241,12 @@ func cloneSession(s *Session) Session {
 		out.HarnessState = &hs
 	}
 	out.Blocked = cloneBlocked(s.Blocked)
+	if s.Bootstrap != nil {
+		b := *s.Bootstrap
+		b.Steps = slices.Clone(s.Bootstrap.Steps)
+		b.Lost = slices.Clone(s.Bootstrap.Lost)
+		out.Bootstrap = &b
+	}
 	return out
 }
 

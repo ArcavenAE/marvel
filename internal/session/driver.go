@@ -31,4 +31,7 @@ type TmuxDriver interface {
 	runtime.PaneController
 }
 
-var _ TmuxDriver = (*tmux.Driver)(nil)
+var (
+	_ TmuxDriver          = (*tmux.Driver)(nil)
+	_ runtime.PaneStamper = (*tmux.Driver)(nil)
+)

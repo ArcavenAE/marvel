@@ -21,8 +21,9 @@ const (
 
 // reasons is the vocabulary, sorted.
 var reasons = []string{
-	SourceDeclared, ReasonGlobalTierUngranted, ReasonHostUnapproved, ReasonMailUnknown, ReasonNoManagedBus,
-	ReasonNoTurnReader, SourceUnmeasured, ReasonWatcherNotRun, ReasonWatcherOff,
+	SourceDeclared, ReasonGlobalTierUngranted, ReasonHostUnapproved, ReasonLoginUnread,
+	ReasonLoginUnreadable, ReasonLoginWatchOff, ReasonMailUnknown, ReasonNoManagedBus,
+	ReasonNoTurnReader, ReasonTmuxUnread, SourceUnmeasured, ReasonWatcherNotRun, ReasonWatcherOff,
 }
 
 // Reasons lists the vocabulary, sorted. The caller gets a copy.
