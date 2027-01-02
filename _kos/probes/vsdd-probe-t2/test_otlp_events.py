@@ -241,6 +241,38 @@ class Refuses(Case):
                 a["value"] = {"intValue": "1", "stringValue": "1000"}
         self.refused({"0001": post(both)}, "0001", "input_tokens")
 
+    def test_a_record_with_no_readable_event_name(self):
+        odd = api()
+        del odd["body"]
+        for a in odd["attributes"]:
+            if a["key"] == "event.name":
+                a["value"] = {"intValue": "1"}
+        self.refused({"0001": post(api()), "0002": post(odd)}, "0002")
+
+    def test_a_logs_post_that_holds_no_record(self):
+        for resources in ([], [{"scopeLogs": []}], [{"scopeLogs": [{"logRecords": []}]}]):
+            with self.subTest(resources=resources):
+                self.refused({"0001": post(api()), "0002": json.dumps({"resourceLogs": resources})},
+                             "0002", "no log record")
+
+    def test_an_api_request_without_a_query_source(self):
+        self.refused({"0007": post(api(query_source=None))}, "0007", "query_source")
+
+    def test_a_count_above_the_ceiling(self):
+        self.refused({"0007": post(api(input_tokens=1000000001))}, "0007", "input_tokens")
+
+    def test_a_repeated_attribute(self):
+        twice = api()
+        twice["attributes"].append({"key": "model", "value": {"stringValue": "claude-opus-5-6"}})
+        self.refused({"0007": post(twice)}, "0007", "model", "twice")
+
+    def test_a_subdirectory_in_the_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            os.mkdir(os.path.join(d, "sub"))
+            p = subprocess.run([sys.executable, "-I", "-B", SCRIPT, d], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 4, p.stderr)
+        self.assertIn("not a regular file", p.stderr)
+
     def test_a_directory_with_nothing_to_price(self):
         self.refused({}, "no files")
         self.refused({"0001": post(record({}, "user_prompt"))}, "no api_request")
