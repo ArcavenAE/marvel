@@ -91,3 +91,25 @@ func TestRevokeSaysBrokerTokensLast(t *testing.T) {
 		}
 	}
 }
+
+// A home given by flag over an exported one is named, also when it is the usual
+// one: pasted into the same shell, the line would otherwise read the exported
+// home's clusters.
+func TestRevokeNoticeNamesTheUsualHomeGivenOverAnExportedOne(t *testing.T) {
+	const user = "/srv/made-up-user"
+	t.Setenv("HOME", user)
+	t.Setenv("MARVEL_SOCKET", "")
+	t.Setenv("MARVEL_HOME", "/srv/made-up-other-home")
+	was := []string{clusterName, socketPath, identityPath}
+	t.Cleanup(func() { clusterName, socketPath, identityPath = was[0], was[1], was[2] })
+	clusterName, socketPath, identityPath = "lab", "", ""
+	if err := applyMarvelHomeFlag([]string{"marvel", "--marvel-home", user + "/.marvel"}); err != nil {
+		t.Fatal(err)
+	}
+
+	got := revokeNotice(daemonrpc.SessionRevokeResult{SessionKey: "ws/squad-worker-g1-0", Team: "ws/squad", State: "running"})
+
+	if want := "--no-handoff --cluster lab --marvel-home " + user + "/.marvel\n"; !strings.Contains(got, want) {
+		t.Errorf("notice = %q, want it to contain %q", got, want)
+	}
+}
