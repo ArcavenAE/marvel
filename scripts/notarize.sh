@@ -6,8 +6,7 @@
 # has a limit that ends the process. The artifact is submitted first and its
 # submission id printed, then that id is waited for.
 #
-# Nothing notarytool writes is printed. The tool is closed, so its error text
-# cannot be shown to be free of the credentials it was given.
+# Nothing notarytool writes is printed.
 set -euo pipefail
 
 submit_seconds="${NOTARY_SUBMIT_SECONDS:-300}"
