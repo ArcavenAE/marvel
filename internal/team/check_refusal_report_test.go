@@ -6,10 +6,14 @@ package team
 
 import (
 	"os"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/config"
 	"github.com/arcavenae/marvel/internal/events"
 	"github.com/arcavenae/marvel/internal/session"
 	"github.com/arcavenae/marvel/internal/tmux/tmuxtest/fake"
@@ -81,6 +85,13 @@ func reports(pub *fakePublisher, ws string) []string {
 	return out
 }
 
+// sends is the raw number of publishes, repeats of one id included.
+func sends(pub *fakePublisher) int {
+	pub.mu.Lock()
+	defer pub.mu.Unlock()
+	return len(pub.sent)
+}
+
 func (f *restartFixture) refusalEvents() int {
 	return len(f.ring.Snapshot(events.Filter{Kind: events.KindSessionPlacementRefused}, 100))
 }
@@ -96,6 +107,9 @@ func TestThreeSeatsBlockedByOneCauseSendOneMessage(t *testing.T) {
 	}
 	if got := reports(pub, "check-one"); len(got) != 1 {
 		t.Errorf("messages to the supervisor = %d, want 1: %q", len(got), got)
+	}
+	if n := sends(pub); n != 1 {
+		t.Errorf("sends over 30 passes = %d, want 1", n)
 	}
 }
 
@@ -245,4 +259,226 @@ func TestAShiftWithNoBusGoesOnAndRaisesTheEvent(t *testing.T) {
 	if f.refusalEvents() == 0 {
 		t.Error("no event says the role was refused")
 	}
+}
+
+// gatedHost holds every library check until its gate is closed.
+type gatedHost struct {
+	*restartHost
+	gate chan struct{}
+}
+
+func (h gatedHost) Accepted() ([]config.AcceptedLibrary, error) {
+	<-h.gate
+	return h.restartHost.Accepted()
+}
+
+func TestACauseThatEndsAndComesBackIsToldAgain(t *testing.T) {
+	pub := &fakePublisher{}
+	f := newCheckFixture(t, pub)
+	accepted := f.host.accepted
+	f.refuseAll()
+	f.addTeam("check-again", definitionRole("builder", 1))
+	f.passes(15)
+	f.host.set(func() { f.host.accepted = accepted })
+	if _, err := f.ctrl.sessMgr.ReleaseLibraryHold("check-again", "squad", "builder"); err != nil {
+		t.Fatal(err)
+	}
+	seats := func() []api.Session { return f.store.ListSessionsByTeamRole("check-again", "squad", "builder") }
+	if !f.passUntil(func() bool { return len(seats()) == 1 }) {
+		t.Fatal("control: the role did not start once released")
+	}
+	f.refuseAll()
+	if err := f.ctrl.sessMgr.Delete(seats()[0].Key()); err != nil {
+		t.Fatal(err)
+	}
+	f.passes(15)
+	if got := reports(pub, "check-again"); len(got) != 2 || sends(pub) != 2 {
+		t.Errorf("messages = %d, sends = %d, want 2 and 2: %q", len(got), sends(pub), got)
+	}
+}
+
+// startedRoles is a team of definition roles, each with its seats running.
+func startedRoles(t *testing.T, ws string, pub *fakePublisher, roles ...api.Role) (*restartFixture, string) {
+	t.Helper()
+	f := newCheckFixture(t, pub)
+	key := f.addTeam(ws, roles...)
+	if !f.passUntil(func() bool {
+		for _, r := range roles {
+			rows := f.store.ListSessionsByTeamRole(ws, "squad", r.Name)
+			if len(rows) != r.Replicas {
+				return false
+			}
+			for _, row := range rows {
+				if row.State != api.SessionRunning {
+					return false
+				}
+			}
+		}
+		return true
+	}) {
+		t.Fatal("control: the roles did not start")
+	}
+	return f, key
+}
+
+func (f *restartFixture) keys(ws string) []string {
+	var out []string
+	for _, role := range []string{"builder", "tester"} {
+		out = append(out, keysOf(f.store.ListSessionsByTeamRole(ws, "squad", role))...)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestAShiftWithEveryRoleRefusedTouchesNothing(t *testing.T) {
+	f, key := startedRoles(t, "check-all", &fakePublisher{}, definitionRole("builder", 1), definitionRole("tester", 1))
+	before := f.keys("check-all")
+	old, err := f.store.GetTeam(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.refuseAll()
+	if err := f.ctrl.InitiateShift(key, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !f.ended(key) {
+		t.Fatal("the shift did not end")
+	}
+	tm, err := f.store.GetTeam(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tm.Generation != old.Generation {
+		t.Errorf("generation = %d, want %d", tm.Generation, old.Generation)
+	}
+	if got := f.keys("check-all"); !slices.Equal(got, before) {
+		t.Errorf("seats = %v, want %v", got, before)
+	}
+}
+
+func TestARefusedRolesSeatStandsAfterTheShift(t *testing.T) {
+	f, key, _, tester := shiftWithARefusedSecondRole(t, "check-after", &fakePublisher{})
+	if !f.ended(key) {
+		t.Fatal("the shift did not end without the refused role")
+	}
+	f.passes(30)
+	rows := f.store.ListSessionsByTeamRole("check-after", "squad", "tester")
+	if len(rows) != 1 || rows[0].Key() != tester.Key() || rows[0].State != api.SessionRunning {
+		t.Errorf("tester seats = %v, want %s alone", keysOf(rows), tester.Key())
+	}
+}
+
+func TestASlowCheckIsWaitedForOutsideTheShiftTimeout(t *testing.T) {
+	pub := &fakePublisher{}
+	f, key := startedRoles(t, "check-slow", pub, definitionRole("builder", 1))
+	old := f.keys("check-slow")
+	gate := make(chan struct{})
+	f.ctrl.sessMgr.Libraries = gatedHost{f.host, gate}
+	if err := f.ctrl.InitiateShift(key, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.passes(2)
+	f.ctrl.now = func() time.Time { return time.Now().UTC().Add(24 * time.Hour) }
+	f.passes(3)
+	if tm, err := f.store.GetTeam(key); err != nil || tm.Shift.Phase == api.ShiftNone {
+		t.Errorf("the shift ended while its check ran (%v)", err)
+	}
+	if n := sends(pub); n != 0 {
+		t.Errorf("sends while the check ran = %d, want 0", n)
+	}
+	f.ctrl.now = nil
+	close(gate)
+	if !f.ended(key) || slices.Equal(f.keys("check-slow"), old) {
+		t.Errorf("seats = %v, want the role shifted", f.keys("check-slow"))
+	}
+}
+
+func TestARoleRefusedAtItsLaunchKeepsItsOldSeats(t *testing.T) {
+	f, key := startedRoles(t, "check-launch", &fakePublisher{}, definitionRole("builder", 2))
+	old := f.keys("check-launch")
+	var made atomic.Int32
+	f.driver.onPane = func() {
+		made.Add(1)
+		f.refuseAll()
+	}
+	if err := f.ctrl.InitiateShift(key, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !f.ended(key) {
+		t.Fatalf("the shift did not end; seats %v", f.keys("check-launch"))
+	}
+	if made.Load() != 1 {
+		t.Fatalf("control: successors made = %d, want 1", made.Load())
+	}
+	if got := f.keys("check-launch"); !slices.Equal(got, old) {
+		t.Errorf("seats = %v, want the old seats %v", got, old)
+	}
+}
+
+func TestAnAutomaticTriggerDoesNotAskARefusedRoleAgain(t *testing.T) {
+	f, key, builder, tester := shiftWithARefusedSecondRole(t, "check-trigger", &fakePublisher{})
+	if !f.ended(key) {
+		t.Fatal("the shift did not end without the refused role")
+	}
+	policy := maxAgeRole(t.TempDir()).Shift
+	if err := f.store.UpdateTeam(key, func(tm *api.Team) error {
+		for i := range tm.Roles {
+			if tm.Roles[i].Name != testSupervisorRole {
+				tm.Roles[i].Shift = policy
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.ctrl.now = func() time.Time { return time.Now().UTC().Add(240 * time.Hour) }
+	f.passes(30)
+	tm, err := f.store.GetTeam(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var others int
+	for seat := range tm.ShiftRequests {
+		if seat == tester.Key() {
+			t.Errorf("the refused role's seat %s was asked again", seat)
+		} else if seat != builder.Key() {
+			others++
+		}
+	}
+	if others == 0 {
+		t.Errorf("control: no other seat was asked: %v", tm.ShiftRequests)
+	}
+}
+
+func TestARestartWhileCheckingStillLeavesTheRefusedRole(t *testing.T) {
+	f, key := startedRoles(t, "check-restart", &fakePublisher{}, definitionRole("builder", 1), definitionRole("tester", 1))
+	builder := f.store.ListSessionsByTeamRole("check-restart", "squad", "builder")[0]
+	tester := f.store.ListSessionsByTeamRole("check-restart", "squad", "tester")[0]
+	if err := f.store.UpdateTeam(key, func(tm *api.Team) error {
+		for i := range tm.Roles {
+			if tm.Roles[i].Name == "tester" {
+				tm.Roles[i].Definition = "role/nobody"
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	gate := make(chan struct{})
+	f.ctrl.sessMgr.Libraries = gatedHost{f.host, gate}
+	if err := f.ctrl.InitiateShift(key, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.passes(2)
+	mgr := session.NewManager(f.store, f.driver)
+	mgr.ProjectionDir = f.ctrl.sessMgr.ProjectionDir
+	mgr.Libraries = f.host
+	mgr.Events = f.ring
+	f.ctrl = NewController(f.store, mgr)
+	f.ctrl.Events = f.ring
+	defer close(gate)
+	if !f.ended(key) {
+		t.Fatal("the shift did not end after the restart")
+	}
+	f.keptTester("check-restart", builder, tester)
 }
