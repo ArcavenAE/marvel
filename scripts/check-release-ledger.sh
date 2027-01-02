@@ -112,8 +112,12 @@ gaps="$(printf '%s\n' "$section" | awk '
   /^### / { inside = ($0 == "### Known reading gaps"); next }
   inside')"
 named=0
+item='^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]'
 while IFS= read -r line; do
-  [[ "$line" =~ ^-\ \#([0-9]+)([^0-9]|$) ]] || continue
+  if [[ ! "$line" =~ ^-\ \#([0-9]+)([^0-9]|$) ]]; then
+    [[ ! "$line" =~ $item ]] || fail "a known reading gap line does not start with \"- #N\": ${line}"
+    continue
+  fi
   n="${BASH_REMATCH[1]}"
   named=$((named + 1))
   state="$(gh issue view "$n" --json state --jq .state)" || die "could not read the state of #${n}"
