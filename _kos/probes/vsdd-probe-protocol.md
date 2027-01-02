@@ -54,6 +54,12 @@ The four closes:
 
 This departs from Claude Code's default setup, the same way in both arms, and the probe report says so. Web pages are then read at Sonnet 5.6 prices. The pin is untested, so the smoke run must show that it works: this check passes only if the smoke run's `api_request` events hold no Haiku request. If one gets through, in the smoke run or later, the meter refuses that run, and that is reported and not worked around. The ruling is valid until 2027-01-30 or the smoke run, whichever comes first; the architect role re-checks it then.
 
+**Run rulings (director, 2027-01-02).** These apply to every probe session in both arms.
+
+- **Transcripts.** They stay under `~/.claude`, written under the computer's own login. Only the probe's own transcripts are copied into the probe folder. No login file is copied or opened.
+- **No file copy through marvel.** No seat runs `marvel cp`. The probe daemon's log shows no read of the file-copy settings before the run and none after it. One such read ends the run.
+- **Setting sources.** Each session runs with `--setting-sources project,local`, once a first session has shown that the login works and the pack's hooks run. If either fails, the probe operator stops and tells director. No run uses the user's own hooks.
+
 ## 3. Project, seed and suite
 
 - **Test project:** the T3 freeze, tag `probe-t3-m2-freeze-r2`, commit `f51d2aa7deb8f9849786da4add60ca5e210e9793`. Brief tree `8fdef45ef84362de05ec72ae79fa490de38952fb`; `brief/product-brief.md` sha256 `ce6534bc6c3581ff274d9d501051e391e60242181b9768e169643ef7f437e164`.
