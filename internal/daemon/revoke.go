@@ -13,15 +13,15 @@ import (
 )
 
 // revokeRefusal says why this caller may not revoke, "" when it may. A caller
-// over the remote path is held to its key's scope; a local one must be outside
-// every pane. A caller with no class is refused as unknown.
+// over the remote path is held to its key's scope; a local one is served only
+// when classed outside. A call with no class is refused as unknown.
 func revokeRefusal(c caller) string {
 	if !c.local || c.seen.class == classOutside {
 		return ""
 	}
 	seen := c.seen
 	if seen.class == "" {
-		seen = callerClass{class: classUnknown, reason: "the caller was not classified"}
+		seen = callerClass{class: classUnknown, reason: "no caller record for this call"}
 	}
 	why := ""
 	if seen.reason != "" {

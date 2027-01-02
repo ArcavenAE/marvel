@@ -17,8 +17,10 @@ A role with a heartbeat healthcheck sees those beats stop, and its restart
 policy acts on the seat.
 
 Run it from a plain terminal on the daemon's computer, or with an admin key
-over the remote path. The daemon refuses a local caller that is inside a seat,
-detached from one, started by the daemon, or that it cannot identify.
+over the remote path. The daemon refuses a local caller it classes as inside a
+seat, detached from one, started by the daemon, or unknown. The class guards
+against a revoke made by mistake; it is not an access control between programs
+of the same user.
 
 ```
 marvel session revoke <session-key>

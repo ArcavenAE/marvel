@@ -1086,9 +1086,11 @@ first one put in place. If a revoke reports that the record was not saved, run
 it again: until it succeeds, a daemon restart would accept the old token.
 
 Who may revoke: an admin key over the remote path, or a local caller in a plain
-terminal on the daemon's computer. The daemon refuses a local caller that is
-inside a seat, detached from one, started by the daemon, or that it cannot
-identify, and logs the refusal. Where the daemon is pid 1, as in a container, a
+terminal on the daemon's computer. The daemon refuses a local caller it classes
+as inside a seat, detached from one, started by the daemon, or unknown, and logs
+the refusal. The class is read from the caller's processes. It guards against a
+revoke made by mistake; it is not an access control between programs of the same
+user. Where the daemon is pid 1, as in a container, a
 local shell is refused too; use the remote admin path.
 
 `marvel describe session`

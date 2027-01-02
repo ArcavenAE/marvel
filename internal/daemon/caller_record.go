@@ -13,9 +13,9 @@ import (
 // each local or tunnelled call that reaches a handler whose method table row
 // says recordYes. Those are the methods that change state, except heartbeat,
 // bus.beat and account.limits, and six that only read: broker.token,
-// credential.reveal, bus.audit, capture, logs and file.get. Writing the line
-// refuses nothing. session.revoke reads the class the line was written from and
-// refuses on it (revoke.go).
+// credential.reveal, bus.audit, capture, logs and file.get. session.revoke
+// reads the class the line was written from and refuses on it (revoke.go). No
+// other method refuses on the record.
 
 // recordDecision is a method's answer to "is a call written to the log". The
 // zero value is no answer, which the table test refuses.
@@ -62,10 +62,12 @@ type callerClass struct {
 
 // recordCaller writes one line saying which process tree made a call, and
 // returns the class the line was written from. It takes no params, so none can
-// reach the line. A fault here never reaches the request.
+// reach the line. A fault here does not fail the call, but no class is
+// returned, so a method that refuses on the class refuses.
 func (d *Daemon) recordCaller(method string, c caller) (seen callerClass) {
 	defer func() {
 		if r := recover(); r != nil {
+			seen = callerClass{}
 			log.Printf("caller record: method=%s not written: %v", method, r)
 		}
 	}()
