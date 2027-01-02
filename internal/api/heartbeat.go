@@ -93,6 +93,23 @@ func HashHeartbeatToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// refusedToken names why a token that is not the session's was refused: none
+// presented, one that was revoked, or one the record does not know. Every
+// revoked hash is compared, with no early exit.
+func refusedToken(sess *Session, token string) error {
+	presented := HashHeartbeatToken(token)
+	if presented == "" {
+		return ErrHeartbeatUnauthorized
+	}
+	err := ErrHeartbeatStale
+	for _, old := range sess.HeartbeatRevoked {
+		if subtle.ConstantTimeCompare([]byte(presented), []byte(old.Hash)) == 1 {
+			err = ErrHeartbeatRevoked
+		}
+	}
+	return err
+}
+
 // authenticateHeartbeat checks a presented token against a session's
 // stored hash. Callers hold the store lock.
 func authenticateHeartbeat(sess *Session, token string) (HeartbeatAuth, error) {
@@ -108,7 +125,7 @@ func authenticateHeartbeat(sess *Session, token string) (HeartbeatAuth, error) {
 	}
 	presented := HashHeartbeatToken(token)
 	if subtle.ConstantTimeCompare([]byte(presented), []byte(sess.HeartbeatTokenHash)) != 1 {
-		return "", ErrHeartbeatUnauthorized
+		return "", refusedToken(sess, token)
 	}
 	return HeartbeatAuthToken, nil
 }
@@ -285,9 +302,29 @@ var (
 	ErrHeartbeatStale   = fmt.Errorf("heartbeat token is stale: %w", ErrHeartbeatUnauthorized)
 )
 
-// RevokeHeartbeatToken replaces a session's token hash and keeps the old one
-// as revoked.
+// RevokeHeartbeatToken replaces a session's token hash with newHash and keeps
+// the old one as revoked, newest first, at most MaxRevokedTokens of them. The
+// plaintext the daemon held is dropped. An empty newHash is refused, because a
+// record with no hash admits any caller.
 func (s *Store) RevokeHeartbeatToken(key, newHash, by string) (Session, error) {
-	// Not built yet.
-	return s.GetSession(key)
+	if newHash == "" {
+		return Session{}, fmt.Errorf("session %s: a revoke needs a new token hash", key)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[key]
+	if !ok {
+		return Session{}, fmt.Errorf("session %s: %w", key, ErrNotFound)
+	}
+	now := time.Now().UTC()
+	if sess.HeartbeatTokenHash != "" {
+		revoked := append([]RevokedToken{{Hash: sess.HeartbeatTokenHash, RevokedAt: now, By: by}}, sess.HeartbeatRevoked...)
+		sess.HeartbeatRevoked = revoked[:min(len(revoked), MaxRevokedTokens)]
+	}
+	sess.HeartbeatToken, sess.HeartbeatTokenHash = "", newHash
+	sess.HeartbeatIssuedAt, sess.HeartbeatGeneration = now, sess.Generation
+	if err := s.persistPut(bucketSessions, sess.Key(), sess); err != nil {
+		return Session{}, fmt.Errorf("session %s: the token is revoked in this daemon but the record was not saved, so a restart would accept it again: %w", key, err)
+	}
+	return cloneSession(sess), nil
 }

@@ -646,8 +646,8 @@ type Session struct {
 	// HeartbeatIssuedAt and HeartbeatGeneration say when the current token was
 	// minted and at which session generation. HeartbeatRevoked holds the hashes
 	// of the tokens an operator revoked, newest first.
-	HeartbeatIssuedAt   time.Time      `toml:"-"`
-	HeartbeatGeneration int64          `toml:"-"`
+	HeartbeatIssuedAt   time.Time      `json:",omitzero" toml:"-"`
+	HeartbeatGeneration int64          `json:",omitempty" toml:"-"`
 	HeartbeatRevoked    []RevokedToken `json:",omitempty" toml:"-"`
 	// BusUser is the broker user the seat launched as: the team user, or the
 	// per-role user once the broker had accepted it. It is a name, never a

@@ -334,9 +334,6 @@ type FailoverParams struct {
 	By      string `json:"by,omitempty"`
 }
 
-// MethodSessionRevoke revokes one session's heartbeat token.
-const MethodSessionRevoke = "session.revoke"
-
 // Refusal codes carried in Response.Code.
 const (
 	CodeHeartbeatUnauthorized = "unauthorized"

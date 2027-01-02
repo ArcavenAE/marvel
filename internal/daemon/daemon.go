@@ -2128,7 +2128,7 @@ func (d *Daemon) handleDescribe(params json.RawMessage) daemonrpc.Response {
 			}
 			// Set on this copy only, like the note above.
 			one[0].UncarriedEvents = d.sessMgr.UncarriedEvents(one[0].Key())
-			result = describedSession{Session: one[0], Register: d.registerRowFor(one[0])}
+			result = describedSession{Session: one[0], Register: d.registerRowFor(one[0]), Heartbeat: heartbeatBlockOf(one[0])}
 		}
 	case "team":
 		result, err = d.describeTeam(p.Name)
@@ -2423,13 +2423,14 @@ func (d *Daemon) handleHeartbeat(params json.RawMessage) daemonrpc.Response {
 	auth, err := d.store.UpdateSessionHeartbeat(p)
 	if err != nil {
 		d.noteHeartbeatRefusal(err, p.SessionKey, p.SessionToken)
-		return daemonrpc.Response{Error: err.Error()}
+		return daemonrpc.Response{Error: err.Error(), Code: refusalCode(err)}
 	}
 	if auth == api.HeartbeatAuthUnbound {
 		d.emitHeartbeatAuth(events.KindHeartbeatUnbound, p.SessionKey,
 			"admitted unbound: session record carries no token, restart it to bind its heartbeat")
 	}
 	d.clearRefusal(p.SessionKey)
+	d.noteUseAfterEnd(p.SessionKey, p.SessionToken)
 
 	return respond(map[string]string{"status": "ok"})
 }
@@ -2447,13 +2448,14 @@ func (d *Daemon) handleBusBeat(params json.RawMessage) daemonrpc.Response {
 	auth, err := d.store.UpdateSessionBusBeat(p)
 	if err != nil {
 		d.noteHeartbeatRefusal(err, p.SessionKey, p.SessionToken)
-		return daemonrpc.Response{Error: err.Error()}
+		return daemonrpc.Response{Error: err.Error(), Code: refusalCode(err)}
 	}
 	if auth == api.HeartbeatAuthUnbound {
 		d.emitHeartbeatAuth(events.KindHeartbeatUnbound, p.SessionKey,
 			"admitted unbound: session record carries no token, restart it to bind its heartbeat")
 	}
 	d.clearRefusal(p.SessionKey)
+	d.noteUseAfterEnd(p.SessionKey, p.SessionToken)
 	return respond(map[string]string{"status": "ok"})
 }
 
@@ -2463,32 +2465,38 @@ func (d *Daemon) noteHeartbeatRefusal(err error, sessionKey, sessionToken string
 	if !errors.Is(err, api.ErrHeartbeatUnauthorized) {
 		return
 	}
-	// Two different faults reach this branch and they have
-	// opposite remedies, so they get different messages and
-	// throttle independently. Presenting NO token is a producer
-	// that was not updated to send one (the codex reader shipped
-	// exactly that, see #176). Presenting a WRONG token is a live
-	// process holding a credential minted for an earlier
-	// incarnation of this session key: an orphan from a previous
-	// daemon, which nothing reaps (aae-orc-k58k).
+	// A revoked token is the operator's own act, so it is neither a fault of
+	// the producer nor an orphan sighting.
+	if errors.Is(err, api.ErrHeartbeatRevoked) {
+		d.emitHeartbeatAuth(events.KindHeartbeatRevoked, sessionKey,
+			"refused: this token was revoked. Replace the seat with 'marvel shift'")
+		return
+	}
+	// The other two faults have opposite remedies, so they get different
+	// kinds and messages and throttle independently. Presenting NO token is a
+	// producer that was not updated to send one (the codex reader shipped
+	// exactly that, see #176). Presenting an UNKNOWN token is a live process
+	// holding a credential minted for an earlier incarnation of this session
+	// key: an orphan from a previous daemon, which nothing reaps
+	// (aae-orc-k58k).
+	if sessionToken != "" {
+		// A positive orphan sighting: record it so the condition is
+		// queryable, not only a throttled log line that ages out of the ring
+		// (aae-orc-m4of).
+		d.orphans.observe(sessionKey, time.Now())
+		d.emitHeartbeatAuth(events.KindHeartbeatStale, sessionKey,
+			"refused: token does not match the session claimed; an "+
+				"orphaned agent from an earlier daemon is still heartbeating for this key. "+
+				"See 'marvel orphans'. Clear it with 'marvel reap --confirm', or start with "+
+				"'marvel daemon --reclaim'")
+		return
+	}
 	cause, msg := "no-token", "refused: this heartbeat presented no token while the session "+
 		"carries one, so its producer is not sending MARVEL_HEARTBEAT_TOKEN"
-	if sessionToken == "" {
-		// A seat that launched by file gets its cause named from the recorded
-		// path (S4). The notice stays throttled; the record counts every one.
-		if named, path := d.noteNoTokenRefusal(sessionKey, time.Now()); named != "" {
-			cause, msg = named, msg+"; "+refusalDetail(named, path)
-		}
-	}
-	if sessionToken != "" {
-		cause, msg = "stale-token", "refused: token does not match the session claimed; an "+
-			"orphaned agent from an earlier daemon is still heartbeating for this key. "+
-			"See 'marvel orphans'. Clear it with 'marvel reap --confirm', or start with "+
-			"'marvel daemon --reclaim'"
-		// A stale-token refusal is a positive orphan sighting: record
-		// it so the condition is queryable, not only a throttled log
-		// line that ages out of the ring (aae-orc-m4of).
-		d.orphans.observe(sessionKey, time.Now())
+	// A seat that launched by file gets its cause named from the recorded
+	// path (S4). The notice stays throttled; the record counts every one.
+	if named, path := d.noteNoTokenRefusal(sessionKey, time.Now()); named != "" {
+		cause, msg = named, msg+"; "+refusalDetail(named, path)
 	}
 	d.emitHeartbeatAuth2(events.KindHeartbeatRefused, cause, sessionKey, msg)
 }

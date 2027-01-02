@@ -1053,6 +1053,37 @@ send the word, `--literal` says so explicitly and is believed.
 sending Ctrl-C to stop a runaway process. This is the "executive
 privilege" operation: you're typing into another agent's terminal.
 
+## Revoking a session's token
+
+Each session reports with a token marvel mints for it at spawn. To stop one
+seat's token from working while leaving the seat running:
+
+```sh
+marvel session revoke dev/squad-worker-g1-0
+```
+
+From then on a heartbeat, bus beat or account reading that carries the old
+token is refused with the code `revoked`. No new token reaches the seat, so
+replace it with `marvel shift dev/squad --session dev/squad-worker-g1-0
+--no-handoff`. A role with a heartbeat healthcheck stops seeing beats from the
+revoked seat, and its restart policy acts on it.
+
+Only an admin key or the local socket may revoke. `marvel describe session`
+shows when the token was issued and how many were revoked; it shows no token
+and no hash, and `get sessions` does not either.
+
+Each refusal has its own event kind and wire code:
+
+| Token presented | Event | Code |
+|---|---|---|
+| none, and the session has one | `heartbeat.refused` | `unauthorized` |
+| a revoked one | `heartbeat.revoked` | `revoked` |
+| one the record does not know | `heartbeat.stale` | `stale` |
+
+A filter on `heartbeat.refused` no longer sees stale tokens; add
+`heartbeat.stale`. A token used after its session ended is still accepted and
+recorded as `heartbeat.after-end`.
+
 ## Events
 
 ```bash

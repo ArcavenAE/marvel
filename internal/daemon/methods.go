@@ -60,7 +60,7 @@ func init() {
 			Streams: true,
 		},
 		daemonrpc.MethodSessionRevoke: {
-			Record: recordNo,
+			Record: recordYes,
 			Handle: func(d *Daemon, p json.RawMessage, c caller) daemonrpc.Response { return d.handleSessionRevoke(p, c) },
 		},
 		daemonrpc.MethodAccountDelta: {

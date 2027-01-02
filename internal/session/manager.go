@@ -746,7 +746,9 @@ func (m *Manager) BackfillSecretFiles() int {
 func (m *Manager) backfillOne(sess api.Session) bool {
 	var tokenFP, passFP api.FileStat
 	var tokenHash, passHash string
-	if sess.TokenPath != "" && sess.TokenFileHash == "" && sess.HeartbeatTokenHash != "" {
+	// A revoked seat's file holds the old token, so the current hash is not
+	// what was written to it.
+	if sess.TokenPath != "" && sess.TokenFileHash == "" && sess.HeartbeatTokenHash != "" && len(sess.HeartbeatRevoked) == 0 {
 		if fp := fingerprintOfFile(sess.TokenPath); !fp.IsZero() {
 			tokenFP, tokenHash = fp, sess.HeartbeatTokenHash
 		}
@@ -1681,6 +1683,7 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	}
 	sess.HeartbeatToken = token
 	sess.HeartbeatTokenHash = hash
+	sess.HeartbeatIssuedAt, sess.HeartbeatGeneration = m.now().UTC(), sess.Generation
 	if err := m.recordSecretPaths(sess); err != nil {
 		return fmt.Errorf("create session %s: %w", sess.Key(), err)
 	}

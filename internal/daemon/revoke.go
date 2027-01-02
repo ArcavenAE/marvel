@@ -2,12 +2,89 @@ package daemon
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"time"
 
+	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/daemonrpc"
+	"github.com/arcavenae/marvel/internal/events"
 )
 
-// handleSessionRevoke revokes one session's heartbeat token.
-func (d *Daemon) handleSessionRevoke(_ json.RawMessage, _ caller) daemonrpc.Response {
-	// Not built yet.
-	return respond(map[string]string{})
+// handleSessionRevoke revokes one session's heartbeat token. The answer, the
+// event and the log line name the seat and the caller, never a token or a hash.
+func (d *Daemon) handleSessionRevoke(params json.RawMessage, c caller) daemonrpc.Response {
+	var p daemonrpc.SessionRevokeParams
+	if err := json.Unmarshal(params, &p); err != nil {
+		return daemonrpc.Response{Error: fmt.Sprintf("bad params: %v", err)}
+	}
+	by := c.fingerprint
+	if by == "" {
+		by = "the local socket"
+	}
+	sess, err := d.sessMgr.RevokeHeartbeatToken(p.SessionKey, by)
+	if err != nil {
+		return daemonrpc.Response{Error: err.Error()}
+	}
+	msg := "heartbeat token revoked by " + by
+	events.Emit(d.events, events.Event{
+		Kind: events.KindHeartbeatRevokeIssued, Severity: events.SeverityWarning,
+		Workspace: sess.Workspace, Team: sess.Team, Role: sess.Role, Session: sess.Key(), Message: msg,
+	})
+	log.Printf("session %s: %s", sess.Key(), msg)
+	return respond(daemonrpc.SessionRevokeResult{
+		SessionKey: sess.Key(), Team: sess.Workspace + "/" + sess.Team,
+		IssuedAt: sess.HeartbeatIssuedAt, Generation: sess.HeartbeatGeneration,
+	})
+}
+
+// refusalCode is the wire code of a token refusal, "" for any other error.
+func refusalCode(err error) string {
+	switch {
+	case errors.Is(err, api.ErrHeartbeatRevoked):
+		return daemonrpc.CodeHeartbeatRevoked
+	case errors.Is(err, api.ErrHeartbeatStale):
+		return daemonrpc.CodeHeartbeatStale
+	case errors.Is(err, api.ErrHeartbeatUnauthorized):
+		return daemonrpc.CodeHeartbeatUnauthorized
+	}
+	return ""
+}
+
+// noteUseAfterEnd records an accepted report that presented the token of a
+// session which has ended. It records only: the report is accepted as before.
+func (d *Daemon) noteUseAfterEnd(sessionKey, token string) {
+	sess, err := d.store.GetSession(sessionKey)
+	if err != nil || token == "" || sess.HeartbeatTokenHash != api.HashHeartbeatToken(token) {
+		return
+	}
+	switch {
+	case sess.Ending:
+	case sess.State == api.SessionFailed, sess.State == api.SessionCrashed, sess.State == api.SessionSucceeded:
+	default:
+		return
+	}
+	d.emitHeartbeatAuth(events.KindHeartbeatAfterEnd, sessionKey,
+		"a token was used after its session ended; the report was accepted")
+}
+
+// heartbeatBlock is what describe session says about a session's token.
+type heartbeatBlock struct {
+	IssuedAt      time.Time `json:"issued_at,omitzero"`
+	Generation    int64     `json:"generation,omitempty"`
+	Revoked       int       `json:"revoked"`
+	LastRevokedAt time.Time `json:"last_revoked_at,omitzero"`
+}
+
+// heartbeatBlockOf is the block of a record that has something to say, else nil.
+func heartbeatBlockOf(sess api.Session) *heartbeatBlock {
+	if sess.HeartbeatIssuedAt.IsZero() && len(sess.HeartbeatRevoked) == 0 {
+		return nil
+	}
+	b := &heartbeatBlock{IssuedAt: sess.HeartbeatIssuedAt, Generation: sess.HeartbeatGeneration, Revoked: len(sess.HeartbeatRevoked)}
+	if b.Revoked > 0 {
+		b.LastRevokedAt = sess.HeartbeatRevoked[0].RevokedAt
+	}
+	return b
 }

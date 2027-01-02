@@ -266,6 +266,10 @@ func redactValue(v reflect.Value) reflect.Value {
 			x.extra, x.raw = redactExtras(x.extra), nil
 		case *Team:
 			x.extra = redactExtras(x.extra)
+		case *Session:
+			// A token's hash, current, written or revoked, is the daemon's
+			// own: the record keeps it and the wire does not carry it.
+			x.HeartbeatTokenHash, x.TokenFileHash, x.HeartbeatRevoked = "", "", nil
 		}
 		return out
 	}

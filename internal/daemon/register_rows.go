@@ -118,5 +118,6 @@ func (d *Daemon) roleOfSession(s api.Session) api.Role {
 // flattened, and its register row under one new key.
 type describedSession struct {
 	api.Session
-	Register register.Row `json:"register"`
+	Register  register.Row    `json:"register"`
+	Heartbeat *heartbeatBlock `json:"heartbeat,omitempty"`
 }
