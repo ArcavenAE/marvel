@@ -176,6 +176,7 @@
           "pane": "pane",
           "pane_gap": "pane_gap",
           "HeartbeatTokenHash": "HeartbeatTokenHash",
+          "launch_id": "launch_id",
           "BusUser": "BusUser",
           "TokenPath": "TokenPath",
           "PassPath": "PassPath",
