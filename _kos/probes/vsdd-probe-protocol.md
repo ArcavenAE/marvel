@@ -58,7 +58,7 @@ This departs from Claude Code's default setup, the same way in both arms, and th
 
 - **Transcripts.** They stay under `~/.claude`, written under the computer's own login. Only the probe's own transcripts are copied into the probe folder. No login file is copied or opened.
 - **No file copy through marvel.** No seat runs `marvel cp`. Before and after the run, the probe operator reads the probe daemon's log from its start for `cp policy:`. Any such line ends the run.
-- **Setting sources.** The first S14 branch session in each arm runs with `--setting-sources project,local` and the pinned MCP flags; its request is part of the smoke run. It must show that the login works and the pack's hooks run before any later session starts. If either fails, the probe operator stops and tells director. No run uses the user's own hooks.
+- **Setting sources.** Before brief S14, one dedicated check session in each arm, part of the smoke run, runs with `--setting-sources project,local` and the pinned MCP flags (the tool surface row above). It must show two things: the login works, and at least one of the pack's hooks runs. Any prompt fires `SessionStart`, where rc.25's `hooks-registry.toml` registers `session-start-telemetry`. What shows the hook ran is S4's evidence: with `--include-hook-events`, a `SessionStart` hook event whose command path resolves (`readlink -f`) into that arm's store version. No other session starts until both arms pass. If either fails, the probe operator stops and tells director. No run uses the user's own hooks. S14's 65 idle minutes are counted from the end of the check sessions. This departs from brief S14, which puts S14 before any other smoke check that makes model requests.
 
 ## 3. Project, seed and suite
 
