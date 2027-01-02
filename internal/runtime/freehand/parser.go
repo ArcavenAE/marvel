@@ -227,9 +227,16 @@ func (p *Parser) handleLine(line []byte, emit func(events.Event)) {
 		}, nil))
 	case "result":
 		p.handleResult(raw, emit)
-	case "retry", "compaction_start", "compaction", "compaction_failed", "context_edit", "transport_fallback":
+	case "retry", "compaction_start", "compaction", "compaction_failed", "context_edit":
 		// Diagnostics of the run, with no event of their own. None carries a
 		// tool result.
+	case "transport_fallback":
+		// Reported, so that a run whose transport fell back shows it. It
+		// carries no tool result, so the run's refusals stay read.
+		emit(p.newEvent(events.KindError, events.ErrorData{
+			Kind:    events.ErrKindUnmapped,
+			Message: fmt.Sprintf("freehand line type with no event of its own: %q", l.Type),
+		}, raw))
 	case "reasoning":
 		// From freehand's source, not from a fixture: an ordinary event that
 		// may come often. Dropped, as goose's thinking is, since a warning for

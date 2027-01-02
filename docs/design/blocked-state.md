@@ -42,9 +42,9 @@ One record on the session, beside `HarnessState`, and not a new session state: s
 | Stream | at the end event, by the table below. A stream's refusals go into the list in their event order, all with the end event's time. If the table says blocked, the last of them gives the cause its tool and call id, and `since` is the end event's time | `denied` for Claude Code, `guard` for Freehand | never. The run is over. Section 5 says where the cause is kept |
 | Session record | Record order decides; times set only `since`, the 5 minutes and, by section 4, which entries are read. The source has a cause when the record holds a refusal (section 4), no tool call's entry comes after it, every call made so far has its result, and 5 minutes have passed since the newest result. `since` is the refusal's own time | the refusal's category, or `none` | Only a tool call entered after the refusal, or the session's end, clears it. A call of the refused call's own message is not later, whatever the order of the entries. A later result of another call does not clear it. A later refusal takes the place of the one before |
 
-For a one-off run, "did not finish" is the end event's failure mark and nothing else:
-
 The failure and refusal-count rows below apply only when the adapter reports `refusals_read: true`. If it cannot establish a complete reading of refused calls, the run is not measurable, even if it observed some refusals. Claude Code requires an explicit denial array. Freehand requires that every potentially relevant line and tool result was read. An unknown line type makes that reading incomplete.
+
+For a one-off run, "did not finish" is the end event's failure mark and nothing else:
 
 | Harness | The end event reports failure when | Refusals in it | Blocked? |
 |---|---|---|---|

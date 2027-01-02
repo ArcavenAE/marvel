@@ -504,7 +504,15 @@ func TestFreehandDiagnosticLinesKeepTheRunMeasured(t *testing.T) {
 	for _, kind := range []string{"context_edit", "transport_fallback"} {
 		t.Run(kind, func(t *testing.T) {
 			with := stream[:at] + `{"type": "` + kind + `"}` + "\n" + stream[at:]
-			b := reaped(t, finishedRun{harness: "freehand", events: parsed(t, freehand.NewParser(freehand.Config{}), with), scheduled: true})
+			evs := parsed(t, freehand.NewParser(freehand.Config{}), with)
+			reported := slices.ContainsFunc(evs, func(e rtevents.Event) bool {
+				d, ok := e.Data.(rtevents.ErrorData)
+				return ok && strings.Contains(d.Message, kind)
+			})
+			if reported != (kind == "transport_fallback") {
+				t.Errorf("reported = %v", reported)
+			}
+			b := reaped(t, finishedRun{harness: "freehand", events: evs, scheduled: true})
 			if got := b.wantUnblockedButFed(); len(got) != 1 {
 				t.Fatalf("refusals = %+v, want the guard's one", got)
 			}
