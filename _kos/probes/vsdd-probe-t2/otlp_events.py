@@ -56,12 +56,16 @@ def unique(pairs):
     return found
 
 
+def bare(word):
+    raise ValueError(word)  # NaN and Infinity are not JSON
+
+
 def log_records(path, name):
     if not os.path.isfile(path):
         raise Refused("%s: not a regular file" % name)
     try:
         with open(path, "rb") as f:
-            post = json.loads(f.read(), object_pairs_hook=unique)
+            post = json.loads(f.read(), object_pairs_hook=unique, parse_constant=bare)
     except Twice:
         raise Refused("%s: a JSON key appears twice" % name)
     except (ValueError, RecursionError):

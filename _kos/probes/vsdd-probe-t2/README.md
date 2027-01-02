@@ -76,13 +76,21 @@ retained for inspection but are not used by the meter to bind events to a run.
 Completeness and run membership require separate verified collection evidence.
 
 It exits 4 and prints no event when a file is not complete JSON or not an OTLP
-post, a record list is missing, a JSON key or an attribute type appears twice,
-a record has no readable event name or has token counts and no `api_request`
-mark, its two marks disagree, an `api_request` record lacks the model, the
-`query_source` or a token count, a logs post holds no log record, a
-`request_id` repeats with another model or count, or there is nothing to
-price. Counts of files, records, events, sessions and each `query_source` go
-to stderr. A repeated request is counted again and reported in a warning.
+post, a record list is missing, a JSON key appears twice, an attribute it
+reads appears twice or has more than one value, a record has no readable event
+name or has token counts and no `api_request` mark, its two marks disagree, an
+`api_request` record lacks the model, the `query_source` or a token count, a
+logs post holds no log record, a session id and `request_id` repeat with
+another model or count, or there is nothing to price. Counts of files,
+records, events, sessions and each `query_source` go to stderr.
+
+A repeated request is counted again. It is reported when the same session id
+and `request_id` come twice, or, without a `request_id`, when the record is an
+exact copy; other repeats are not seen.
+
+OTLP allows an empty list to be left out. A logs post that holds no record is
+refused, and so is a resource without a `scopeLogs` key or a scope without a
+`logRecords` key.
 
 One run's files in the folder, collector stopped first; check the converter's
 exit status before you use its output; the meter cannot tell a missing or
