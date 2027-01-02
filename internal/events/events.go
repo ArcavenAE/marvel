@@ -454,7 +454,7 @@ const (
 	// itself.
 	KindReconcileKilled Kind = "reconcile.killed"
 	// KindHeartbeatRefused records that a heartbeat claimed a session it
-	// was not issued for: it presented no token, or the wrong one, for a
+	// was not issued for: it presented no token for a
 	// session marvel minted a token for. Warning severity, and it names
 	// the claimed session, because the interesting case is not a broken
 	// agent reporting itself but one process reporting on another's

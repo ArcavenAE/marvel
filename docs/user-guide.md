@@ -1062,10 +1062,12 @@ seat's token from working while leaving the seat running:
 marvel session revoke dev/squad-worker-g1-0
 ```
 
-From then on a heartbeat, bus beat or account reading that carries the old
-token is refused with the code `revoked`. No new token reaches the seat, so
-replace it with `marvel shift dev/squad --session dev/squad-worker-g1-0
---no-handoff`. A role with a heartbeat healthcheck stops seeing beats from the
+From then on every daemon call the seat makes with that token is refused:
+heartbeats, bus beats, account calls, `broker.token`, `run-sandboxed` and
+`handoff put`. A heartbeat, bus beat or account reading is refused with the code
+`revoked`. No new token reaches the seat, so replace it with `marvel shift
+dev/squad --session dev/squad-worker-g1-0 --no-handoff`: the seat can no longer
+send a handoff. A role with a heartbeat healthcheck stops seeing beats from the
 revoked seat, and its restart policy acts on it.
 
 Only an admin key or the local socket may revoke. `marvel describe session`

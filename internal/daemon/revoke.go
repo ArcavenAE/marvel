@@ -25,6 +25,9 @@ func (d *Daemon) handleSessionRevoke(params json.RawMessage, c caller) daemonrpc
 	}
 	sess, err := d.sessMgr.RevokeHeartbeatToken(p.SessionKey, by)
 	if err != nil {
+		if errors.Is(err, api.ErrRevokeNotSaved) {
+			log.Printf("session %s: heartbeat token revoked by %s in this daemon, but the record was not saved", p.SessionKey, by)
+		}
 		return daemonrpc.Response{Error: err.Error()}
 	}
 	msg := "heartbeat token revoked by " + by

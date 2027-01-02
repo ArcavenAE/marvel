@@ -20,9 +20,10 @@ func sessionCmd() *cobra.Command {
 		Short: "Revoke a session's heartbeat token",
 		Long: `Revoke one session's heartbeat token.
 
-The daemon refuses the old token from then on and says it was revoked. The
-session keeps running. No new token reaches it, so its heartbeats and account
-readings stay refused until the seat is replaced with marvel shift.
+From then on every daemon call the seat makes with that token is refused: its
+heartbeats, bus beats and account calls, broker.token, run-sandboxed and
+handoff put. The session keeps running and no new token reaches it. Replace it
+with marvel shift --no-handoff, since the seat can no longer send a handoff.
 
 A role with a heartbeat healthcheck sees those beats stop, and its restart
 policy acts on the seat.`,
@@ -53,6 +54,7 @@ policy acts on the seat.`,
 // revokeNotice is what `marvel session revoke` prints after a revoke.
 func revokeNotice(r daemonrpc.SessionRevokeResult) string {
 	return fmt.Sprintf(`revoked the heartbeat token of session/%s at %s; the session keeps running%s
+every daemon call the seat makes with that token is now refused, handoff put included
 to replace the seat: marvel shift %s --session %s --no-handoff
 a role with a heartbeat healthcheck now misses this seat's beats, and its restart policy acts on it
 `, r.SessionKey, r.IssuedAt.UTC().Format(time.RFC3339), actedOn(), r.Team, r.SessionKey)

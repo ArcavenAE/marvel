@@ -302,6 +302,10 @@ var (
 	ErrHeartbeatStale   = fmt.Errorf("heartbeat token is stale: %w", ErrHeartbeatUnauthorized)
 )
 
+// ErrRevokeNotSaved is a revoke that holds in this daemon and is not in the
+// durable record, so a restart would accept the old token again.
+var ErrRevokeNotSaved = errors.New("the token is revoked in this daemon but the record was not saved, so a restart would accept it again")
+
 // RevokeHeartbeatToken replaces a session's token hash with newHash and keeps
 // the old one as revoked, newest first, at most MaxRevokedTokens of them. The
 // plaintext the daemon held is dropped. An empty newHash is refused, because a
@@ -324,7 +328,7 @@ func (s *Store) RevokeHeartbeatToken(key, newHash, by string) (Session, error) {
 	sess.HeartbeatToken, sess.HeartbeatTokenHash = "", newHash
 	sess.HeartbeatIssuedAt, sess.HeartbeatGeneration = now, sess.Generation
 	if err := s.persistPut(bucketSessions, sess.Key(), sess); err != nil {
-		return Session{}, fmt.Errorf("session %s: the token is revoked in this daemon but the record was not saved, so a restart would accept it again: %w", key, err)
+		return Session{}, fmt.Errorf("session %s: %w: %w", key, ErrRevokeNotSaved, err)
 	}
 	return cloneSession(sess), nil
 }

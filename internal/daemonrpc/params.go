@@ -1,8 +1,10 @@
 package daemonrpc
 
-import "time"
+import (
+	"time"
 
-import "github.com/arcavenae/marvel/internal/events"
+	"github.com/arcavenae/marvel/internal/events"
+)
 
 // The requests the daemon decodes, one type for each method that takes params.
 // A client builds them and the daemon decodes them, so both name the same

@@ -6,9 +6,10 @@ Revoke a session's heartbeat token
 
 Revoke one session's heartbeat token.
 
-The daemon refuses the old token from then on and says it was revoked. The
-session keeps running. No new token reaches it, so its heartbeats and account
-readings stay refused until the seat is replaced with marvel shift.
+From then on every daemon call the seat makes with that token is refused: its
+heartbeats, bus beats and account calls, broker.token, run-sandboxed and
+handoff put. The session keeps running and no new token reaches it. Replace it
+with marvel shift --no-handoff, since the seat can no longer send a handoff.
 
 A role with a heartbeat healthcheck sees those beats stop, and its restart
 policy acts on the seat.
