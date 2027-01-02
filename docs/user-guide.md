@@ -1075,8 +1075,10 @@ seat promptly. The command prints the `shift` line, aimed at the daemon it
 reached, only when a shift would replace the seat; otherwise it says why not.
 A printed replacement line does not retain a one-command `SSH_AUTH_SOCK` or
 `HOME` override. Repeat those overrides, or supply the intended `--identity`,
-when running it. When the marvel home cannot be given as `--marvel-home`, the
-command says so and prints no `shift` line.
+when running it. If a shift would replace the seat but the resolved
+marvel home is refused by `--marvel-home`, the command explains why and prints
+no `shift` line. If the home cannot be resolved, it is omitted from the printed
+command.
 
 Up to eight revoked tokens are kept per session, and those are the ones named
 `revoked`. A repeat revoke adds none, because nothing was given the token the

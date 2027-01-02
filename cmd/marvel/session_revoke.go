@@ -91,9 +91,11 @@ func revokeNotice(r daemonrpc.SessionRevokeResult) string {
 	return b.String()
 }
 
-// targetFlags preserves explicit target and identity flags, a resolved address
-// or cluster name, and the marvel home. Implicit SSH authentication is resolved
-// again from the shell running the printed command.
+// targetFlags preserves explicit target and identity flags and a resolved
+// address or cluster name. It includes the marvel home when resolution
+// succeeds, and returns an error if that home cannot be given as a flag.
+// Implicit SSH authentication is resolved again from the shell running the
+// printed command.
 func targetFlags() (string, error) {
 	flag, value := "", ""
 	switch {

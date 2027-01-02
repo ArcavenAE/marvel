@@ -11,6 +11,8 @@ import (
 // The operator is told the command that replaces the seat, and what a revoke
 // does to a role that is health checked by its heartbeat.
 func TestRevokeNoticeNamesTheShiftCommandAndTheHealthcheck(t *testing.T) {
+	t.Setenv("HOME", "/srv/made-up-user")
+	t.Setenv("MARVEL_HOME", "")
 	got := revokeNotice(daemonrpc.SessionRevokeResult{SessionKey: "ws/squad-worker-g1-0", Team: "ws/squad"})
 	for _, want := range []string{
 		"marvel shift ws/squad --session ws/squad-worker-g1-0 --no-handoff",
@@ -70,6 +72,8 @@ func TestRevokeNoticeShiftCommandKeepsTheTarget(t *testing.T) {
 
 // The notice says only what holds for the record.
 func TestRevokeNoticeSaysOnlyWhatHoldsForTheRecord(t *testing.T) {
+	t.Setenv("HOME", "/srv/made-up-user")
+	t.Setenv("MARVEL_HOME", "")
 	note := func(state, noReplace string) string {
 		return revokeNotice(daemonrpc.SessionRevokeResult{SessionKey: "ws/a-0", Team: "ws/squad", State: state, NoReplace: noReplace})
 	}
@@ -118,8 +122,8 @@ func TestRevokeNoticeNamesTheUsualHomeGivenOverAnExportedOne(t *testing.T) {
 	}
 }
 
-// A home that --marvel-home would refuse is not printed, and neither is a shift
-// line without it.
+// A resolved home that --marvel-home would refuse suppresses the entire shift
+// line.
 func TestRevokeNoticePrintsNoShiftLineForAHomeTheFlagRefuses(t *testing.T) {
 	t.Setenv("HOME", "/srv/"+strings.Repeat("h", 90))
 	t.Setenv("MARVEL_SOCKET", "")
