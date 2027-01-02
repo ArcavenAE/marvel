@@ -22,6 +22,7 @@ marker="$(printf '%s\n' "$prompt" | sed -n 's/^MARKER-FILE: //p')"
 cat "$marker" >"$FAKE_LOG.marker"
 { printf 'args: %s\ncwd: %s\n' "$*" "$PWD"; env; printf '%s\n' "$prompt"; } >>"$FAKE_LOG"
 name="${0##*/}"
+[[ "$name" != codex ]] || case " $* " in *" -m fake-small "*) ;; *) exit 9 ;; esac
 control=0
 case "$name" in
 codex) case " $* " in *" --disable "*) ;; *) control=1 ;; esac ;;
@@ -85,11 +86,11 @@ flood)
 	seq 5000 | sed 's/^/2027-01-01T19:45:24.000000Z ERROR codex_core::exec: failed /' >&2
 	;;
 inside) echo "the run could not stop $refusal" >&2 ;;
-Error:* | FATAL* | Panic*) echo "$mode" >&2 ;;
+Error:* | FATAL* | Panic* | eRRoR*) echo "$mode" >&2 ;;
 twoperline)
-	echo '{"type":"item.completed","item":{"type":"reasoning"}} {"type":"item.completed","item":{"type":"command_execution"}}'
+	echo '{"type":"item.completed","item":{"type":"reasoning"}}{"type":"item.completed","item":{"type":"command_execution"}}'
 	;;
-unknownblock) say '{"type":"mcp_tool_use","name":"fetch"}' ;;
+unknownblock) say '{"type":"zz_made_up_block","name":"fetch"}' ;;
 thinking)
 	say '{"type":"thinking","thinking":"hm"}'
 	say '{"type":"redacted_thinking","data":"x"}'
@@ -507,6 +508,7 @@ func TestToolRemovalProofDoesNotPassAnotherErrorOnStderr(t *testing.T) {
 		"another spelling": "Error: x",
 		"fatal":            "FATAL: x",
 		"panic":            "Panic in a helper",
+		"mixed spelling":   "eRRoR in a helper",
 	} {
 		t.Run(name, func(t *testing.T) {
 			prove(t, mode, "codex").expect(t, 2, "removed: NOT-SHOWN stderr has an error")
@@ -520,6 +522,7 @@ func TestToolRemovalProofWantsACodexModelNamed(t *testing.T) {
 	if r.log != "" {
 		t.Error("a model run was made with no model named")
 	}
+	proveWith(t, []string{"PROVE_CODEX_MODEL="}, "clean", "claude").expect(t, 0, "removed: PASS")
 }
 
 func TestToolRemovalProofCountsAnUnknownKindOfClaudeContent(t *testing.T) {
