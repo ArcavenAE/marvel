@@ -19,6 +19,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// write is the write call Deliver uses; a test replaces it to see the buffer.
+var write = unix.Write
+
 // Handover is the private directory and FIFO for one seat.
 type Handover struct {
 	dir  string
@@ -94,7 +97,7 @@ func (h *Handover) Deliver(value []byte, wait time.Duration) error {
 		}
 	}()
 	for len(line) > 0 {
-		n, err := unix.Write(fd, line)
+		n, err := write(fd, line)
 		if n > 0 {
 			line = line[n:]
 		}
