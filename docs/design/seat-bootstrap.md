@@ -693,7 +693,7 @@ type Bootstrapper interface {
     Bootstrap(ctx *LaunchContext, dir string) (BootstrapResult, error)
 }
 
-type Outcome string // "done" | "degraded" | "refused" | "none"
+type Outcome string // "done" | "degraded" | "refused" | "none" | "elsewhere"
 
 type BootstrapResult struct {
     Outcome Outcome
@@ -721,6 +721,13 @@ type Posture struct {
 // A refusal is *BootstrapRefusal{Step, Reason}, matched with errors.As.
 // Any other error is degraded at most, never a silent launch.
 ```
+
+As built so far, `BootstrapResult` carries `Outcome`, `Steps` and `Lost`.
+`Env`, `Args`, `Writes` and `Posture` are added with the first adapter that
+sets them. `elsewhere` is the outcome of an adapter whose harness marvel does
+prepare outside `Bootstrap` (a seeded home or a projected settings file), so
+that `none` means marvel prepares nothing. Codex's seed, folder trust
+included, is still in its home seed hook and is not recorded.
 
 - **Where:** in `launch`, after `prepareSessionHome` and before
   `adapter.Prepare` (the calls at `internal/session/manager.go:986` and `:995`). `Prepare`

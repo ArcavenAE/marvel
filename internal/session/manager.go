@@ -1739,6 +1739,12 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		return m.refuseSeatDir(sess, plan.dirRefusal)
 	}
 	m.clearSeatDirRefusal(sess)
+	if plan.bootstrapRefusal != nil {
+		_ = m.store.DeleteSession(sess.Key())
+		m.teardownViews(sess.Key())
+		return m.refuseBootstrap(sess, plan.bootstrapRefusal)
+	}
+	m.clearBootstrapRefusal(sess)
 
 	if definition != nil && !plan.definitionApplied {
 		_ = m.store.DeleteSession(sess.Key())
@@ -2363,6 +2369,9 @@ type launchPlan struct {
 	// backend overlay or stream directory) is not a private directory of this
 	// user; the spawn is not made and nothing is written in it.
 	dirRefusal string
+	// bootstrapRefusal is set when the adapter's bootstrap refused; the spawn is
+	// not made.
+	bootstrapRefusal *runtime.BootstrapRefusal
 	// firstPrompt is which first message the launch carried, for the
 	// session.first-prompt event.
 	firstPrompt runtime.FirstPrompt
@@ -2844,6 +2853,9 @@ func (m *Manager) planLaunchBase(sess *api.Session, definition *runtime.Definiti
 	// in it (aae-orc-ca7y).
 	if hold := m.prepareSessionHome(lctx, adapter); hold != nil {
 		return launchPlan{homeRefusal: hold.why, homeRefusalKind: hold.kind}
+	}
+	if _, refused := runtime.Bootstrap(adapter, lctx, sess.WorkDir); refused != nil {
+		return launchPlan{bootstrapRefusal: refused}
 	}
 
 	// Ask before building: an adapter that never streams (or one asked
@@ -4021,6 +4033,7 @@ func (m *Manager) ClearPlacementRefusal(workspace, team, role string) {
 	delete(m.refused, key+sandboxRefusalSuffix)
 	delete(m.refused, key+harnessHomeRefusalSuffix)
 	delete(m.refused, key+privateDirRefusalSuffix)
+	delete(m.refused, key+bootstrapRefusalSuffix)
 	delete(m.refused, key+libraryRefusalSuffix)
 	m.refusedMu.Unlock()
 	// A hold is not a refusal of this tick: ReleaseLibraryHold drops it. A check
