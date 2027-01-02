@@ -30,5 +30,8 @@ func TestAReadingIsNotAppliedToTheSeatThatReplacedItsOwn(t *testing.T) {
 	if b := r.get("a").Blocked; b != nil {
 		t.Fatalf("blocked = %+v on the new seat, want no record", b)
 	}
+	if hs := r.get("a").HarnessState; hs != nil {
+		t.Fatalf("harness state = %+v on the new seat, want none", hs)
+	}
 	r.wantEdges(0, 0)
 }

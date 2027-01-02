@@ -38,6 +38,10 @@ func TestTheScreenIsFedOnlyWhenTrustAndPermissionAreCovered(t *testing.T) {
 		"trust only":      {[]string{wdParkedYAML}, false},
 		"permission only": {[]string{blPermissionYAML}, false},
 		"both":            {[]string{wdParkedYAML, blPermissionYAML}, true},
+		"two other dialogs": {[]string{
+			strings.Replace(wdParkedYAML, "reason: trust", "reason: update", 1),
+			strings.Replace(blPermissionYAML, "reason: permission", "reason: other", 1),
+		}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newWDRig(t)
@@ -54,6 +58,18 @@ func TestTheScreenIsFedOnlyWhenTrustAndPermissionAreCovered(t *testing.T) {
 				t.Fatalf("fed = %v, want %v", r.screenFed(), tc.fed)
 			}
 		})
+	}
+}
+
+func TestCoverageOfAnotherVersionDoesNotFeed(t *testing.T) {
+	r := newWDRig(t)
+	r.withPattern("2.1.284", wdParkedYAML)
+	r.withPattern("2.1.284", blPermissionYAML)
+	p := r.seat("a", "claude", "2.1.283", 11*time.Minute, 0)
+	p.screen = "> \n"
+	r.w.Once()
+	if r.screenFed() {
+		t.Fatal("fed by patterns that cover another version")
 	}
 }
 

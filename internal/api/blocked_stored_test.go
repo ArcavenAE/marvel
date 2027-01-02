@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
@@ -24,8 +25,14 @@ func TestASessionSaveDoesNotWriteTheBlockedRecord(t *testing.T) {
 	if err := s.UpdateSession("ws/a", func(sess *Session) error { sess.State = SessionRunning; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := s.GetSession("ws/a"); err != nil || got.Blocked == nil {
-		t.Fatalf("control: the record must stand in memory, got %+v, %v", got.Blocked, err)
+	got, err := s.GetSession("ws/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// What is served still carries it: only the stored form leaves it out.
+	served, err := json.Marshal(got)
+	if err != nil || !bytes.Contains(served, []byte("callid-marker")) {
+		t.Fatalf("control: the served session must show the record, got %s, %v", served, err)
 	}
 	if err := s.CloseBolt(); err != nil {
 		t.Fatal(err)

@@ -1,6 +1,7 @@
 package blocked
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -30,17 +31,35 @@ func TestADeleteDuringTheAnnouncementEndsUnblocked(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	t.Cleanup(func() { beforeAnnounce = func() {} })
-	Apply(store, ring, s.Key(), dialog("trust", "p", time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)))
-	if err := <-done; err != nil {
-		t.Fatal(err)
+	applied := make(chan struct{})
+	go func() {
+		Apply(store, ring, s.Key(), dialog("trust", "p", time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)))
+		close(applied)
+	}()
+	limit := time.After(10 * time.Second)
+	select {
+	case <-applied:
+	case <-limit:
+		t.Fatal("Apply did not return: the removal and the announcement block each other")
 	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-limit:
+		t.Fatal("the delete did not return")
+	}
+	// A seat that is gone is announced by nothing.
+	beforeAnnounce = func() {}
+	Apply(store, ring, s.Key(), dialog("trust", "p", time.Date(2026, 12, 1, 13, 0, 0, 0, time.UTC)))
 	var kinds []events.Kind
 	for _, e := range ring.Snapshot(events.Filter{}, 0) {
 		if e.Kind == events.KindSessionBlocked || e.Kind == events.KindSessionUnblocked {
 			kinds = append(kinds, e.Kind)
 		}
 	}
-	if n := len(kinds); n == 0 || kinds[n-1] != events.KindSessionUnblocked {
-		t.Fatalf("events = %v, want the last one to be session.unblocked", kinds)
+	if !slices.Equal(kinds, []events.Kind{events.KindSessionBlocked, events.KindSessionUnblocked}) {
+		t.Fatalf("events = %v, want session.blocked and then session.unblocked", kinds)
 	}
 }

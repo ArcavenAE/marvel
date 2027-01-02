@@ -19,7 +19,7 @@ func TestALookWithNoVerdictIsNotFedAndKeepsTheCause(t *testing.T) {
 			p.command = "zsh"
 		},
 		"the block matches in part": func(_ *wdRig, p *wdPane) {
-			p.screen = "chat above\nDo you trust the files in this folder?\nFolder: /some/where\n"
+			p.screen = "chat above\nDo you trust the files in this folder?\nFolder: /some/where\n 1. Yes   3. Later\n"
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -60,6 +60,43 @@ func TestALoggedOutTranscriptIsNotALookAtTheScreen(t *testing.T) {
 	}
 	if c := r.causes(); len(c) != 1 || r.screenFed() {
 		t.Fatalf("causes = %+v, fed = %v, want the cause kept and the screen not fed", c, r.screenFed())
+	}
+	r.write("-proj", txSession, txReply)
+	r.panes["%a"].screen = "> \n"
+	r.quiet()
+	r.w.Once()
+	if c := r.causes(); len(c) != 0 || !r.screenFed() {
+		t.Fatalf("causes = %+v, fed = %v, want the next definite look to clear the cause", c, r.screenFed())
+	}
+}
+
+func TestAPassThatIsNotDueLeavesTheScreenFed(t *testing.T) {
+	r := fullRig(t)
+	p := r.seat("a", "claude", "2.1.283", 11*time.Minute, 0)
+	p.screen = "> \n"
+	r.w.Once()
+	p.capErr = errors.New("no capture")
+	r.w.Once()
+	if p.caps != 1 || !r.screenFed() {
+		t.Fatalf("captures = %d, fed = %v, want one capture and the screen still fed", p.caps, r.screenFed())
+	}
+}
+
+func TestAGoodSecondLookIsFed(t *testing.T) {
+	d := newDevchanWire(t)
+	d.withPattern("2.1.345", wdParkedYAML)
+	d.withPattern("2.1.345", blPermissionYAML)
+	prompt := devchanPrompt(t)
+	d.seat("a", "claude", "2.1.345", 11*time.Minute, 0)
+	d.w.capture = func(string) (string, error) {
+		if len(*d.sent) > 0 {
+			return "> \n", nil
+		}
+		return prompt, nil
+	}
+	d.w.Once()
+	if len(*d.sent) != 1 || len(d.causes()) != 0 || !d.screenFed() {
+		t.Fatalf("sent = %v, causes = %+v, fed = %v, want one answer, no cause, fed", *d.sent, d.causes(), d.screenFed())
 	}
 }
 
