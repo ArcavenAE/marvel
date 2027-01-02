@@ -507,6 +507,10 @@ func TestAStampedPaneRecordedByAnotherRowHoldsTheRow(t *testing.T) {
 	if strings.Contains(all, "kill-pane") {
 		t.Errorf("the report %q offers to kill the pane of %s", all, other)
 	}
+	// No unrecorded pane is held here, so reap has nothing of the hold to kill.
+	if strings.Contains(all, "marvel reap") {
+		t.Errorf("the report %q warns of reap with no unrecorded pane held", all)
+	}
 	got, err := h.store.GetSession(other)
 	if err != nil || got.PaneID != pane {
 		t.Errorf("the recording row lost its pane: %+v %v", got.PaneID, err)
@@ -1219,7 +1223,7 @@ func TestThisLaunchsRecordedPaneOffersNoKill(t *testing.T) {
 	h.tmux("set-option", "-p", "-t", other, paneLaunchOption, "an-earlier-launch")
 	recorder := h.row("worker-1", ours)
 	h.restart((*Manager).AdoptOrReclaim)
-	h.reports(key, []string{ours, recorder, "marvel delete session " + key}, []string{"kill-pane"})
+	h.reports(key, []string{ours, recorder, "marvel delete session " + key, reapWarning}, []string{"kill-pane"})
 	if !h.alive(ours) || !h.alive(other) {
 		t.Errorf("a pane was killed: %s alive %v, %s alive %v", ours, h.alive(ours), other, h.alive(other))
 	}

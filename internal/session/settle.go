@@ -93,9 +93,10 @@ func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, re
 			m.takeOver(actor, row, marked[0], recordedByPane, held)
 		case len(marked) == 1 && recordedByPane[marked[0]] != "",
 			len(ours) == 1 && recordedByPane[ours[0]] != "":
+			note := ""
 			for _, pane := range marked {
 				if recordedByPane[pane] == "" {
-					held[pane] = true
+					held[pane], note = true, reapNote
 				}
 			}
 			owned := marked[0]
@@ -104,8 +105,8 @@ func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, re
 			}
 			m.reportHeld(actor, row, fmt.Sprintf(
 				"pane %s matches its key or its launch's window name and session %s records it. "+
-					"To free it, look at the pane first, then run `marvel delete session %s`",
-				owned, recordedByPane[owned], key))
+					"To free it, look at the pane first, then run `marvel delete session %s`%s",
+				owned, recordedByPane[owned], key, note))
 		case len(marked) > 0 || len(unmarked) > 0:
 			candidates, why := marked, "match its key or its launch's window name"
 			switch {
@@ -152,8 +153,7 @@ func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, re
 					free, strings.Join(kill, ", "))
 			}
 			if unrecorded {
-				free += ". `marvel reap` does not preserve this hold; it can kill unrecorded panes " +
-					"carrying the created marker"
+				free += reapNote
 			}
 			m.reportHeld(actor, row, said+". "+free)
 		default:
@@ -166,6 +166,10 @@ func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, re
 	}
 	return held
 }
+
+// reapNote follows a report that leaves an unrecorded pane held.
+const reapNote = ". `marvel reap` does not preserve this hold; it can kill unrecorded panes " +
+	"carrying the created marker"
 
 // paneMarker is a driver that can mark a pane by its id; *tmux.Driver is one.
 type paneMarker interface {
