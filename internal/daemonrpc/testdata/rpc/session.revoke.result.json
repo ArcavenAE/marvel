@@ -2,5 +2,7 @@
   "session_key": "session_key",
   "team": "team",
   "issued_at": "2001-02-03T04:05:06Z",
-  "generation": 1
+  "generation": 1,
+  "state": "state",
+  "no_replace": "no_replace"
 }

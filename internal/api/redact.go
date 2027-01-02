@@ -270,6 +270,7 @@ func redactValue(v reflect.Value) reflect.Value {
 			// A token's hash, current, written or revoked, is the daemon's
 			// own: the record keeps it and the wire does not carry it.
 			x.HeartbeatTokenHash, x.TokenFileHash, x.HeartbeatRevoked = "", "", nil
+			x.HeartbeatUnheld = false
 		}
 		return out
 	}

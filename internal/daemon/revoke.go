@@ -36,7 +36,12 @@ func (d *Daemon) handleSessionRevoke(params json.RawMessage, c caller) daemonrpc
 		Workspace: sess.Workspace, Team: sess.Team, Role: sess.Role, Session: sess.Key(), Message: msg,
 	})
 	log.Printf("session %s: %s", sess.Key(), msg)
+	state := string(sess.State)
+	if sess.Ending {
+		state = "ending"
+	}
 	return respond(daemonrpc.SessionRevokeResult{
+		State: state, NoReplace: d.teamCtrl.ReplaceRefusal(sess),
 		SessionKey: sess.Key(), Team: sess.Workspace + "/" + sess.Team,
 		IssuedAt: sess.HeartbeatIssuedAt, Generation: sess.HeartbeatGeneration,
 	})
@@ -69,7 +74,7 @@ func (d *Daemon) noteUseAfterEnd(sessionKey, token string) {
 		return
 	}
 	d.emitHeartbeatAuth(events.KindHeartbeatAfterEnd, sessionKey,
-		"a token was used after its session ended; the report was accepted")
+		"a token was used after its session ended or while it was ending; the report was accepted")
 }
 
 // heartbeatBlock is what describe session says about a session's token.

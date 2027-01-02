@@ -188,6 +188,13 @@ func (d *Daemon) recordAccountLimits(req api.AccountLimitsRequest, now time.Time
 		return daemonrpc.Response{Error: fmt.Sprintf("account.limits: %v", err), Code: refusalCode(err)}
 	}
 	d.clearRefusal(sess.Key())
+	var observed time.Time
+	if !req.ObservedAt.IsZero() {
+		if observed, err = observationTime(req.ObservedAt, now); err != nil {
+			return daemonrpc.Response{Error: fmt.Sprintf("account.limits: %v", err)}
+		}
+	}
+	// Only a report that is taken counts as a use of the token.
 	d.noteUseAfterEnd(sess.Key(), req.SessionToken)
 	key := api.AccountKeyOf(sess)
 	var stored bool
@@ -196,10 +203,6 @@ func (d *Daemon) recordAccountLimits(req api.AccountLimitsRequest, now time.Time
 		// stamped reading (a null-field figure posted after a fresh full window).
 		stored = d.accounts.RecordUnstamped(key, req.Windows, sess.Key(), now)
 	} else {
-		observed, err := observationTime(req.ObservedAt, now)
-		if err != nil {
-			return daemonrpc.Response{Error: fmt.Sprintf("account.limits: %v", err)}
-		}
 		stored = d.accounts.RecordObserved(key, req.Windows, sess.Key(), observed, now)
 	}
 	if stored {
@@ -207,7 +210,7 @@ func (d *Daemon) recordAccountLimits(req api.AccountLimitsRequest, now time.Time
 		// A reading with no observation time is stamped with the daemon's clock.
 		at := now
 		if !req.ObservedAt.IsZero() {
-			at, _ = observationTime(req.ObservedAt, now)
+			at = observed
 		}
 		d.accountSeries.SetCluster(d.cluster)
 		d.accountSeries.Append(key, req.Windows, sess.Key(), at)

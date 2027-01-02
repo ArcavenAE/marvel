@@ -22,9 +22,19 @@ func revokable(t *testing.T, s *Store, token string) string {
 	return sess.Key()
 }
 
+// seenAt is the record a revoke reads before it applies.
+func seenAt(t *testing.T, s *Store, key string) Session {
+	t.Helper()
+	sess, err := s.GetSession(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sess
+}
+
 func revoke(t *testing.T, s *Store, key, next string) Session {
 	t.Helper()
-	got, err := s.RevokeHeartbeatToken(key, HashHeartbeatToken(next), "operator")
+	got, err := s.RevokeHeartbeatToken(seenAt(t, s, key), HashHeartbeatToken(next), "operator")
 	if err != nil {
 		t.Fatalf("revoke %s: %v", key, err)
 	}
@@ -123,7 +133,7 @@ func TestRevokeNeverLeavesARecordUnbound(t *testing.T) {
 	if _, err := s.UpdateSessionHeartbeat(NewHeartbeatRequestWithToken(sess.Key(), "", 10, "")); err == nil {
 		t.Errorf("a beat with no token was admitted after a revoke")
 	}
-	if _, err := s.RevokeHeartbeatToken(sess.Key(), "", "operator"); err == nil {
+	if _, err := s.RevokeHeartbeatToken(*sess, "", "operator"); err == nil {
 		t.Errorf("a revoke with an empty hash was accepted")
 	}
 }
@@ -160,7 +170,7 @@ func TestARepeatedRevokeSavesOneThatWasNotSaved(t *testing.T) {
 	}
 	key := revokable(t, s, "real")
 	s.FailWritesForTest(func() error { return errors.New("disk full") })
-	_, err := s.RevokeHeartbeatToken(key, HashHeartbeatToken("unheld-1"), "operator")
+	_, err := s.RevokeHeartbeatToken(seenAt(t, s, key), HashHeartbeatToken("unheld-1"), "operator")
 	if err == nil || !strings.Contains(err.Error(), "run the revoke again") {
 		t.Errorf("unsaved revoke = %v, want it to say to run the revoke again", err)
 	}

@@ -3,10 +3,13 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/daemonrpc"
 )
 
@@ -24,6 +27,8 @@ From then on every daemon call the seat makes with that token is refused: its
 heartbeats, bus beats and account calls, broker.token, run-sandboxed and
 handoff put. The session keeps running and no new token reaches it. Replace it
 with marvel shift --no-handoff, since the seat can no longer send a handoff.
+The broker tokens the seat already holds last until their own end, so replace
+the seat promptly.
 
 A role with a heartbeat healthcheck sees those beats stop, and its restart
 policy acts on the seat.`,
@@ -51,11 +56,70 @@ policy acts on the seat.`,
 	return cmd
 }
 
-// revokeNotice is what `marvel session revoke` prints after a revoke.
+// revokeNotice is what `marvel session revoke` prints after a revoke. It says
+// only what holds for the record the daemon answered with.
 func revokeNotice(r daemonrpc.SessionRevokeResult) string {
-	return fmt.Sprintf(`revoked the heartbeat token of session/%s at %s; the session keeps running%s
-every daemon call the seat makes with that token is now refused, handoff put included
-to replace the seat: marvel shift %s --session %s --no-handoff
-a role with a heartbeat healthcheck now misses this seat's beats, and its restart policy acts on it
-`, r.SessionKey, r.IssuedAt.UTC().Format(time.RFC3339), actedOn(), r.Team, r.SessionKey)
+	var b strings.Builder
+	state := "the session keeps running"
+	if r.State != "running" {
+		state = "the session is " + r.State
+	}
+	if r.State == "" {
+		state = "its state was not reported"
+	}
+	fmt.Fprintf(&b, "revoked the heartbeat token of session/%s at %s; %s%s\n",
+		r.SessionKey, r.IssuedAt.UTC().Format(time.RFC3339), state, actedOn())
+	b.WriteString("every daemon call the seat makes with that token is now refused, handoff put included\n")
+	b.WriteString("broker tokens the seat already holds last until their own end")
+	if r.NoReplace == "" {
+		b.WriteString(", so replace the seat promptly\n")
+		fmt.Fprintf(&b, "to replace the seat: marvel shift %s --session %s --no-handoff%s\n",
+			shellArg(r.Team), shellArg(r.SessionKey), targetFlags())
+	} else {
+		fmt.Fprintf(&b, "\nno shift replaces this seat now: %s\n", r.NoReplace)
+	}
+	switch api.SessionState(r.State) {
+	case api.SessionFailed, api.SessionCrashed, api.SessionSucceeded, "ending":
+	default:
+		b.WriteString("a role with a heartbeat healthcheck now misses this seat's beats, and its restart policy acts on it\n")
+	}
+	return b.String()
+}
+
+// targetFlags is what a printed command needs to reach the daemon this one
+// reached, as the same caller.
+func targetFlags() string {
+	flag, value := "", ""
+	switch {
+	case socketPath != "":
+		flag, value = "--socket", socketPath
+	case clusterName != "":
+		flag, value = "--cluster", clusterName
+	default:
+		if addr, _, rung, err := resolveDaemonRung(); err == nil {
+			if rung == rungEnv {
+				flag, value = "--socket", addr
+			} else if name := clientClusterName(rung); name != "" {
+				flag, value = "--cluster", name
+			}
+		}
+	}
+	out := ""
+	if flag != "" {
+		out = " " + flag + " " + shellArg(value)
+	}
+	if identityPath != "" {
+		out += " --identity " + shellArg(identityPath)
+	}
+	return out
+}
+
+var plainShellArg = regexp.MustCompile(`^[A-Za-z0-9_./:@-]+$`)
+
+// shellArg is s as one shell word.
+func shellArg(s string) string {
+	if plainShellArg.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

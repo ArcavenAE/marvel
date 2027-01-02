@@ -635,9 +635,9 @@ type Session struct {
 	// HeartbeatTokenHash is what persists.
 	HeartbeatToken string `json:"-" toml:"-"`
 	// HeartbeatTokenHash is the SHA-256 of HeartbeatToken, hex-encoded.
-	// It persists and it travels on the wire, which is safe: a 256-bit
-	// random token is not recoverable from its digest, and verification
-	// only ever needs to recompute it.
+	// It persists with the record and is cleared from what the daemon sends.
+	// A 256-bit random token is not recoverable from its digest, and
+	// verification only ever needs to recompute it.
 	//
 	// Persisting the hash is what lets an adopted session keep beating
 	// across a daemon restart. The agent still holds the plaintext in its

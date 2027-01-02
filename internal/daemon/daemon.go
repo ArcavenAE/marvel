@@ -2469,7 +2469,7 @@ func (d *Daemon) noteHeartbeatRefusal(err error, sessionKey, sessionToken string
 	// the producer nor an orphan sighting.
 	if errors.Is(err, api.ErrHeartbeatRevoked) {
 		d.emitHeartbeatAuth(events.KindHeartbeatRevoked, sessionKey,
-			"refused: this token was revoked. Replace the seat with 'marvel shift'")
+			"refused: this token was revoked. Replace the seat with 'marvel shift --no-handoff'")
 		return
 	}
 	// The other two faults have opposite remedies, so they get different

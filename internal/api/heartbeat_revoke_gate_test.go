@@ -12,6 +12,7 @@ func TestAnOlderRevokedTokenIsStillNamedRevoked(t *testing.T) {
 	s := NewStore()
 	key := revokable(t, s, "first")
 	revoke(t, s, key, "second")
+	held(t, s, key, "second")
 	revoke(t, s, key, "third")
 
 	for _, token := range []string{"first", "second"} {

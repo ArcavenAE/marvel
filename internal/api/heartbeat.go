@@ -304,13 +304,20 @@ var (
 
 // ErrRevokeNotSaved is a revoke that holds in this daemon and is not in the
 // durable record, so a restart would accept the old token again.
-var ErrRevokeNotSaved = errors.New("the token is revoked in this daemon but the record was not saved, so a restart would accept it again")
+var ErrRevokeNotSaved = errors.New("the token is revoked in this daemon but the record was not saved, so a restart would accept it again; run the revoke again")
+
+// ErrSessionReplaced is a revoke that found another launch under the key it
+// read. Nothing is changed.
+var ErrSessionReplaced = errors.New("nothing was changed: the session was replaced, so look again before revoking")
 
 // RevokeHeartbeatToken replaces a session's token hash with newHash and keeps
-// the old one as revoked, newest first, at most MaxRevokedTokens of them. The
+// the old one as revoked, newest first, at most MaxRevokedTokens of them. A
+// hash an earlier revoke put there is not kept, since nothing was given its
+// token. It applies to the launch in seen, by launch id and creation time. The
 // plaintext the daemon held is dropped. An empty newHash is refused, because a
 // record with no hash admits any caller.
-func (s *Store) RevokeHeartbeatToken(key, newHash, by string) (Session, error) {
+func (s *Store) RevokeHeartbeatToken(seen Session, newHash, by string) (Session, error) {
+	key := seen.Key()
 	if newHash == "" {
 		return Session{}, fmt.Errorf("session %s: a revoke needs a new token hash", key)
 	}
@@ -320,12 +327,15 @@ func (s *Store) RevokeHeartbeatToken(key, newHash, by string) (Session, error) {
 	if !ok {
 		return Session{}, fmt.Errorf("session %s: %w", key, ErrNotFound)
 	}
+	if sess.LaunchID != seen.LaunchID || !sess.CreatedAt.Equal(seen.CreatedAt) {
+		return Session{}, fmt.Errorf("session %s: %w", key, ErrSessionReplaced)
+	}
 	now := time.Now().UTC()
-	if sess.HeartbeatTokenHash != "" {
+	if sess.HeartbeatTokenHash != "" && !sess.HeartbeatUnheld {
 		revoked := append([]RevokedToken{{Hash: sess.HeartbeatTokenHash, RevokedAt: now, By: by}}, sess.HeartbeatRevoked...)
 		sess.HeartbeatRevoked = revoked[:min(len(revoked), MaxRevokedTokens)]
 	}
-	sess.HeartbeatToken, sess.HeartbeatTokenHash = "", newHash
+	sess.HeartbeatToken, sess.HeartbeatTokenHash, sess.HeartbeatUnheld = "", newHash, true
 	sess.HeartbeatIssuedAt, sess.HeartbeatGeneration = now, sess.Generation
 	if err := s.persistPut(bucketSessions, sess.Key(), sess); err != nil {
 		return Session{}, fmt.Errorf("session %s: %w: %w", key, ErrRevokeNotSaved, err)

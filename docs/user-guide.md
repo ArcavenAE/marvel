@@ -1070,9 +1070,18 @@ dev/squad --session dev/squad-worker-g1-0 --no-handoff`: the seat can no longer
 send a handoff. A role with a heartbeat healthcheck stops seeing beats from the
 revoked seat, and its restart policy acts on it.
 
+Broker tokens the seat already holds last until their own end, so replace the
+seat promptly. The command prints the `shift` line, aimed at the daemon it
+reached, only when a shift would replace the seat; otherwise it says why not.
+
+Up to eight revoked tokens are kept per session, and those are the ones named
+`revoked`. A repeat revoke adds none, because nothing was given the token the
+first one put in place. If a revoke reports that the record was not saved, run
+it again: until it succeeds, a daemon restart would accept the old token.
+
 Only an admin key or the local socket may revoke. `marvel describe session`
-shows when the token was issued and how many were revoked; it shows no token
-and no hash, and `get sessions` does not either.
+shows when the token was issued and how many revoked tokens are kept (up to
+eight); it shows no token and no hash, and `get sessions` does not either.
 
 Each refusal has its own event kind and wire code:
 
@@ -1083,8 +1092,11 @@ Each refusal has its own event kind and wire code:
 | one the record does not know | `heartbeat.stale` | `stale` |
 
 A filter on `heartbeat.refused` no longer sees stale tokens; add
-`heartbeat.stale`. A token used after its session ended is still accepted and
-recorded as `heartbeat.after-end`.
+`heartbeat.stale`. The revoke itself is recorded as `heartbeat.revoked.issued`.
+
+A token used after its session ended, or while it was ending, is still accepted.
+It is recorded as `heartbeat.after-end` on the three report calls only:
+heartbeats, bus beats and account readings.
 
 ## Events
 
