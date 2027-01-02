@@ -208,10 +208,20 @@ class Refuses(Case):
                              "0002")
 
     def test_token_attributes_on_a_record_not_marked_api_request(self):
-        unmarked = api()
-        unmarked["attributes"] = [a for a in unmarked["attributes"] if a["key"] != "event.name"]
-        del unmarked["body"]
-        self.refused({"0001": post(api()), "0002": post(unmarked)}, "0002")
+        # both marks name one other event, so only the token guard can refuse it
+        other = api()
+        other["body"] = {"stringValue": "claude_code.user_prompt"}
+        for a in other["attributes"]:
+            if a["key"] == "event.name":
+                a["value"] = {"stringValue": "user_prompt"}
+        self.refused({"0001": post(api()), "0002": post(other)}, "0002",
+                     "token counts and no api_request mark")
+
+    def test_a_bare_nan_or_infinity_in_an_ignored_field(self):
+        for bare in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(bare=bare):
+                odd = post(api()).replace('"timeUnixNano"', '"ignored": %s, "timeUnixNano"' % bare)
+                self.refused({"0001": post(api()), "0002": odd}, "0002", "not JSON")
 
     def test_two_marks_that_disagree(self):
         for name, body in (("user_prompt", "claude_code.api_request"), ("api_request", "claude_code.user_prompt")):
