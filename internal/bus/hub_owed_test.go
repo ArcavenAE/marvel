@@ -86,14 +86,14 @@ func throughGiven(t *testing.T, opts ...func(*Supervisor)) (*hubRig, func(ssh.Si
 
 // givenBesideAWorkingLink is a daemon whose link is up through the configured
 // address, with ::1 then written into the list.
-func givenBesideAWorkingLink(t *testing.T, serve bool) (*hubRig, *forwarder, func(ssh.Signer), *Supervisor, *events.Ring) {
+func givenBesideAWorkingLink(t *testing.T, serve bool) (*hubRig, func(ssh.Signer), *Supervisor, *events.Ring) {
 	t.Helper()
 	r := newHubRig(t)
 	var swapKey func(ssh.Signer)
 	if serve {
 		swapKey = r.serveChangingHostKey(t)
 	}
-	f := r.forward(t)
+	r.forward(t)
 	s, m, ring := r.daemon(t, loopbackListen(t), r.approved, func(s *Supervisor) {
 		s.hubLookup = noAddresses
 	})
@@ -103,7 +103,7 @@ func givenBesideAWorkingLink(t *testing.T, serve bool) (*hubRig, *forwarder, fun
 	if _, err := m.Render(); err != nil {
 		t.Fatal(err)
 	}
-	return r, f, swapKey, s, ring
+	return r, swapKey, s, ring
 }
 
 // An address saved as given is not given to a new broker when it is too old or
@@ -171,7 +171,7 @@ func TestAnotherKeyTakesTheAddressOffWithTheLinkUpThroughIt(t *testing.T) {
 // The given addresses are probed in a round with the link up, also when the
 // link does not run through them and no name resolves to them.
 func TestAnotherKeyTakesOffAnAddressTheLinkDoesNotRunThrough(t *testing.T) {
-	r, _, swapKey, s, ring := givenBesideAWorkingLink(t, true)
+	r, swapKey, s, ring := givenBesideAWorkingLink(t, true)
 	swapKey(newSigner(t))
 	roundNow(s)
 	waitFor(t, 15*time.Second, "the address to leave the conf", func() bool { return !strings.Contains(r.conf(t), r.newAddr()) })
@@ -244,24 +244,31 @@ func TestARemovalIsMadeWhenTheAddressFileCannotBeWritten(t *testing.T) {
 	}
 }
 
-// An address that only got too old is left in the broker's list while the link
-// is up, and goes in a round with the link down.
-func TestAnOldGivenAddressWaitsForTheLinkToGoDown(t *testing.T) {
-	r, f, _, s, ring := givenBesideAWorkingLink(t, false)
+// An address that only got too old leaves the list in a round with the link up,
+// and the broker is asked to take that in the same round.
+func TestAnOldGivenAddressLeavesTheListAtOnce(t *testing.T) {
+	r, _, s, ring := givenBesideAWorkingLink(t, false)
 	before := len(messages(ring, events.KindBusReloaded))
 	s.mgr.hubs.mu.Lock()
 	for i := range s.mgr.hubs.book.Addrs {
 		s.mgr.hubs.book.Addrs[i].LastProven = time.Now().Add(-31 * 24 * time.Hour)
 	}
 	s.mgr.hubs.mu.Unlock()
-	roundNow(s)
-	waitFor(t, 15*time.Second, "the old address to be forgotten", func() bool { return len(r.remembered(t).Addrs) == 0 })
-	time.Sleep(2 * time.Second)
-	if n := len(messages(ring, events.KindBusReloaded)) - before; n != 0 || !strings.Contains(r.conf(t), r.newAddr()) {
-		t.Errorf("%d reloads with the link up, conf:\n%s", n, r.conf(t))
+	roundDone(t, s)
+	if given := s.mgr.hubs.given(); len(given) != 0 {
+		t.Errorf("given = %q at 31 days, want none", given)
 	}
-	f.cut()
-	waitFor(t, loadedBrokerWait, "the old address to leave the conf", func() bool { return !strings.Contains(r.conf(t), r.newAddr()) })
+	if c := r.conf(t); strings.Contains(c, r.newAddr()) {
+		t.Errorf("a 31 day old address is still in the conf:\n%s", c)
+	}
+	waitFor(t, 15*time.Second, "the reload with the link up", func() bool { return len(messages(ring, events.KindBusReloaded)) > before })
+	time.Sleep(2 * time.Second)
+	if n := len(messages(ring, events.KindBusReloaded)) - before; n != 1 {
+		t.Errorf("%d reloads, want one", n)
+	}
+	if statusHolds(s, removalNotTaken)() {
+		t.Errorf("status still says %q after an answered reload", removalNotTaken)
+	}
 }
 
 // An address the person configured is reported and never taken off.
@@ -548,8 +555,8 @@ func TestAnotherKeyOnAnAddressAConfiguredURLStillLeadsTo(t *testing.T) {
 			waitFor(t, loadedBrokerWait, "the event to say a configured URL still leads there", func() bool {
 				return slices.ContainsFunc(messages(ring, events.KindBusHubAddressWrongKey), func(s string) bool { return strings.Contains(s, said) })
 			})
-			if lines := strings.Join(m.hubs.lines(), "\n"); !strings.Contains(lines, "marvel's own entry is off the list") {
-				t.Errorf("status lines do not say marvel's own entry is off:\n%s", lines)
+			if lines := strings.Join(m.hubs.lines(), "\n"); !strings.Contains(lines, wrongAtConfigured) {
+				t.Errorf("status lines do not say %q:\n%s", wrongAtConfigured, lines)
 			}
 			if got := m.hubs.given(); len(got) != 0 {
 				t.Errorf("given = %q, want marvel's own entry gone", got)
