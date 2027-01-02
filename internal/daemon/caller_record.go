@@ -74,9 +74,10 @@ func (d *Daemon) recordCaller(method string, c caller) (seen callerClass) {
 	return seen
 }
 
-// classifyCaller classes a caller and gives the record's fields for it. A local chain is matched from the caller
-// upward and stops at the first answer, so a fault above a pane or the daemon
-// does not matter, and one below it leaves the caller unknown.
+// classifyCaller classes a caller and gives the record's fields for it. A local
+// chain is matched from the caller upward and stops at the first answer, so a
+// fault above a pane or the daemon does not matter, and one below it leaves the
+// caller unknown.
 func (d *Daemon) classifyCaller(c caller) (callerClass, string) {
 	if !c.local {
 		return callerClass{class: classTunnel}, "class=" + classTunnel + " key=" + safeValue(c.fingerprint)
