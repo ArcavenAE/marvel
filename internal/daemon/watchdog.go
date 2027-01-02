@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
@@ -41,8 +42,8 @@ const rollupSeats = 3
 
 // watchdog classifies a quiet pane as logged-out and surfaces it. It never
 // sends a key itself, injects text, restarts a session, or changes State or
-// HealthState: its store writes are Session.HarnessState and the screen's part
-// of Session.Blocked (test 10 pins it).
+// HealthState: its store writes are Session.HarnessState and the screen's and
+// the session record's parts of Session.Blocked (test 10 pins it).
 // The one key that follows from it is the answer to the development-channels
 // consent prompt of the director channel, sent by internal/devchan through the
 // inventoried sender in devchan.go.
@@ -101,6 +102,13 @@ type watchdog struct {
 	// tx holds, per session key, where the transcript reader left off.
 	tx map[string]*transcriptTail
 
+	// recordRead is the session-record follower's reader, apart from the login
+	// reader's so that each one's reads can be counted.
+	recordRead func(path string, from int64) ([]byte, error)
+
+	// rec holds, per session key, the session-record follower's place.
+	rec map[string]*recordFollow
+
 	// uncovered holds, per "<harness>/<version>", how many examined sessions
 	// were on that uncovered version at the last pass. A key is present while
 	// the set is non-empty and gone when it empties, so a count change alone is
@@ -134,6 +142,7 @@ func newWatchdog(store *api.Store, ring *events.Ring, sets []panestate.Pattern, 
 		lastCapture: map[string]time.Time{}, rolled: map[string]string{}, failed: map[string]bool{},
 		uncovered: map[string]int{},
 		tailRead:  readTranscriptTail, tx: map[string]*transcriptTail{},
+		recordRead: readTranscriptTail, rec: map[string]*recordFollow{},
 	}
 }
 
@@ -291,11 +300,16 @@ func (w *watchdog) Once() {
 		seen[key] = true
 		screen := blocked.Reading{Source: api.BlockedFromScreen}
 		w.visit(now, s, &screen)
-		w.applyScreen(s, screen)
+		w.applyReadings(s, screen, w.record(now, s))
 	}
 	for k := range w.lastCapture {
 		if !seen[k] {
 			delete(w.lastCapture, k)
+		}
+	}
+	for k := range w.rec {
+		if !seen[k] {
+			delete(w.rec, k)
 		}
 	}
 	if w.answer != nil {
@@ -305,9 +319,10 @@ func (w *watchdog) Once() {
 	w.rollup(now)
 }
 
-// applyScreen records what the pass read of the visited seat for the blocked
-// record.
-func (w *watchdog) applyScreen(visited api.Session, screen blocked.Reading) {
+// applyReadings records what the pass read of the visited seat for the blocked
+// record, both sources at once, so that a pass that finds both announces one
+// block.
+func (w *watchdog) applyReadings(visited api.Session, screen, record blocked.Reading) {
 	key := visited.Key()
 	s, err := w.store.GetSession(key)
 	if err != nil || !s.CreatedAt.Equal(visited.CreatedAt) {
@@ -316,7 +331,7 @@ func (w *watchdog) applyScreen(visited api.Session, screen blocked.Reading) {
 	if screen.Op == blocked.Keep && endsScreenCause(s.HarnessState) {
 		screen.Op = blocked.Clear
 	}
-	blocked.Apply(w.store, w.ring, key, screen)
+	blocked.Apply(w.store, w.ring, key, screen, record)
 }
 
 // endsScreenCause reports whether the mark says the screen's dialog is gone. A
@@ -366,6 +381,9 @@ func (w *watchdog) visit(now time.Time, s api.Session, screen *blocked.Reading) 
 		w.clear(s, "session ended")
 		delete(w.lastCapture, key)
 		delete(w.tx, key)
+		// An ended seat has no screen to read, so it reads not measurable.
+		fed := false
+		screen.Fed = &fed
 		return
 	}
 	// The transcript source reads before the quiet gate and before the did-work
@@ -749,10 +767,29 @@ func configuredQuietWindow() time.Duration {
 // bytes and nothing older matters.
 const transcriptTailCap = 1 << 20
 
+// openRecordFile opens a seat's record for both of its readers. It follows no
+// link, does not wait on a pipe, and refuses anything but a regular file, as
+// checked on what was opened.
+func openRecordFile(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := f.Stat()
+	if err == nil && !fi.Mode().IsRegular() {
+		err = fmt.Errorf("%s is not a regular file", filepath.Base(path))
+	}
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 // readTranscriptTail returns the bytes of path from an offset to the end, at
 // most transcriptTailCap of them.
 func readTranscriptTail(path string, from int64) ([]byte, error) {
-	f, err := os.Open(path)
+	f, err := openRecordFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -894,7 +931,7 @@ func findTranscript(s api.Session, id string) (path, why string) {
 			continue
 		}
 		p := filepath.Join(projects, e.Name(), id+".jsonl")
-		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().IsRegular() {
 			found = append(found, p)
 		}
 	}

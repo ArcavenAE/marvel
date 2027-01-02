@@ -8,8 +8,9 @@ import (
 	"github.com/arcavenae/marvel/internal/api"
 )
 
-// blockedCell is the BLOCKED cell: the shown cause, "-" where a measurable seat
-// has none, and "n/m" where no source is measurable for the seat.
+// blockedCell is the BLOCKED cell: the shown cause, "-" where there is none and
+// the screen is fed, and "n/m" otherwise. Another source that found nothing says
+// nothing of a dialog.
 func blockedCell(s api.Session) string {
 	if s.Blocked == nil {
 		return "n/m"
@@ -20,7 +21,7 @@ func blockedCell(s api.Session) string {
 		return fmt.Sprintf("%s:%s +%d", shown.Kind, shown.Reason, len(s.Blocked.Causes)-1)
 	case ok:
 		return fmt.Sprintf("%s:%s", shown.Kind, shown.Reason)
-	case len(s.Blocked.Fed) > 0:
+	case slices.Contains(s.Blocked.Fed, api.BlockedFromScreen):
 		return "-"
 	}
 	return "n/m"
