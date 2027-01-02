@@ -96,8 +96,8 @@ type hubStore struct {
 
 // wrongHub is an address that showed another key.
 type wrongHub struct {
-	shown               string
-	removed, configured bool
+	shown      string
+	configured bool
 }
 
 // zoneRE bounds an IPv6 zone, which netip takes as any text at all.
@@ -572,7 +572,7 @@ func (h *hubStore) noteWrong(found hubProbe, off []string, names configuredNames
 	}
 	for _, host := range found.wrong {
 		was, known := h.wrong[host]
-		now := wrongHub{shown: found.shown[host], removed: was.removed || slices.Contains(off, host), configured: slices.Contains(names.leads, host)}
+		now := wrongHub{shown: found.shown[host], configured: slices.Contains(names.leads, host)}
 		if !now.configured && !names.whole {
 			now.configured = was.configured
 		}
@@ -587,15 +587,9 @@ func (h *hubStore) noteWrong(found hubProbe, off []string, names configuredNames
 	return warn
 }
 
-func (h *hubStore) wasRemoved(host string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.wrong[host].removed
-}
-
 // probeAndRecord is one round over hosts alone.
-func (s *Supervisor) probeAndRecord(hosts []string) []string {
-	return s.probeRound(hosts, s.resolveConfigured(), nil)
+func (s *Supervisor) probeAndRecord(hosts []string) {
+	s.probeRound(hosts, s.resolveConfigured(), nil)
 }
 
 // probeRound probes hosts, writes what it found, and warns of each that shows
@@ -620,7 +614,7 @@ func (s *Supervisor) probeRound(hosts []string, names configuredNames, keep []st
 			continue
 		}
 		configured := slices.Contains(names.leads, host)
-		did := "marvel never gave it to the broker, so a person has to look"
+		did := "it is not in the list marvel writes, so a person has to look"
 		switch {
 		case slices.Contains(off, host) && configured:
 			did = "marvel's own entry is off the list, and a configured URL still leads to an address that shows another key, so a person has to look"
@@ -632,8 +626,6 @@ func (s *Supervisor) probeRound(hosts []string, names configuredNames, keep []st
 			did = "forgotten"
 		case configured:
 			did = "it is configured by hand and stays, so a person has to look"
-		case s.mgr.hubs.wasRemoved(host):
-			did = "marvel has taken it off its list"
 		}
 		s.emit(events.KindBusHubAddressWrongKey, events.SeverityWarning, fmt.Sprintf("hub address %s showed host key %s, not the approved %s; %s", host, found.shown[host], approved, did))
 	}
