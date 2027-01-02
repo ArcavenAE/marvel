@@ -1058,9 +1058,10 @@ So the cluster holds no copy, and after every daemon stop or start, and after
 a reexec whose target could not carry it, the push comes from the hub's side.
 
 `credential put` prints how many bytes it sent, and `credential list` shows how
-many the daemon holds, so a cut value shows at once. Surrounding whitespace,
-such as a trailing newline, is trimmed and not counted. Whoever may list
-credentials sees the length of a stored secret.
+many the daemon holds. Compare them with the length you expect: a cut value is
+shorter. A wrong value of the right length does not show. Surrounding
+whitespace, such as a trailing newline, is trimmed and not counted. Whoever may
+list credentials sees the length of a stored secret.
 
 Check the cluster name before you push. While marvel#502 is open, an unknown
 `--cluster` name only warns and then acts on the local daemon, so a typo
