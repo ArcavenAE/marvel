@@ -4,7 +4,7 @@ Notable changes to marvel, by release tag.
 
 ## v0.1.0-rc.1
 
-Not released yet. The open bugs at this candidate, each with its verdict from
+The open bugs at this candidate, each with its verdict from
 [the ledger](docs/release/v0.1.0-triage.tsv). An undecided bug waits for a
 person, and the tag check fails while one remains.
 
