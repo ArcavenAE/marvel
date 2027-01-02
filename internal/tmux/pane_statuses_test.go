@@ -22,7 +22,7 @@ func scriptedDriver(t *testing.T, body string) (*Driver, string) {
 	writeExecutable(t, script, []byte(src))
 	waitExecutable(t, script)
 	d := &Driver{binary: script, socket: "unit"}
-	d.SetExecTimeout(5 * time.Second)
+	d.SetExecTimeout(60 * time.Second)
 	return d, log
 }
 

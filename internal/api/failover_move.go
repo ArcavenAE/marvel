@@ -2,20 +2,22 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
 )
 
 // The move record and the refusals of the relogin executor (FO6,
-// aae-orc-4kpzt): design sections 4 and 5.1. Nothing here moves a seat, and
-// nothing outside the tests writes a move record yet.
+// aae-orc-4kpzt): design sections 4 and 5.1. Nothing here moves a seat; the
+// executor in internal/daemon writes the records.
 
 // Move states. A state this build does not know blocks every policy over the
 // record's roles.
@@ -54,6 +56,22 @@ type FailoverMove struct {
 	Detail    string    `json:"detail,omitempty"`
 	ResetAt   time.Time `json:"reset_at,omitzero"`
 	StartedAt time.Time `json:"started_at"`
+	// Why is the reading that proposed the move. Step is the role in hand,
+	// ShiftedAt when its shift began, Moved the roles on the target, and
+	// Failing why a move whose requests are not yet dropped is ending.
+	Why       string    `json:"why,omitempty"`
+	Step      string    `json:"step,omitempty"`
+	ShiftedAt time.Time `json:"shifted_at,omitzero"`
+	Moved     []string  `json:"moved,omitempty"`
+	Failing   string    `json:"failing,omitempty"`
+	// AskedAt is when the role in hand was asked, and BlockedSince when
+	// another shift in the team was first seen in the way.
+	AskedAt      time.Time `json:"asked_at,omitzero"`
+	BlockedSince time.Time `json:"blocked_since,omitzero"`
+	// EndedAt is when the move stopped running.
+	EndedAt time.Time `json:"ended_at,omitzero"`
+	// ClearedAt is when a person ran clear after the move.
+	ClearedAt time.Time `json:"cleared_at,omitzero"`
 }
 
 // Key is the store key of the record.
@@ -188,8 +206,7 @@ func (s *Store) PutFailoverMove(m *FailoverMove) error {
 }
 
 func (s *Store) putMoveLocked(m *FailoverMove) error {
-	c := *m
-	c.Roles = slices.Clone(m.Roles)
+	c := cloneMove(m)
 	prev, replacing := s.failoverMoves[c.Key()]
 	switch {
 	case !replacing && c.Team == "" && len(c.Roles) > 0:
@@ -232,7 +249,7 @@ func (s *Store) BeginFailoverMove(p Failover, m *FailoverMove) error {
 		return fmt.Errorf("failover move %s: that start is already recorded", p.Key())
 	}
 	if err := s.refusalLocked(p, m.From, m.To); err != nil {
-		return err
+		return s.stoppedAdviceLocked(p, err)
 	}
 	stored := s.failovers[p.Key()]
 	c := *m
@@ -276,7 +293,52 @@ func (s *Store) ClearFailover(workspace, policy string) (removed *FailoverOverri
 	if was {
 		removed = had
 	}
+	if err == nil && (was || fault) {
+		if _, serr := s.stampClearedLocked(p); serr != nil {
+			err = fmt.Errorf("%w: %v", ErrClearNotRecorded, serr)
+		}
+	}
 	return removed, fault, err
+}
+
+// ErrClearNotRecorded is a clear that was done and whose mark on the move was
+// not written.
+var ErrClearNotRecorded = errors.New("the clear is done and was not recorded on the move; run clear again")
+
+// RecordFailoverClear marks the policy's newest move as cleared when it has
+// ended and carries no mark, and reports whether it did: what a clear that was
+// not recorded left behind.
+func (s *Store) RecordFailoverClear(workspace, policy string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stampClearedLocked(Failover{Workspace: workspace, Name: policy})
+}
+
+// stampClearedLocked marks the policy's newest move. A running move, or one in
+// a state this release does not know, is never marked.
+func (s *Store) stampClearedLocked(p Failover) (bool, error) {
+	var last *FailoverMove
+	for _, m := range s.failoverMoves {
+		if m.of(p) && (last == nil || m.StartedAt.After(last.StartedAt)) {
+			last = m
+		}
+	}
+	if last == nil || !last.ClearedAt.IsZero() || (last.State != FailoverMoveDone && last.State != FailoverMoveStopped) {
+		return false, nil
+	}
+	c := cloneMove(last)
+	c.ClearedAt = time.Now().UTC()
+	if err := s.putMoveLocked(&c); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func cloneMove(m *FailoverMove) FailoverMove {
+	c := *m
+	c.Roles = slices.Clone(m.Roles)
+	c.Moved = slices.Clone(m.Moved)
+	return c
 }
 
 // ListFailoverMoves returns snapshots of the stored move records, sorted by
@@ -286,9 +348,7 @@ func (s *Store) ListFailoverMoves() []FailoverMove {
 	defer s.mu.RUnlock()
 	out := make([]FailoverMove, 0, len(s.failoverMoves))
 	for _, m := range s.failoverMoves {
-		c := *m
-		c.Roles = slices.Clone(m.Roles)
-		out = append(out, c)
+		out = append(out, cloneMove(m))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key() < out[j].Key() })
 	return out
@@ -380,7 +440,40 @@ func switchRefusal(p Failover, from, to string) error {
 func (s *Store) FailoverMoveRefusal(p Failover, from, to string) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.refusalLocked(p, from, to)
+	return s.stoppedAdviceLocked(p, s.refusalLocked(p, from, to))
+}
+
+// stoppedAdviceLocked adds the way back to a refusal of a policy whose newest
+// move was stopped part way and whose override still stands: the moved roles
+// are on the target, and no narrower move can be proposed.
+func (s *Store) stoppedAdviceLocked(p Failover, err error) error {
+	if err == nil {
+		return nil
+	}
+	if _, ok := s.failoverOverrides[FailoverOverride{Workspace: p.Workspace, Policy: p.Name}.Key()]; !ok {
+		return err
+	}
+	var last *FailoverMove
+	for _, m := range s.failoverMoves {
+		if m.of(p) && (last == nil || m.StartedAt.After(last.StartedAt)) {
+			last = m
+		}
+	}
+	if last == nil || last.State != FailoverMoveStopped || len(last.Moved) == 0 {
+		return err
+	}
+	// A move that began off the primary left its waiting roles off it too, and
+	// clear takes that away from them.
+	back := last.Moved
+	if stored, ok := s.failovers[p.Key()]; ok && len(stored.Accounts) > 0 && last.From != stored.Accounts[0] {
+		back = last.Roles
+	}
+	shifts := make([]string, len(back))
+	for i, role := range back {
+		shifts[i] = fmt.Sprintf("marvel shift %s/%s --role %s", p.Workspace, last.Team, role)
+	}
+	return fmt.Errorf("%w; a move stopped after %s: wait until the team's shift or seat replacement has ended, run marvel failover clear %s, then these one at a time, each after the last has finished: %s; %s. That puts the policy's roles back on their first login, and marvel can propose the move again after the cooldown and, with the default limit of one move in a window, not before the recorded reset",
+		err, strings.Join(last.Moved, ", "), p.Key(), strings.Join(shifts, ", "), ManualShiftCost)
 }
 
 func (s *Store) refusalLocked(p Failover, from, to string) error {
@@ -448,6 +541,29 @@ func (s *Store) refusalLocked(p Failover, from, to string) error {
 	if o, ok := s.failoverOverrides[p.Key()]; ok {
 		override = o
 	}
+	// A role the standing override holds and this move does not cover would be
+	// listed as waiting, and taken to this move's from, which may be spent. A
+	// waiting role is judged against the scope handed in, a moved one against
+	// the stored scope, which an edit has to narrow to leave it behind.
+	if override != nil && override.Team == p.Team && len(stored.Accounts) > 0 {
+		for _, name := range append(slices.Clone(override.Roles), override.Pending...) {
+			scope := roles
+			if slices.Contains(override.Roles, name) {
+				// A stored policy that names no role covers the whole team.
+				if len(stored.Roles) == 0 {
+					continue
+				}
+				scope = stored.Roles
+			}
+			on := override.accountOf(name)
+			if on == "" {
+				on = stored.Accounts[0]
+			}
+			if on != from && !slices.Contains(scope, name) {
+				return refuse(fmt.Errorf("role %s is on %s outside this scope; run marvel failover clear %s first", name, on, p.Key()))
+			}
+		}
+	}
 	for _, name := range roles {
 		if len(stored.Roles) > 0 && !slices.Contains(stored.Roles, name) {
 			return refuse(fmt.Errorf("role %s is outside the stored policy's scope", name))
@@ -485,7 +601,7 @@ func (s *Store) refusalLocked(p Failover, from, to string) error {
 		// covers it. A move must change that.
 		now := r.Runtime.Env[failoverConfigHome]
 		if override != nil && override.covers(p.Workspace, p.Team, name) {
-			if a, ok := s.accounts[override.To]; ok && a.Env[failoverConfigHome] != "" {
+			if a, ok := s.accounts[override.accountOf(name)]; ok && a.Env[failoverConfigHome] != "" {
 				now = a.Env[failoverConfigHome]
 			}
 		}
@@ -510,8 +626,8 @@ func (s *Store) refusalLocked(p Failover, from, to string) error {
 	// another team or fewer roles than the move holds.
 	for _, name := range roles {
 		on := stored.Accounts[0]
-		if override != nil && override.covers(p.Workspace, p.Team, name) {
-			on = override.To
+		if override != nil && override.covers(p.Workspace, p.Team, name) && override.accountOf(name) != "" {
+			on = override.accountOf(name)
 		}
 		if from == on {
 			continue
@@ -567,3 +683,32 @@ func (s *Store) loadFailoverMoves(tx *bolt.Tx) error {
 		return nil
 	})
 }
+
+// Placed says which roles are on which account. A role whose shift has begun
+// is on neither for sure, so it is named apart.
+func (m *FailoverMove) Placed() string {
+	hand := ""
+	if !m.ShiftedAt.IsZero() {
+		hand = m.Step
+	}
+	var left []string
+	for _, name := range m.Roles {
+		if name != hand && !slices.Contains(m.Moved, name) {
+			left = append(left, name)
+		}
+	}
+	list := func(names []string) string {
+		if len(names) == 0 {
+			return "no role"
+		}
+		return strings.Join(names, ", ")
+	}
+	out := fmt.Sprintf("on %s: %s; on %s: %s", m.To, list(m.Moved), m.From, list(left))
+	if hand != "" {
+		out += "; being replaced onto " + m.To + ", not confirmed: " + hand
+	}
+	return out
+}
+
+// ManualShiftCost is what a way back by marvel shift does that a move does not.
+const ManualShiftCost = "a manual shift asks only the role's oldest live seat for its handoff and ends the others unasked, so save their work first"
