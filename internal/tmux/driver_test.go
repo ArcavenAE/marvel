@@ -641,18 +641,16 @@ func TestPaneStatusCarriesExitStatusForKeptWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new pane (kept): %v", err)
 	}
-	st := waitPaneStatus(t, d, kept, func(s PaneStatus) bool { return s.Dead })
+	lossy := tmuxLosesExitStatus(t)
+	st := waitExitStatus(t, d, kept, lossy, 3*time.Second)
 	if !st.Exists || !st.Dead || !st.Created {
 		t.Fatalf("kept pane status = %+v, want exists, dead, created", st)
 	}
-	switch {
-	case st.ExitStatus == "3":
-	case st.ExitStatus == "" && tmuxLosesExitStatus(t):
-		// The PaneStatus contract: below tmux 3.5 an empty status is
-		// UNKNOWN, lost for good in a share of runs, not late (marvel#424).
+	if err := keptExitStatusError(st, lossy); err != nil {
+		t.Fatal(err)
+	}
+	if st.ExitStatus == "" {
 		t.Logf("tmux below 3.5 lost the kept pane's exit status; empty reads as unknown")
-	default:
-		t.Fatalf("kept pane exit status = %q, want 3", st.ExitStatus)
 	}
 	if d.HasPane(kept) {
 		t.Fatalf("HasPane(%s) = true for a dead pane; liveness must read pane_dead", kept)
@@ -898,9 +896,20 @@ func TestParseTmuxVersion(t *testing.T) {
 	}
 }
 
-func waitPaneStatus(t *testing.T, d *Driver, paneID string, done func(PaneStatus) bool) PaneStatus {
+func waitPaneStatus(t *testing.T, d paneStatusReader, paneID string, done func(PaneStatus) bool) PaneStatus {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	return waitPaneStatusWithin(t, d, paneID, done, 3*time.Second)
+}
+
+// paneStatusReader is the one read the waits below need, so a test can script
+// what tmux answers.
+type paneStatusReader interface {
+	PaneStatus(paneID string) (PaneStatus, error)
+}
+
+func waitPaneStatusWithin(t *testing.T, d paneStatusReader, paneID string, done func(PaneStatus) bool, limit time.Duration) PaneStatus {
+	t.Helper()
+	deadline := time.Now().Add(limit)
 	for {
 		st, err := d.PaneStatus(paneID)
 		if err != nil {
@@ -910,6 +919,58 @@ func waitPaneStatus(t *testing.T, d *Driver, paneID string, done func(PaneStatus
 			return st
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// waitExitStatus waits for a kept pane's process to have ended.
+func waitExitStatus(t *testing.T, d paneStatusReader, paneID string, lossy bool, limit time.Duration) PaneStatus { //nolint:unparam // the fix reads lossy
+	t.Helper()
+	return waitPaneStatusWithin(t, d, paneID, func(s PaneStatus) bool { return s.Dead }, limit)
+}
+
+// keptExitStatusError is the verdict on the status of a kept pane that ran
+// `exit 3`. Below tmux 3.5 an empty status is UNKNOWN, lost for good in a
+// share of runs, not late (marvel#424).
+func keptExitStatusError(st PaneStatus, lossy bool) error {
+	if st.ExitStatus == "3" || (st.ExitStatus == "" && lossy) {
+		return nil
+	}
+	return fmt.Errorf("kept pane exit status = %q, want 3", st.ExitStatus)
+}
+
+// scriptedPane answers PaneStatus from a list, repeating the last entry.
+type scriptedPane struct {
+	answers []PaneStatus
+	reads   int
+}
+
+func (p *scriptedPane) PaneStatus(string) (PaneStatus, error) {
+	st := p.answers[min(p.reads, len(p.answers)-1)]
+	p.reads++
+	return st, nil
+}
+
+// tmux closes a pane's terminal and reaps its process on separate events, so
+// a pane can read dead before its exit status is there (marvel#1324).
+func TestWaitExitStatusReadsOnUntilALateStatusArrives(t *testing.T) {
+	d := &scriptedPane{answers: []PaneStatus{
+		{Exists: true, Dead: true},
+		{Exists: true, Dead: true, ExitStatus: "3"},
+	}}
+	st := waitExitStatus(t, d, "%1", false, 3*time.Second)
+	if err := keptExitStatusError(st, false); err != nil {
+		t.Fatalf("a status that arrives on the second read: %v", err)
+	}
+}
+
+func TestWaitExitStatusStillFailsAStatusThatNeverArrives(t *testing.T) {
+	d := &scriptedPane{answers: []PaneStatus{{Exists: true, Dead: true}}}
+	st := waitExitStatus(t, d, "%1", false, 200*time.Millisecond)
+	if d.reads < 2 {
+		t.Fatalf("read the pane %d time(s), want it read on until the limit", d.reads)
+	}
+	if err := keptExitStatusError(st, false); err == nil {
+		t.Fatalf("a status that never arrives passed: %+v", st)
 	}
 }
 
