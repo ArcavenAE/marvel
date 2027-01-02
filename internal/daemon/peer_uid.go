@@ -38,6 +38,7 @@ func localCallerFor(conn net.Conn) caller {
 	if uid, ok := peerUID(conn); ok {
 		c.peerUID, c.peerKnown = uid, true
 	}
+	c.peer = tracePeer(conn)
 	return c
 }
 

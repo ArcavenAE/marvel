@@ -342,6 +342,10 @@ type Session struct {
 	// applied, or does not apply to the seat. A launch sets it fresh, so a
 	// re-plan does not carry the previous launch's reason.
 	TCCDenyNote string `json:"tcc_deny_note,omitempty" toml:"tcc_deny_note,omitempty"`
+	// Bootstrap is what this launch's bootstrap reported. Nil when no adapter
+	// launched the session; a daemon start that adopts its pane then writes
+	// `unknown`.
+	Bootstrap *SessionBootstrap `json:"bootstrap,omitempty" toml:"-"`
 	// SecretNote is why a seat that declares a seat secret started without it:
 	// the cluster maps no such need, the daemon does not hold the value, or no
 	// pane read the hand-over in time. It names the need and the variable, never
@@ -369,15 +373,19 @@ type Session struct {
 	Host string `json:"-" toml:"-"`
 	// AskedCluster is the cluster whose address a one-cluster read used,
 	// empty when none chose it. Set by the client; not on the wire.
-	AskedCluster  string       `json:"-" toml:"-"`
-	Team          string       `toml:"team"`
-	Role          string       `toml:"role"`
-	Generation    int64        `toml:"-"`
-	Runtime       Runtime      `toml:"runtime"`
-	State         SessionState `toml:"-"`
-	PaneID        string       `toml:"-"`
-	PID           int          `toml:"-"`
-	LastHeartbeat time.Time    `toml:"-"`
+	AskedCluster string       `json:"-" toml:"-"`
+	Team         string       `toml:"team"`
+	Role         string       `toml:"role"`
+	Generation   int64        `toml:"-"`
+	Runtime      Runtime      `toml:"runtime"`
+	State        SessionState `toml:"-"`
+	PaneID       string       `toml:"-"`
+	PID          int          `toml:"-"`
+	// PanePIDStart is when the process at PID started, as the kernel says it
+	// (childproof.Identity.Start). Empty when it was not read. A pid alone can
+	// be used again, so a match needs both. Stored; an older binary drops it.
+	PanePIDStart  string    `json:"pane_pid_start,omitempty" toml:"-"`
+	LastHeartbeat time.Time `toml:"-"`
 	// HeartbeatArrivedAt is when the last beat came. No pause moves it, as one
 	// moves LastHeartbeat for the health checks. Zero means none is recorded.
 	HeartbeatArrivedAt time.Time `json:"heartbeat_arrived_at,omitzero" toml:"-"`
@@ -639,6 +647,11 @@ type Session struct {
 	// Empty means the record predates this field, which is the one case
 	// AuthenticateHeartbeat admits unbound. See its comment.
 	HeartbeatTokenHash string `toml:"-"`
+
+	// LaunchID names one launch of this session. A key is handed out again once
+	// its row is gone, so the pane a launch makes is matched by both. It is
+	// stored with the row, is shown with it, and is no secret.
+	LaunchID string `json:"launch_id,omitempty" toml:"-"`
 	// BusUser is the broker user the seat launched as: the team user, or the
 	// per-role user once the broker had accepted it. It is a name, never a
 	// secret. Restoring a missing bus password file looks the password up by

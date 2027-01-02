@@ -23,12 +23,11 @@ func TestPreflightStopWaitsUntilTheSeatCanBeFound(t *testing.T) {
 		{"the write fails", func(f *preFixture) { f.mgr.store.SessionPersistFault = full }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := passFixture(t, "exit 0", "5s")
+			f := passFixture(t, "exit 0", loadedStartLimit)
 			_ = f.mgr.Create(builderSession())
 			checkEnded(t, f.mgr)
 			path := f.passPath(t)
 			key := builderSession().Key()
-			tc.fault(f)
 
 			type seen struct{ attached, recorded bool }
 			stopped := make(chan seen, 1)
@@ -37,6 +36,8 @@ func TestPreflightStopWaitsUntilTheSeatCanBeFound(t *testing.T) {
 				if call != "attach" {
 					return
 				}
+				// Set once the pane is up: a write that fails before it makes no pane.
+				tc.fault(f)
 				go func() {
 					f.mgr.StopChecks()
 					var s seen
