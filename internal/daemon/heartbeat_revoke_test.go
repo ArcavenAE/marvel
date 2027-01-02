@@ -1,7 +1,11 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
+	"log"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -206,5 +210,37 @@ func TestASeatNobodyRevokesBehavesAsBefore(t *testing.T) {
 	}
 	if n := len(d.events.Snapshot(events.Filter{}, 0)) - before; n != 0 {
 		t.Errorf("an ordinary beat added %d events, want none", n)
+	}
+}
+
+// A revoke that is in force but not saved reaches the caller as an error, and
+// the daemon's own log names the seat and the caller.
+func TestARevokeThatIsNotSavedIsLogged(t *testing.T) {
+	const who = "SHA256:made-up-client"
+	d := newHandlerDaemon(t)
+	key, token := registerSession(t, d, "agent-0", true)
+	if err := d.store.OpenBolt(filepath.Join(t.TempDir(), "state.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.store.CloseBolt() })
+	d.store.FailWritesForTest(func() error { return errors.New("disk full") })
+	var logs bytes.Buffer
+	was := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(was) })
+
+	resp := d.handleSessionRevoke(mustMarshal(t, daemonrpc.SessionRevokeParams{SessionKey: key}), caller{scope: ScopeAdmin, fingerprint: who})
+
+	if resp.Error == "" {
+		t.Errorf("a revoke that was not saved answered as a success")
+	}
+	if got := logs.String(); !strings.Contains(got, key) || !strings.Contains(got, who) {
+		t.Errorf("log = %q, want a line naming %s and %s", got, key, who)
+	}
+	if secretShape.MatchString(logs.String()) {
+		t.Errorf("the log carries a token or a hash")
+	}
+	if resp := beatAs(t, d, key, token); resp.Code != daemonrpc.CodeHeartbeatRevoked {
+		t.Errorf("beat with the old token = code %q, want revoked in this daemon", resp.Code)
 	}
 }

@@ -58,3 +58,25 @@ func TestNoTokenIsNeitherRevokedNorStale(t *testing.T) {
 		}
 	}
 }
+
+// The token also opens calls that go through the two stricter checks. A revoke
+// closes those as well.
+func TestARevokedTokenOpensNoOtherCall(t *testing.T) {
+	s := NewStore()
+	key := revokable(t, s, "first")
+	if _, err := s.AuthenticateLiveSession(key, "first"); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	if _, err := s.SessionByHeartbeatToken("first"); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	revoke(t, s, key, "second")
+
+	if _, err := s.AuthenticateLiveSession(key, "first"); !errors.Is(err, ErrHeartbeatUnauthorized) {
+		t.Errorf("live session check with a revoked token = %v, want refused", err)
+	}
+	if _, err := s.SessionByHeartbeatToken("first"); !errors.Is(err, ErrHeartbeatUnauthorized) {
+		t.Errorf("lookup by a revoked token = %v, want refused", err)
+	}
+}
