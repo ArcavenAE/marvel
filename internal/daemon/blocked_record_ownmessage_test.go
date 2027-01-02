@@ -18,7 +18,8 @@ func TestACallOfTheRefusedCallsOwnMessageIsNotALaterCall(t *testing.T) {
 	r.add(
 		recCallOf(r.ago(9*time.Minute), "m1", "c1", "Bash"),
 		recRefused(r.ago(8*time.Minute), "c1", "Deploy"),
-		recCallOf(r.ago(8*time.Minute), "m1", "c2", "Read"),
+		// Written later than the refusal: only the message says it is not later.
+		recCallOf(r.ago(7*time.Minute+30*time.Second), "m1", "c2", "Read"),
 		recDone(r.ago(7*time.Minute), "c2"),
 	)
 	r.pass()
