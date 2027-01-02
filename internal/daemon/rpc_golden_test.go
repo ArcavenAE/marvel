@@ -70,6 +70,8 @@ var rpcGoldens = map[string]func() any{
 	"failover.release.params":  func() any { return &daemonrpc.FailoverParams{} },
 	"failover.clear.params":    func() any { return &daemonrpc.FailoverParams{} },
 	"team.wake.result":         func() any { return &wakeResult{} },
+	"session.revoke.params":    func() any { return &daemonrpc.SessionRevokeParams{} },
+	"session.revoke.result":    func() any { return &daemonrpc.SessionRevokeResult{} },
 	"suspend.params":           func() any { return &daemonrpc.SuspendParams{} },
 	"suspend.result":           func() any { return &daemonrpc.SuspendResult{} },
 	"resume.result":            func() any { return &daemonrpc.ResumeResult{} },

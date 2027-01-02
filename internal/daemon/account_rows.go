@@ -185,9 +185,17 @@ func (d *Daemon) recordAccountLimits(req api.AccountLimitsRequest, now time.Time
 	sess, err := d.store.AuthenticateAccountReport(req.Session, req.SessionToken)
 	if err != nil {
 		d.noteRefusedAccountReport(req, err)
-		return daemonrpc.Response{Error: fmt.Sprintf("account.limits: %v", err)}
+		return daemonrpc.Response{Error: fmt.Sprintf("account.limits: %v", err), Code: refusalCode(err)}
 	}
 	d.clearRefusal(sess.Key())
+	var observed time.Time
+	if !req.ObservedAt.IsZero() {
+		if observed, err = observationTime(req.ObservedAt, now); err != nil {
+			return daemonrpc.Response{Error: fmt.Sprintf("account.limits: %v", err)}
+		}
+	}
+	// Only a report that is taken counts as a use of the token.
+	d.noteUseAfterEnd(sess.Key(), req.SessionToken)
 	key := api.AccountKeyOf(sess)
 	var stored bool
 	if req.ObservedAt.IsZero() {
@@ -195,10 +203,6 @@ func (d *Daemon) recordAccountLimits(req api.AccountLimitsRequest, now time.Time
 		// stamped reading (a null-field figure posted after a fresh full window).
 		stored = d.accounts.RecordUnstamped(key, req.Windows, sess.Key(), now)
 	} else {
-		observed, err := observationTime(req.ObservedAt, now)
-		if err != nil {
-			return daemonrpc.Response{Error: fmt.Sprintf("account.limits: %v", err)}
-		}
 		stored = d.accounts.RecordObserved(key, req.Windows, sess.Key(), observed, now)
 	}
 	if stored {
@@ -206,7 +210,7 @@ func (d *Daemon) recordAccountLimits(req api.AccountLimitsRequest, now time.Time
 		// A reading with no observation time is stamped with the daemon's clock.
 		at := now
 		if !req.ObservedAt.IsZero() {
-			at, _ = observationTime(req.ObservedAt, now)
+			at = observed
 		}
 		d.accountSeries.SetCluster(d.cluster)
 		d.accountSeries.Append(key, req.Windows, sess.Key(), at)
@@ -252,7 +256,10 @@ func (d *Daemon) handleAccountLimits(params json.RawMessage) daemonrpc.Response 
 // nothing to filter by.
 func (d *Daemon) noteRefusedAccountReport(req api.AccountLimitsRequest, err error) {
 	var cause, msg string
+	kind := events.KindHeartbeatRefused
 	switch {
+	case errors.Is(err, api.ErrHeartbeatRevoked):
+		kind, msg = events.KindHeartbeatRevoked, "account.limits refused: this token was revoked"
 	case errors.Is(err, api.ErrAccountReportUnbound):
 		cause, msg = "account-unbound", "account.limits refused: the session record carries no token, so the reading cannot be bound to it; restart it"
 	case errors.Is(err, api.ErrHeartbeatUnauthorized) && req.SessionToken == "":
@@ -261,11 +268,12 @@ func (d *Daemon) noteRefusedAccountReport(req api.AccountLimitsRequest, err erro
 			cause, msg = named, msg+"; "+refusalDetail(named, path)
 		}
 	case errors.Is(err, api.ErrHeartbeatUnauthorized):
+		kind = events.KindHeartbeatStale
 		cause, msg = "account-stale-token", "account.limits refused: the token does not match the session named; see 'marvel orphans'"
 	default:
 		return
 	}
-	d.emitHeartbeatAuth2(events.KindHeartbeatRefused, cause, req.Session, msg)
+	d.emitHeartbeatAuth2(kind, cause, req.Session, msg)
 }
 
 // accountKeyOfSession resolves the account a session spends against, for a

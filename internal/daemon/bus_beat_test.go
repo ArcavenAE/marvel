@@ -37,7 +37,7 @@ func TestHandleBusBeatBindsToItsSession(t *testing.T) {
 		wantEvent events.Kind
 	}{
 		{name: "own token admitted", key: selfKey, token: selfToken},
-		{name: "peer token refused", key: selfKey, token: peerToken, wantErr: "does not match", wantEvent: events.KindHeartbeatRefused},
+		{name: "peer token refused", key: selfKey, token: peerToken, wantErr: "heartbeat token", wantEvent: events.KindHeartbeatStale},
 		{name: "no token refused", key: selfKey, token: "", wantErr: "does not match", wantEvent: events.KindHeartbeatRefused},
 		{name: "unknown session refused", key: "ws/nobody", token: selfToken, wantErr: "not found"},
 		{name: "record with no hash admitted, and says so", key: legacyKey, wantEvent: events.KindHeartbeatUnbound},

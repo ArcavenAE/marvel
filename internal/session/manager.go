@@ -91,6 +91,9 @@ type Manager struct {
 	SeatSecrets    SeatSecretSource
 	SeatSecretDir  string
 	SeatSecretWait time.Duration
+	// revokeRead, when set, runs after a revoke has read its record. Tests use it.
+	revokeRead func()
+
 	// removedAtStart is the rows with no pane the last start pass removed.
 	removedAtStart []api.Session
 
@@ -755,7 +758,9 @@ func (m *Manager) BackfillSecretFiles() int {
 func (m *Manager) backfillOne(sess api.Session) bool {
 	var tokenFP, passFP api.FileStat
 	var tokenHash, passHash string
-	if sess.TokenPath != "" && sess.TokenFileHash == "" && sess.HeartbeatTokenHash != "" {
+	// A revoked seat's file holds the old token, so the current hash is not
+	// what was written to it.
+	if sess.TokenPath != "" && sess.TokenFileHash == "" && sess.HeartbeatTokenHash != "" && len(sess.HeartbeatRevoked) == 0 {
 		if fp := fingerprintOfFile(sess.TokenPath); !fp.IsZero() {
 			tokenFP, tokenHash = fp, sess.HeartbeatTokenHash
 		}
@@ -1701,6 +1706,7 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	}
 	sess.HeartbeatToken = token
 	sess.HeartbeatTokenHash = hash
+	sess.HeartbeatIssuedAt, sess.HeartbeatGeneration = m.now().UTC(), sess.Generation
 	launch, lerr := newSecretName()
 	if lerr != nil {
 		return fmt.Errorf("create session %s: %w", sess.Key(), lerr)
@@ -1981,7 +1987,7 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	}
 	sess.PanePIDStart = ""
 	if perr == nil {
-		sess.PanePIDStart, _ = m.startBeside(paneID, pid)
+		sess.PanePIDStart, _, _ = m.startBeside(paneID, pid)
 		if sess.PanePIDStart == "" {
 			log.Printf("session %s: pane start not saved, so a caller record will not name this seat", sess.Key())
 		}
@@ -2028,29 +2034,44 @@ func (m *Manager) paneStart(pid int) (string, error) {
 
 // startBeside reads the start to save with a pane's pid. stable is false where
 // the pane's pid could not be read again or had changed, and then there is no
-// start. start is also empty where it could not be read.
-func (m *Manager) startBeside(paneID string, pid int) (start string, stable bool) {
+// start; moved says it was read and differs. start is also empty where it could
+// not be read.
+func (m *Manager) startBeside(paneID string, pid int) (start string, stable, moved bool) {
 	start, err := m.paneStart(pid)
 	again, againErr := m.driver.PanePID(paneID)
-	if againErr != nil || again != pid {
-		return "", false
+	if againErr != nil {
+		return "", false, false
+	}
+	if again != pid {
+		return "", false, true
 	}
 	if err != nil {
-		return "", true
+		return "", true, false
 	}
-	return start, true
+	return start, true, false
 }
 
 // adoptedStart is the start an adoption saves. One already saved for the same
-// pid stands. Otherwise it is read, and only for a pane seen alive after the
-// read: a dead pane's pid can belong to another process by now.
+// pid stands, also when the pane's pid cannot be read again; it is dropped when
+// the pid read back differs. Otherwise it is read, and only for a pane seen
+// alive after the read: a dead pane's pid can belong to another process by now.
 func (m *Manager) adoptedStart(sessKey, paneID string, pid int) string {
-	start, stable := m.startBeside(paneID, pid)
-	if !stable {
-		return ""
+	saved := ""
+	if was, err := m.store.GetSession(sessKey); err == nil && was.PID == pid {
+		saved = was.PanePIDStart
 	}
-	if was, err := m.store.GetSession(sessKey); err == nil && was.PID == pid && was.PanePIDStart != "" {
-		return was.PanePIDStart
+	start, stable, moved := m.startBeside(paneID, pid)
+	switch {
+	case saved != "" && moved:
+		log.Printf("session %s: saved pane start dropped: the pane has another pid", sessKey)
+		return ""
+	case saved != "" && !stable:
+		log.Printf("session %s: saved pane start kept: the pane's pid could not be read again", sessKey)
+		return saved
+	case !stable:
+		return ""
+	case saved != "":
+		return saved
 	}
 	if st, err := m.driver.PaneStatus(paneID); err != nil || !st.Exists || st.Dead {
 		return ""

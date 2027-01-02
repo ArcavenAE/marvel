@@ -25,8 +25,9 @@ seat, with the restart and crash-loop backoff that already make failure loud.
   statusline feed), `marvel codex-ctx`, and the simulator.
 - **Auth.** `session_token` is the per-session `MARVEL_HEARTBEAT_TOKEN`
   minted at spawn; the store keeps its SHA-256 and compares in constant time
-  (`internal/api/heartbeat.go`). A missing or wrong token is refused and
-  emits `heartbeat.refused`. marvel#414 (merged design) adds revocation, a
+  (`internal/api/heartbeat.go`). A missing token is refused and emits
+  `heartbeat.refused`; a wrong one emits `heartbeat.stale`, or
+  `heartbeat.revoked` for a revoked token. marvel#414 (merged design) adds revocation, a
   TTL with renewal from a pane-scoped file, and a stable refusal `code`
   (`unauthorized`, `revoked`, `rotated`, `stale`, `expired`).
 - **What a beat writes.** `UpdateSessionHeartbeat` REPLACES the session's

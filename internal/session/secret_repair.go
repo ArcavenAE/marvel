@@ -149,6 +149,11 @@ func (m *Manager) restoreOne(key string) int {
 		if rec.LegacyPath != "" && tgt.file == passFile && rec.PassPath == "" {
 			continue // a path the record does not name is never written (the review of #1660)
 		}
+		// After a revoke the daemon holds nothing to write, and that is the
+		// intended state, not a fault to report.
+		if tgt.file == tokenFile && rec.HeartbeatToken == "" && len(rec.HeartbeatRevoked) > 0 {
+			continue
+		}
 		path, _ := m.pathOf(&rec, tgt.file)
 		if path == "" || (tgt.file == tokenFile && !m.byFile(&rec)) || (tgt.file == passFile && !haveUser) {
 			continue

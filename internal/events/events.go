@@ -458,7 +458,7 @@ const (
 	// itself.
 	KindReconcileKilled Kind = "reconcile.killed"
 	// KindHeartbeatRefused records that a heartbeat claimed a session it
-	// was not issued for: it presented no token, or the wrong one, for a
+	// was not issued for: it presented no token for a
 	// session marvel minted a token for. Warning severity, and it names
 	// the claimed session, because the interesting case is not a broken
 	// agent reporting itself but one process reporting on another's
@@ -466,6 +466,12 @@ const (
 	// and shift readiness, so a forged one keeps a dead peer looking
 	// healthy for as long as it keeps sending.
 	KindHeartbeatRefused Kind = "heartbeat.refused"
+
+	// Revocation outcomes, and a token used after its session ended.
+	KindHeartbeatRevokeIssued Kind = "heartbeat.revoked.issued"
+	KindHeartbeatRevoked      Kind = "heartbeat.revoked"
+	KindHeartbeatStale        Kind = "heartbeat.stale"
+	KindHeartbeatAfterEnd     Kind = "heartbeat.after-end"
 	// KindHeartbeatUnbound records that a heartbeat was admitted against
 	// a session record carrying no token hash: a session spawned before
 	// marvel minted tokens, still beating across the upgrade. Warning
@@ -767,6 +773,10 @@ var allKinds = []Kind{
 	KindReconcileAdopted,
 	KindReconcileKilled,
 	KindHeartbeatRefused,
+	KindHeartbeatRevokeIssued,
+	KindHeartbeatRevoked,
+	KindHeartbeatStale,
+	KindHeartbeatAfterEnd,
 	KindHeartbeatUnbound,
 	KindHeartbeatRefusalOnset,
 	KindHeartbeatRefusalClear,

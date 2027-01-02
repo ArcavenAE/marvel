@@ -48,6 +48,7 @@ Agent orchestration control plane
 * [marvel run](marvel_run.md)	 - Run a one-off agent session
 * [marvel run-sandboxed](marvel_run-sandboxed.md)	 - Run a command under a sandbox profile the daemon composes, outside this seat's own profile
 * [marvel scale](marvel_scale.md)	 - Scale a team role to N replicas
+* [marvel session](marvel_session.md)	 - Act on one session
 * [marvel shift](marvel_shift.md)	 - Initiate a rolling shift for a team
 * [marvel status](marvel_status.md)	 - Say whether the cluster is running or suspended
 * [marvel stop](marvel_stop.md)	 - Stop the marvel daemon, leaving agents running

@@ -139,7 +139,7 @@ func TestHandleOrphansRPC(t *testing.T) {
 
 	// The refusal is also on the event ring under the stale-token cause, so
 	// the transient signal and the durable inventory agree.
-	if n := len(d.events.Snapshot(events.Filter{Kind: events.KindHeartbeatRefused}, 0)); n == 0 {
-		t.Error("expected a heartbeat.refused event alongside the orphan record")
+	if n := len(d.events.Snapshot(events.Filter{Kind: events.KindHeartbeatStale}, 0)); n == 0 {
+		t.Error("expected a heartbeat.stale event alongside the orphan record")
 	}
 }

@@ -637,9 +637,9 @@ type Session struct {
 	// HeartbeatTokenHash is what persists.
 	HeartbeatToken string `json:"-" toml:"-"`
 	// HeartbeatTokenHash is the SHA-256 of HeartbeatToken, hex-encoded.
-	// It persists and it travels on the wire, which is safe: a 256-bit
-	// random token is not recoverable from its digest, and verification
-	// only ever needs to recompute it.
+	// It persists with the record and is cleared from what the daemon sends.
+	// A 256-bit random token is not recoverable from its digest, and
+	// verification only ever needs to recompute it.
 	//
 	// Persisting the hash is what lets an adopted session keep beating
 	// across a daemon restart. The agent still holds the plaintext in its
@@ -649,6 +649,14 @@ type Session struct {
 	// Empty means the record predates this field, which is the one case
 	// AuthenticateHeartbeat admits unbound. See its comment.
 	HeartbeatTokenHash string `toml:"-"`
+	// HeartbeatIssuedAt and HeartbeatGeneration say when the current token was
+	// minted and at which session generation. HeartbeatRevoked holds the hashes
+	// of the tokens an operator revoked, newest first.
+	HeartbeatIssuedAt   time.Time      `json:",omitzero" toml:"-"`
+	HeartbeatGeneration int64          `json:",omitempty" toml:"-"`
+	HeartbeatRevoked    []RevokedToken `json:",omitempty" toml:"-"`
+	// HeartbeatUnheld says the current hash is of a token nothing was given.
+	HeartbeatUnheld bool `json:",omitempty" toml:"-"`
 
 	// LaunchID names one launch of this session. A key is handed out again once
 	// its row is gone, so the pane a launch makes is matched by both. It is

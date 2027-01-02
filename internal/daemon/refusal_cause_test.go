@@ -376,9 +376,9 @@ func TestAWrongTokenRefusalStaysStaleToken(t *testing.T) {
 	if got.RefusedCause != "" || got.RefusedCount != 0 || !got.RefusedSince.IsZero() {
 		t.Errorf("a wrong-token refusal touched the record: cause %q count %d since %v", got.RefusedCause, got.RefusedCount, got.RefusedSince)
 	}
-	notices := ofKind(d, events.KindHeartbeatRefused)
+	notices := ofKind(d, events.KindHeartbeatStale)
 	if len(notices) != 2 {
-		t.Fatalf("heartbeat.refused events = %d, want 2 (one per path)", len(notices))
+		t.Fatalf("heartbeat.stale events = %d, want 2 (one per path)", len(notices))
 	}
 	for _, ev := range notices {
 		if strings.Contains(ev.Message, "token-file-") {

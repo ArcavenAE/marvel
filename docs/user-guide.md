@@ -1053,6 +1053,57 @@ send the word, `--literal` says so explicitly and is believed.
 sending Ctrl-C to stop a runaway process. This is the "executive
 privilege" operation: you're typing into another agent's terminal.
 
+## Revoking a session's token
+
+Each session reports with a token marvel mints for it at spawn. To stop one
+seat's token from working while leaving the seat running:
+
+```sh
+marvel session revoke dev/squad-worker-g1-0
+```
+
+From then on every daemon call the seat makes with that token is refused:
+heartbeats, bus beats, account calls, `broker.token`, `run-sandboxed` and
+`handoff put`. A heartbeat, bus beat or account reading is refused with the code
+`revoked`. No new token reaches the seat, so replace it with `marvel shift
+dev/squad --session dev/squad-worker-g1-0 --no-handoff`: the seat can no longer
+send a handoff. A role with a heartbeat healthcheck stops seeing beats from the
+revoked seat, and its restart policy acts on it.
+
+Broker tokens the seat already holds last until their own end, so replace the
+seat promptly. The command prints the `shift` line, aimed at the daemon it
+reached, only when a shift would replace the seat; otherwise it says why not.
+A printed replacement line does not retain a one-command `SSH_AUTH_SOCK` or
+`HOME` override. Repeat those overrides, or supply the intended `--identity`,
+when running it. If a shift would replace the seat but the resolved
+marvel home is refused by `--marvel-home`, the command explains why and prints
+no `shift` line. If the home cannot be resolved, it is omitted from the printed
+command.
+
+Up to eight revoked tokens are kept per session, and those are the ones named
+`revoked`. A repeat revoke adds none, because nothing was given the token the
+first one put in place. If a revoke reports that the record was not saved, run
+it again: until it succeeds, a daemon restart would accept the old token.
+
+Only an admin key or the local socket may revoke. `marvel describe session`
+shows when the token was issued and how many revoked tokens are kept (up to
+eight); it shows no token and no hash, and `get sessions` does not either.
+
+Each refusal has its own event kind and wire code:
+
+| Token presented | Event | Code |
+|---|---|---|
+| none, and the session has one | `heartbeat.refused` | `unauthorized` |
+| a revoked one | `heartbeat.revoked` | `revoked` |
+| one the record does not know | `heartbeat.stale` | `stale` |
+
+A filter on `heartbeat.refused` no longer sees stale tokens; add
+`heartbeat.stale`. The revoke itself is recorded as `heartbeat.revoked.issued`.
+
+A token used after its session ended, or while it was ending, is still accepted.
+It is recorded as `heartbeat.after-end` on the three report calls only:
+heartbeats, bus beats and account readings.
+
 ## Events
 
 ```bash

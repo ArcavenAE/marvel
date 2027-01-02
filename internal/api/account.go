@@ -215,7 +215,7 @@ func (s *Store) AuthenticateAccountReport(sessionKey, token string) (Session, er
 	}
 	presented := HashHeartbeatToken(token)
 	if subtle.ConstantTimeCompare([]byte(presented), []byte(sess.HeartbeatTokenHash)) != 1 {
-		return Session{}, fmt.Errorf("session %s: %w", sessionKey, ErrHeartbeatUnauthorized)
+		return Session{}, fmt.Errorf("session %s: %w", sessionKey, refusedToken(sess, token))
 	}
 	return cloneSession(sess), nil
 }
