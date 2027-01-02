@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Turn the collector's OTLP/HTTP JSON posts into meter.py's OTEL input.
 
-Reads every file in DIR, one post per file, and prints one JSON line per
-api_request log record. It reads only the fields it prints: other attributes
-can hold account details. Any input it cannot read in full refuses the whole
-directory: nothing is printed and the exit status is 4.
+Reads every file in DIR, one post per file. 
+The converter parses complete files and emits only the listed fields. It
+retains recognized API-request records, including repeats; supported
+non-billing records are skipped. Session and timestamp are retained for
+inspection but are not used by the meter to bind events to a run.
+Completeness and run membership require separate verified collection
+evidence.
+A refused directory prints nothing and exits 4.
 Probe-local: standard library only, no network, writes nothing.
 
     python3 -I -B otlp_events.py DIR > OTEL.jsonl
 """
+import collections
 import json
 import os
 import re
@@ -19,8 +24,9 @@ TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_
 # output key -> OTLP attribute
 TEXT = (("model", "model"), ("query_source", "query_source"),
         ("session_id", "session.id"), ("timestamp", "event.timestamp"))
-WANTED = frozenset(TOKENS) | {name for _, name in TEXT} | {"event.name"}
+WANTED = frozenset(TOKENS) | {name for _, name in TEXT} | {"event.name", "request_id"}
 SIGNALS = ("resourceLogs", "resourceMetrics", "resourceSpans")
+BODY_PREFIX = "claude_code."
 COUNT = re.compile(r"[0-9]{1,10}")
 MAX_TOKENS = 1000000000  # the same ceiling meter.py applies
 
@@ -29,11 +35,24 @@ class Refused(Exception):
     """Names the file and the field, never a value read from the post."""
 
 
-def items(node, key, where):
-    """A repeated field: absent means empty, anything but a list of objects refuses."""
+def items(node, key, where, required=False):
+    """A repeated field: anything but a list of objects refuses, and so does absence when required."""
+    if required and key not in node:
+        raise Refused("%s: %s is missing" % (where, key))
     found = node.get(key, [])
     if not isinstance(found, list) or not all(isinstance(x, dict) for x in found):
         raise Refused("%s: %s is not a list of objects" % (where, key))
+    return found
+
+
+class Twice(ValueError):
+    pass
+
+
+def unique(pairs):
+    found = dict(pairs)
+    if len(found) != len(pairs):
+        raise Twice()
     return found
 
 
@@ -42,14 +61,16 @@ def log_records(path, name):
         raise Refused("%s: not a regular file" % name)
     try:
         with open(path, "rb") as f:
-            post = json.loads(f.read())
+            post = json.loads(f.read(), object_pairs_hook=unique)
+    except Twice:
+        raise Refused("%s: a JSON key appears twice" % name)
     except (ValueError, RecursionError):
         raise Refused("%s: not JSON" % name)
     if not isinstance(post, dict) or not any(k in post for k in SIGNALS):
         raise Refused("%s: not an OTLP post (no %s)" % (name, ", ".join(SIGNALS)))
     for resource in items(post, "resourceLogs", name):
-        for scope in items(resource, "scopeLogs", name):
-            yield from items(scope, "logRecords", name)
+        for scope in items(resource, "scopeLogs", name, required=True):
+            yield from items(scope, "logRecords", name, required=True)
 
 
 def wanted_attributes(record, name):
@@ -61,6 +82,8 @@ def wanted_attributes(record, name):
         if key in found:
             raise Refused("%s: attribute %s appears twice" % (name, key))
         value = attr.get("value")
+        if isinstance(value, dict) and len(value) > 1:
+            raise Refused("%s: attribute %s has more than one value" % (name, key))
         found[key] = value if isinstance(value, dict) else {}
     return found
 
@@ -87,11 +110,21 @@ def count(attrs, key, name):
     return number
 
 
-def is_api_request(record, attrs):
+def is_api_request(record, attrs, name):
     # either mark is enough, so a record that carries only one is not dropped
     body = record.get("body")
-    return (text(attrs, "event.name") == "api_request"
-            or (isinstance(body, dict) and body.get("stringValue") == "claude_code.api_request"))
+    body = body.get("stringValue") if isinstance(body, dict) else None
+    marks = {text(attrs, "event.name")}
+    if isinstance(body, str) and body.startswith(BODY_PREFIX):
+        marks.add(body[len(BODY_PREFIX):])
+    marks.discard(None)
+    if len(marks) > 1:
+        raise Refused("%s: a record's event.name and body disagree" % name)
+    if marks == {"api_request"}:
+        return True
+    if any(key in attrs for key in TOKENS):
+        raise Refused("%s: a record has token counts and no api_request mark" % name)
+    return False
 
 
 def event(attrs, name):
@@ -113,18 +146,25 @@ def convert(directory):
         raise Refused("%s: not a readable directory" % directory)
     if not names:
         raise Refused("%s: no files" % directory)
-    events, records, seen, repeats = [], 0, set(), 0
+    events, records, seen, repeats = [], 0, {}, 0
     for name in names:
         try:
             for record in log_records(os.path.join(directory, name), name):
                 records += 1
                 attrs = wanted_attributes(record, name)
-                if not is_api_request(record, attrs):
+                if not is_api_request(record, attrs, name):
                     continue
-                events.append(event(attrs, name))
-                whole = json.dumps(record, sort_keys=True)
-                repeats += whole in seen
-                seen.add(whole)
+                found = event(attrs, name)
+                events.append(found)
+                # a resend can differ in its observed time or attribute order, so go by the request
+                request = text(attrs, "request_id")
+                key = (found["session_id"], request) if request else json.dumps(record, sort_keys=True)
+                priced = [found[k] for k in ("model",) + TOKENS]
+                if key in seen:
+                    if seen[key] != priced:
+                        raise Refused("%s: a request_id repeats with another model or token count" % name)
+                    repeats += 1
+                seen[key] = priced
         except OSError:
             raise Refused("%s: cannot be read" % name)
     if not events:
@@ -144,9 +184,12 @@ def main(argv):
     for e in events:
         print(json.dumps(e, sort_keys=True))
     print("files=%d records=%d events=%d" % (files, records, len(events)), file=sys.stderr)
+    sources = collections.Counter(e["query_source"] or "(none)" for e in events)
+    print("sessions=%d query_sources=%s" % (len({e["session_id"] for e in events if e["session_id"]}),
+                                             json.dumps(sources, sort_keys=True)), file=sys.stderr)
     if repeats:
-        # an exporter retry looks like this; the events are kept, since nothing is dropped here
-        print("warning: %d api_request record(s) repeat an earlier one exactly and are counted again"
+        # an exporter retry looks like this; the repeats are retained
+        print("warning: %d api_request record(s) repeat an earlier request and are counted again"
               % repeats, file=sys.stderr)
     return 0
 

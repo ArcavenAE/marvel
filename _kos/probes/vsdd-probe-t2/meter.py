@@ -11,8 +11,10 @@ Probe-local: standard library only, no network, writes nothing.
 
 OTEL events are one JSON object per line with event=api_request, query_source,
 model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens.
-OTEL has no 5-minute/1-hour write split, so OTEL-only creation tokens are
-priced at the 5-minute rate (the pin makes 1-hour writes under 0.1%).
+This flat format retains only aggregate cache-creation tokens. Newer
+Claude Code telemetry can report separate five-minute and one-hour counts;
+this adapter does not preserve them. OTEL-only writes are priced at the
+five-minute rate, with the one-hour alternative reported separately.
 """
 import argparse
 import json
@@ -250,7 +252,7 @@ def assumptions(led):
     return {"unsplit_write_tokens": led["unsplit_write_tokens"],
             "unsplit_writes_priced_at": "the 5-minute rate",
             "unsplit_writes_note": "an underprice in the defaults cell, where 1-hour writes are expected",
-            "otel_creation_priced_at": "the 5-minute rate (OTEL has no write split); see usd_if_creation_was_1h per row",
+            "otel_creation_priced_at": "the 5-minute rate (this flat format keeps no write split); see usd_if_creation_was_1h per row",
             "ttl_pin_checked_on": "transcript writes only, not OTEL-only sources"}
 
 

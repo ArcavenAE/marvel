@@ -27,7 +27,8 @@ python3 -I -B _kos/probes/vsdd-probe-t2/meter.py reconcile RUN_DIR --otel OTEL.j
 
 ## Fail closed
 
-`meter.py cost` prices a run only when it has read all of it. Otherwise it
+`meter.py cost` prices a run only when its checks on the files it is given
+pass. Otherwise it
 prints no cost, writes each cause to stderr as `refused: <cause>: <detail>`
 and exits 4 (`reconcile` exits 1 on a failed comparison). The causes:
 
@@ -68,12 +69,23 @@ transcript writes only.
 ## OTEL input
 
 `otlp_events.py` reads every file in the directory and prints one line per
-`api_request` log record. It reads only the fields it prints, so account
-details in other attributes stay out of its output. It exits 4 and prints no
-event when a file is not JSON or not an OTLP post, an `api_request` record
-lacks the model or a token count, or there is nothing to price. Counts of
-files, records and events go to stderr. A record that repeats another exactly,
-as an exporter retry would, is counted again and reported in a warning.
+`api_request` log record. The converter parses complete files and emits only
+the listed fields. It retains recognized API-request records, including
+repeats; supported non-billing records are skipped. Session and timestamp are
+retained for inspection but are not used by the meter to bind events to a run.
+Completeness and run membership require separate verified collection evidence.
+
+It exits 4 and prints no event when a file is not complete JSON or not an OTLP
+post, a record list is missing, a JSON key or an attribute type appears twice,
+a record has token counts and no `api_request` mark, its two marks disagree,
+an `api_request` record lacks the model or a token count, a `request_id`
+repeats with another model or count, or there is nothing to price. Counts of
+files, records, events, sessions and each `query_source` go to stderr. A
+repeated request is counted again and reported in a warning.
+
+One run's files in the folder, collector stopped first; check the converter's
+exit status before you use its output; the meter cannot tell a missing or
+foreign post of an `otel_only` source.
 
 The attribute names come from the Claude Code monitoring documentation. They
 have not been checked against a file the probe's collector wrote.
@@ -130,7 +142,7 @@ These are readings, not rulings. Each is a line in `ledger.py` or `meter.py`.
   under `unsplit_writes`.
 - **Token counts** must be whole numbers from 0 to 1,000,000,000. A fraction, a float or a larger
   number refuses the run by name, in a transcript or in OTEL.
-- **OTEL-only pricing.** OTEL has no write split, so creation tokens are
+- **OTEL-only pricing.** The flat format keeps no write split, so creation tokens are
   priced at the 5-minute rate.
 - **Reconcile.** Per class (input, creation, read, output), main thread and
   subagent groups, `|a - b| <= max(a, b) * pct / 100`. Transcripts carry no
