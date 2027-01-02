@@ -12,9 +12,10 @@ import (
 
 // The watchdog informs and never acts (docs/design/harness-state-watchdog-p1.md
 // sections 2 and 6, test 10). This reads its source: no call that types into a
-// pane, injects, or restarts, and no store write but SetHarnessState and SetTranscriptGap.
+// pane, injects, or restarts, and no store write but SetHarnessState,
+// SetTranscriptGap and, through internal/blocked, the blocked record.
 func TestWatchdogSourceNeverActsOnAPane(t *testing.T) {
-	files := []string{"watchdog.go"}
+	files := []string{"watchdog.go", "../blocked/blocked.go"}
 	panestate, err := filepath.Glob("../panestate/*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +29,9 @@ func TestWatchdogSourceNeverActsOnAPane(t *testing.T) {
 	// SetTranscriptGap writes the reason the transcript reader has no reading
 	// for a seat. It is status the way HarnessState is: nothing in the restart or
 	// shift path reads it, and it changes no State or HealthState.
-	allowedStore := map[string]bool{"ListSessions": true, "SetHarnessState": true, "SetTranscriptGap": true}
+	// GetSession reads the parked mark as the pass left it. The blocked record
+	// is written by internal/blocked, which is read here for the same calls.
+	allowedStore := map[string]bool{"ListSessions": true, "GetSession": true, "SetHarnessState": true, "SetTranscriptGap": true}
 	fset := token.NewFileSet()
 	for _, name := range files {
 		src, err := os.ReadFile(name)
