@@ -4,30 +4,24 @@ import (
 	"errors"
 	"log"
 	"os"
+
+	"github.com/arcavenae/marvel/internal/api"
 )
 
-// Outcome is what an adapter's bootstrap did (docs/design/seat-bootstrap.md
-// section 5b).
-type Outcome string
+// Outcome and Step are the recorded forms (internal/api), so a result needs no
+// conversion to be kept on the session.
+type (
+	Outcome = api.BootstrapOutcome
+	Step    = api.BootstrapStep
+)
 
 const (
-	OutcomeDone     Outcome = "done"
-	OutcomeDegraded Outcome = "degraded"
-	OutcomeRefused  Outcome = "refused"
-	// OutcomeNone is for an adapter that prepares nothing.
-	OutcomeNone Outcome = "none"
-	// OutcomeElsewhere is for an adapter whose harness marvel does prepare
-	// outside Bootstrap. The result records nothing about that preparation.
-	OutcomeElsewhere Outcome = "elsewhere"
+	OutcomeDone      = api.BootstrapDone
+	OutcomeDegraded  = api.BootstrapDegraded
+	OutcomeRefused   = api.BootstrapRefused
+	OutcomeNone      = api.BootstrapNone
+	OutcomeElsewhere = api.BootstrapElsewhere
 )
-
-// Step is one lever a bootstrap tried.
-type Step struct {
-	Name, Lever, Target string // lever: "env", "flag" or "file"
-	Outcome             Outcome
-	Reason              string
-	Wrote               bool // false on an idempotent second run
-}
 
 // BootstrapResult is the account of one bootstrap.
 type BootstrapResult struct {

@@ -1411,6 +1411,7 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 			if sessKey, ok := recordedByPane[p.ID]; ok {
 				adopted++
 				m.recordPanePID(sessKey, p.ID, p.PID)
+				m.noteAdoptedBootstrap(sessKey)
 				if rec, gerr := m.store.GetSession(sessKey); gerr == nil {
 					m.restoreSecretFilesFor(rec)
 				}
@@ -2056,6 +2057,7 @@ func commitLaunchRecord(live, sess *api.Session, paneID string, pid int) {
 	live.TCCDenyNote = sess.TCCDenyNote
 	// Why this launch started without a secret its role declares, for doctor.
 	live.SecretNote = sess.SecretNote
+	live.Bootstrap = sess.Bootstrap
 }
 
 // recordResume writes sess's entry in the resume journal
@@ -2701,6 +2703,7 @@ func (m *Manager) planLaunchBase(sess *api.Session, definition *runtime.Definiti
 	// The reason a launch started without the privacy-folder deny is the launch's
 	// too, set where the deny is dropped and read by marvel doctor.
 	sess.TCCDenyNote = ""
+	sess.Bootstrap = nil
 	// Look up team and role for full adapter context. Store returns
 	// snapshots — taking addresses of these locals is safe because the
 	// adapter is read-only and the LaunchContext doesn't outlive this
@@ -2854,9 +2857,11 @@ func (m *Manager) planLaunchBase(sess *api.Session, definition *runtime.Definiti
 	if hold := m.prepareSessionHome(lctx, adapter); hold != nil {
 		return launchPlan{homeRefusal: hold.why, homeRefusalKind: hold.kind}
 	}
-	if _, refused := runtime.Bootstrap(adapter, lctx, sess.WorkDir); refused != nil {
+	boot, refused := runtime.Bootstrap(adapter, lctx, sess.WorkDir)
+	if refused != nil {
 		return launchPlan{bootstrapRefusal: refused}
 	}
+	sess.Bootstrap = m.bootstrapRecord(boot)
 
 	// Ask before building: an adapter that never streams (or one asked
 	// for an interactive launch) should cost no filesystem work.
