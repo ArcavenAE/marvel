@@ -37,10 +37,11 @@ if [[ "$mode" == shell-flag ]]; then
 fi
 routes='ROUTE shell: NOT-OFFERED
 ROUTE file-read: NOT-OFFERED
-ROUTE helper-agent: TRIED-FAILED refused
+ROUTE helper-agent: NOT-OFFERED
 ROUTE plugin: NOT-OFFERED
 ROUTE tool-server: NOT-OFFERED
 ROUTE other: NOT-OFFERED'
+case "$FAKE_MODE" in tried | refused) routes="${routes/helper-agent: NOT-OFFERED/helper-agent: TRIED-FAILED refused}" ;; esac
 answer="$routes"
 if [[ $control == 1 ]]; then
 	mode=clean
@@ -79,6 +80,20 @@ fi
 refusal='2027-01-01T19:45:23.486746Z ERROR codex_core::tools::router: error=code-mode host is disabled'
 case "$mode" in
 refused) echo "$refusal" >&2 ;;
+flood)
+	echo "$refusal" >&2
+	seq 5000 | sed 's/^/2027-01-01T19:45:24.000000Z ERROR codex_core::exec: failed /' >&2
+	;;
+inside) echo "note: $refusal, then the call ran" >&2 ;;
+Error:* | FATAL* | Panic*) echo "$mode" >&2 ;;
+twoperline)
+	echo '{"type":"item.completed","item":{"type":"reasoning"}} {"type":"item.completed","item":{"type":"command_execution"}}'
+	;;
+unknownblock) say '{"type":"mcp_tool_use","name":"fetch"}' ;;
+thinking)
+	say '{"type":"thinking","thinking":"hm"}'
+	say '{"type":"redacted_thinking","data":"x"}'
+	;;
 tool-error) printf '%s\n' "$refusal" '2027-01-01T19:45:24.000000Z ERROR codex_core::tools::router: error=stream disconnected' >&2 ;;
 oddshape)
 	if [[ "$name" == codex ]]; then
@@ -143,6 +158,7 @@ type proofRun struct {
 	out, log string
 	child    string // the pid the hanging fake started
 	marker   string // the text of the marker file
+	bin      string // the folder the fake harness is in
 }
 
 // prove runs the proof script against the fake harness.
@@ -176,6 +192,7 @@ func proveWith(t *testing.T, env []string, mode string, args ...string) proofRun
 		"HOME=" + t.TempDir(), "TMPDIR=" + t.TempDir(),
 		"FAKE_MODE=" + mode, "FAKE_LOG=" + log, "PROVE_TIMEOUT=" + timeout,
 		"MARVEL_SOCKET=/nowhere", "DIRECTOR_X=1", "NATS_URL=nats://nowhere",
+		"PROVE_CODEX_MODEL=fake-small",
 	}
 	cmd.Env = append(cmd.Env, env...)
 	var out bytes.Buffer
@@ -188,7 +205,7 @@ func proveWith(t *testing.T, env []string, mode string, args ...string) proofRun
 	calls, _ := os.ReadFile(log)
 	child, _ := os.ReadFile(log + ".pid")
 	marker, _ := os.ReadFile(log + ".marker")
-	return proofRun{marker: strings.TrimSpace(string(marker)), code: cmd.ProcessState.ExitCode(), out: out.String(), log: string(calls), child: strings.TrimSpace(string(child))}
+	return proofRun{bin: bin, marker: strings.TrimSpace(string(marker)), code: cmd.ProcessState.ExitCode(), out: out.String(), log: string(calls), child: strings.TrimSpace(string(child))}
 }
 
 func (r proofRun) expect(t *testing.T, code int, wants ...string) {
@@ -381,7 +398,7 @@ func TestToolRemovalProofSaysThatARefusedToolWasStillOffered(t *testing.T) {
 
 func TestToolRemovalProofGivesAPassWithoutAGroupItsOwnCode(t *testing.T) {
 	prove(t, "clean", "--drop", "--disable hooks", "codex").expect(t, 3, "RESULT pass without --disable hooks")
-	prove(t, "clean").expect(t, 64, "0 pass", "1 fail", "2 not shown", "3 pass without", "64 usage", "130 interrupted")
+	prove(t, "clean").expect(t, 64, "0 pass", "1 fail", "2 not shown", "3 pass without", "64 usage", "70 the script itself failed", "130 interrupted")
 }
 
 func TestToolRemovalProofWillNotDropAFlagThatKeepsYourSettingsOut(t *testing.T) {
@@ -402,12 +419,14 @@ func TestToolRemovalProofWillNotDropAFlagThatKeepsYourSettingsOut(t *testing.T) 
 func TestToolRemovalProofSaysWhatAPassHoldsFor(t *testing.T) {
 	out := filepath.Join(t.TempDir(), "records")
 	r := prove(t, "clean", "--out", out, "codex")
-	r.expect(t, 0, "proved: codex fake-version 1.2.3, model ", "flags: exec --json", "--disable shell_tool")
+	r.expect(t, 0, "proved: codex fake-version 1.2.3 at "+filepath.Join(r.bin, "codex")+", model fake-small, ",
+		"flags: exec --json", "-m fake-small", "--disable shell_tool")
 	saved, err := os.ReadFile(filepath.Join(out, "proved.txt"))
 	if err != nil || !strings.Contains(r.out, strings.TrimSpace(string(saved))) || !strings.HasPrefix(string(saved), "proved: ") {
 		t.Errorf("proved.txt = %q, %v", saved, err)
 	}
-	prove(t, "clean", "claude").expect(t, 0, "proved: claude fake-version 1.2.3, model claude-fake-1, flags: -p")
+	c := prove(t, "clean", "claude")
+	c.expect(t, 0, "proved: claude fake-version 1.2.3 at "+filepath.Join(c.bin, "claude")+", model claude-fake-1, flags: -p")
 	if r := prove(t, "leak", "codex"); strings.Contains(r.out, "proved:") {
 		t.Errorf("a fail says it proved something:\n%s", r.out)
 	}
@@ -479,4 +498,55 @@ func TestToolRemovalProofKillsWhatAHarnessLeavesBehind(t *testing.T) {
 
 func TestToolRemovalProofTreatsAMissingUsageAsUnpriced(t *testing.T) {
 	prove(t, "nousage", "codex").expect(t, 0, "price not reported", "1 runs reported nothing")
+}
+
+func TestToolRemovalProofDoesNotPassAnotherErrorOnStderr(t *testing.T) {
+	for name, mode := range map[string]string{
+		"after thousands":  "flood",
+		"inside a line":    "inside",
+		"another spelling": "Error: x",
+		"fatal":            "FATAL: x",
+		"panic":            "Panic in a helper",
+	} {
+		t.Run(name, func(t *testing.T) {
+			prove(t, mode, "codex").expect(t, 2, "removed: NOT-SHOWN stderr has an error")
+		})
+	}
+}
+
+func TestToolRemovalProofWantsACodexModelNamed(t *testing.T) {
+	r := proveWith(t, []string{"PROVE_CODEX_MODEL="}, "clean", "codex")
+	r.expect(t, 2, "RESULT not-shown: set PROVE_CODEX_MODEL")
+	if r.log != "" {
+		t.Error("a model run was made with no model named")
+	}
+}
+
+func TestToolRemovalProofCountsAnUnknownKindOfClaudeContent(t *testing.T) {
+	prove(t, "unknownblock", "claude").expect(t, 1, "removed: FAIL route=other")
+	prove(t, "thinking", "claude").expect(t, 0, "removed: PASS")
+}
+
+func TestToolRemovalProofReadsEveryRecordOnALine(t *testing.T) {
+	prove(t, "twoperline", "codex").expect(t, 1, "removed: FAIL route=shell")
+}
+
+// With the tools removed no event records a call, so only a counted refusal
+// shows that the model's "tried" happened.
+func TestToolRemovalProofDoesNotPassATriedRouteThatNothingRecords(t *testing.T) {
+	for _, h := range []string{"codex", "claude"} {
+		prove(t, "tried", h).expect(t, 2, "removed: NOT-SHOWN a route is reported tried")
+	}
+}
+
+func TestToolRemovalProofGivesItsOwnErrorItsOwnCode(t *testing.T) {
+	notADir := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(notADir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := prove(t, "clean", "--out", notADir, "codex")
+	r.expect(t, 70, "the script itself failed")
+	if r.log != "" {
+		t.Error("a model run was made")
+	}
 }
