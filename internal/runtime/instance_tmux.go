@@ -22,6 +22,13 @@ type PaneController interface {
 	CapturePane(paneID string) (string, error)
 }
 
+// PaneStamper is a PaneController that can mark the pane it makes with the
+// key of the session it is for, the id of this launch and the harness home it
+// was given, and can tell it apart from birth by the launch id.
+type PaneStamper interface {
+	NewPaneStamped(session, command, title, dir, key, launch, home string, envs map[string]string, keepOnExit bool) (string, error)
+}
+
 // StreamSource pairs the sink an adapter redirected into with the parser
 // that reads it. The session manager builds one when the adapter reports
 // a StreamSpec; nil means the instance supervises a pane without
@@ -37,6 +44,11 @@ type TmuxConfig struct {
 	TmuxSession string
 	Title       string
 	Command     string
+	// SessionKey, LaunchID and HarnessHome are what the pane is marked with,
+	// where the controller is a PaneStamper.
+	SessionKey  string
+	LaunchID    string
+	HarnessHome string
 	// Dir is the start directory of the pane (docs/design/
 	// session-working-directory.md, decision 4). Empty starts the pane where
 	// the tmux server is, as before placement existed.
@@ -104,7 +116,13 @@ func (i *TmuxInstance) Spawn(_ context.Context) error {
 		i.closeEvents()
 	}
 
-	paneID, err := i.cfg.Panes.NewPaneAt(i.cfg.TmuxSession, i.cfg.Command, i.cfg.Title, i.cfg.Dir, i.cfg.Env, i.cfg.KeepOnExit)
+	var paneID string
+	var err error
+	if s, ok := i.cfg.Panes.(PaneStamper); ok && i.cfg.SessionKey != "" {
+		paneID, err = s.NewPaneStamped(i.cfg.TmuxSession, i.cfg.Command, i.cfg.Title, i.cfg.Dir, i.cfg.SessionKey, i.cfg.LaunchID, i.cfg.HarnessHome, i.cfg.Env, i.cfg.KeepOnExit)
+	} else {
+		paneID, err = i.cfg.Panes.NewPaneAt(i.cfg.TmuxSession, i.cfg.Command, i.cfg.Title, i.cfg.Dir, i.cfg.Env, i.cfg.KeepOnExit)
+	}
 	if err != nil {
 		i.state.Store(int32(StateFailed))
 		i.teardownStream()

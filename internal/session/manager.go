@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/childproof"
 	"github.com/arcavenae/marvel/internal/events"
 	"github.com/arcavenae/marvel/internal/paths"
 	"github.com/arcavenae/marvel/internal/runtime"
@@ -36,6 +37,9 @@ import (
 
 // Manager creates and destroys sessions.
 type Manager struct {
+	// startOf reads a process's start time. Nil reads the kernel.
+	startOf func(pid int) (string, error)
+
 	// refusedMu guards refused: the directory a spawn of each team and role was
 	// last refused for, so the event is emitted once per change and not once per
 	// reconcile tick.
@@ -87,6 +91,9 @@ type Manager struct {
 	SeatSecrets    SeatSecretSource
 	SeatSecretDir  string
 	SeatSecretWait time.Duration
+	// removedAtStart is the rows with no pane the last start pass removed.
+	removedAtStart []api.Session
+
 	// SpawnGate, when set, is called before a seat's pane is made and returns a
 	// note when what it waits for did not finish, which the seat carries as its
 	// SecretNote. A nil gate waits for nothing.
@@ -314,6 +321,9 @@ func secretFileIn(dir, key, ext string) string {
 // hexName is the pattern of a recorded secret file name: 128 random bits as 32
 // lowercase hex digits.
 var hexName = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// launchIDLen is the length of a launch id as newSecretName makes it.
+const launchIDLen = 32
 
 // newSecretName returns a random 128-bit name from crypto/rand.
 func newSecretName() (string, error) {
@@ -1345,6 +1355,16 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 		verb, pastTense = "AdoptOrReclaim", "killed"
 	}
 
+	// A daemon start settles the rows a stopped launch left with no pane. It
+	// runs first: a pane it takes over is adopted below, and a pane it holds
+	// is left, under either start policy. `marvel reap` runs beside launches
+	// in flight, so it settles nothing.
+	var held map[string]bool
+	if policy != KillUnrecorded {
+		m.removedAtStart = nil
+		held = m.settleRowsWithoutPane(names, prefix, actor, recordedByPane)
+	}
+
 	for _, name := range names {
 		if !strings.HasPrefix(name, prefix) {
 			continue
@@ -1406,7 +1426,8 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 			// property this whole path exists to preserve.
 			if sessKey, ok := recordedByPane[p.ID]; ok {
 				adopted++
-				m.recordPanePID(sessKey, p.PID)
+				m.recordPanePID(sessKey, p.ID, p.PID)
+				m.noteAdoptedBootstrap(sessKey)
 				if rec, gerr := m.store.GetSession(sessKey); gerr == nil {
 					m.restoreSecretFilesFor(rec)
 				}
@@ -1429,7 +1450,7 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 			// silently rather than reported: a healthy fleet's own base
 			// pane is not news, and reporting it is what left reap
 			// unable to ever say clean.
-			if !p.Created {
+			if !p.Created || held[p.ID] || held[name] {
 				continue
 			}
 
@@ -1552,13 +1573,18 @@ func (m *Manager) actorID() string {
 // ListPanes already carries it; before this it was parsed and dropped,
 // which left Session.PID zero for every session marvel adopted across a
 // daemon restart and the process sampler with nothing to walk.
-func (m *Manager) recordPanePID(sessKey, panePID string) {
+func (m *Manager) recordPanePID(sessKey, paneID, panePID string) {
 	pid, err := strconv.Atoi(strings.TrimSpace(panePID))
-	if err != nil || pid <= 0 {
-		return
+	read := err == nil && pid > 0
+	start := ""
+	if read {
+		start = m.adoptedStart(sessKey, paneID, pid)
 	}
 	if err := m.store.UpdateSession(sessKey, func(live *api.Session) error {
-		live.PID = pid
+		if read {
+			live.PID = pid
+		}
+		live.PanePIDStart = start
 		return nil
 	}); err != nil {
 		log.Printf("AdoptOrKill: record pid %d for %s: %v", pid, sessKey, err)
@@ -1672,6 +1698,11 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	}
 	sess.HeartbeatToken = token
 	sess.HeartbeatTokenHash = hash
+	launch, lerr := newSecretName()
+	if lerr != nil {
+		return fmt.Errorf("create session %s: %w", sess.Key(), lerr)
+	}
+	sess.LaunchID = launch
 	if err := m.recordSecretPaths(sess); err != nil {
 		return fmt.Errorf("create session %s: %w", sess.Key(), err)
 	}
@@ -1730,6 +1761,12 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		return m.refuseSeatDir(sess, plan.dirRefusal)
 	}
 	m.clearSeatDirRefusal(sess)
+	if plan.bootstrapRefusal != nil {
+		_ = m.store.DeleteSession(sess.Key())
+		m.teardownViews(sess.Key())
+		return m.refuseBootstrap(sess, plan.bootstrapRefusal)
+	}
+	m.clearBootstrapRefusal(sess)
 
 	if definition != nil && !plan.definitionApplied {
 		_ = m.store.DeleteSession(sess.Key())
@@ -1886,6 +1923,9 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		Panes:       m.driver,
 		TmuxSession: tmuxSess,
 		Title:       sess.Name,
+		SessionKey:  sess.Key(),
+		LaunchID:    sess.LaunchID,
+		HarnessHome: sess.HarnessHome,
 		Dir:         sess.WorkDir,
 		Command:     plan.command,
 		Env:         plan.env,
@@ -1895,6 +1935,24 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		// windows keep closing on exit, as before.
 		KeepOnExit: sess.Runtime.Mode == api.RuntimeModeHeadless,
 	})
+	// What the launch settled is stored before the pane exists, so a pane a
+	// restart takes over has its harness home and session id on its row, and
+	// a home sweep does not read a running seat's home as unused.
+	if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
+		commitLaunchRecord(live, sess, "", 0)
+		live.State = api.SessionPending
+		return nil
+	}); err != nil {
+		// No pane: one made now could run with no home on its row.
+		applyAllowed()
+		if plan.stream != nil {
+			discardSink(plan.stream.FIFO)
+		}
+		_ = m.store.DeleteSession(sess.Key())
+		m.sweepBackendOverlay(*sess)
+		m.teardownViews(sess.Key())
+		return fmt.Errorf("create session %s: store the launch record: %w", sess.Key(), err)
+	}
 	err = inst.Spawn(context.Background())
 	applyAllowed()
 	if err != nil {
@@ -1917,6 +1975,13 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	pid, perr := m.driver.PanePID(paneID)
 	if perr != nil {
 		log.Printf("session %s: pane pid unavailable: %v", sess.Key(), perr)
+	}
+	sess.PanePIDStart = ""
+	if perr == nil {
+		sess.PanePIDStart, _ = m.startBeside(paneID, pid)
+		if sess.PanePIDStart == "" {
+			log.Printf("session %s: pane start not saved, so a caller record will not name this seat", sess.Key())
+		}
 	}
 
 	// Commit PaneID + PID + State=Running to the live session under the
@@ -1945,6 +2010,51 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	return nil
 }
 
+// paneStart is when the pane process at pid started.
+func (m *Manager) paneStart(pid int) (string, error) {
+	if m.startOf != nil {
+		return m.startOf(pid)
+	}
+	// Identify reports the start even where it cannot read the rest.
+	id, err := childproof.New().Identify(pid)
+	if id.Start != "" {
+		return id.Start, nil
+	}
+	return "", err
+}
+
+// startBeside reads the start to save with a pane's pid. stable is false where
+// the pane's pid could not be read again or had changed, and then there is no
+// start. start is also empty where it could not be read.
+func (m *Manager) startBeside(paneID string, pid int) (start string, stable bool) {
+	start, err := m.paneStart(pid)
+	again, againErr := m.driver.PanePID(paneID)
+	if againErr != nil || again != pid {
+		return "", false
+	}
+	if err != nil {
+		return "", true
+	}
+	return start, true
+}
+
+// adoptedStart is the start an adoption saves. One already saved for the same
+// pid stands. Otherwise it is read, and only for a pane seen alive after the
+// read: a dead pane's pid can belong to another process by now.
+func (m *Manager) adoptedStart(sessKey, paneID string, pid int) string {
+	start, stable := m.startBeside(paneID, pid)
+	if !stable {
+		return ""
+	}
+	if was, err := m.store.GetSession(sessKey); err == nil && was.PID == pid && was.PanePIDStart != "" {
+		return was.PanePIDStart
+	}
+	if st, err := m.driver.PaneStatus(paneID); err != nil || !st.Exists || st.Dead {
+		return ""
+	}
+	return start
+}
+
 // commitLaunchRecord copies what a launch settled onto the stored session.
 // It runs under the store lock, so every field the launch sets and a reader
 // needs after the launch is copied here and nowhere else.
@@ -1952,6 +2062,7 @@ func commitLaunchRecord(live, sess *api.Session, paneID string, pid int) {
 	live.PaneID = paneID
 	live.Library = sess.Library
 	live.PID = pid
+	live.PanePIDStart = sess.PanePIDStart
 	live.State = api.SessionRunning
 	live.BackendRedirection = sess.BackendRedirection
 	live.BackendIntended = sess.BackendIntended
@@ -1988,6 +2099,7 @@ func commitLaunchRecord(live, sess *api.Session, paneID string, pid int) {
 	live.TCCDenyNote = sess.TCCDenyNote
 	// Why this launch started without a secret its role declares, for doctor.
 	live.SecretNote = sess.SecretNote
+	live.Bootstrap = sess.Bootstrap
 }
 
 // recordResume writes sess's entry in the resume journal
@@ -2301,6 +2413,9 @@ type launchPlan struct {
 	// backend overlay or stream directory) is not a private directory of this
 	// user; the spawn is not made and nothing is written in it.
 	dirRefusal string
+	// bootstrapRefusal is set when the adapter's bootstrap refused; the spawn is
+	// not made.
+	bootstrapRefusal *runtime.BootstrapRefusal
 	// firstPrompt is which first message the launch carried, for the
 	// session.first-prompt event.
 	firstPrompt runtime.FirstPrompt
@@ -2630,6 +2745,7 @@ func (m *Manager) planLaunchBase(sess *api.Session, definition *runtime.Definiti
 	// The reason a launch started without the privacy-folder deny is the launch's
 	// too, set where the deny is dropped and read by marvel doctor.
 	sess.TCCDenyNote = ""
+	sess.Bootstrap = nil
 	// Look up team and role for full adapter context. Store returns
 	// snapshots — taking addresses of these locals is safe because the
 	// adapter is read-only and the LaunchContext doesn't outlive this
@@ -2783,6 +2899,11 @@ func (m *Manager) planLaunchBase(sess *api.Session, definition *runtime.Definiti
 	if hold := m.prepareSessionHome(lctx, adapter); hold != nil {
 		return launchPlan{homeRefusal: hold.why, homeRefusalKind: hold.kind}
 	}
+	boot, refused := runtime.Bootstrap(adapter, lctx, sess.WorkDir)
+	if refused != nil {
+		return launchPlan{bootstrapRefusal: refused}
+	}
+	sess.Bootstrap = m.bootstrapRecord(boot)
 
 	// Ask before building: an adapter that never streams (or one asked
 	// for an interactive launch) should cost no filesystem work.
@@ -3595,6 +3716,7 @@ func (m *Manager) ReapDead() []ReapedSession {
 			if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
 				live.State = api.SessionSucceeded
 				live.PaneID = ""
+				live.PanePIDStart = ""
 				live.ExitStatus = st.ExitStatus
 				// No process, no liveness verdict: a finished job is
 				// neither healthy nor unhealthy, and the restart path keys
@@ -3625,6 +3747,7 @@ func (m *Manager) ReapDead() []ReapedSession {
 			if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
 				live.State = api.SessionFailed
 				live.PaneID = ""
+				live.PanePIDStart = ""
 				live.ExitStatus = st.ExitStatus
 				// Not unhealthy: the restart path keys on HealthUnhealthy, and
 				// a relaunch only repeats the refusal (ADR-010 Amendment 2).
@@ -3656,6 +3779,7 @@ func (m *Manager) ReapDead() []ReapedSession {
 		if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
 			live.State = api.SessionCrashed
 			live.PaneID = ""
+			live.PanePIDStart = ""
 			live.ExitStatus = st.ExitStatus
 			// The absence of the pane IS the process-alive verdict
 			// (the health path defers to this one for that check), so
@@ -3956,6 +4080,7 @@ func (m *Manager) ClearPlacementRefusal(workspace, team, role string) {
 	delete(m.refused, key+sandboxRefusalSuffix)
 	delete(m.refused, key+harnessHomeRefusalSuffix)
 	delete(m.refused, key+privateDirRefusalSuffix)
+	delete(m.refused, key+bootstrapRefusalSuffix)
 	delete(m.refused, key+libraryRefusalSuffix)
 	m.refusedMu.Unlock()
 	// A hold is not a refusal of this tick: ReleaseLibraryHold drops it. A check

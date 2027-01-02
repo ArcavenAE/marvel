@@ -22,6 +22,11 @@ type FailoverOverride struct {
 	ResetAt    time.Time `json:"reset_at,omitempty"`
 	RecordPath string    `json:"record_path,omitempty"`
 	SetAt      time.Time `json:"set_at"`
+	// Pending are the roles of a move not yet shifted, which stay on Prior
+	// ("" for the role's own env). With any pending, Roles are exactly the
+	// roles already on To.
+	Pending []string `json:"pending,omitempty"`
+	Prior   string   `json:"prior,omitempty"`
 }
 
 // Key is the store key: one override per policy.
@@ -56,8 +61,7 @@ func (h FailoverHold) Key() string {
 func (s *Store) PutFailoverOverride(o *FailoverOverride) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c := *o
-	c.Roles = slices.Clone(o.Roles)
+	c := cloneFailoverOverride(o)
 	if err := s.persistPut(bucketFailoverOverrides, c.Key(), c); err != nil {
 		return err
 	}
@@ -68,6 +72,7 @@ func (s *Store) PutFailoverOverride(o *FailoverOverride) error {
 func cloneFailoverOverride(o *FailoverOverride) FailoverOverride {
 	out := *o
 	out.Roles = slices.Clone(o.Roles)
+	out.Pending = slices.Clone(o.Pending)
 	return out
 }
 
@@ -89,6 +94,10 @@ func (s *Store) ListFailoverOverrides() []FailoverOverride {
 func (s *Store) ClearFailoverOverride(workspace, policy string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.clearOverrideLocked(workspace, policy)
+}
+
+func (s *Store) clearOverrideLocked(workspace, policy string) (bool, error) {
 	key := FailoverOverride{Workspace: workspace, Policy: policy}.Key()
 	if _, ok := s.failoverOverrides[key]; !ok {
 		return false, nil
@@ -105,7 +114,21 @@ func (o *FailoverOverride) covers(workspace, team, role string) bool {
 	if o.Workspace != workspace || o.Team != team {
 		return false
 	}
-	return len(o.Roles) == 0 || slices.Contains(o.Roles, role)
+	// No role named either way means the whole team. With any pending, the
+	// two lists are the scope, though none may have moved yet.
+	if len(o.Roles) == 0 && len(o.Pending) == 0 {
+		return true
+	}
+	return slices.Contains(o.Roles, role) || slices.Contains(o.Pending, role)
+}
+
+// accountOf is the account the override puts a role it covers on, "" for the
+// role's own env.
+func (o *FailoverOverride) accountOf(role string) string {
+	if slices.Contains(o.Pending, role) {
+		return o.Prior
+	}
+	return o.To
 }
 
 // AccountEnvForSeat is the env of the account a seat's role is overridden onto,
@@ -126,7 +149,7 @@ func (s *Store) AccountForSeat(workspace, team, role string) (string, map[string
 	first, name := "", ""
 	for k, o := range s.failoverOverrides {
 		if o.covers(workspace, team, role) && (first == "" || k < first) {
-			first, name = k, o.To
+			first, name = k, o.accountOf(role)
 		}
 	}
 	a, ok := s.accounts[name]
@@ -235,6 +258,13 @@ type FailoverView struct {
 	Evaluation *FailoverEvaluation `json:"evaluation,omitempty"`
 	// OwedLines is how many lines the policy's logs could not yet be written.
 	OwedLines int `json:"owed_lines,omitempty"`
+	// Move is the policy's newest move record, which says where a stopped or
+	// faulted move left each role.
+	Move *FailoverMove `json:"move,omitempty"`
+	// MoveCleared says a person ran clear after that move, or nothing of it
+	// stands, so where it left the roles and the way back are old. Clear
+	// moves no seat.
+	MoveCleared bool `json:"move_cleared,omitempty"`
 }
 
 // FailoverEvaluation is one evaluation of a policy: the decision, the reading
@@ -261,6 +291,18 @@ func (s *Store) ListFailoverViews() []FailoverView {
 	out := make([]FailoverView, 0, len(s.failovers))
 	for _, f := range s.failovers {
 		v := FailoverView{Failover: cloneFailover(f)}
+		for _, m := range s.failoverMoves {
+			if m.of(*f) && (v.Move == nil || m.StartedAt.After(v.Move.StartedAt)) {
+				c := cloneMove(m)
+				v.Move = &c
+			}
+		}
+		if m := v.Move; m != nil && (m.State == FailoverMoveDone || m.State == FailoverMoveStopped) {
+			_, stands := s.failoverOverrides[FailoverOverride{Workspace: f.Workspace, Policy: f.Name}.Key()]
+			// A record with no clear on it is judged by what stands. That cannot
+			// tell a cleared move that touched no role.
+			v.MoveCleared = !m.ClearedAt.IsZero() || (!stands && (len(m.Moved) > 0 || !m.ShiftedAt.IsZero()))
+		}
 		if h, ok := s.failoverHolds[FailoverHold{Kind: FailoverHoldPolicy, Workspace: f.Workspace, Name: f.Name}.Key()]; ok {
 			c := *h
 			v.Hold = &c

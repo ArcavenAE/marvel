@@ -120,6 +120,8 @@ type caller struct {
 	// unix socket, when it could be read. A tunnel caller has neither.
 	peerUID   uint32
 	peerKnown bool
+	// peer is the process tree of a local caller, read at accept.
+	peer peerTrace
 	// ctx ends when the caller's connection does. Only a method that holds the
 	// connection open (run.sandboxed) reads it; nil means no connection to watch.
 	ctx context.Context

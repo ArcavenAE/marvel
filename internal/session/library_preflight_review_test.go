@@ -16,12 +16,17 @@ import (
 // Once the pane is up the password file is the seat's. A store write that
 // fails after that leaves it in place.
 func TestPreflightFailedRecordWriteKeepsARunningSeatsPasswordFile(t *testing.T) {
-	f := passFixture(t, "exit 0", "5s")
+	f := passFixture(t, "exit 0", loadedStartLimit)
 	_ = f.mgr.Create(builderSession())
 	checkEnded(t, f.mgr)
 	path := f.passPath(t)
 	launchDir := f.mgr.launchDir(builderSession().Key())
-	f.mgr.store.SessionUpdateFault = func() error { return errors.New("the disk is full") }
+	// Set once the pane is up: a write that fails before it makes no pane.
+	f.mgr.PreflightHook = func(call string) {
+		if call == "attach" {
+			f.mgr.store.SessionUpdateFault = func() error { return errors.New("the disk is full") }
+		}
+	}
 	err := f.mgr.Create(builderSession())
 	if err == nil || !strings.Contains(err.Error(), "the disk is full") {
 		t.Fatalf("the start returned %v, want the failed record write", err)
@@ -75,7 +80,7 @@ func (f *preFixture) list(path string) {
 // A relative link is followed from the real folder that holds it, and the
 // file found that way is the one run.
 func TestPreflightRelativeLinkInALinkedFolderRunsTheRealFile(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	root, path := linkedLayout(t, "check")
 	real := filepath.Join(root, "releases", "shared", "check")
 	writeStub(t, real, f.out, fmt.Sprintf("printf '%%s' \"$0\" > '%s/zero'", f.out))
@@ -89,7 +94,7 @@ func TestPreflightRelativeLinkInALinkedFolderRunsTheRealFile(t *testing.T) {
 // The file the system would run is the one checked: a safe file at the path as
 // spelled does not stand in for it.
 func TestPreflightRelativeLinkInALinkedFolderChecksTheRealFile(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	root, path := linkedLayout(t, "check")
 	writeStub(t, filepath.Join(root, "shared", "check"), f.out, "exit 0")
 	real := filepath.Join(root, "releases", "shared", "check")
@@ -105,12 +110,12 @@ func TestPreflightRelativeLinkInALinkedFolderChecksTheRealFile(t *testing.T) {
 // The resolved program is started under the name the host lists, so a program
 // that reads its own name sees what was written.
 func TestPreflightResolvedProgramKeepsTheNameAsWritten(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	root, path := linkedLayout(t, "shell")
 	link(t, "/bin/bash", filepath.Join(root, "releases", "shared", "shell"))
 	f.list(path)
 	rerecipe(t, f.host.libHost, launchRecipe+fmt.Sprintf(
-		"\n[preflight]\ncommand = [\"tool:check\", \"-c\", \"printf '%%s' \\\"$0\\\" > '%s/zero'\"]\ntimeout = \"5s\"\n", f.out))
+		"\n[preflight]\ncommand = [\"tool:check\", \"-c\", \"printf '%%s' \\\"$0\\\" > '%s/zero'\"]\ntimeout = \"%s\"\n", f.out, loadedStartLimit))
 	mustStart(t, tried(t, f.mgr))
 	if got := f.read(t, "zero"); got != path {
 		t.Errorf("the program was named %q, want %q", got, path)
@@ -119,7 +124,7 @@ func TestPreflightResolvedProgramKeepsTheNameAsWritten(t *testing.T) {
 
 // Every folder a folder link leads through is checked, not only the last.
 func TestPreflightFolderLinkThroughAnOpenFolderIsNotRun(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -148,7 +153,7 @@ func (bareBus) URL() string { return "urluser:url-secret-5a@127.0.0.1:4222" }
 // With no address left, the check is refused: an empty one would send it to
 // another bus.
 func TestPreflightWithNoUsableBusAddressIsRefused(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	f.mgr.Bus = bareBus{}
 	err := tried(t, f.mgr)
 	wantRefused(t, err, "bus address")
@@ -160,7 +165,7 @@ func TestPreflightWithNoUsableBusAddressIsRefused(t *testing.T) {
 
 func TestPreflightMoreSecretNamesAreWithheld(t *testing.T) {
 	const marker = "secret-marker-4be"
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	names := []string{"PASSPHRASE", "gpg_passphrase", "APIKEY", "OPENAI_APIKEY", "ACME_CREDS", "GH_PAT"}
 	f.host.checks[0].Env = names
 	editBuilder(t, f.mgr, func(r *api.Role) {
@@ -180,7 +185,7 @@ func TestPreflightMoreSecretNamesAreWithheld(t *testing.T) {
 
 // A program named by a parameter is reported as written, never as expanded.
 func TestPreflightUnlistedParameterProgramIsReportedAsWritten(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	rerecipe(t, f.host.libHost, launchRecipe+"\n[preflight]\ncommand = [\"{param:scope}\"]\n")
 	err := tried(t, f.mgr)
 	wantRefused(t, err, "{param:scope}", "allowed checks")
@@ -214,7 +219,7 @@ func TestPreflightSlowExitAfterAKillIsLogged(t *testing.T) {
 // A stop waits for a launch that has taken the password file and has no pane
 // yet.
 func TestPreflightStopWaitsForALaunchHoldingThePasswordFile(t *testing.T) {
-	f := passFixture(t, "exit 0", "5s")
+	f := passFixture(t, "exit 0", loadedStartLimit)
 	_ = f.mgr.Create(builderSession())
 	checkEnded(t, f.mgr)
 	path := f.passPath(t)
@@ -260,7 +265,7 @@ func TestPreflightStopWaitsForALaunchHoldingThePasswordFile(t *testing.T) {
 func TestPreflightStopBegunAtTheHandoverWaitsForTheLaunch(t *testing.T) {
 	for name, fails := range map[string]bool{"the seat starts": false, "the launch is refused": true} {
 		t.Run(name, func(t *testing.T) {
-			f := passFixture(t, "exit 0", "5s")
+			f := passFixture(t, "exit 0", loadedStartLimit)
 			_ = f.mgr.Create(builderSession())
 			checkEnded(t, f.mgr)
 			path := f.passPath(t)
@@ -308,7 +313,7 @@ func TestPreflightStopBegunAtTheHandoverWaitsForTheLaunch(t *testing.T) {
 // In a folder with the sticky bit others can add their own links, so the
 // owner of a link counts.
 func TestPreflightAnotherUsersLinkInAStickyFolderIsNotRun(t *testing.T) {
-	f := preflightFixture(t, "exit 0", "5s")
+	f := preflightFixture(t, "exit 0", loadedStartLimit)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

@@ -20,8 +20,9 @@ import (
 func (d *Daemon) registerRows() []register.Row {
 	live := d.store.ListSessions()
 	rows := make([]register.Row, 0, len(live))
+	pass := d.newRegisterPass()
 	for i := range live {
-		rows = append(rows, d.registerRowFor(live[i]))
+		rows = append(rows, d.registerRow(live[i], pass))
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Seat < rows[j].Seat })
 	return rows
@@ -30,17 +31,26 @@ func (d *Daemon) registerRows() []register.Row {
 // registerRowFor is the register row of one session. get register and describe
 // session both read it here, so the two cannot differ.
 func (d *Daemon) registerRowFor(s api.Session) register.Row {
+	return d.registerRow(s, d.newRegisterPass())
+}
+
+// registerRow builds one session's row from what the daemon holds and what this
+// pass has read.
+func (d *Daemon) registerRow(s api.Session, pass *registerPass) register.Row {
 	return register.Build(register.Input{
 		Seat:           s.Key(),
 		Duties:         config.ResolvedDuties(d.roleOfSession(s)),
 		ObservedDuties: d.observedDuties(s.Key()),
 		Mail:           d.mailInput(s, d.watcherClock()),
+		Login:          pass.login(s),
+		Pane:           pass.pane(s),
 		Held:           d.heldCells(s),
 	})
 }
 
 // heldCells reads the register's values off the session record, and the host
 // as the reply stamp reads it. Nothing here probes a seat.
+// The pane listing and the login rows are read in register_observed.go.
 func (d *Daemon) heldCells(s api.Session) register.Held {
 	h := register.Held{
 		Role: s.Role, Team: s.Team, Harness: s.Runtime.Name, Since: s.CreatedAt,

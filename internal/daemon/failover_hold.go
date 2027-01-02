@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -132,28 +133,18 @@ func (d *Daemon) handleFailoverClear(params json.RawMessage) daemonrpc.Response 
 	if err != nil {
 		return daemonrpc.Response{Error: err.Error()}
 	}
-	for _, m := range d.store.ListFailoverMoves() {
-		if m.Workspace == ws && m.Policy == name && m.State == api.FailoverMoveRunning {
-			return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s has a move running; clear does not end it", ws, name)}
-		}
+	removed, ended, err := d.store.ClearFailover(ws, name)
+	was := removed != nil
+	var unrecorded error
+	if errors.Is(err, api.ErrClearNotRecorded) {
+		unrecorded, err = err, nil
 	}
-	if err := d.store.UnknownFailoverMove(ws, name); err != nil {
-		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s: %v", ws, name, err)}
-	}
-	// Read before the override goes. Removed first, ended second: a daemon
-	// stopped between the two leaves the fault, which blocks.
-	declared := d.failoverDeclared(ws, name)
-	was, err := d.store.ClearFailoverOverride(ws, name)
 	if err != nil {
-		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: %v", err)}
-	}
-	ended, err := d.store.EndFailoverFault(ws, name)
-	if err != nil {
-		gone := ""
+		gone, again := "", ""
 		if was {
-			gone = "the override is already removed, and the fault is not ended: "
+			gone, again = "the override is already removed, and the fault is not ended: ", "; run it again"
 		}
-		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: %s%v", gone, err)}
+		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s: %s%v%s", ws, name, gone, err, again)}
 	}
 	var did []string
 	if was {
@@ -162,25 +153,35 @@ func (d *Daemon) handleFailoverClear(params json.RawMessage) daemonrpc.Response 
 	if ended {
 		did = append(did, "fault ended")
 	}
-	if len(did) == 0 {
-		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s has no override or fault", ws, name)}
+	if unrecorded != nil {
+		return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s %s%s; %v", ws, name, strings.Join(did, ", "), failoverDeclared(removed), unrecorded)}
 	}
-	return respond(map[string]string{"state": fmt.Sprintf("policy %s/%s %s%s", ws, name, strings.Join(did, ", "), declared)})
+	if len(did) == 0 {
+		marked, err := d.store.RecordFailoverClear(ws, name)
+		if err != nil {
+			return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s: the clear was not recorded on the move: %v; run clear again", ws, name, err)}
+		}
+		if !marked {
+			return daemonrpc.Response{Error: fmt.Sprintf("failover clear: policy %s/%s has no override or fault", ws, name)}
+		}
+		did = append(did, "clear recorded")
+	}
+	return respond(map[string]string{"state": fmt.Sprintf("policy %s/%s %s%s", ws, name, strings.Join(did, ", "), failoverDeclared(removed))})
 }
 
-// failoverDeclared says what the policy's override declared, for the reply to
-// the clear that removes it, or "" with none. It looks no seat up and says no
+// failoverDeclared says what the removed override declared, for the reply to
+// the clear that removed it, or "" with none. It looks no seat up and says no
 // account for one.
-func (d *Daemon) failoverDeclared(ws, name string) string {
-	for _, o := range d.store.ListFailoverOverrides() {
-		if o.Workspace != ws || o.Policy != name {
-			continue
-		}
-		roles := "every role"
-		if len(o.Roles) > 0 {
-			roles = "roles " + strings.Join(o.Roles, ", ")
-		}
-		return fmt.Sprintf("; the removed override put %s of team %s on %s in place of %s; a seat's next start uses the configuration in force then", roles, o.Team, o.To, o.From)
+func failoverDeclared(o *api.FailoverOverride) string {
+	if o == nil {
+		return ""
 	}
-	return ""
+	roles := "every role"
+	switch {
+	case len(o.Roles) > 0:
+		roles = "roles " + strings.Join(o.Roles, ", ")
+	case len(o.Pending) > 0:
+		roles = "no role yet"
+	}
+	return fmt.Sprintf("; the removed override put %s of team %s on %s in place of %s; a seat's next start uses the configuration in force then", roles, o.Team, o.To, o.From)
 }

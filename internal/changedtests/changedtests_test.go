@@ -102,7 +102,7 @@ func TestPlanGroupsByPackageAndDropsUnchanged(t *testing.T) {
 
 func TestRunArgsRepeatOnlyTheNamedTestsUnderRace(t *testing.T) {
 	got := Run{Dir: "internal/x", Tests: []string{"TestA", "TestB"}}.Args()
-	want := []string{"test", "-race", "-count=20", "-timeout=20m", "-run", "^(TestA|TestB)$", "./internal/x"}
+	want := []string{"test", "-race", "-count=20", "-timeout=40m", "-run", "^(TestA|TestB)$", "./internal/x"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("go arguments: got %q, want %q", got, want)
 	}
