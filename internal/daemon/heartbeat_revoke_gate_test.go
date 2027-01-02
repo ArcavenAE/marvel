@@ -84,7 +84,7 @@ func TestARevokeAnswersWithTheSeatAndNoSecret(t *testing.T) {
 	var logs bytes.Buffer
 	was := log.Writer()
 	log.SetOutput(&logs)
-	resp := d.handleSessionRevoke(mustMarshal(t, daemonrpc.SessionRevokeParams{SessionKey: key}), localCaller())
+	resp := d.handleSessionRevoke(mustMarshal(t, daemonrpc.SessionRevokeParams{SessionKey: key}), outsideCaller())
 	beatAs(t, d, key, token)
 	log.SetOutput(was)
 
@@ -128,7 +128,7 @@ func TestARevokeNamesItsCaller(t *testing.T) {
 
 func TestARevokeOfNoSessionIsAnError(t *testing.T) {
 	d := newHandlerDaemon(t)
-	resp := d.handleSessionRevoke(mustMarshal(t, daemonrpc.SessionRevokeParams{SessionKey: "ws/nobody"}), localCaller())
+	resp := d.handleSessionRevoke(mustMarshal(t, daemonrpc.SessionRevokeParams{SessionKey: "ws/nobody"}), outsideCaller())
 	if resp.Error == "" {
 		t.Error("revoking a session that is not there succeeded")
 	}
