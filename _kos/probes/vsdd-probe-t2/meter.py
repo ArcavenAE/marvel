@@ -8,7 +8,6 @@ Probe-local: standard library only, no network, writes nothing.
 
     python3 -I -B meter.py cost RUN_DIR --otel OTEL.jsonl [--prices prices.json]
     python3 -I -B meter.py reconcile RUN_DIR --otel OTEL.jsonl [--pct 1]
-    python3 -I -B meter.py reconcile-smoke        # stubbed: waits on the probe host (brief 0.1, R3)
 
 OTEL events are one JSON object per line with event=api_request, query_source,
 model, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens.
@@ -274,12 +273,7 @@ def main(argv):
         p.add_argument("--otel", required=True)
         p.add_argument("--prices", default=os.path.join(HERE, "prices.json"))
         p.add_argument("--pct", type=float, default=1.0)
-    sub.add_parser("reconcile-smoke")
     a = ap.parse_args(argv)
-    if a.cmd == "reconcile-smoke":
-        print("reconcile-smoke: not run. Reconciling a smoke run with OTEL api_request events "
-              "waits on the probe host ruling (brief section 0.1, R3); the fixture check does not.", file=sys.stderr)
-        return 3
     try:
         led = ledger.read_run(a.run_dir)
         with open(os.path.join(a.run_dir, "run.json"), encoding="utf-8") as f:

@@ -11,7 +11,8 @@ scripts write nothing.
 | `ledger.py` | reads a run's main and subagent transcripts, drops streaming repeats by `message.id`, and prints the section 10 outputs 1 to 8 |
 | `meter.py` | prices the ledger from `prices.json`, adds OTEL-only sources (the permission classifier, since the probe runs in auto mode, R4) as their own rows, and reconciles with OTEL `api_request` events |
 | `prices.json` | the frozen price table from section 11 |
-| `test_ledger.py`, `test_meter.py` | the fixture test: hand-counted totals read back exactly (brief M3b) |
+| `otlp_events.py` | turns the collector's OTLP/HTTP JSON posts, one file each, into the OTEL lines `meter.py` reads |
+| `test_ledger.py`, `test_meter.py`, `test_otlp_events.py` | the tests, with the fixture test: hand-counted totals read back exactly (brief M3b) |
 | `fixtures/` | a small run (`run/`), its OTEL events (`otel.jsonl`) and the hand count (`fixtures/README.md`) |
 
 ## Run
@@ -19,6 +20,7 @@ scripts write nothing.
 ```sh
 python3 -I -B -m unittest discover -s _kos/probes/vsdd-probe-t2 -p 'test_*.py'
 python3 -I -B _kos/probes/vsdd-probe-t2/ledger.py RUN_DIR
+python3 -I -B _kos/probes/vsdd-probe-t2/otlp_events.py POSTS_DIR > OTEL.jsonl
 python3 -I -B _kos/probes/vsdd-probe-t2/meter.py cost RUN_DIR --otel OTEL.jsonl
 python3 -I -B _kos/probes/vsdd-probe-t2/meter.py reconcile RUN_DIR --otel OTEL.jsonl
 ```
@@ -27,8 +29,7 @@ python3 -I -B _kos/probes/vsdd-probe-t2/meter.py reconcile RUN_DIR --otel OTEL.j
 
 `meter.py cost` prices a run only when it has read all of it. Otherwise it
 prints no cost, writes each cause to stderr as `refused: <cause>: <detail>`
-and exits 4 (3 is the smoke stub; `reconcile` exits 1 on a failed
-comparison). The causes:
+and exits 4 (`reconcile` exits 1 on a failed comparison). The causes:
 
 | cause | when |
 |---|---|
@@ -63,6 +64,19 @@ unsplit writes at the 5-minute rate (an underprice in the defaults cell),
 OTEL-only creation tokens at the 5-minute rate with a per-row
 `usd_if_creation_was_1h` beside it, and that the 1-hour pin is checked on
 transcript writes only.
+
+## OTEL input
+
+`otlp_events.py` reads every file in the directory and prints one line per
+`api_request` log record. It reads only the fields it prints, so account
+details in other attributes stay out of its output. It exits 4 and prints no
+event when a file is not JSON or not an OTLP post, an `api_request` record
+lacks the model or a token count, or there is nothing to price. Counts of
+files, records and events go to stderr. A record that repeats another exactly,
+as an exporter retry would, is counted again and reported in a warning.
+
+The attribute names come from the Claude Code monitoring documentation. They
+have not been checked against a file the probe's collector wrote.
 
 ## run.json
 
@@ -126,12 +140,9 @@ These are readings, not rulings. Each is a line in `ledger.py` or `meter.py`.
 ## Not done here
 
 - **Reconciling one smoke run with OTEL.** It runs on the probe host and
-  waits on a smoke run, which waits on the host's three checks being recorded
-  as passed (brief section 0.1, R3). `meter.py reconcile-smoke` still exits 3,
-  and its message still names the host ruling.
-  The `reconcile` command and its tests do cover the comparison itself, on
-  the fixture. The real `query_source` names (the classifier's, the
-  subagent's) and the `source_map` are unknown until a smoke run shows them;
+  waits on a smoke run. Convert the collector's files with `otlp_events.py`,
+  then run `meter.py reconcile`. The real `query_source` names for the
+  classifier and the `source_map` are unknown until a smoke run shows them;
   the fixture uses placeholders.
 - **The result-line cross-check** (section 11, 1% per class against the
   headless result line) waits on smoke check S13, which decides whether
