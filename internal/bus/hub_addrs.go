@@ -278,6 +278,9 @@ func (h *hubStore) record(proven, wrong []string, now time.Time) (off, forgot []
 		h.oweLocked(true)
 		h.gone = h.owed
 	}
+	maps.DeleteFunc(h.proven, func(host string, _ time.Time) bool {
+		return !slices.Contains(h.book.Given, host) && !slices.ContainsFunc(h.book.Addrs, func(a hubAddr) bool { return a.Host == host })
+	})
 	// A file that still holds what was just dropped would give it to the next
 	// start. Emptied, it is read as unusable and a reload is owed; a missing
 	// one would owe nothing.
@@ -362,9 +365,9 @@ func (h *hubStore) lines() []string {
 	defer h.mu.Unlock()
 	var out []string
 	for _, a := range h.book.Addrs {
-		held := "not in the broker's list"
+		held := "not in the list marvel writes"
 		if slices.Contains(h.book.Given, a.Host) {
-			held = "in the broker's list"
+			held = "in the list marvel writes"
 		}
 		out = append(out, fmt.Sprintf("hub address %s: proven %s, %s", a.Host, a.LastProven.UTC().Format(time.RFC3339), held))
 	}

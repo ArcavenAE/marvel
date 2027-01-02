@@ -47,6 +47,11 @@ type readingReloader interface {
 	ReloadRead() (read bool, err error)
 }
 
+// quietable is a Reloader whose events for a reload can be held back.
+type quietable interface {
+	setQuiet(bool)
+}
+
 // Manager keeps a managed broker's rendered configuration current with the
 // applied teams. Team passwords are minted here, held in memory for
 // injection into session environments (aae-orc-1qyo3), and written only to
@@ -97,10 +102,11 @@ type Manager struct {
 	// puts a server_name into a conf the running broker would refuse to
 	// reload (aae-orc-a7h5h). Nil reads as no broker running.
 	Broker BrokerNamer
-	// rendered is the hub remote of the last render; baselineRead and
-	// heldLogged keep what listedOnly does once.
-	rendered                 hubRemote
-	baselineRead, heldLogged bool
+	// rendered is the hub remote of the last render, and freshRender that no
+	// broker was running for it; baselineRead and heldLogged keep what
+	// listedOnly does once.
+	rendered                              hubRemote
+	freshRender, baselineRead, heldLogged bool
 
 	// Events receives bus.global-role-unadmitted. Nil is safe: the daemon wires
 	// its ring, and a test may leave it unset.
@@ -440,9 +446,9 @@ func (m *Manager) reloadRendered() (taken bool, err error) {
 func (m *Manager) reloadHubList(quiet bool) (taken bool, err error) {
 	m.reloadMu.Lock()
 	defer m.reloadMu.Unlock()
-	if s, ok := m.Reloader.(*Supervisor); ok {
-		s.quietReload.Store(quiet)
-		defer s.quietReload.Store(false)
+	if q, ok := m.Reloader.(quietable); ok {
+		q.setQuiet(quiet)
+		defer q.setQuiet(false)
 	}
 	if _, err := m.Render(); err != nil {
 		return false, err
@@ -507,6 +513,18 @@ func (m *Manager) Render() (bool, error) {
 		Admin:        m.admin,
 	}
 	spec.OmitServerName = m.omitServerName()
+	m.rendered, m.freshRender = hubRemote{}, false
+	if m.hubs != nil && m.Broker != nil {
+		_, running, _ := m.Broker.ServerName()
+		m.freshRender = !running
+	}
+	// Only a conf that was written can be recorded.
+	written := false
+	defer func() {
+		if !written {
+			m.rendered = hubRemote{}
+		}
+	}()
 	if m.hubs != nil {
 		// What was given stays listed across renders and restarts, so a
 		// render for another reason never drops a good link.
@@ -607,6 +625,8 @@ func (m *Manager) Render() (bool, error) {
 	if err := m.writeSeatPass(spec.Seat); err != nil {
 		return changed, err
 	}
+	written = true
+	m.startsWith()
 	return changed, nil
 }
 

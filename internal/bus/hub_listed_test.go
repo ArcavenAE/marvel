@@ -98,7 +98,7 @@ func TestTheBrokerStaysWithTheListedHubAddresses(t *testing.T) {
 
 // adoptedBy is a second daemon, under the host key given, that takes over the
 // broker s1 leaves running.
-func (r *hubRig) adoptedBy(t *testing.T, s1 *Supervisor, listen, key string) (*Supervisor, *Manager) {
+func (r *hubRig) adoptedBy(t *testing.T, s1 *Supervisor, listen, key string, opts ...func(*Supervisor)) (*Supervisor, *Manager) {
 	t.Helper()
 	pid := s1.Status().PID
 	s1.Stop(true)
@@ -114,6 +114,9 @@ func (r *hubRig) adoptedBy(t *testing.T, s1 *Supervisor, listen, key string) (*S
 	s2.leafPoll, s2.hubRetry = 200*time.Millisecond, 200*time.Millisecond
 	s2.hubLookup = noAddresses
 	m.Reloader = s2
+	for _, opt := range opts {
+		opt(s2)
+	}
 	if err := s2.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}

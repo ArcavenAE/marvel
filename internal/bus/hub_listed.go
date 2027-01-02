@@ -89,6 +89,16 @@ func (h *hubStore) sent(r hubRemote, read bool) {
 	}
 }
 
+// forget lets go of what a broker took: the next one starts with no hub remote.
+func (h *hubStore) forget() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.book.Took != nil || h.book.Sent != nil {
+		h.book.Took, h.book.Sent = nil, nil
+		h.saveLocked()
+	}
+}
+
 // listedOnly decides the option for a render of urls. A broker about to start
 // holds nothing, so it gets the wanted one. The caller holds m.mu.
 func (m *Manager) listedOnly(urls []string) bool {
@@ -101,12 +111,7 @@ func (m *Manager) listedOnly(urls []string) bool {
 		m.hubs.baseline(m.ConfPath())
 	}
 	list, only := hubListHash(urls), wanted
-	fresh := false
-	if m.Broker != nil {
-		_, running, _ := m.Broker.ServerName()
-		fresh = !running
-	}
-	if !fresh {
+	if !m.freshRender {
 		only = m.hubs.optionFor(list, wanted)
 	}
 	if only != wanted && !m.heldLogged {
@@ -115,6 +120,18 @@ func (m *Manager) listedOnly(urls []string) bool {
 	m.heldLogged = only != wanted
 	m.rendered = hubRemote{List: list, Only: only}
 	return only
+}
+
+// startsWith records, after a render with no broker running, that the next one
+// starts with this conf and so holds nothing from before. The caller holds m.mu.
+func (m *Manager) startsWith() {
+	switch {
+	case m.hubs == nil || !m.freshRender:
+	case m.rendered.List == "":
+		m.hubs.forget()
+	default:
+		m.hubs.sent(m.rendered, true)
+	}
 }
 
 // remoteSent records the hub remote of the last render as sent to the broker.

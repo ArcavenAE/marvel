@@ -207,10 +207,6 @@ func (d busDriver) Started(ctx context.Context, si workload.StartInfo) {
 	if si.How != workload.StartAdopted {
 		log.Printf("bus: started nats-server %s pid %d (%s -c %s), log %s", s.version, pid, s.binary, s.mgr.ConfPath(), s.logPath)
 	}
-	// A restarted broker holds the conf rendered for it.
-	if si.How == workload.StartRestarted && !s.renderFailed.Load() {
-		s.mgr.remoteSent(true)
-	}
 	// The broker now has the file it started or reloaded with: ask whether it
 	// accepts the per-role users, off this path.
 	s.mgr.confirmAsync()

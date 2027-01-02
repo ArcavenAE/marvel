@@ -117,8 +117,8 @@ func TestARemovalNotTakenIsSaidSo(t *testing.T) {
 		t.Errorf("status does not say %q: %q", removalNotTaken, s.Status().HubStatus)
 	}
 	for _, got := range messages(ring, events.KindBusHubAddressWrongKey) {
-		if strings.Contains(got, "never gave") {
-			t.Errorf("%q says marvel never gave an address it gave", got)
+		if strings.Contains(got, "not in the list marvel writes") {
+			t.Errorf("%q speaks of the address as one marvel did not give", got)
 		}
 	}
 	swapIn(m, s.ReloadRead)
@@ -197,7 +197,7 @@ func TestAWarningNeverDeniesAnAddressMarvelGave(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("warnings = %q, want the removal and the later one", got)
 	}
-	if strings.Contains(got[1], "never gave") {
-		t.Errorf("%q says marvel never gave an address it gave", got[1])
+	if !strings.Contains(got[1], "it is not in the list marvel writes") {
+		t.Errorf("%q does not say that the address is off the list", got[1])
 	}
 }

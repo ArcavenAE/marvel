@@ -438,8 +438,10 @@ func (s *Supervisor) Start(ctx context.Context) error {
 			// are the ones the broker knows. Connected clients are kept.
 			// A refusal is reported and the broker is still adopted: it
 			// serves what it already had.
-			if _, err := s.signalReload(v.child, v.pid); err != nil {
+			if read, err := s.signalReload(v.child, v.pid); err != nil {
 				log.Printf("bus: reload adopted nats-server pid %d: %v", v.pid, err)
+			} else {
+				s.mgr.remoteSent(read)
 			}
 			return proc.Adopt(ctx, v.child)
 		}
@@ -480,7 +482,6 @@ func (s *Supervisor) spawnFresh(ctx context.Context, spawn func(context.Context)
 	}
 	if !s.renderFailed.Load() {
 		s.mgr.hubs.settled(rendered)
-		s.mgr.remoteSent(true)
 	}
 	return nil
 }
@@ -761,6 +762,8 @@ func (s *Supervisor) signalReload(child childproof.Child, pid int) (read bool, e
 	return true, nil
 }
 
+func (s *Supervisor) setQuiet(quiet bool) { s.quietReload.Store(quiet) }
+
 // ErrReloadRefused marks a reload the broker declined. Callers match it with
 // errors.Is, through the Manager's wrapping, and never by its text.
 var ErrReloadRefused = errors.New("the broker refused the reload")
@@ -990,6 +993,7 @@ func (s *Supervisor) checkStructureLocked(ctx context.Context, snap workload.Sta
 		return
 	}
 	s.appliedSeq = seq
+	hupped := false
 	if !st.Authorized && !s.authReloaded && child.Pid() != 0 {
 		// One reload per authorized miss; then hold. Never a restart.
 		s.authReloaded = true
@@ -997,6 +1001,7 @@ func (s *Supervisor) checkStructureLocked(ctx context.Context, snap workload.Sta
 			log.Printf("bus: SIGHUP pid %d after an authorization miss: %v", child.Pid(), kerr)
 		} else {
 			log.Printf("bus: authorization not loaded on pid %d; sent one SIGHUP, re-checking on the next tick", child.Pid())
+			hupped = true
 		}
 	}
 	if st.Authorized {
@@ -1013,6 +1018,13 @@ func (s *Supervisor) checkStructureLocked(ctx context.Context, snap workload.Sta
 	}
 	s.probeWritesLocked(ctx)
 	s.checkHeadroomLocked(ctx)
+	if hupped {
+		// No answer is read for that reload, so the conf counts as sent only.
+		// A render can hold the manager's lock for a while: s.mu is let go.
+		s.mu.Unlock()
+		s.mgr.remoteSent(false)
+		s.mu.Lock()
+	}
 }
 
 // probeWritesLocked takes one write-probe reading and reports it: one
