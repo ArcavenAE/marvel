@@ -390,6 +390,11 @@ func TestWithoutAHostKeyNothingChanges(t *testing.T) {
 		t.Errorf("%s exists with no host key: %v", hubAddrsName, err)
 	}
 	want := r.conf(t)
+	// Both renders come from the same code, so also check what it holds: the
+	// configured address and no other.
+	if n := strings.Count(want, "nats-leaf://"); n != 1 || !strings.Contains(want, r.configured) {
+		t.Errorf("%d hub addresses with no host key, want the configured one:\n%s", n, want)
+	}
 	if err := os.WriteFile(filepath.Join(r.dir, hubAddrsName), []byte(`{"addrs":[],"given":["::1"]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

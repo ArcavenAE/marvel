@@ -574,6 +574,9 @@ const (
 	// KindBusHubAddressNotTaken reports that the broker has not taken a hub
 	// list with a new address in it; the daemon tries again.
 	KindBusHubAddressNotTaken Kind = "bus.hub-address.not-taken"
+	// KindBusHubAddressUnproven reports a given hub address the link runs
+	// through that has not shown the approved key, or got too old.
+	KindBusHubAddressUnproven Kind = "bus.hub-address.unproven"
 	KindBusLeafUnenrolled     Kind = "bus.leaf.unenrolled"
 	// KindBusLeafDropped reports a hub leaf credential that did not survive a
 	// daemon change: the running broker was started with a leaf seed and this
@@ -793,6 +796,7 @@ var allKinds = []Kind{
 	KindBusHubAddressUsed,
 	KindBusHubAddressWrongKey,
 	KindBusHubAddressNotTaken,
+	KindBusHubAddressUnproven,
 	KindBusLeafUnenrolled,
 	KindBusLeafDropped,
 	KindBusGlobalRoleUnadmitted,

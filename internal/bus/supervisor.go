@@ -91,10 +91,12 @@ type Supervisor struct {
 	hubBusy, hubStopped        bool
 	hubDown                    int
 	hubCollected, hubRecovered time.Time
-	// Under hubMu: a list written that the broker has not answered a reload
-	// of, and the new addresses not yet reported.
-	hubOwed       bool
+	// Under hubMu: the new addresses not yet reported.
 	hubUnreported []string
+	// settling is under mu; quietReload silences a reload that repeats one
+	// already warned about.
+	settling    bool
+	quietReload atomic.Bool
 	// leafRepeatEvery is how long an enrolled leaf stays down before the
 	// event is repeated, and how often after that (defaultLeafDownRepeat).
 	leafRepeatEvery time.Duration
@@ -456,7 +458,24 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	if s.listenerAnswers(500 * time.Millisecond) {
 		return errors.New(strangerRefusal(s.mgr.bus.Listen))
 	}
-	return proc.Spawn(ctx)
+	return s.spawnFresh(ctx, proc.Spawn)
+}
+
+// spawnFresh starts a new broker, which reads the conf as it now is, so what
+// was owed before it started is settled. hubMu is held until then, so that a
+// poll during the start asks for no reload of what the start is about to read.
+func (s *Supervisor) spawnFresh(ctx context.Context, spawn func(context.Context) error) error {
+	if s.mgr.hubs == nil {
+		return spawn(ctx)
+	}
+	s.hubMu.Lock()
+	defer s.hubMu.Unlock()
+	rendered := s.mgr.hubs.count()
+	if err := spawn(ctx); err != nil {
+		return err
+	}
+	s.mgr.hubs.settled(rendered)
+	return nil
 }
 
 // strangerRefusal is the refusal for a port answered by a process no pidfile
@@ -720,11 +739,15 @@ func (s *Supervisor) signalReload(child childproof.Child, pid int) (read bool, e
 	reason, refused, answered := s.reloadRefusal(offset, reloadVerdictWait)
 	if refused {
 		msg := fmt.Sprintf("nats-server pid %d refused the reload and kept its old configuration: %s", pid, reason)
-		s.emit(events.KindBusReloadRefused, events.SeverityError, msg)
+		if !s.quietReload.Load() {
+			s.emit(events.KindBusReloadRefused, events.SeverityError, msg)
+		}
 		return false, fmt.Errorf("bus: %s: %w", msg, ErrReloadRefused)
 	}
 	if !answered {
-		s.emit(events.KindBusReloadUnanswered, events.SeverityWarning, fmt.Sprintf("nats-server pid %d was signalled to reload and no answer was read from %s", pid, s.logPath))
+		if !s.quietReload.Load() {
+			s.emit(events.KindBusReloadUnanswered, events.SeverityWarning, fmt.Sprintf("nats-server pid %d was signalled to reload and no answer was read from %s", pid, s.logPath))
+		}
 		return false, nil
 	}
 	s.emit(events.KindBusReloaded, events.SeverityInfo, fmt.Sprintf("nats-server pid %d reloaded authorization", pid))

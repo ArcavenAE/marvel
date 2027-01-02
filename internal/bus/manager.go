@@ -72,8 +72,12 @@ type Manager struct {
 	hasLeafSeed func() bool
 	admin       User
 	seat        string            // the director seat's password; empty when no seat is declared
-	hubs        *hubStore         // remembered hub addresses; nil without hub.host_key
+	hubs        *hubStore         // remembered hub addresses; nil without hub.host_key or a file
 	passwords   map[string]string // broker user name (a team, or <team>.supervisor) -> password
+
+	// reloadMu keeps one render and reload at a time: each reads its answer
+	// from the broker's log. Taken before mu.
+	reloadMu sync.Mutex
 
 	// leafAttached is the operator's connect/disconnect decision, persisted
 	// beside the conf and defaulting to attached. It is an atomic rather than
@@ -249,7 +253,8 @@ func NewManager(dir, domain string, rb config.ResolvedBus, teams TeamLister, has
 		log.Printf("bus: recovered %d password(s) from %s; running sessions keep their credentials", n, filepath.Join(dir, AuthName))
 	}
 	m.leafAttached.Store(readLeafAttached(filepath.Join(dir, LeafStateName)))
-	if rb.HubHostKey != "" {
+	// A file left by a key since removed still says what the broker was given.
+	if _, err := os.Stat(filepath.Join(dir, hubAddrsName)); rb.HubHostKey != "" || err == nil {
 		m.hubs = openHubStore(dir, rb.HubHostKey)
 	}
 	return m, nil
@@ -394,6 +399,8 @@ func (m *Manager) Regenerate() (bool, error) {
 // regenerate is Regenerate, also reporting whether a reload was asked for and
 // the broker's answer to it was read.
 func (m *Manager) regenerate() (changed, read bool, err error) {
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
 	changed, err = m.Render()
 	if err != nil {
 		return changed, false, err
@@ -419,6 +426,18 @@ func (m *Manager) regenerate() (changed, read bool, err error) {
 // is true when the broker answered the reload, or when the reloader cannot
 // say and returned no error.
 func (m *Manager) reloadRendered() (taken bool, err error) {
+	return m.reloadHubList(false)
+}
+
+// reloadHubList is reloadRendered, with the broker's own events held back when
+// quiet.
+func (m *Manager) reloadHubList(quiet bool) (taken bool, err error) {
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
+	if s, ok := m.Reloader.(*Supervisor); ok {
+		s.quietReload.Store(quiet)
+		defer s.quietReload.Store(false)
+	}
 	if _, err := m.Render(); err != nil {
 		return false, err
 	}
