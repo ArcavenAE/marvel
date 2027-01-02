@@ -3309,7 +3309,18 @@ func (m *Manager) forgetUsage(key string, drain *usageDrain) runTail {
 	case <-time.After(usageDrainGrace):
 		log.Printf("warning: session %s: usage drain still running after %v, retiring its accounting anyway", key, usageDrainGrace)
 	}
-	return drain.retire(m.Usage, key)
+	var wedged bool
+	select {
+	case <-drain.done:
+	default:
+		wedged = true
+	}
+	tail := drain.retire(m.Usage, key)
+	if wedged {
+		// The stream was not folded to its end, so nothing says how it ended.
+		tail.ended = false
+	}
+	return tail
 }
 
 // Instance returns the live instance for a session key, or nil when
@@ -3703,6 +3714,9 @@ func (m *Manager) ReapDead() []ReapedSession {
 		// Detaching here keeps a finished session from leaving a pipe
 		// and a parked reader behind.
 		tail := m.detachInstance(sess.Key())
+		// Before the session is marked, so that no reader sees a finished run
+		// without its block.
+		m.applyStream(sess, tail)
 		// A dead pane kept by remain-on-exit has given up its status;
 		// reclaim the window so the store, not tmux, carries the marker.
 		// Only for panes marvel made: the fence from finding-014 holds on

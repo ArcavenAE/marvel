@@ -114,6 +114,38 @@ func TestValidFixturesRoundTrip(t *testing.T) {
 	}
 }
 
+// A field the schema does not require would pass validation under any name, so
+// the new one is read back by its wire name.
+func TestRefusalsReadKeepsItsWireName(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(fixturesDir, "valid-session-ended.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e events.Event
+	if err := json.Unmarshal(raw, &e); err != nil {
+		t.Fatal(err)
+	}
+	e.Data = events.SessionEndedData{RefusalsRead: true}
+	out, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(out); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Data struct {
+			RefusalsRead bool `json:"refusals_read"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Data.RefusalsRead {
+		t.Fatalf("refusals_read is not on the wire: %s", out)
+	}
+}
+
 // There must be a valid round-trip fixture for every kind, so the round-trip
 // test above actually covers the whole vocabulary rather than a subset.
 func TestEveryKindHasAValidFixture(t *testing.T) {

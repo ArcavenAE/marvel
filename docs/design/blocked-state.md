@@ -31,7 +31,7 @@ One record on the session, beside `HarnessState`, and not a new session state: s
 - The same observation twice changes nothing and emits nothing. `since` is the first one.
 - When two causes stand, the column in `marvel get sessions` shows the dialog, since that is what holds the seat now, with `+1`.
 - All sources are read before anything is emitted. If several causes appear in one pass, one `session.blocked` and one notice go out, with the cause the column would show: the dialog first, then the stream, then the session record.
-- `reason` is always one of a fixed set of values (section 3). The record never holds a command, its input, or any text a model or a control wrote, except the category of section 3.
+- `reason` is always one of a fixed set of values (section 3). The record never holds a command, its input or its output. Tool names and call ids are kept only when short and made of a fixed set of characters, and the category of section 3 is kept as letters and spaces.
 - The kind `waiting-on` and the source "the seat itself" are reserved. No feeder for them is in this build (section 8).
 
 ## 3. What sets it and what clears it
@@ -42,10 +42,13 @@ One record on the session, beside `HarnessState`, and not a new session state: s
 | Stream | at the end event, by the table below. A stream's refusals go into the list in their event order, all with the end event's time. If the table says blocked, the last of them gives the cause its tool and call id, and `since` is the end event's time | `denied` for Claude Code, `guard` for Freehand | never. The run is over. Section 5 says where the cause is kept |
 | Session record | Record order decides; times set only `since`, the 5 minutes and, by section 4, which entries are read. The source has a cause when the record holds a refusal (section 4), no tool call's entry comes after it, every call made so far has its result, and 5 minutes have passed since the newest result. `since` is the refusal's own time | the refusal's category, or `none` | Only a tool call entered after the refusal, or the session's end, clears it. A call of the refused call's own message is not later, whatever the order of the entries. A later result of another call does not clear it. A later refusal takes the place of the one before |
 
+The failure and refusal-count rows below apply only when the adapter reports `refusals_read: true`. If it cannot establish a complete reading of refused calls, the run is not measurable, even if it observed some refusals. Claude Code requires an explicit denial array. Freehand requires that every potentially relevant line and tool result was read. An unknown line type makes that reading incomplete.
+
 For a one-off run, "did not finish" is the end event's failure mark and nothing else:
 
 | Harness | The end event reports failure when | Refusals in it | Blocked? |
 |---|---|---|---|
+| either | `refusals_read` is absent or false | any | not measurable |
 | Claude Code | the result line's `is_error` is true, or its `subtype` starts with `error_` (`internal/runtime/claudecode/parser.go`) | one or more | yes |
 | Freehand | the result's `status` is not `done` (`internal/runtime/freehand/parser.go`) | one or more | yes. The count is likely the guard's and not proven: the parser matches a prefix that a command can print itself |
 | either | it reports failure | none | no: an ordinary failed run |

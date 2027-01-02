@@ -25,12 +25,14 @@ const (
 )
 
 // Reading is one source's answer in one pass. A nil Fed leaves what is known
-// about the source's measurability.
+// about the source's measurability. A nil Refusals leaves the source's listed
+// calls, and any other replaces them all.
 type Reading struct {
-	Source api.BlockedSource
-	Fed    *bool
-	Op     Op
-	Cause  api.BlockedCause
+	Source   api.BlockedSource
+	Fed      *bool
+	Op       Op
+	Cause    api.BlockedCause
+	Refusals *[]api.RefusedCall
 }
 
 // announce orders a store write and its event against the removal of a seat, so
@@ -42,7 +44,7 @@ var beforeAnnounce = func() {}
 
 // Apply takes every reading of one pass before anything is emitted, so a pass
 // that finds several causes announces one block.
-func Apply(store *api.Store, ring *events.Ring, key string, readings ...Reading) {
+func Apply(store *api.Store, ring events.Emitter, key string, readings ...Reading) {
 	announce.Lock()
 	defer announce.Unlock()
 	sess, was, ok := store.UpdateBlocked(key, func(b *api.Blocked) {
@@ -78,6 +80,10 @@ func apply(b *api.Blocked, r Reading) {
 			b.Fed = append(b.Fed, r.Source)
 		}
 	}
+	if r.Refusals != nil {
+		b.Refusals = slices.DeleteFunc(b.Refusals, func(x api.RefusedCall) bool { return x.Source == r.Source })
+		b.Refusals = Newest(append(b.Refusals, *r.Refusals...))
+	}
 	if r.Op == Keep {
 		return
 	}
@@ -101,9 +107,17 @@ func apply(b *api.Blocked, r Reading) {
 	}
 }
 
+// Newest is the last api.MaxRefusals of list, which is oldest first.
+func Newest(list []api.RefusedCall) []api.RefusedCall {
+	if over := len(list) - api.MaxRefusals; over > 0 {
+		return slices.Clone(list[over:])
+	}
+	return list
+}
+
 // Removed announces the end of a blocked seat that is being removed. A stream
 // cause belongs to a finished run, whose removal is announced by nothing.
-func Removed(ring *events.Ring, sess api.Session) {
+func Removed(ring events.Emitter, sess api.Session) {
 	if sess.Blocked == nil || !slices.ContainsFunc(sess.Blocked.Causes, func(c api.BlockedCause) bool {
 		return c.Source != api.BlockedFromStream
 	}) {
@@ -114,7 +128,7 @@ func Removed(ring *events.Ring, sess api.Session) {
 	unblocked(ring, sess)
 }
 
-func unblocked(ring *events.Ring, sess api.Session) {
+func unblocked(ring events.Emitter, sess api.Session) {
 	events.Emit(ring, events.Event{
 		Kind: events.KindSessionUnblocked, Severity: events.SeverityInfo,
 		Workspace: sess.Workspace, Team: sess.Team, Role: sess.Role, Session: sess.Name,

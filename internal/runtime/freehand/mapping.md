@@ -67,8 +67,15 @@ For the parser:
   SIGTERM or SIGKILL. The parser must not wait for one.
 - `reasoning`, `context_edit` and `transport_fallback` are in freehand's source
   and were not produced by any case here. From that source, `reasoning` may come
-  often, so the parser drops it; the other two are reported as unmapped, one
-  error per line.
+  often, and `context_edit` carries counts of an edited context.
+  `reasoning` is dropped. `context_edit` is dropped. `transport_fallback` is
+  reported, and does not make the run's blocked state not measurable. Any type
+  the parser does not know is reported as unmapped, one error per line.
+- An unknown line also makes the run's blocked state not measurable. This
+  includes a new informational line until the adapter explicitly recognizes it
+  as unrelated to refusals. Previously observed refusal counts may remain, but
+  they do not make the reading complete. A call left unfinished, a `tool_start`
+  with no `tool_end`, does the same.
 
 ## Exit status
 

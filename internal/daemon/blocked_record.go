@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -60,6 +61,8 @@ type recordFollow struct {
 	// standing is the newest refusal that no call has followed; cause is the
 	// one that blocks.
 	standing, cause *recordRefusal
+	// refusals are the newest refused calls read, whether or not they block.
+	refusals []api.RefusedCall
 }
 
 // record is the follower's reading of one seat for this pass. A record that
@@ -72,13 +75,13 @@ func (w *watchdog) record(now time.Time, s api.Session) blocked.Reading {
 	out := blocked.Reading{Source: api.BlockedFromSessionRecord, Fed: &fed}
 	if s.State != api.SessionRunning || s.PaneID == "" {
 		delete(w.rec, key)
-		out.Op = blocked.Clear
+		out.Op, out.Refusals = blocked.Clear, &[]api.RefusedCall{}
 		return out
 	}
 	if follow, known := w.follows(s); !follow {
 		delete(w.rec, key)
 		if known {
-			out.Op = blocked.Clear
+			out.Op, out.Refusals = blocked.Clear, &[]api.RefusedCall{}
 		}
 		return out
 	}
@@ -131,6 +134,9 @@ func (w *watchdog) record(now time.Time, s api.Session) blocked.Reading {
 		}
 	}
 	if f.caughtUp {
+		// The whole list, so that a record read again adds no double.
+		list := slices.Clone(f.refusals)
+		out.Refusals = &list
 		if f.standing != nil && len(f.open) == 0 && now.Sub(f.newest) >= recordQuiet {
 			f.cause, f.cleared = f.standing, false
 		}
@@ -247,6 +253,10 @@ func (f *recordFollow) apply(line []byte, created time.Time) {
 		}
 		if r.Refused {
 			f.standing = &recordRefusal{callID: r.CallID, tool: call.tool, message: call.message, category: r.Category, at: e.At}
+			f.refusals = blocked.Newest(append(f.refusals, api.RefusedCall{
+				At: e.At, Source: api.BlockedFromSessionRecord, Tool: call.tool,
+				CallID: panestate.PlainName(r.CallID), Reason: r.Category,
+			}))
 		}
 	}
 }

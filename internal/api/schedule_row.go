@@ -25,4 +25,6 @@ type ScheduleRow struct {
 	Outcome           string    `json:"outcome,omitempty"`
 	LastSucceededAt   time.Time `json:"last_succeeded_at,omitzero"`
 	Stale             bool      `json:"stale,omitempty"`
+	// Blocked is the last run's, absent when that run could not be measured.
+	Blocked *RunBlocked `json:"blocked,omitempty"`
 }

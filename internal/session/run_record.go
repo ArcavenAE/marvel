@@ -3,9 +3,11 @@ package session
 import (
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/blocked"
 	"github.com/arcavenae/marvel/internal/events"
 	"github.com/arcavenae/marvel/internal/runtime"
 	rtevents "github.com/arcavenae/marvel/internal/runtime/events"
@@ -31,6 +33,13 @@ type runTail struct {
 	// endFailed is whether the last end event reported failure. A harness can
 	// say so and still exit 0, as freehand does when a run stops early.
 	endFailed bool
+	// ended is whether an end event was seen and the whole stream folded;
+	// endAt and refused are that event's time and refused calls.
+	ended   bool
+	endAt   time.Time
+	refused []rtevents.PermissionDenial
+	// refusalsRead is the end event's word that refused holds every one.
+	refusalsRead bool
 }
 
 // spendReader is the accountant's per-session spend. Optional on the
@@ -39,8 +48,8 @@ type spendReader interface {
 	SessionSpend(agentID string) (usage.Spend, bool)
 }
 
-// note keeps the parts of ev a run record needs. It runs on every event,
-// so it does no more than copy a string or a length.
+// note keeps the parts of ev a run record needs. It runs on every event, and
+// it copies the end event's fields, its refused calls included.
 func (d *usageDrain) note(ev rtevents.Event) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -50,9 +59,13 @@ func (d *usageDrain) note(ev rtevents.Event) {
 			d.tail.result = data.Text
 		}
 	case rtevents.SessionEndedData:
+		d.tail.ended, d.tail.endAt = true, ev.TS
+		d.tail.denials, d.tail.refused = 0, nil
 		if data.Metering != nil {
 			d.tail.denials = len(data.Metering.PermissionDenials)
+			d.tail.refused = slices.Clone(data.Metering.PermissionDenials)
 		}
+		d.tail.refusalsRead = data.RefusalsRead
 		d.tail.endReason = data.Reason
 		d.tail.endFailed = data.ExitCode != 0
 	}
@@ -138,6 +151,13 @@ func (m *Manager) recordRun(sess api.Session, outcome api.RunOutcome, exitStatus
 			Metered:      tail.metered,
 		},
 		PermissionDenials: tail.denials,
+	}
+	if reading, ok := m.streamReading(sess, tail); ok {
+		rec.Blocked = &api.RunBlocked{Refusals: *reading.Refusals}
+		if reading.Op == blocked.Set {
+			cause := reading.Cause
+			rec.Blocked.Cause = &cause
+		}
 	}
 	rec.SetResult(tail.result)
 	rec.SetStderrTail(m.gooseStderrTail(sess))

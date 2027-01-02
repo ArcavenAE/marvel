@@ -195,6 +195,16 @@ func TestHelpDocumentsSourceMark(t *testing.T) {
 	}
 }
 
+// A - in BLOCKED says nothing of refusals, and the help says so.
+func TestHelpSaysWhatABlockedDashCovers(t *testing.T) {
+	long := getCmd().Long
+	for _, want := range []string{"BLOCKED", "trust and permission\ndialogs only"} {
+		if !strings.Contains(long, want) {
+			t.Errorf("get --help should mention %q:\n%s", want, long)
+		}
+	}
+}
+
 // JSON keeps the source and the counts as their own fields. The star is part
 // of the printed cell and never appears in the data.
 func TestJSONKeepsSourceSeparateFromMark(t *testing.T) {

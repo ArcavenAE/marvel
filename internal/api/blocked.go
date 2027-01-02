@@ -31,8 +31,9 @@ const (
 var BlockedSources = []BlockedSource{BlockedFromScreen, BlockedFromStream, BlockedFromSessionRecord}
 
 // BlockedCause is one source's reason the seat is blocked. Reason is one of a
-// fixed set of values. Nothing here holds a command, its input, or text a model
-// or a control wrote.
+// fixed set of values. Nothing here holds a command, its input or its output.
+// Tool names and call ids are kept only when short and made of a fixed set of
+// characters.
 type BlockedCause struct {
 	Kind   BlockedKind   `json:"kind"`
 	Source BlockedSource `json:"source"`
@@ -45,11 +46,32 @@ type BlockedCause struct {
 	Pattern string `json:"-"`
 }
 
-// Blocked is the record on a session: at most one cause per source, and the
-// sources that can be measured for this seat.
+// RefusedCall is one refused call, whether or not it blocked.
+type RefusedCall struct {
+	At     time.Time     `json:"at"`
+	Source BlockedSource `json:"source"`
+	Tool   string        `json:"tool,omitempty"`
+	CallID string        `json:"call_id,omitempty"`
+	Reason string        `json:"reason"`
+}
+
+// MaxRefusals is how many of the newest refused calls a record keeps.
+const MaxRefusals = 20
+
+// Blocked is the record on a session: at most one cause per source, the
+// sources that can be measured for this seat, and the newest refused calls.
 type Blocked struct {
-	Causes []BlockedCause  `json:"causes,omitempty"`
-	Fed    []BlockedSource `json:"fed,omitempty"`
+	Causes   []BlockedCause  `json:"causes,omitempty"`
+	Fed      []BlockedSource `json:"fed,omitempty"`
+	Refusals []RefusedCall   `json:"refusals,omitempty"`
+}
+
+// RunBlocked is what a run record keeps of the blocked record. Both fields are
+// written also when they are empty, so that a record without them reads not
+// measurable.
+type RunBlocked struct {
+	Cause    *BlockedCause `json:"cause"`
+	Refusals []RefusedCall `json:"refusals"`
 }
 
 // Shown is the cause a reader is shown when several stand: the dialog first,
@@ -69,7 +91,7 @@ func cloneBlocked(b *Blocked) *Blocked {
 	if b == nil {
 		return nil
 	}
-	return &Blocked{Causes: slices.Clone(b.Causes), Fed: slices.Clone(b.Fed)}
+	return &Blocked{Causes: slices.Clone(b.Causes), Fed: slices.Clone(b.Fed), Refusals: slices.Clone(b.Refusals)}
 }
 
 // UpdateBlocked applies fn to a copy of the session's record and stores it,
@@ -88,7 +110,7 @@ func (s *Store) UpdateBlocked(key string, fn func(*Blocked)) (Session, bool, boo
 	}
 	was := len(next.Causes) > 0
 	fn(next)
-	if len(next.Causes) == 0 && len(next.Fed) == 0 {
+	if len(next.Causes) == 0 && len(next.Fed) == 0 && len(next.Refusals) == 0 {
 		next = nil
 	}
 	sess.Blocked = next

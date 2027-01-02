@@ -22,7 +22,7 @@ func TestRenderScheduleTableColumnsAndNoStatus(t *testing.T) {
 	if len(lines) != 2 {
 		t.Fatalf("table is %d lines, want a header and one row:\n%s", len(lines), out)
 	}
-	want := "WORKSPACE TEAM ROLE CRON TZ STATE NEXT-FIRE LAST-RUN OUTCOME LAST-OK STALE"
+	want := "WORKSPACE TEAM ROLE CRON TZ STATE NEXT-FIRE LAST-RUN OUTCOME LAST-OK STALE BLOCKED"
 	// CRON has spaces of its own, so compare the header with its whitespace collapsed.
 	if got := strings.Join(schedFields(lines[0]), " "); got != want {
 		t.Errorf("header = %q, want %q", got, want)
