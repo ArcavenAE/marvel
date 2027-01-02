@@ -34,6 +34,8 @@ type ledgerCase struct {
 	bugs, typeBugs []int
 	// closed are the issue numbers gh reports as closed.
 	closed []int
+	// labels are the repository's labels; nil means both bug labels exist.
+	labels []string
 	// gh replaces the stub's body when set.
 	gh string
 	// tag replaces ledgerTag when set; extraTag is a second tag on the same
@@ -135,7 +137,12 @@ func runLedgerCheck(t *testing.T, c ledgerCase) (int, string) {
 	// than --limit, which is 30 when not given.
 	body := c.gh
 	if body == "" {
-		body = `if [[ "$1 $2" == "issue view" && "$* " == *"--json state "* ]]; then
+		labels := c.labels
+		if labels == nil {
+			labels = []string{"bug", "type.bug"}
+		}
+		body = `if [[ "$1 $2" == "label list" ]]; then printf '%s\n' ` + strings.Join(labels, " ") + `; exit 0; fi
+if [[ "$1 $2" == "issue view" && "$* " == *"--json state "* ]]; then
 	case " ` + list(c.closed) + `" in *" $3 "*) echo CLOSED ;; *) echo OPEN ;; esac
 	exit 0
 fi
@@ -212,6 +219,17 @@ func TestReleaseLedgerNeedsARowForEveryOpenBug(t *testing.T) {
 		},
 		"an unknown verdict": {func(c *ledgerCase) { c.rows[1] = "317\tfenced\t-\told word" }, []string{"#317", "fenced"}},
 		"no evidence":        {func(c *ledgerCase) { c.rows[1] = "317\tholds\t-\t-" }, []string{"#317", "no evidence"}},
+		"a label that does not exist": {
+			func(c *ledgerCase) { c.labels = []string{"bug"}; c.typeBugs = nil },
+			[]string{"no label type.bug"},
+		},
+		// A repository with no open bug under either label is more likely a
+		// wrong read than a finished one.
+		"both lists empty": {
+			func(c *ledgerCase) { c.bugs, c.typeBugs = nil, nil },
+			[]string{"no open bugs under either label"},
+		},
+		"no evidence, CRLF": {func(c *ledgerCase) { c.rows[1] = "317\tholds\t-\t-\r" }, []string{"#317", "no evidence"}},
 		"gh fails": {
 			func(c *ledgerCase) { c.gh = `echo 'gh: HTTP 502' >&2; exit 1` },
 			[]string{"could not read the open issues"},
@@ -408,7 +426,17 @@ func TestReleaseLedgerNeedsOpenKnownReadingGaps(t *testing.T) {
 		"the gaps are in another section": {
 			changelog: without + "\n## v0.0.1\n" + heading + "\n- #953\n", want: []string{"no Known reading gaps"},
 		},
-		"prose with no issue":   {changelog: without + heading + "\n- TODO\n", want: []string{"no Known reading gaps"}},
+		"prose with no issue": {changelog: without + heading + "\n- TODO\n", want: []string{"no Known reading gaps"}},
+		// A list line in another form is not skipped once a good one is there.
+		"a star item": {
+			changelog: goodChangelog + "* #953\n", want: []string{"does not start with \"- #N\""},
+		},
+		"an item with a prefix": {
+			changelog: goodChangelog + "- marvel#953\n", want: []string{"does not start with \"- #N\""},
+		},
+		"a numbered item": {
+			changelog: goodChangelog + "1. #953\n", want: []string{"does not start with \"- #N\""},
+		},
 		"a closed issue":        {closed: []int{813}, want: []string{"#813", "is not open"}},
 		"the first one is open": {closed: []int{953}, want: []string{"#953", "is not open"}},
 	} {
@@ -425,7 +453,8 @@ func TestReleaseLedgerNeedsOpenKnownReadingGaps(t *testing.T) {
 func TestReleaseLedgerFailsWhenAGapCannotBeRead(t *testing.T) {
 	t.Parallel()
 	c := goodLedger()
-	c.gh = `if [[ "$2" == view ]]; then echo 'gh: HTTP 502' >&2; exit 1; fi
+	c.gh = `if [[ "$1 $2" == "label list" ]]; then printf '%s\n' bug type.bug; exit 0; fi
+if [[ "$2" == view ]]; then echo 'gh: HTTP 502' >&2; exit 1; fi
 case "$* " in *"--label bug "*) echo 92; echo 317 ;; *) echo 371; echo 372; echo 92 ;; esac`
 	expectRefusal(t, c, "could not read the state of #953")
 }

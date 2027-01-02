@@ -9,8 +9,10 @@
 #   scripts/check-release-ledger.sh <tag>
 #
 # The ledger and changelog are read from the tag, not from the working tree.
-# "Open bug" is an open issue labelled bug or type.bug. It needs the full
-# history and a GH_TOKEN that gh can use. It reads only. Exit 0 when all three
+# "Open bug" is an open issue labelled bug or type.bug, open when the check
+# runs, not when the tag was made. A label that does not exist, or no open bug
+# under either, fails the check.
+# It needs the full history and a GH_TOKEN that gh can use. It reads only. Exit 0 when all four
 # hold, 1 when one does not or something cannot be read, 2 on a usage error.
 set -euo pipefail
 
@@ -54,6 +56,13 @@ for label in bug type.bug; do
   ((count < limit)) || die "the list of issues labelled ${label} holds ${count}, the page limit, so it may be cut off"
 done
 
+# A renamed label lists nothing and still exits 0.
+labels="$(gh label list --limit "$limit" --json name --jq '.[].name')" || die "could not read the labels"
+for label in bug type.bug; do
+  grep -qxF -- "$label" <<<"$labels" || die "the repository has no label ${label}"
+done
+[[ -n "$bugs" ]] || die "no open bugs under either label, which is more likely a wrong read than none"
+
 failed=0
 fail() {
   echo "check-release-ledger: $*" >&2
@@ -62,6 +71,7 @@ fail() {
 
 rows=" "
 while IFS=$'\t' read -r issue verdict sha evidence; do
+  evidence="${evidence%$'\r'}"
   [[ -n "$issue" && "$issue" != \#* && "$issue" != issue ]] || continue
   rows+="${issue} "
   case "$verdict" in
@@ -102,8 +112,12 @@ gaps="$(printf '%s\n' "$section" | awk '
   /^### / { inside = ($0 == "### Known reading gaps"); next }
   inside')"
 named=0
+item='^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]'
 while IFS= read -r line; do
-  [[ "$line" =~ ^-\ \#([0-9]+)([^0-9]|$) ]] || continue
+  if [[ ! "$line" =~ ^-\ \#([0-9]+)([^0-9]|$) ]]; then
+    [[ ! "$line" =~ $item ]] || fail "a known reading gap line does not start with \"- #N\": ${line}"
+    continue
+  fi
   n="${BASH_REMATCH[1]}"
   named=$((named + 1))
   state="$(gh issue view "$n" --json state --jq .state)" || die "could not read the state of #${n}"
