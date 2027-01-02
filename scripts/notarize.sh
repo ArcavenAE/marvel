@@ -12,27 +12,38 @@ set -euo pipefail
 
 submit_seconds="${NOTARY_SUBMIT_SECONDS:-300}"
 wait_seconds="${NOTARY_WAIT_SECONDS:-1260}"
+staple_seconds="${NOTARY_STAPLE_SECONDS:-300}"
 
-auth=(
-  --apple-id "$APPLE_NOTARIZATION_APPLE_ID"
-  --password "$APPLE_NOTARIZATION_PASSWORD"
-  --team-id "$APPLE_NOTARIZATION_TEAM_ID"
-)
+: "${APPLE_NOTARIZATION_APPLE_ID:?}" "${APPLE_NOTARIZATION_PASSWORD:?}" "${APPLE_NOTARIZATION_TEAM_ID:?}"
 
 # limit <seconds> <command...>: run the command in its own process group and
-# kill the group when the time is up, with exit code 124. macOS runners have no
-# timeout command.
+# kill the group when the time is up (exit 124) or on a cancel (128 plus the
+# signal). A notarytool call gets the credentials added to its arguments here.
+# macOS runners have no timeout command.
 limit() {
-  perl -e '
+  perl -MPOSIX=:signal_h -e '
     my $seconds = shift;
+    my $held = POSIX::SigSet->new(SIGHUP, SIGINT, SIGTERM);
+    sigprocmask(SIG_BLOCK, $held) or exit 125;
     my $pid = fork // exit 125;
-    if (!$pid) { setpgrp(0, 0); exec @ARGV; exit 127 }
+    if (!$pid) {
+      setpgrp(0, 0) or exit 125;
+      sigprocmask(SIG_UNBLOCK, $held) or exit 125;
+      push @ARGV, "--apple-id", $ENV{APPLE_NOTARIZATION_APPLE_ID}, "--password", $ENV{APPLE_NOTARIZATION_PASSWORD}, "--team-id", $ENV{APPLE_NOTARIZATION_TEAM_ID} if $ARGV[1] eq "notarytool";
+      exec @ARGV;
+      exit 127;
+    }
     setpgrp($pid, $pid);
-    my $end = sub { kill "KILL", -$pid; waitpid $pid, 0; exit 124 };
-    local @SIG{qw(ALRM INT TERM HUP)} = ($end) x 4;
+    my %code = (ALRM => 124, HUP => 129, INT => 130, TERM => 143);
+    my $end = sub { kill "KILL", -$pid; waitpid $pid, 0; exit $code{$_[0]} };
+    @SIG{keys %code} = ($end) x keys %code;
+    sigprocmask(SIG_UNBLOCK, $held) or $end->("TERM");
     alarm $seconds;
     waitpid $pid, 0;
+    alarm 0;
     my $status = $?;
+    # The group number is free once its leader is reaped; the kill follows at
+    # once, and it is what frees a pipe a grandchild holds.
     kill "KILL", -$pid;
     exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
   ' "$@"
@@ -46,13 +57,25 @@ id_of() {
   printf '%s' "$id"
 }
 
+# Every name must be a file before anything is submitted. A pattern that
+# matched nothing arrives as itself and fails here.
+if [[ "$#" -eq 0 ]]; then
+  echo "::error title=Nothing to notarize::no artifact was named"
+  exit 1
+fi
 for artifact in "$@"; do
-  [[ -f "$artifact" ]] || continue
+  if [[ ! -f "$artifact" ]]; then
+    echo "::error title=Missing artifact::$artifact is not a file"
+    exit 1
+  fi
+done
+
+for artifact in "$@"; do
   echo "Notarizing $artifact..."
 
   rc=0
   answer="$(limit "$submit_seconds" xcrun notarytool submit "$artifact" \
-    "${auth[@]}" --output-format json 2>/dev/null)" || rc=$?
+    --output-format json 2>/dev/null)" || rc=$?
   id="$(id_of "$answer")"
   if [[ "$rc" -ne 0 || "$id" == unreadable ]]; then
     echo "::error title=Notarization not submitted::notarytool submit gave no usable answer for $artifact; exit code $rc (124 is this script's ${submit_seconds}s limit); submission id: $id"
@@ -65,7 +88,7 @@ for artifact in "$@"; do
   # had already written.
   rc=0
   answer="$(limit "$wait_seconds" xcrun notarytool wait "$id" \
-    "${auth[@]}" --timeout 20m --output-format json 2>/dev/null)" || rc=$?
+    --timeout 20m --output-format json 2>/dev/null)" || rc=$?
   if [[ "$rc" -ne 0 ]] || ! jq -es --arg id "$id" \
     'length == 1 and (.[0] | type == "object" and .id == $id and .status == "Accepted")' \
     <<<"$answer" >/dev/null 2>&1; then
@@ -77,6 +100,11 @@ for artifact in "$@"; do
     exit 1
   fi
   echo "notarytool status: Accepted; submission id: $id"
-  xcrun stapler staple "$artifact"
+  rc=0
+  limit "$staple_seconds" xcrun stapler staple "$artifact" || rc=$?
+  if [[ "$rc" -ne 0 ]]; then
+    echo "::error title=Staple failed::stapler did not finish for $artifact; exit code $rc (124 is this script's ${staple_seconds}s limit); submission id: $id"
+    exit 1
+  fi
   echo "Notarized: $artifact"
 done

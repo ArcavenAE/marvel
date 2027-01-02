@@ -481,10 +481,10 @@ jobs:
     needs: build-binaries
     if: github.event_name == 'push' && vars.SIGNING_ENABLED == 'true'
     environment: release
-    # Four artifacts, each at most 5m to submit and 21m to wait
-    # (scripts/notarize.sh, 104m), plus setup, signing, stapling and uploads,
-    # which take under 3m when healthy.
-    timeout-minutes: 120
+    # Four artifacts, each at most 5m to submit, 21m to wait and 5m to staple
+    # (scripts/notarize.sh, 124m), plus setup, signing and uploads, which take
+    # under 3m when healthy.
+    timeout-minutes: 150
     runs-on: macos-latest
     steps:
       - name: Harden the runner (Audit all outbound calls)

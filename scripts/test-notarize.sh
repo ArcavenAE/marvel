@@ -6,8 +6,8 @@
 #
 # notarytool's own --timeout has not held on a runner, so the step ends each
 # call itself. It submits, prints the id, then waits for that id.
-# NOTARY_SUBMIT_SECONDS and NOTARY_WAIT_SECONDS set those two limits; only
-# this test sets them.
+# NOTARY_SUBMIT_SECONDS, NOTARY_WAIT_SECONDS and NOTARY_STAPLE_SECONDS set
+# the step's limits; only this test sets them.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,7 +22,11 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$scratch/bin/ditto"
 cp "$scratch/bin/ditto" "$scratch/bin/codesign"
 cat > "$scratch/bin/xcrun" <<'STUB'
 #!/usr/bin/env bash
-if [[ "$1" == stapler ]]; then echo stapled >> "$STAPLED"; exit 0; fi
+if [[ "$1" == stapler ]]; then
+  if [[ "$STUB_HANG" == staple ]]; then trap '' HUP INT TERM ALRM; date +%s > "$MARK"; sleep 40 & wait; fi
+  echo "$3" >> "$STAPLED"
+  exit "$STUB_STAPLE_RC"
+fi
 [[ "$1" == notarytool ]] || exit 64
 [[ " $* " == *" --output-format json "* ]] || exit 64
 echo "$*" >> "$CALLS"
@@ -32,16 +36,24 @@ kind="$2"
 if [[ "$kind" == submit ]]; then out="$STUB_SUBMIT_OUT" rc="$STUB_SUBMIT_RC"; else out="$STUB_OUT" rc="$STUB_RC"; fi
 printf %s "$out"
 printf %s stderr-marker >&2
+# A tool that dies by a signal after a good looking answer.
+if [[ "$STUB_HANG" == die && "$kind" == wait ]]; then kill -KILL $$; fi
+# A cancel sent to the step's own supervisor while the call is running.
+if [[ "$STUB_HANG" == cancel && "$kind" == wait ]]; then kill -TERM "$PPID"; sleep 40; fi
 if [[ "$STUB_HANG" == "$kind" ]]; then
   # A tool that ignores its --timeout and the polite signals, after it has
   # already written a good looking answer. Bounded, so a step with no limit
   # of its own fails these checks instead of hanging the test.
   trap '' HUP INT TERM ALRM
-  sleep 12 &
+  date +%s > "$MARK"
+  sleep 40 &
   wait
 fi
 exit "$rc"
 STUB
+# perl is the real one; what it was started with is recorded.
+# shellcheck disable=SC2016 # the stub expands these, not this script
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" >> "$PERLARGS"\nexec %q "$@"\n' "$(command -v perl)" > "$scratch/bin/perl"
 chmod +x "$scratch/bin/"*
 
 fails=0
@@ -72,9 +84,12 @@ run() {
   : > "$scratch/stapled"
   : > "$scratch/submits"
   : > "$scratch/calls"
+  : > "$scratch/perlargs"
+  : > "$scratch/mark"
   out="$(cd "$work" && env -i PATH="$scratch/bin:$PATH" STAPLED="$scratch/stapled" SUBMITS="$scratch/submits" CALLS="$scratch/calls" \
+    PERLARGS="$scratch/perlargs" MARK="$scratch/mark" STUB_STAPLE_RC="${STAPLE_RC:-0}" \
     STUB_OUT="$2" STUB_RC="$3" STUB_SUBMIT_OUT="${4-$submitted}" STUB_SUBMIT_RC="${5:-0}" STUB_HANG="${6:-}" \
-    NOTARY_SUBMIT_SECONDS=2 NOTARY_WAIT_SECONDS=2 VERSION=0.0.0 \
+    NOTARY_SUBMIT_SECONDS=2 NOTARY_WAIT_SECONDS=2 NOTARY_STAPLE_SECONDS=2 VERSION=0.0.0 \
     APPLE_SIGNING_IDENTITY=cred-identity APPLE_INSTALLER_IDENTITY=cred-installer \
     APPLE_NOTARIZATION_APPLE_ID=cred-apple-id APPLE_NOTARIZATION_PASSWORD=cred-password \
     APPLE_NOTARIZATION_TEAM_ID=cred-team \
@@ -118,6 +133,24 @@ check_step() { # check_step <label> <step script>
   check "$where: each submission is waited for by its id" \
     "$(grep -c '^notarytool wait sub-123 ' "$scratch/calls" || true)" 4
 
+  check "$where: each accepted artifact is stapled once" \
+    "$(sort "$scratch/stapled" | tr '\n' ' ')" "marvel-amd64.dmg marvel-amd64.pkg marvel-arm64.dmg marvel-arm64.pkg "
+  check "$where: the limiter is started without the credentials" \
+    "$([[ -s "$scratch/perlargs" ]] && ! grep cred- "$scratch/perlargs" >/dev/null && echo 1 || echo 0)" 1
+  check "$where: the tool is given the credentials" \
+    "$(grep -c -e '--apple-id cred-apple-id --password cred-password --team-id cred-team' "$scratch/calls" || true)" 8
+  got="$(STAPLE_RC=65 run "$script" "$ok_answer" 0)"
+  check "$where: a failed staple stops the step" \
+    "$([[ "${got%% *}" != 0 && "$(grep -c . "$scratch/submits")" == 1 ]] && echo 1 || echo 0)" 1
+  got="$(run "$script" "$ok_answer" 0 "$submitted" 0 die)"
+  check "$where: a tool killed after writing Accepted is refused" \
+    "$([[ "${got%% *}" != 0 && "$got" == *"exit code 137"* && ! -s "$scratch/stapled" ]] && echo 1 || echo 0)" 1
+  got="$(run "$script" "$ok_answer" 0 "$submitted" 0 staple)"
+  check "$where: a hung staple is ended and fails the step" \
+    "$([[ "${got%% *}" != 0 && "$got" == *"::error"* && "$got" == *"exit code 124"* && $(($(date +%s) - $(cat "$scratch/mark"))) -lt 25 ]] && echo 1 || echo 0)" 1
+  got="$(run "$script" "$ok_answer" 0 "$submitted" 0 cancel)"
+  check "$where: a cancelled wait reports the signal" "$([[ "$got" == *"exit code 143"* ]] && echo 1 || echo 0)" 1
+
   # stops <case> <final> <rc> <submit answer> <submit rc>: a submission that
   # gives no usable id is never waited for and never stapled.
   stops() {
@@ -140,10 +173,13 @@ check_step() { # check_step <label> <step script>
   # hangs <call that hangs>: the step ends it, and what it had written counts
   # for nothing.
   hangs() {
-    local got began="$SECONDS" took
+    local got began took
     got="$(run "$script" "$ok_answer" 0 "$submitted" 0 "$1")"
-    took=$((SECONDS - began))
-    check "$where: a hung $1 is ended by the step" "$([[ "$took" -lt 10 ]] && echo 1 || echo 0)" 1
+    # Timed from the start of the call that hangs, with room for a slow runner.
+    # The stub sleeps well past the bound.
+    began="$(cat "$scratch/mark")"
+    took=$(($(date +%s) - ${began:-0}))
+    check "$where: a hung $1 is ended by the step" "$([[ -n "$began" && "$took" -lt 25 ]] && echo 1 || echo 0)" 1
     check "$where: a hung $1 fails with an error" \
       "$([[ "${got%% *}" != 0 && "$got" == *"::error"* ]] && echo 1 || echo 0)" 1
     check "$where: a hung $1 staples nothing and prints no diagnostic" \
@@ -165,9 +201,9 @@ check_step() { # check_step <label> <step script>
 # minutes of the job's limit for everything else, and the tool's own --timeout
 # is inside the step's wait limit. Otherwise the job is cut off first.
 check_limits() { # check_limits <label> <step script> <job timeout-minutes>
-  local where="$1" script="$2" job_min="$3" n src tool_s=0 submit_s=0 wait_s=0
+  local where="$1" script="$2" job_min="$3" n src tool_s=0 submit_s=0 wait_s=0 staple_s=0
   local re_tool='--timeout[ =]([0-9]+)([smh]?)'
-  local re_submit='NOTARY_SUBMIT_SECONDS:-([0-9]+)' re_wait='NOTARY_WAIT_SECONDS:-([0-9]+)'
+  local re_submit='NOTARY_SUBMIT_SECONDS:-([0-9]+)' re_wait='NOTARY_WAIT_SECONDS:-([0-9]+)' re_staple='NOTARY_STAPLE_SECONDS:-([0-9]+)'
   run "$script" "$(answer Accepted)" 0 >/dev/null
   n="$(grep -c . "$scratch/submits" || true)"
   src="$script
@@ -178,12 +214,13 @@ $(cat "$root"/scripts/notar*.sh 2>/dev/null || true)"
   fi
   [[ "$src" =~ $re_submit ]] && submit_s="${BASH_REMATCH[1]}"
   [[ "$src" =~ $re_wait ]] && wait_s="${BASH_REMATCH[1]}"
+  [[ "$src" =~ $re_staple ]] && staple_s="${BASH_REMATCH[1]}"
   check "$where: the job has a time limit" "$([[ "$job_min" -gt 0 ]] && echo 1 || echo 0)" 1
-  check "$where: the step has a limit for both calls" "$([[ "$submit_s" -gt 0 && "$wait_s" -gt 0 ]] && echo 1 || echo 0)" 1
+  check "$where: the step has a limit for every call" "$([[ "$submit_s" -gt 0 && "$wait_s" -gt 0 && "$staple_s" -gt 0 ]] && echo 1 || echo 0)" 1
   check "$where: the tool's limit ${tool_s}s is inside the step's ${wait_s}s" \
     "$([[ "$tool_s" -gt 0 && "$tool_s" -lt "$wait_s" ]] && echo 1 || echo 0)" 1
-  check "$where: $n submission(s) of ${submit_s}s and ${wait_s}s fit in a ${job_min} minute job" \
-    "$([[ "$n" -gt 0 && "$wait_s" -gt 0 && $((n * (submit_s + wait_s) + 300)) -le $((job_min * 60)) ]] && echo 1 || echo 0)" 1
+  check "$where: $n artifact(s) of ${submit_s}s, ${wait_s}s and ${staple_s}s fit in a ${job_min} minute job" \
+    "$([[ "$n" -gt 0 && "$wait_s" -gt 0 && $((n * (submit_s + wait_s + staple_s) + 300)) -le $((job_min * 60)) ]] && echo 1 || echo 0)" 1
 }
 
 steps=0
@@ -200,6 +237,25 @@ for wf in "$root"/.github/workflows/*.yml; do
     done
   done < <(yq -r '.jobs | keys | .[]' "$wf")
 done
+
+# The script alone: what it is asked to notarize has to be there.
+inventory() { # inventory <case> [artifact...]
+  local case="$1" work rc=0
+  shift
+  work="$(mktemp -d "$scratch/work.XXXXXX")"
+  : > "$work/marvel-arm64.pkg"
+  : > "$scratch/calls"
+  (cd "$work" && env -i PATH="$scratch/bin:$PATH" STAPLED="$scratch/stapled" SUBMITS="$scratch/submits" CALLS="$scratch/calls" \
+    PERLARGS="$scratch/perlargs" MARK="$scratch/mark" STUB_STAPLE_RC=0 STUB_HANG= STUB_RC=0 STUB_SUBMIT_RC=0 \
+    STUB_OUT="$(answer Accepted)" STUB_SUBMIT_OUT="$submitted" \
+    APPLE_NOTARIZATION_APPLE_ID=cred-apple-id APPLE_NOTARIZATION_PASSWORD=cred-password APPLE_NOTARIZATION_TEAM_ID=cred-team \
+    bash "$root/scripts/notarize.sh" "$@" > "$work/out" 2>&1) || rc=$?
+  check "notarize.sh: $case fails and submits nothing" \
+    "$([[ "$rc" -ne 0 && ! -s "$scratch/calls" ]] && grep '::error' "$work/out" >/dev/null && echo 1 || echo 0)" 1
+}
+inventory "no artifact"
+inventory "a missing file" marvel-arm64.pkg marvel-amd64.pkg
+inventory "an unmatched pattern" marvel-arm64.pkg 'marvel-*.dmg'
 
 check "no workflow overrides the limits" \
   "$(cat "$root"/.github/workflows/*.yml | grep -c 'NOTARY_[A-Z]*_SECONDS' || true)" 0
