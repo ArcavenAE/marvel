@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -126,7 +127,31 @@ func TestASavedGivenAddressIsRenderedOnlyWhileRemembered(t *testing.T) {
 // An address the broker holds that shows another key is taken off at once,
 // also with the link up through it, and the link through it ends.
 func TestAnotherKeyTakesTheAddressOffWithTheLinkUpThroughIt(t *testing.T) {
-	r, swapKey, s, _, ring := throughGiven(t)
+	r, swapKey, s, m, ring := throughGiven(t)
+	// Two more given addresses: one shows the approved key, one never answers.
+	const shows, silent = "127.0.0.1", "127.0.0.2"
+	l, err := net.Listen("tcp", shows+":"+strconv.Itoa(r.sshPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	cfg := &ssh.ServerConfig{PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) {
+		return nil, errors.New("no")
+	}}
+	cfg.AddHostKey(r.signer)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _, _, _, _ = ssh.NewServerConn(c, cfg); _ = c.Close() }()
+		}
+	}()
+	markStarted(net.JoinHostPort(shows, strconv.Itoa(r.sshPort)))
+	markStarted(net.JoinHostPort(silent, strconv.Itoa(r.sshPort)))
+	m.hubs.record([]string{shows, silent}, nil, time.Now())
+	m.hubs.setGiven([]string{"::1", shows, silent})
 	swapKey(newSigner(t))
 	roundNow(s)
 	waitFor(t, 15*time.Second, "the address to leave the conf", func() bool { return !strings.Contains(r.conf(t), r.newAddr()) })
@@ -134,6 +159,12 @@ func TestAnotherKeyTakesTheAddressOffWithTheLinkUpThroughIt(t *testing.T) {
 	got := messages(ring, events.KindBusHubAddressWrongKey)
 	if len(got) == 0 || !strings.Contains(got[0], takenOffText) {
 		t.Errorf("bus.hub-address.wrong-key = %q, want it to say %q", got, takenOffText)
+	}
+	if given := m.hubs.given(); !slices.Equal(given, []string{shows, silent}) {
+		t.Errorf("given = %q, want the other two to stay", given)
+	}
+	if c := r.conf(t); !strings.Contains(c, "nats-leaf://"+silent+":") {
+		t.Errorf("the address that does not answer left the conf:\n%s", c)
 	}
 }
 
@@ -146,6 +177,11 @@ func TestAnotherKeyTakesOffAnAddressTheLinkDoesNotRunThrough(t *testing.T) {
 	waitFor(t, 15*time.Second, "the address to leave the conf", func() bool { return !strings.Contains(r.conf(t), r.newAddr()) })
 	if n := len(messages(ring, events.KindBusHubAddressWrongKey)); n == 0 {
 		t.Error("no bus.hub-address.wrong-key event")
+	}
+	// A reload of the list reconnects the link; it comes back and stays.
+	time.Sleep(2 * time.Second)
+	if !leafIs(s, "up")() {
+		t.Error("the working link did not stay up")
 	}
 }
 
@@ -270,7 +306,7 @@ func TestAnAddedAddressKeepsTheUserAndPassword(t *testing.T) {
 // broker was given stays owed, and so does a flag saved as owed: an adopted
 // broker is asked for a reload until it takes one.
 func TestAFileSetAsideLeavesTheReloadOwedToAnAdoptedBroker(t *testing.T) {
-	for _, kind := range []string{"another key", "damaged", "saved as owed"} {
+	for _, kind := range []string{"another key", "damaged", "saved as owed", "clean"} {
 		t.Run(kind, func(t *testing.T) {
 			r := newHubRig(t)
 			r.serveHostKey(t, r.signer)
@@ -281,7 +317,12 @@ func TestAFileSetAsideLeavesTheReloadOwedToAnAdoptedBroker(t *testing.T) {
 			t.Cleanup(func() { _ = syscall.Kill(-pid, syscall.SIGKILL) })
 
 			approved := r.approved
-			if kind == "saved as owed" {
+			if kind == "clean" {
+				saved := fmt.Sprintf(`{"key":%q,"addrs":[],"given":[]}`, approved)
+				if err := os.WriteFile(filepath.Join(r.dir, hubAddrsName), []byte(saved), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else if kind == "saved as owed" {
 				saved := fmt.Sprintf(`{"key":%q,"addrs":[],"given":[],"owed":true}`, approved)
 				if err := os.WriteFile(filepath.Join(r.dir, hubAddrsName), []byte(saved), 0o600); err != nil {
 					t.Fatal(err)
@@ -318,6 +359,13 @@ func TestAFileSetAsideLeavesTheReloadOwedToAnAdoptedBroker(t *testing.T) {
 			}
 			if c := r.conf(t); strings.Contains(c, r.newAddr()) {
 				t.Errorf("an address from the file that was set aside is in the conf:\n%s", c)
+			}
+			if kind == "clean" {
+				time.Sleep(2 * time.Second)
+				if n := calls.Load(); n != 0 {
+					t.Errorf("%d reloads after a clean file, want none", n)
+				}
+				return
 			}
 			waitFor(t, 15*time.Second, "the owed reload to be asked until taken", func() bool { return calls.Load() >= 2 })
 			time.Sleep(2 * time.Second)
@@ -361,6 +409,9 @@ func TestAGivenFarEndThatShowsNoKeyIsWarnedAndRemovedWhenOld(t *testing.T) {
 	}
 	if got := warnings(ring, "not proven"); len(got) != 1 || !strings.Contains(got[0], "::1") {
 		t.Errorf("warnings that the far end is not proven = %q, want one naming it", got)
+	}
+	if c := r.conf(t); !strings.Contains(c, r.newAddr()) {
+		t.Errorf("the address left the conf before it was old:\n%s", c)
 	}
 	s.mgr.hubs.mu.Lock()
 	for i := range s.mgr.hubs.book.Addrs {
