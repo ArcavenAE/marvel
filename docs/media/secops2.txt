@@ -1,0 +1,17 @@
+$ marvel work examples/secops.toml
+workspace/secops ready
+$ scripts/secops-reel.sh 2
+injected 49 bytes and Enter into secops/threat-intel-analyst-g1-0
+injected 17 bytes and Enter into secops/detection-engineering-writer-g1-0
+injected 29 bytes and Enter into secops/detection-engineering-tester-g1-0
+injected 52 bytes and Enter into secops/monitoring-triager-g1-0
+injected 33 bytes and Enter into secops/incident-response-commander-g1-0
+injected 66 bytes and Enter into secops/incident-response-scribe-g1-0
+injected 56 bytes and Enter into secops/threat-intel-analyst-g1-0
+[threat-intel/analyst] advisory beacon indicator seen against dock-gw-02
+[detection-engineering/writer] write beacon.rule
+[detection-engineering/tester] PASS beacon.rule canned event
+[monitoring/triager] alert beacon.rule matched canned event on dock-gw-02
+[incident-response/commander] INC-0043 opened advisory attached
+[incident-response/scribe] lesson for threat-intel: add the beacon indicator to the watchlist
+[threat-intel/analyst] lesson landed: add the beacon indicator to the watchlist
