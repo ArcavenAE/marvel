@@ -48,7 +48,8 @@ func TestTheLineForAConfiguredAddressFollowsTheName(t *testing.T) {
 	r := newHubRig(t)
 	r.serveHostKey(t, newSigner(t))
 	r.configured = "nats-leaf://hub.invalid:" + strconv.Itoa(r.leafPort)
-	const elsewhere = "127.0.0.2"
+	// Nothing listens for SSH there, and it refuses at once.
+	const elsewhere = "127.0.0.1"
 	markStarted(net.JoinHostPort(elsewhere, strconv.Itoa(r.sshPort)))
 	var lookups atomic.Int32
 	var moved, failing atomic.Bool

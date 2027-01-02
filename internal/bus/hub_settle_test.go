@@ -150,7 +150,8 @@ func TestAStartSettlesNothingWhenItsRenderFailed(t *testing.T) {
 			if fails {
 				waitFor(t, loadedBrokerWait, "the reload still owed after a start whose render failed", func() bool { return calls.Load() > 0 })
 			}
-			time.Sleep(3 * time.Second)
+			// Several readings of the leaf, each a chance to ask.
+			time.Sleep(1500 * time.Millisecond)
 			want := int32(0)
 			if fails {
 				want = 1

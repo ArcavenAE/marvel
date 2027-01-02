@@ -85,7 +85,9 @@ func TestTheBrokerStaysWithTheListedHubAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.cut()
-	time.Sleep(15 * time.Second)
+	// A broker that keeps an advertised address is there about a second after
+	// the cut.
+	time.Sleep(5 * time.Second)
 	if n := arrived(); n != 0 {
 		t.Errorf("%d connections to an address that is not in the list", n)
 	}
