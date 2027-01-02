@@ -3,12 +3,13 @@ package session
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/events"
@@ -372,16 +373,41 @@ func TestARunWhoseDrainIsStillRunningIsNotMeasurable(t *testing.T) {
 	reaped(t, finishedRun{harness: "claude", events: claudeEnd(t, true, "c1"), scheduled: true, drain: drainWedged}).wantNotMeasurable()
 }
 
-// A reader never sees a finished run without its block: the cause is set
-// before the session is marked, so it is there even when the mark fails.
+// A reader never sees a finished run without its block. The reader here asks
+// while the update that marks the run holds the store, so it is served when
+// that update ends and before any later write: a sync.RWMutex lets waiting
+// readers in ahead of the next writer.
+// On a loaded computer the reader may not be waiting in time, and then the test
+// can miss a fault; it cannot report one that is not there.
 func TestTheCauseIsSetBeforeTheRunIsMarkedSucceeded(t *testing.T) {
 	b := newBlockedRun(t, finishedRun{harness: "claude", events: claudeEnd(t, true, "c1"), scheduled: true})
-	b.store.SessionUpdateFault = func() error { return errors.New("no mark") }
-	b.mgr.ReapDead()
-	if s, err := b.store.GetSession(b.key); err != nil || s.State != api.SessionRunning {
-		t.Fatalf("session = %+v, %v, want the mark to have failed", s.State, err)
+	seen := make(chan api.Session, 8)
+	var readers sync.WaitGroup
+	b.store.SessionPersistFault = func() error {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			if s, err := b.store.GetSession(b.key); err == nil {
+				seen <- s
+			}
+		}()
+		// Time for the reader to be waiting on the lock this update holds.
+		time.Sleep(100 * time.Millisecond)
+		return nil
 	}
-	b.streamCause()
+	b.mgr.ReapDead()
+	readers.Wait()
+	close(seen)
+	for s := range seen {
+		if s.State != api.SessionSucceeded {
+			continue
+		}
+		if s.Blocked == nil || len(s.Blocked.Causes) != 1 || s.Blocked.Causes[0].Source != api.BlockedFromStream {
+			t.Fatalf("as the run turned finished its record was %+v, want the stream's cause", s.Blocked)
+		}
+		return
+	}
+	t.Fatal("no reader saw the run turn finished")
 }
 
 // A run deleted after it ended and before it was reaped is recorded the same.
