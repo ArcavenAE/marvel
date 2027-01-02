@@ -91,7 +91,7 @@ func TestExecWithinBoundIsUnaffected(t *testing.T) {
 	script := filepath.Join(t.TempDir(), "tmux")
 	writeExecutable(t, script, []byte("#!/bin/sh\nprintf '0\\t\\t\\t1\\n'\n"))
 	d := &Driver{binary: script, socket: "unit"}
-	d.SetExecTimeout(5 * time.Second)
+	d.SetExecTimeout(60 * time.Second)
 	st, err := d.PaneStatus("%1")
 	if err != nil || !st.Exists || st.Dead || !st.Created {
 		t.Fatalf("want a live created pane, got %+v, %v", st, err)

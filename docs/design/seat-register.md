@@ -62,12 +62,13 @@ Build-derived cells (`harness.reader`, the interrupt table, `scope`, `bus.publis
 | `role`, `team`, `harness` | standing | session store | spawn or respawn | next respawn |
 | `host` | standing | the daemon's own host name, as its replies carry it | the read | next read |
 | `alive` | checked | heartbeat age; never activity | `HeartbeatArrivedAt`, which no pause moves; fresh only for a beat this daemon received, aged by time since boot as well as the wall clock | 45 s |
-| `pane.alive` | checked | `ListPanes`, once per tmux session | the call | 30 s |
+| `pane.alive` | checked | `PaneStatuses`, every pane on the tmux server, once per read of the register; an empty or damaged listing reads `- tmux-unread` | the call | 30 s |
 | `harness.version` | checked | statusline (seat-reported, pattern-gated) for claude; the watchdog verdict for others | the beat that carried it (statusline) | does not expire (statusline) |
 | `harness.covered` | checked | the version against the pattern ranges, at read time | the read | next read |
 | `harness.reader` | declared | `composer.ReaderFor` | marvel build | |
 | `interrupt.key`, `empty_c_c_exits` | declared | the measured table in finding-064, with build and range; `-` for claude and outside the range | measurement build | |
 | `scope` | declared | the manifest, only if a seat cannot write its own value | apply time | next apply |
+| `login.state` | checked | the login watch's row for a claude seat's account | the watch's last good read | 7 h, or sooner at the expiry or the first failed read |
 | `bus.publish_scope` | declared | `Publish` and `Subscribe` copied into a new value; `describe` only | render time | next render |
 | `asks.open`, `asks.unacked`, `asks.oldest_open_s`, `asks.coverage` | checked | `QueueSource`, read through per team and role; a reported gap prints `?` | the ledger's pass | 2 x its cadence |
 | `working`, `free` | | printed as `-` with a code, never omitted | | |
@@ -78,7 +79,6 @@ Build-derived cells (`harness.reader`, the interrupt table, `scope`, `bus.publis
 |---|---|
 | `mail.oldest_age`, `mail.last_ack_at`, `mail.source` | the watcher's mail reader (#800, A1 to A3) |
 | `turn.*`, `activity` | the watcher's turn reader (#800, B and C) and #801 |
-| `login.state` | #801 |
 | `held` / `blocker_class` | the watcher's record (#800, D), class only |
 | `bus.last_ack_sent_at` | a per-seat key the seat writes into its own subtree |
 | `egress.seat` | a ruling on an unauthenticated reachability check from the seat's sandbox |

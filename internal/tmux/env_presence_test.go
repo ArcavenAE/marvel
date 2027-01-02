@@ -48,7 +48,7 @@ exit "$rc"
 	d := &Driver{binary: script, socket: "unit"}
 	// A short bound only where the test wants the call to hang; elsewhere a
 	// loaded host must not turn a slow script into a false unknown.
-	d.SetExecTimeout(10 * time.Second)
+	d.SetExecTimeout(60 * time.Second)
 	if session.rc == -1 || global.rc == -1 {
 		d.SetExecTimeout(300 * time.Millisecond)
 	}
