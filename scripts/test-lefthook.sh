@@ -204,7 +204,7 @@ check "(xvi) bare sha with docs only pushed to main"       ran     build/marvel/
 # fails, the remote ref is not made, the suite does not start, and the message
 # gives the line that works.
 check_goroot() {
-  local label=$1 want=$2 goroot=$3
+  local label=$1 want=$2 goroot=$3 cdpath=${4:-}
   n=$((n + 1))
   local d out rc=0
   d=$(newrepo "case$n")
@@ -213,7 +213,9 @@ check_goroot() {
     git switch -q -c build/marvel/x
     commit_file a.go
     lefthook install >/dev/null 2>&1 </dev/null || echo "LEFTHOOK-INSTALL-FAILED"
-    GOROOT="$goroot" git push origin build/marvel/x 2>&1 </dev/null || echo "PUSH-EXIT-NONZERO"
+    # With a CDPATH the case is about a relative GOROOT: a link in the repository.
+    [[ -z "$cdpath" ]] || ln -s "$selected" "$goroot" || echo "LINK-FAILED"
+    CDPATH="$cdpath" GOROOT="$goroot" git push origin build/marvel/x 2>&1 </dev/null || echo "PUSH-EXIT-NONZERO"
   ) || rc=$?
   if [[ "$want" == ran ]]; then
     judge "$label" ran "$d" "$rc" "$out" "build/marvel/x=build/marvel/x"
@@ -291,6 +293,7 @@ check_no_answer "(xx) go env GOROOT fails"                          always fail 
 check_no_answer "(xxi) go env GOROOT prints nothing"                always empty ""
 check_no_answer "(xxii) it fails only with your GOROOT in place"    own    fail  "$base/goroot-link"
 check_no_answer "(xxiii) it is empty only with your GOROOT in place" own   empty "$base/goroot-link"
+check_goroot "(xxiv) GOROOT is a relative link and CDPATH is set"    ran     goroot-rel .
 
 if ((fails > 0)); then
   echo "$fails of $n cases failed"

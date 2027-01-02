@@ -23,8 +23,9 @@ build-sim:
 
 # Tests that type-check source at run time find the standard library through GOROOT, which -trimpath leaves out of the binary.
 # It is the root of the toolchain go.mod selects. A GOROOT of yours is accepted when go, asked with it in place,
-# answers that same folder under any name; any other one stops the recipe instead of being replaced.
-with_goroot := 'if ! want=$(env -u GOROOT go env GOROOT) || [ -z "$want" ]; then echo "not run: go env GOROOT gave no folder" >&2; exit 1; fi; if [ -n "${GOROOT:-}" ]; then if ! have=$(go env GOROOT) || [ -z "$have" ]; then echo "not run: go env GOROOT gave no folder with GOROOT=$GOROOT; run: env -u GOROOT just $recipe" >&2; exit 1; fi; if ! want_dir=$(cd -P -- "$want" && pwd -P) || ! have_dir=$(cd -P -- "$have" && pwd -P) || [ "$want_dir" != "$have_dir" ]; then echo "not run: GOROOT is $GOROOT but go.mod selects the toolchain at $want; run: env -u GOROOT just $recipe" >&2; exit 1; fi; fi; export GOROOT="$want";'
+# answers that same folder under any name. A go that switches to the toolchain go.mod selects sets its own GOROOT,
+# so yours is then replaced. Any other folder stops the recipe.
+with_goroot := 'if ! want=$(env -u GOROOT go env GOROOT) || [ -z "$want" ]; then echo "not run: go env GOROOT gave no folder" >&2; exit 1; fi; if [ -n "${GOROOT:-}" ]; then if ! have=$(go env GOROOT) || [ -z "$have" ]; then echo "not run: go env GOROOT gave no folder with GOROOT=$GOROOT; run: env -u GOROOT just $recipe" >&2; exit 1; fi; if [ ! "$want" -ef "$have" ]; then echo "not run: GOROOT is $GOROOT but go.mod selects the toolchain at $want; run: env -u GOROOT just $recipe" >&2; exit 1; fi; fi; export GOROOT="$want";'
 
 # -count=1 on both test recipes: with -trimpath a test binary is the same in every checkout, so go could answer
 # "ok (cached)" with another checkout's pass. Its test cache does not see what a child process reads, such as the
