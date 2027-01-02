@@ -6,6 +6,7 @@ package blocked
 import (
 	"fmt"
 	"slices"
+	"sync"
 
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/events"
@@ -32,12 +33,18 @@ type Reading struct {
 	Cause  api.BlockedCause
 }
 
+// announce orders a store write and its event against the removal of a seat, so
+// a removed seat is never announced blocked after it is announced gone.
+var announce sync.Mutex
+
 // beforeAnnounce runs between the store write and its event. Tests set it.
 var beforeAnnounce = func() {}
 
 // Apply takes every reading of one pass before anything is emitted, so a pass
 // that finds several causes announces one block.
 func Apply(store *api.Store, ring *events.Ring, key string, readings ...Reading) {
+	announce.Lock()
+	defer announce.Unlock()
 	sess, was, ok := store.UpdateBlocked(key, func(b *api.Blocked) {
 		for _, r := range readings {
 			apply(b, r)
@@ -102,6 +109,8 @@ func Removed(ring *events.Ring, sess api.Session) {
 	}) {
 		return
 	}
+	announce.Lock()
+	defer announce.Unlock()
 	unblocked(ring, sess)
 }
 
