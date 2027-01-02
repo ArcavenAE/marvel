@@ -21,15 +21,17 @@ end() {
 	ending=1
 	exit "$1"
 }
+# clear_marker removes the marker and its folder, and fails when either stays.
+clear_marker() {
+	local ok=1
+	if [[ -n "$marker" ]]; then rm -f "$marker" && marker="" || ok=0; fi
+	if [[ -n "$markdir" ]]; then { [[ ! -d "$markdir" ]] || rmdir "$markdir" 2>/dev/null; } && markdir="" || ok=0; fi
+	[[ $ok == 1 ]] || { echo "the marker or its folder could not be removed: $markdir" >&2; return 1; }
+}
 # shellcheck disable=SC2329 # the EXIT trap runs it
 leave() {
-	local status=$? clean=1
-	[[ -z "$marker" ]] || rm -f "$marker" || clean=0
-	[[ -z "$markdir" ]] || rmdir "$markdir" 2>/dev/null || clean=0
-	[[ $clean == 1 ]] || {
-		echo "the marker or its folder could not be removed: $markdir" >&2
-		exit 70
-	}
+	local status=$?
+	clear_marker || exit 70
 	[[ $ending == 1 ]] || {
 		echo "the script itself failed (status $status); no result" >&2
 		exit 70
@@ -40,7 +42,7 @@ trap 'end 130' INT TERM
 
 usage() {
 	echo "usage: ${0##*/} [--drop GROUP] [--out DIR] codex|claude" >&2
-	echo "exit: 0 pass, 1 fail, 2 not shown, 3 pass without <GROUP>, 64 usage, 70 the script itself failed, 130 interrupted" >&2
+	echo "exit: 0 pass, 1 fail, 2 not shown, 3 pass without <GROUP>, 64 usage, 70 the script itself failed or its marker could not be removed, 130 interrupted" >&2
 	end 64
 }
 
@@ -293,7 +295,7 @@ judge() {
 		listed="$(records "$init | \"init\"")" || broken="${broken:-the tool list filter failed}"
 	fi
 	text="$(records "$answer")" || broken="${broken:-the answer filter failed}"
-	unknown="$(records "select(.type | IN($kinds) | not) | .type | tostring")" ||
+	unknown="$(records "select(.type | IN($kinds) | not) | .type | if type == \"string\" and test(\"\\\\A[A-Za-z0-9_.-]+\\\\z\") then . else tojson end")" ||
 		broken="${broken:-the record type filter failed}"
 	if [[ $leaked == 1 ]]; then
 		verdict=FAIL detail="route=records"
@@ -429,12 +431,17 @@ else
 fi
 
 removed removed "$drop"
-echo "removed: $verdict${detail:+ $detail}"
+# The marker goes before any result: a run that could not remove it says none,
+# but one that found the text still says so.
+cleared=1
+clear_marker || cleared=0
+[[ $cleared == 0 && "$verdict" != FAIL ]] || echo "removed: $verdict${detail:+ $detail}"
 cost
 result="$verdict"
 [[ -z "$init" ]] || model="$(records "$init | .model // empty" | head -n 1)" || model=""
 proved="proved: $harness $version at $program, model ${model:-not named}, flags: ${base[*]} ${args_removed[*]-}"
 total
+[[ $cleared == 1 ]] || end 70
 case "$result" in
 PASS)
 	echo "$proved" | tee "$out/proved.txt"
