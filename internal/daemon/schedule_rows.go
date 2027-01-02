@@ -79,6 +79,7 @@ func (d *Daemon) scheduleRows(now time.Time) []api.ScheduleRow {
 						row.LastRunAt = last.EndedAt
 					}
 					row.Outcome = string(last.Outcome)
+					row.Blocked = last.Blocked
 				}
 			}
 			rows = append(rows, row)

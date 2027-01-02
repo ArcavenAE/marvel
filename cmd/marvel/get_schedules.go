@@ -27,7 +27,7 @@ func printSchedules(data json.RawMessage) error {
 
 // scheduleHeader is the get schedules header, one cell per column of
 // scheduleCells.
-var scheduleHeader = []string{"WORKSPACE", "TEAM", "ROLE", "CRON", "TZ", "STATE", "NEXT-FIRE", "LAST-RUN", "OUTCOME", "LAST-OK", "STALE"}
+var scheduleHeader = []string{"WORKSPACE", "TEAM", "ROLE", "CRON", "TZ", "STATE", "NEXT-FIRE", "LAST-RUN", "OUTCOME", "LAST-OK", "STALE", "BLOCKED"}
 
 // scheduleCells is one scheduled role's row of the table. A time the role has
 // not reached or not recorded prints a dash, never a zero time.
@@ -42,8 +42,23 @@ func scheduleCells(r api.ScheduleRow, now time.Time) []string {
 	}
 	return []string{
 		r.Workspace, r.Team, r.Role, r.Cron, r.Timezone, r.State, next,
-		scheduleWhen(now, r.LastRunAt), orDash(r.Outcome), scheduleWhen(now, r.LastSucceededAt), stale,
+		scheduleWhen(now, r.LastRunAt), orDash(r.Outcome), scheduleWhen(now, r.LastSucceededAt), stale, scheduleBlocked(r),
 	}
+}
+
+// scheduleBlocked is the BLOCKED cell: the last run's cause, "-" where a
+// measured run has none or no run is recorded, and "n/m" where the last run
+// could not be measured.
+func scheduleBlocked(r api.ScheduleRow) string {
+	switch {
+	case r.Outcome == "":
+		return "-"
+	case r.Blocked == nil:
+		return "n/m"
+	case r.Blocked.Cause == nil:
+		return "-"
+	}
+	return fmt.Sprintf("%s:%s", r.Blocked.Cause.Kind, r.Blocked.Cause.Reason)
 }
 
 // renderScheduleTable is the get schedules table, one row per scheduled role.

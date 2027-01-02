@@ -39,6 +39,9 @@ type RunRecord struct {
 	// the stream's final result line. A denied call does not fail a run,
 	// so this is the only place a denial shows in the record.
 	PermissionDenials int `json:"permission_denials,omitempty"`
+	// Blocked is the run's blocked cause and refused calls, read from its
+	// stream. It is absent when the run could not be measured.
+	Blocked *RunBlocked `json:"blocked,omitempty"`
 	// Result is the run's final message, cut to 4 KiB. describe team
 	// shows it; events and reports carry status only (scheduled-runs
 	// section 5).
