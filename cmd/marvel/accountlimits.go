@@ -9,6 +9,7 @@ import (
 	"github.com/arcavenae/marvel/internal/api"
 	"github.com/arcavenae/marvel/internal/daemonrpc"
 	"github.com/arcavenae/marvel/internal/runtime/codex"
+	"github.com/arcavenae/marvel/internal/usageread"
 )
 
 // The senders for the account.limits RPC. A statusline or hook tick carries
@@ -17,16 +18,8 @@ import (
 // ran. Failure posture is the hooks': best effort, never an error in the pane,
 // never a nonzero exit.
 
-// accountPercent returns the percentage to send and whether it is a reading.
-// NaN, infinity and negatives are not. A figure above 100 is a limit reached
-// and not a scaling trap, and the daemon binds at 100 or more, so it is sent
-// as 100 and not lost (marvel#551 review).
-func accountPercent(p float64) (float64, bool) {
-	if math.IsNaN(p) || math.IsInf(p, 0) || p < 0 {
-		return 0, false
-	}
-	return math.Min(p, 100), true
-}
+// accountPercent is the shared window-percentage check; see usageread.AccountPercent.
+var accountPercent = usageread.AccountPercent
 
 // claudeAccountWindows lifts the usable windows out of a Claude Code statusline
 // payload. A window with no percentage, or one out of range, is left out.
