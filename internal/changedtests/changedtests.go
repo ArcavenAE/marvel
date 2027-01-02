@@ -25,8 +25,10 @@ import (
 const Count = 20
 
 // Timeout is go test's limit for one package's repeats. Its own default of 10
-// minutes fails a test that takes over 30 seconds.
-const Timeout = "20m"
+// minutes fails a test that takes over 30 seconds, and a change to many slow
+// tests in one package can pass 20 minutes with none failing (marvel#1952).
+// The job's timeout-minutes in .github/workflows/ci.yml leaves room for this.
+const Timeout = "40m"
 
 // File is one _test.go file at both ends of a change. Base is nil for a file
 // the change adds, and Head is nil for one it removes.
