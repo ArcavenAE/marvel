@@ -352,7 +352,11 @@ func cloneCredential(c *Credential) Credential {
 // path (brief 9 S3).
 func cloneCredentialMeta(c *Credential) Credential {
 	out := *c
-	out.Bytes = len(c.Value)
+	// Named by the kind that is shown, so a new kind shows no count until
+	// someone decides it may.
+	if c.Kind == CredentialNATSNKeySeed {
+		out.Bytes = len(c.Value)
+	}
 	out.Value = nil
 	return out
 }

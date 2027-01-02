@@ -1057,11 +1057,12 @@ marvel --cluster <name> credential put bus/leaf --value-file <seed-file>
 So the cluster holds no copy, and after every daemon stop or start, and after
 a reexec whose target could not carry it, the push comes from the hub's side.
 
-`credential put` prints how many bytes it sent, and `credential list` shows how
-many the daemon holds. Compare them with the length you expect: a cut value is
-shorter. A wrong value of the right length does not show. Surrounding
-whitespace, such as a trailing newline, is trimmed and not counted. Whoever may
-list credentials sees the length of a stored secret.
+`credential put` prints how many bytes it sent, for either kind. For a bus seed,
+`credential list` also shows how many bytes the daemon holds. Compare them with
+the length you expect: a cut value is shorter. A wrong value of the right length
+does not show. Surrounding whitespace, such as a trailing newline, is trimmed
+and not counted. The table shows `-` for a seat secret, whose length the daemon
+does not give out, and for a daemon from before the count.
 
 Check the cluster name before you push. While marvel#502 is open, an unknown
 `--cluster` name only warns and then acts on the local daemon, so a typo
