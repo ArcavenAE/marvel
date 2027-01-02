@@ -114,9 +114,10 @@ type Controller struct {
 	// busReports is what the controller keeps, in memory, about delivering each
 	// bus-credential report (bus_refusal.go), the way publishRecords does for
 	// handoff-missing: a report whose publish failed waits here for its retry.
+	busReports map[string]*busReport
+
 	// checkReported is the team and cause of each refusal already told.
 	checkReported map[string]bool
-	busReports    map[string]*busReport
 
 	// roleHealth tracks per-role crash-loop state: restart count and
 	// next-allowed-restart deadline. Keyed by workspace/team/role so
@@ -2692,10 +2693,6 @@ roles:
 		if cannotStartAgain(role) {
 			continue
 		}
-		// Nor is one whose check refusal stands: its shift would leave it out.
-		if role.Definition != "" && c.sessMgr.RefusalStands(c.successor(t, role)) {
-			continue
-		}
 		conds := role.Shift.Conditions()
 		// Each seat's request moves on by itself: a role may hold several
 		// (docs/design/per-seat-replace.md D8).
@@ -2723,6 +2720,11 @@ roles:
 		// request would replace the one seat asked, and a standing replacement
 		// blocks the role's shift.
 		if len(stepRequests(t, role.Name)) > 0 {
+			continue
+		}
+		// No new automatic ask while a check refusal stands, since its shift
+		// would leave the role out. A request already made moved on above.
+		if role.Definition != "" && c.sessMgr.RefusalStands(c.successor(t, role)) {
 			continue
 		}
 		for _, cond := range conds {

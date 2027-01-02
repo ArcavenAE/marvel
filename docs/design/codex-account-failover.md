@@ -32,7 +32,7 @@ Read at `12d8e616`. The rows marked "ran" come from throwaway tests in `internal
 | `CODEX_ACCESS_TOKEN` in a role env or an account env is not refused. The refused list covers `OPENAI_API_KEY` and not this name | ran against the merge function, not a launched seat; codex 0.154.0 contains the name |
 | A policy that names a codex role or account is refused at `apply` | `validateFailovers`, `internal/api/failover.go` |
 | Nothing outside tests stores an override, so none of the override rows can happen yet | search for `PutFailoverOverride` |
-| During a shift, a successor whose spawn is refused leaves the old seat running, and the shift tries again on the next pass | the launching phase, `internal/team/controller.go` |
+| During a shift, a successor whose spawn is refused leaves the old seat running, and the shift tries again on the next pass. A check's refusal is not retried: the role is left out of the shift | the launching phase, `internal/team/controller.go` |
 | `codex login` with an API key writes through the link: the link stays a link, and the login file is the same file afterwards | ran on codex 0.154.0 with a dummy key |
 | A token refresh should do the same. It saves with the same code as `codex login`, which opens `auth.json` and rewrites it in place, and no rename replaces the link. codex creates the file at the link's target if it is missing and the login directory exists. `codex logout` removes the link itself, so a sign-in after that leaves a regular file. A browser or device `codex login` runs that logout itself first | read at 0.154.0 and 0.160.1, for codex's default file storage: `login/src/auth/storage.rs` and `manager.rs`, and `cli/src/login.rs`. A refresh was not run |
 

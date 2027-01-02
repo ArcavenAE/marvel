@@ -35,7 +35,7 @@ func (c *Controller) shiftCheck(t *api.Team) {
 	// A role being checked is not reconciled: a role with all its seats has
 	// its finished check dropped, and the check would start over each pass.
 	for i := range t.Roles {
-		if !slices.Contains(t.Shift.Roles, t.Roles[i].Name) {
+		if !slices.Contains(t.Shift.Roles, t.Roles[i].Name) || t.Roles[i].Definition == "" {
 			c.reconcileRoleAt(t, &t.Roles[i], shiftRepairGeneration(t, t.Roles[i].Name))
 		}
 	}
@@ -62,24 +62,56 @@ func (c *Controller) shiftCheck(t *api.Team) {
 		}
 	}
 	c.reportCheckRefusals(t)
+	// Verdicts are only ever added, so an equal count means nothing changed.
+	if waiting && len(checked) == len(t.Shift.Checked) {
+		return
+	}
 	next := t.Shift
 	next.Checked = checked
-	generation := t.Generation
-	switch {
-	case waiting:
-	case len(passed) == 0:
-		generation, next = t.Shift.OldGeneration, api.ShiftState{}
-		events.Emit(c.Events, events.Event{
-			Kind:      events.KindShiftCompleted,
-			Severity:  events.SeverityWarning,
-			Workspace: t.Workspace,
-			Team:      t.Name,
-			Message:   fmt.Sprintf("every role was refused a start; no session was touched, gen %d stands", generation),
-		})
-	default:
-		next.Phase, next.Roles, next.Checked, next.StartedAt = api.ShiftLaunching, passed, nil, c.nowUTC()
+	if waiting {
+		c.storeShift(t, t.Generation, next)
+		return
 	}
-	c.storeShift(t, generation, next)
+	// Said once, as the shift leaves the checking step, for each role left out.
+	for _, name := range t.Shift.Roles {
+		if !checked[name] {
+			c.sayLeftOut(t, name)
+		}
+	}
+	if len(passed) == 0 {
+		c.endWithNoRole(t)
+		return
+	}
+	next.Phase, next.Roles, next.Checked, next.StartedAt = api.ShiftLaunching, passed, nil, c.nowUTC()
+	c.storeShift(t, t.Generation, next)
+}
+
+// sayLeftOut raises the event for a role this shift leaves out. The refusal's
+// own event is raised once for a hold, so a later shift would say nothing.
+func (c *Controller) sayLeftOut(t *api.Team, role string) {
+	why, _ := c.sessMgr.StandingRefusal(t.Workspace + "/" + t.Name + "/" + role)
+	events.Emit(c.Events, events.Event{
+		Kind:      events.KindSessionPlacementRefused,
+		Severity:  events.SeverityWarning,
+		Workspace: t.Workspace,
+		Team:      t.Name,
+		Role:      role,
+		Message:   fmt.Sprintf("shift leaves out role %s: %s", role, why),
+	})
+}
+
+// endWithNoRole ends a shift that has no role left to shift, at the generation
+// it began from.
+func (c *Controller) endWithNoRole(t *api.Team) {
+	generation := t.Shift.OldGeneration
+	events.Emit(c.Events, events.Event{
+		Kind:      events.KindShiftCompleted,
+		Severity:  events.SeverityWarning,
+		Workspace: t.Workspace,
+		Team:      t.Name,
+		Message:   fmt.Sprintf("no role is left to shift; gen %d stands", generation),
+	})
+	c.storeShift(t, generation, api.ShiftState{})
 }
 
 func (c *Controller) storeShift(t *api.Team, generation int64, shift api.ShiftState) {
@@ -102,16 +134,18 @@ func (c *Controller) leaveOutRole(t *api.Team, role *api.Role) {
 		}
 	}
 	c.reportCheckRefusals(t)
+	c.sayLeftOut(t, role.Name)
 	// Taken off the shift's roles, not stepped over: a role stepped over
 	// counts as carried, and its repairs would take the new generation.
-	next, generation := t.Shift, t.Generation
+	next := t.Shift
 	next.Roles = slices.DeleteFunc(slices.Clone(next.Roles), func(name string) bool { return name == role.Name })
 	next.Phase = api.ShiftLaunching
 	// With no role left and none carried, the shift ends where it began.
 	if len(next.Roles) == 0 {
-		generation, next = t.Shift.OldGeneration, api.ShiftState{}
+		c.endWithNoRole(t)
+		return
 	}
-	c.storeShift(t, generation, next)
+	c.storeShift(t, t.Generation, next)
 }
 
 var refusalTook = regexp.MustCompile(` after [0-9][0-9.hmsµn]*`)
