@@ -352,6 +352,7 @@ func cloneCredential(c *Credential) Credential {
 // path (brief 9 S3).
 func cloneCredentialMeta(c *Credential) Credential {
 	out := *c
+	out.Bytes = len(c.Value)
 	out.Value = nil
 	return out
 }

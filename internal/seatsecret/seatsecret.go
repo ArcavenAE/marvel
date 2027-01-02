@@ -91,15 +91,13 @@ func (h *Handover) Deliver(value []byte, wait time.Duration) error {
 	}
 	defer unix.Close(fd) //nolint:errcheck
 	line := append(append([]byte(nil), value...), '\n')
-	defer func() {
-		for i := range line {
-			line[i] = 0
-		}
-	}()
-	for len(line) > 0 {
-		n, err := write(fd, line)
+	// rest moves forward as the line is written; line stays whole, so the
+	// clear reaches every byte however the write ends.
+	defer clear(line)
+	for rest := line; len(rest) > 0; {
+		n, err := write(fd, rest)
 		if n > 0 {
-			line = line[n:]
+			rest = rest[n:]
 		}
 		if err == nil {
 			continue

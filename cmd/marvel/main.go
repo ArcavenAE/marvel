@@ -2063,7 +2063,7 @@ func credentialCmd() *cobra.Command {
 			if resp.Error != "" {
 				return fmt.Errorf("%s", resp.Error)
 			}
-			fmt.Printf("credential %q stored\n", args[0])
+			fmt.Printf("credential %q stored, %d bytes sent\n", args[0], len(value))
 			return nil
 		},
 	}
@@ -4566,14 +4566,18 @@ func printCredentials(data json.RawMessage) error {
 	}
 	var tally undrawTally
 	w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintf(w, "NAME\tKIND\tAUDIENCE\tISSUED\tISSUED-BY\tBINDING\n")
+	_, _ = fmt.Fprintf(w, "NAME\tKIND\tAUDIENCE\tISSUED\tISSUED-BY\tBINDING\tBYTES\n")
 	for _, c := range creds {
 		issued := "-"
 		if !c.IssuedAt.IsZero() {
 			issued = c.IssuedAt.UTC().Format(time.RFC3339)
 		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
-			tally.draw(c.Name), tally.draw(string(c.Kind)), tally.draw(dashIfEmpty(c.Audience)), issued, tally.draw(dashIfEmpty(c.IssuedBy)), tally.draw(dashIfEmpty(c.Binding)))
+		held := "-" // a daemon from before the count sends none
+		if c.Bytes > 0 {
+			held = strconv.Itoa(c.Bytes)
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			tally.draw(c.Name), tally.draw(string(c.Kind)), tally.draw(dashIfEmpty(c.Audience)), issued, tally.draw(dashIfEmpty(c.IssuedBy)), tally.draw(dashIfEmpty(c.Binding)), held)
 	}
 	if err := flushWithNote(w, os.Stdout, &tally); err != nil {
 		return err
