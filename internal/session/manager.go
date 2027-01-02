@@ -99,6 +99,9 @@ type Manager struct {
 	// SecretNote. A nil gate waits for nothing.
 	SpawnGate func() string
 	NetMounts func() []string
+	// standing is why each role's start was last refused by a check, under
+	// refusedMu.
+	standing map[string]string
 	// Libraries is what the library check reads: the roots, this marvel's
 	// version and the accepted list. The daemon supplies it.
 	Libraries LibraryHost

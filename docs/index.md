@@ -22,6 +22,8 @@ on the simulator, so they need no model auth and cost no tokens.
   inject, shift, scale, watch mode, and how CTX% is produced.
 - [Admin Guide](admin-guide.md). Daemon setup, remote access over `mrvl://`,
   SSH key management, cluster configuration, upgrades, monitoring.
+- [Upgrade and rollback of the store](compatibility.md). What a daemon does
+  with the store it finds, and what going back takes.
 - [SSH Keys](keys.md). Dedicated marvel keys, the `~/.marvel/` layout,
   permissions, `keys generate` / `show` / `doctor`, and auth precedence.
 - [Feature matrix](feature-matrix.md). Which features work for which harness,
