@@ -77,11 +77,12 @@ Completeness and run membership require separate verified collection evidence.
 
 It exits 4 and prints no event when a file is not complete JSON or not an OTLP
 post, a record list is missing, a JSON key or an attribute type appears twice,
-a record has token counts and no `api_request` mark, its two marks disagree,
-an `api_request` record lacks the model or a token count, a `request_id`
-repeats with another model or count, or there is nothing to price. Counts of
-files, records, events, sessions and each `query_source` go to stderr. A
-repeated request is counted again and reported in a warning.
+a record has no readable event name or has token counts and no `api_request`
+mark, its two marks disagree, an `api_request` record lacks the model, the
+`query_source` or a token count, a logs post holds no log record, a
+`request_id` repeats with another model or count, or there is nothing to
+price. Counts of files, records, events, sessions and each `query_source` go
+to stderr. A repeated request is counted again and reported in a warning.
 
 One run's files in the folder, collector stopped first; check the converter's
 exit status before you use its output; the meter cannot tell a missing or

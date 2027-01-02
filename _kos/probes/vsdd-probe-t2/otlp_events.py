@@ -68,9 +68,14 @@ def log_records(path, name):
         raise Refused("%s: not JSON" % name)
     if not isinstance(post, dict) or not any(k in post for k in SIGNALS):
         raise Refused("%s: not an OTLP post (no %s)" % (name, ", ".join(SIGNALS)))
+    held = 0
     for resource in items(post, "resourceLogs", name):
         for scope in items(resource, "scopeLogs", name, required=True):
-            yield from items(scope, "logRecords", name, required=True)
+            for record in items(scope, "logRecords", name, required=True):
+                held += 1
+                yield record
+    if "resourceLogs" in post and not held:
+        raise Refused("%s: a logs post holds no log record" % name)
 
 
 def wanted_attributes(record, name):
@@ -120,6 +125,8 @@ def is_api_request(record, attrs, name):
     marks.discard(None)
     if len(marks) > 1:
         raise Refused("%s: a record's event.name and body disagree" % name)
+    if not marks:
+        raise Refused("%s: a log record has no readable event name" % name)
     if marks == {"api_request"}:
         return True
     if any(key in attrs for key in TOKENS):
@@ -133,6 +140,9 @@ def event(attrs, name):
         out[key] = text(attrs, attribute)
     if out["model"] is None:
         raise Refused("%s: api_request record has no model" % name)
+    # meter.py groups by source and cannot order an unnamed one beside a named one
+    if out["query_source"] is None:
+        raise Refused("%s: api_request record has no query_source" % name)
     for key in TOKENS:
         out[key] = count(attrs, key, name)
     return out
@@ -184,7 +194,7 @@ def main(argv):
     for e in events:
         print(json.dumps(e, sort_keys=True))
     print("files=%d records=%d events=%d" % (files, records, len(events)), file=sys.stderr)
-    sources = collections.Counter(e["query_source"] or "(none)" for e in events)
+    sources = collections.Counter(e["query_source"] for e in events)
     print("sessions=%d query_sources=%s" % (len({e["session_id"] for e in events if e["session_id"]}),
                                              json.dumps(sources, sort_keys=True)), file=sys.stderr)
     if repeats:
