@@ -328,6 +328,7 @@ type Daemon struct {
 	// failoverEval evaluates the failover policies and records the decisions
 	// (aae-orc-s4gir). It moves nothing.
 	failoverEval *failoverEvaluator
+	failoverRun  *failoverRunner
 	// failoverDir is Options.FailoverDir.
 	failoverDir string
 	// accountEvents emits the account window events (aae-orc-pugqi).
@@ -358,6 +359,9 @@ type Daemon struct {
 	// columns. Only tests set it, so the tick and a query can run without tmux.
 	paneOverride composerPane
 	hostLocation *time.Location
+	// paneListBad is true while the register's pane listing is unusable, so
+	// the log says when that starts and stops and not on each read.
+	paneListBad atomic.Bool
 
 	// metricsWarn keeps a sampler that cannot read the process table
 	// from writing the same line every interval for the life of the
@@ -875,6 +879,7 @@ func (d *Daemon) Start(socketPath string) (err error) {
 	d.loadAccountWarn(socketPath)
 	d.loadSeatEnv(socketPath)
 	d.loadLoginExpiry(socketPath)
+	d.loadFailoverMoves(socketPath)
 	d.identifyCluster(socketPath)
 	d.loadSuspendRecord(socketPath)
 	d.loadResumeJournal(socketPath)

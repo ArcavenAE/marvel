@@ -16,8 +16,8 @@ import (
 
 // The role step of a relogin move (aae-orc-4kpzt, design section 5.1): ask
 // every seat of a role for its handoff without shifting, report each written,
-// missing or waiting, then shift the role once all are written. Nothing calls
-// it yet; the executor does.
+// missing or waiting, then shift the role once all are written. The executor
+// in internal/daemon calls it.
 
 // failoverNotice leads the handoff ask of a move.
 const failoverNotice = "marvel is about to move this role to another login and restart this seat. Write your handoff"
@@ -335,6 +335,12 @@ func (c *Controller) DropRoleHandoffs(teamKey, role string) error {
 			log.Printf("shift: %s session %s: failover request not dropped", teamKey, key)
 			return fmt.Errorf("team %s: the request of %s was not dropped", teamKey, key)
 		}
+	}
+	// An earlier failed write can leave a dropped request in the file with
+	// nothing left to drop here. This write changes nothing when the file is
+	// current, and saves the drop when it is not.
+	if err := c.store.UpdateTeam(teamKey, func(*api.Team) error { return nil }); err != nil {
+		return fmt.Errorf("team %s: the dropped requests were not saved: %w", teamKey, err)
 	}
 	return nil
 }
