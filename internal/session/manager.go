@@ -91,6 +91,9 @@ type Manager struct {
 	SeatSecrets    SeatSecretSource
 	SeatSecretDir  string
 	SeatSecretWait time.Duration
+	// removedAtStart is the rows with no pane the last start pass removed.
+	removedAtStart []api.Session
+
 	// SpawnGate, when set, is called before a seat's pane is made and returns a
 	// note when what it waits for did not finish, which the seat carries as its
 	// SecretNote. A nil gate waits for nothing.
@@ -318,6 +321,9 @@ func secretFileIn(dir, key, ext string) string {
 // hexName is the pattern of a recorded secret file name: 128 random bits as 32
 // lowercase hex digits.
 var hexName = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// launchIDLen is the length of a launch id as newSecretName makes it.
+const launchIDLen = 32
 
 // newSecretName returns a random 128-bit name from crypto/rand.
 func newSecretName() (string, error) {
@@ -1349,6 +1355,16 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 		verb, pastTense = "AdoptOrReclaim", "killed"
 	}
 
+	// A daemon start settles the rows a stopped launch left with no pane. It
+	// runs first: a pane it takes over is adopted below, and a pane it holds
+	// is left, under either start policy. `marvel reap` runs beside launches
+	// in flight, so it settles nothing.
+	var held map[string]bool
+	if policy != KillUnrecorded {
+		m.removedAtStart = nil
+		held = m.settleRowsWithoutPane(names, prefix, actor, recordedByPane)
+	}
+
 	for _, name := range names {
 		if !strings.HasPrefix(name, prefix) {
 			continue
@@ -1434,7 +1450,7 @@ func (m *Manager) reconcilePrefix(prefix string, policy UnrecordedPolicy) (adopt
 			// silently rather than reported: a healthy fleet's own base
 			// pane is not news, and reporting it is what left reap
 			// unable to ever say clean.
-			if !p.Created {
+			if !p.Created || held[p.ID] || held[name] {
 				continue
 			}
 
@@ -1682,6 +1698,11 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 	}
 	sess.HeartbeatToken = token
 	sess.HeartbeatTokenHash = hash
+	launch, lerr := newSecretName()
+	if lerr != nil {
+		return fmt.Errorf("create session %s: %w", sess.Key(), lerr)
+	}
+	sess.LaunchID = launch
 	if err := m.recordSecretPaths(sess); err != nil {
 		return fmt.Errorf("create session %s: %w", sess.Key(), err)
 	}
@@ -1902,6 +1923,9 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		Panes:       m.driver,
 		TmuxSession: tmuxSess,
 		Title:       sess.Name,
+		SessionKey:  sess.Key(),
+		LaunchID:    sess.LaunchID,
+		HarnessHome: sess.HarnessHome,
 		Dir:         sess.WorkDir,
 		Command:     plan.command,
 		Env:         plan.env,
@@ -1911,6 +1935,24 @@ func (m *Manager) Create(sess *api.Session) (err error) {
 		// windows keep closing on exit, as before.
 		KeepOnExit: sess.Runtime.Mode == api.RuntimeModeHeadless,
 	})
+	// What the launch settled is stored before the pane exists, so a pane a
+	// restart takes over has its harness home and session id on its row, and
+	// a home sweep does not read a running seat's home as unused.
+	if err := m.store.UpdateSession(sess.Key(), func(live *api.Session) error {
+		commitLaunchRecord(live, sess, "", 0)
+		live.State = api.SessionPending
+		return nil
+	}); err != nil {
+		// No pane: one made now could run with no home on its row.
+		applyAllowed()
+		if plan.stream != nil {
+			discardSink(plan.stream.FIFO)
+		}
+		_ = m.store.DeleteSession(sess.Key())
+		m.sweepBackendOverlay(*sess)
+		m.teardownViews(sess.Key())
+		return fmt.Errorf("create session %s: store the launch record: %w", sess.Key(), err)
+	}
 	err = inst.Spawn(context.Background())
 	applyAllowed()
 	if err != nil {

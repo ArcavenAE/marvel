@@ -217,6 +217,7 @@ var paneEntryPoints = map[string]bool{
 	"SendKeys": true, "CapturePane": true, "CapturePaneJoined": true, "CapturePaneRangeJoined": true,
 	"CapturePaneEscapes": true, "Repaint": true, "CapturePaneRange": true,
 	"CapturePaneRangeEscapes": true, "PaneForeground": true, "paneStillAt": true,
+	"MarkPane": true,
 }
 
 // flagCluster is a short-flag cluster: -t, -dt, -dPt. gluedT is the start of a
@@ -427,9 +428,9 @@ func guardScan(t *testing.T, src any, allow map[string]string) ([]string, guardS
 			}
 			return true
 		})
-		// NewPaneAt is the one function that makes a pane id: it reads it from
+		// NewPaneStamped is the one function that makes a pane id: it reads it from
 		// the -P output of new-window, `paneID := strings.TrimSpace(string(out))`.
-		if fd.Name.Name == "NewPaneAt" {
+		if fd.Name.Name == "NewPaneStamped" {
 			ast.Inspect(fd.Body, func(n ast.Node) bool {
 				as, ok := n.(*ast.AssignStmt)
 				if !ok || as.Tok != token.DEFINE || len(as.Lhs) != 1 || len(as.Rhs) != 1 {
@@ -619,11 +620,11 @@ func sessionScope(n string) string { return "=" + n + ":" }
 		"append pane id": `args = append(args, ";", "send-keys", "-t", paneID)`,
 	}
 	// The one function that makes a pane id may name it from new-window's output.
-	if v := guardViolations(t, prelude+"func (d *Driver) NewPaneAt(session string) {\n"+
+	if v := guardViolations(t, prelude+"func (d *Driver) NewPaneStamped(session string) {\n"+
 		"out, _ := d.cmd(\"new-window\", \"-t\", sessionScope(session), \"-P\").Output()\n"+
 		"paneID := strings.TrimSpace(string(out))\n"+
 		"d.cmd(\"select-pane\", \"-t\", paneID)\n}\n"); len(v) != 0 {
-		t.Errorf("NewPaneAt's own pane id was reported: %v", v)
+		t.Errorf("NewPaneStamped's own pane id was reported: %v", v)
 	}
 	// The good forms run inside an entry point, where paneID is a pane id.
 	wrapEntry := func(body string) string {

@@ -647,6 +647,11 @@ type Session struct {
 	// Empty means the record predates this field, which is the one case
 	// AuthenticateHeartbeat admits unbound. See its comment.
 	HeartbeatTokenHash string `toml:"-"`
+
+	// LaunchID names one launch of this session. A key is handed out again once
+	// its row is gone, so the pane a launch makes is matched by both. It is
+	// stored with the row, is shown with it, and is no secret.
+	LaunchID string `json:"launch_id,omitempty" toml:"-"`
 	// BusUser is the broker user the seat launched as: the team user, or the
 	// per-role user once the broker had accepted it. It is a name, never a
 	// secret. Restoring a missing bus password file looks the password up by
