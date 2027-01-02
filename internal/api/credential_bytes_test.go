@@ -24,8 +24,8 @@ func TestCredentialMetadataCarriesTheByteCount(t *testing.T) {
 		if !strings.Contains(string(body), `"bytes":11`) {
 			t.Errorf("%s = %s, want \"bytes\":11", name, body)
 		}
-		if strings.Contains(string(body), "mxfake") {
-			t.Errorf("%s carries the value", name)
+		if strings.Contains(string(body), "mxfake") || strings.Contains(string(body), "0042") {
+			t.Errorf("%s carries the value or a part of it", name)
 		}
 	}
 }

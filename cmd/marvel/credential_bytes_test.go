@@ -15,7 +15,12 @@ import (
 // trimmed.
 func TestCredentialPutPrintsTheBytesItSent(t *testing.T) {
 	resolveFixture(t, false)
-	t.Setenv(config.SocketEnv, headerSocket(t, func(daemonrpc.Request) daemonrpc.Response {
+	received := make(chan []byte, 1)
+	t.Setenv(config.SocketEnv, headerSocket(t, func(req daemonrpc.Request) daemonrpc.Response {
+		var p daemonrpc.CredentialPutParams
+		if err := json.Unmarshal(req.Params, &p); err == nil && req.Method == "credential.put" {
+			received <- p.Value
+		}
 		return daemonrpc.Response{}
 	}))
 	file := filepath.Join(t.TempDir(), "v")
@@ -33,6 +38,17 @@ func TestCredentialPutPrintsTheBytesItSent(t *testing.T) {
 
 	if !strings.Contains(out, "11 bytes sent") {
 		t.Errorf("put printed %q, want the count of 11 bytes sent", out)
+	}
+	if strings.Contains(out, "mxfake") || strings.Contains(out, "0042") {
+		t.Errorf("put printed the value or a part of it: %q", out)
+	}
+	select {
+	case got := <-received:
+		if len(got) != 11 {
+			t.Errorf("the daemon received %d bytes, want the 11 counted", len(got))
+		}
+	default:
+		t.Error("the daemon received no credential.put")
 	}
 }
 
