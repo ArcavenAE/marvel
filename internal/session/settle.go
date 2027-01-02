@@ -15,15 +15,19 @@ import (
 // daemon leaves when it stops between storing a row and recording its pane.
 // Such a row counts as alive, so nothing starts its seat again.
 //
-// One pane of this launch, by its mark or its window's name, that shares the
-// row's key with no other pane and is recorded by no other row, is taken over.
+// One pane of this launch, by its mark or its window's name and with no mark
+// naming another key or launch, that is the only candidate and is recorded by
+// no other row, is taken over.
 // The row is removed only when tmux listed, no pane carries the key, and no
 // marvel pane without a key is left unrecorded in the workspace, since one made
 // before keys could be the row's. Anything else holds the row and says why.
 //
 // A pane taken over is added to recordedByPane. The returned set names what the
-// caller leaves running: the panes a held row points at, by id, and any tmux
-// session whose panes could not be listed, by name.
+// caller leaves running: the panes a held row points at, by id, and the tmux
+// session, by name, of a pending row whose listing failed. Within a recorded
+// workspace containing a pending row whose listing failed, --reclaim leaves
+// unrecorded panes for that startup pass. This does not extend the hold to
+// other workspaces or override unknown-workspace reclaim.
 func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, recordedByPane map[string]string) map[string]bool {
 	var rows []api.Session
 	for _, sess := range m.store.ListSessions() {
@@ -60,15 +64,19 @@ func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, re
 			m.reportHeld(actor, row, "marvel could not list panes, so it cannot tell whether one is running for it")
 			continue
 		}
-		// marked carry the row's key; ours also carry this launch's id. A key
-		// alone can be an earlier launch's, since a name is handed out again.
+		// marked carry the row's key or its launch's window name; ours are this
+		// launch's, and no mark on them names another key or launch. A key alone
+		// can be an earlier launch's, since a name is handed out again.
 		var marked, ours, unmarked []string
 		for _, p := range panes[name] {
 			born := row.LaunchID != "" && p.Window == row.LaunchID
 			switch {
 			case p.Stamp == key || born:
 				marked = append(marked, p.ID)
-				if born || (row.LaunchID != "" && p.Launch == row.LaunchID) {
+				keyFits := p.Stamp == "" || p.Stamp == key
+				launchFits := p.Launch == "" || p.Launch == row.LaunchID
+				if (born && keyFits && launchFits) ||
+					(p.Stamp == key && row.LaunchID != "" && p.Launch == row.LaunchID) {
 					ours = append(ours, p.ID)
 				}
 			case p.Created && p.Stamp == "" && recordedByPane[p.ID] == "":
@@ -84,6 +92,21 @@ func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, re
 			m.reportHeld(actor, row, fmt.Sprintf(
 				"pane %s carries its key and session %s records it. To free it, look at the pane first, "+
 					"then run `marvel delete session %s`", marked[0], recordedByPane[marked[0]], key))
+		case len(marked) > 1 && len(ours) == 1 && recordedByPane[ours[0]] == "":
+			var others []string
+			for _, pane := range marked {
+				if recordedByPane[pane] == "" {
+					held[pane] = true
+				}
+				if pane != ours[0] {
+					others = append(others, pane)
+				}
+			}
+			m.reportHeld(actor, row, fmt.Sprintf(
+				"pane %s is this launch's. The others (%s) carry its key or its launch's window name and "+
+					"may be another seat's. To free it, look at the pane first, then run `%s` and "+
+					"`marvel delete session %s`. `marvel reap` does not know a held row and kills these panes",
+				ours[0], strings.Join(others, ", "), killPaneCommand(ours[0]), key))
 		case len(marked) > 0 || len(unmarked) > 0:
 			candidates, why := marked, "carry its key"
 			switch {
@@ -91,7 +114,8 @@ func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, re
 				candidates, why = unmarked, "carry no key, so any could be its own"
 			case len(ours) == 0:
 				candidates = append(slices.Clone(marked), unmarked...)
-				why = "carry its key but not this launch's id, or no key at all, so none is proven its own"
+				why = "carry its key or its launch's window name but not this launch's marks, " +
+					"or no key at all, so none is proven its own"
 			}
 			var kill []string
 			for _, pane := range candidates {

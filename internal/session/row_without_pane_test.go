@@ -746,10 +746,9 @@ func TestTwoMissingLaunchIDsAreNotAMatch(t *testing.T) {
 	}
 }
 
-// The daemon stops after the pane is made and before the row records it, here
-// with a hook that takes the marks of the window call. The row already has the
-// launch's id, the second marking put it on the seat's own pane, and a restart
-// takes that pane over only when no other pane shares the key.
+// The row retains its launch ID when the post-spawn write fails. In the hooked
+// case, a hook opens a separate window and the created pane receives marks by
+// its ID. The plain case also checks takeover after restart.
 func TestARowHasItsLaunchIDBeforeItsPane(t *testing.T) {
 	for name, hooked := range map[string]bool{"plain": false, "hooked": true} {
 		t.Run(name, func(t *testing.T) {

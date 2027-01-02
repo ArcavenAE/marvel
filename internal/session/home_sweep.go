@@ -151,9 +151,10 @@ func (m *Manager) homeSweeper() homeSweeper {
 		s.ownTmpBase = filepath.Base(legacy)
 		s.bases = append(s.bases, legacy)
 	}
-	// A live pane's home counts as recorded, whether or not a row still names
-	// it. Where a running pane's home is not known, every home does, so nothing
-	// is removed.
+	// Count the homes recoverable from live pane options as recorded, as well as
+	// stored row homes. A pane-listing error or an unkeyed launch-named pane
+	// keeps all candidate homes; legacy created-only panes do not supply a home
+	// binding.
 	s.recordedNow = func() []string {
 		var out []string
 		for _, sess := range m.store.ListSessions() {

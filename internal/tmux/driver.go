@@ -756,10 +756,8 @@ func (d *Driver) NewPaneStamped(session, command, title, dir, key, launch, home 
 		_ = d.cmd("run-shell", "-b", d.earlyExitSwitchScript(paneID)).Run()
 	}
 
-	// Mark the pane as marvel's, by its id. Every destructive path checks this,
-	// so a pane marvel did not create is never a candidate. The mark lives in
-	// tmux rather than in marvel's store on purpose: it has to survive a daemon
-	// restart, and tmux is the thing that outlives the daemon.
+	// Mark the created pane by its ID so unrecorded-pane reconciliation can
+	// recognize it. The mark is stored in tmux and survives a daemon restart.
 	if key == "" {
 		_ = d.cmd("set-option", "-p", "-t", paneID, PaneMarker, paneMarkerValue).Run()
 	} else if merr := d.MarkPane(paneID, key, launch, home, title); merr != nil {
@@ -1457,9 +1455,9 @@ func (d *Driver) ShowOption(session, option string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
-// ListPanes lists all panes across all windows in a session. What marvel
-// decides on is read apart from the free text, in fields tmux cannot fill with
-// anything that breaks a row; a row that does not parse is an error.
+// ListPanes lists all panes across all windows in a session. ListPanes reads
+// identity fields separately from command and title text. An identity row that
+// does not match the expected field layout returns an error.
 func (d *Driver) ListPanes(session string) ([]PaneInfo, error) {
 	// A window name is passed on only when it is all hex digits, as a launch
 	// id is.
