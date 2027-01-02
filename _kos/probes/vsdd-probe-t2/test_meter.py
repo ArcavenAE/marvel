@@ -138,14 +138,6 @@ class OtelRows(unittest.TestCase):
         self.assertEqual(r["only_in_otel"], ["auto_mode_classifier", "compact"])
 
 
-class SmokeCheckIsStubbed(unittest.TestCase):
-    def test_the_smoke_run_check_says_it_waits_on_the_host_card(self):
-        p = subprocess.run([sys.executable, "-I", "-B", os.path.join(HERE, "meter.py"), "reconcile-smoke"],
-                           capture_output=True, text=True)
-        self.assertEqual(p.returncode, 3)
-        self.assertIn("R3", p.stderr)
-
-
 class FailedRequests(unittest.TestCase):
     """A failed request leaves an assistant record with the model <synthetic> and zero usage."""
 
