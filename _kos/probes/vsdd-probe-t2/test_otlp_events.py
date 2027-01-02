@@ -247,7 +247,9 @@ class Refuses(Case):
         for a in odd["attributes"]:
             if a["key"] == "event.name":
                 a["value"] = {"intValue": "1"}
-        self.refused({"0001": post(api()), "0002": post(odd)}, "0002")
+        # without token counts, only the event-name check can refuse it
+        odd["attributes"] = [a for a in odd["attributes"] if a["key"] not in TOKENS]
+        self.refused({"0001": post(api()), "0002": post(odd)}, "0002", "no readable event name")
 
     def test_a_logs_post_that_holds_no_record(self):
         for resources in ([], [{"scopeLogs": []}], [{"scopeLogs": [{"logRecords": []}]}]):
