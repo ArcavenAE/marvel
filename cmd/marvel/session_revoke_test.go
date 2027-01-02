@@ -116,3 +116,25 @@ func TestRevokeNoticeNamesTheUsualHomeGivenOverAnExportedOne(t *testing.T) {
 		t.Errorf("notice = %q, want it to contain %q", got, want)
 	}
 }
+
+// A home that --marvel-home would refuse is not printed, and neither is a shift
+// line without it.
+func TestRevokeNoticePrintsNoShiftLineForAHomeTheFlagRefuses(t *testing.T) {
+	t.Setenv("HOME", "/srv/"+strings.Repeat("h", 90))
+	t.Setenv("MARVEL_SOCKET", "")
+	t.Setenv("MARVEL_HOME", "")
+	was := []string{clusterName, socketPath, identityPath}
+	t.Cleanup(func() { clusterName, socketPath, identityPath = was[0], was[1], was[2] })
+	clusterName, socketPath, identityPath = "", "/tmp/control.sock", ""
+
+	got := revokeNotice(daemonrpc.SessionRevokeResult{SessionKey: "ws/squad-worker-g1-0", Team: "ws/squad", State: "running"})
+
+	if strings.Contains(got, "to replace the seat: marvel shift") {
+		t.Errorf("notice = %q, want no shift line", got)
+	}
+	for _, want := range []string{"replacement command not printed:", "socket path is 119 bytes"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("notice = %q, want it to contain %q", got, want)
+		}
+	}
+}
