@@ -24,7 +24,7 @@ func TestTheLoginReaderDoesNotWaitOnAPipe(t *testing.T) {
 		if f, err := os.OpenFile(pipe, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
 			_ = f.Close()
 		}
-		<-done
+		t.Log(<-done)
 		t.Fatal("the read waited on a pipe")
 	}
 }
