@@ -627,7 +627,7 @@ func applyQualifiedKey(cmd *cobra.Command, args []string, key string) error {
 // position of that argument; -1 is the last one. A test walks the command
 // tree and fails for a command whose Use line takes a key and is missing here.
 var keyArgCommands = map[string]int{
-	"marvel kill": 0, "marvel inject": 0, "marvel capture": 0, "marvel wait": 0,
+	"marvel kill": 0, "marvel session revoke": 0, "marvel inject": 0, "marvel capture": 0, "marvel wait": 0,
 	"marvel scale": 0, "marvel shift": 0, "marvel reset-health": 0,
 	"marvel plan": 0, "marvel converge": 0, "marvel backend verify": 0,
 	"marvel exposure add": 0, "marvel exposure end": 0, "marvel exposure void": 0,

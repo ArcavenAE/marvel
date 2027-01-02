@@ -1,6 +1,10 @@
 package daemonrpc
 
-import "github.com/arcavenae/marvel/internal/events"
+import (
+	"time"
+
+	"github.com/arcavenae/marvel/internal/events"
+)
 
 // The requests the daemon decodes, one type for each method that takes params.
 // A client builds them and the daemon decodes them, so both name the same
@@ -330,4 +334,28 @@ type FailoverParams struct {
 	Policy  string `json:"policy,omitempty"`
 	Account string `json:"account,omitempty"`
 	By      string `json:"by,omitempty"`
+}
+
+// Refusal codes carried in Response.Code.
+const (
+	CodeHeartbeatUnauthorized = "unauthorized"
+	CodeHeartbeatRevoked      = "revoked"
+	CodeHeartbeatStale        = "stale"
+)
+
+// SessionRevokeParams names the session whose token is revoked.
+type SessionRevokeParams struct {
+	SessionKey string `json:"session_key"`
+}
+
+// SessionRevokeResult is what a revoke reports. It never carries a token.
+type SessionRevokeResult struct {
+	SessionKey string    `json:"session_key"`
+	Team       string    `json:"team"`
+	IssuedAt   time.Time `json:"issued_at"`
+	Generation int64     `json:"generation"`
+	// State is the session's state at the revoke. NoReplace is why a shift
+	// would not replace the seat, empty when it would.
+	State     string `json:"state,omitempty"`
+	NoReplace string `json:"no_replace,omitempty"`
 }

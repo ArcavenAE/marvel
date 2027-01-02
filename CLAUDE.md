@@ -463,8 +463,8 @@ What exists today:
   producers (the other is `internal/usage`, fed by adapter streams). The
   token is minted per session at spawn and injected as
   `MARVEL_HEARTBEAT_TOKEN`, so a heartbeat is bound to the session it
-  claims; a mismatch is refused and lands on the ring as
-  `heartbeat.refused`. Records written before the token existed are
+  claims; a missing token is refused as `heartbeat.refused`, an unknown one
+  as `heartbeat.stale` and a revoked one as `heartbeat.revoked`. Records written before the token existed are
   admitted as `heartbeat.unbound` until those sessions end. See
   finding-022.
 - **`marvel inject`**, operator keystrokes into a pane.

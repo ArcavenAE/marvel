@@ -58,4 +58,5 @@ const (
 	MethodFailoverRelease   = "failover.release"
 	MethodFailoverClear     = "failover.clear"
 	MethodViewRefresh       = "view.refresh"
+	MethodSessionRevoke     = "session.revoke"
 )

@@ -67,9 +67,11 @@ type Spec struct {
 	// Manager defaults it to attached, so an enrolled cluster that never issued
 	// a disconnect renders the leaf as before.
 	LeafAttached bool
-	Admin        User
-	Seat         *SeatUser // the director seat, when the cluster declares one
-	Teams        []TeamUser
+	// ListedOnly keeps the broker to the hub addresses listed.
+	ListedOnly bool
+	Admin      User
+	Seat       *SeatUser // the director seat, when the cluster declares one
+	Teams      []TeamUser
 }
 
 // User is a broker user with a marvel-issued password.
@@ -202,6 +204,10 @@ func RenderConf(s Spec) (string, error) {
 		if s.HubCAFile != "" {
 			tls = fmt.Sprintf(", tls { ca_file: %q }", s.HubCAFile)
 		}
+		listed := ""
+		if s.ListedOnly {
+			listed = ", " + listedOnlyOption
+		}
 		urls := s.HubURLs
 		if len(urls) == 0 {
 			urls = []string{s.HubURL}
@@ -210,7 +216,7 @@ func RenderConf(s Spec) (string, error) {
 		for i, u := range urls {
 			quoted[i] = fmt.Sprintf("%q", u)
 		}
-		fmt.Fprintf(&b, "\nleafnodes {\n  remotes: [\n    { urls: [%s], nkey: $%s%s }\n  ]\n}\n", strings.Join(quoted, ", "), LeafSeedEnv, tls)
+		fmt.Fprintf(&b, "\nleafnodes {\n  remotes: [\n    { urls: [%s], nkey: $%s%s%s }\n  ]\n}\n", strings.Join(quoted, ", "), LeafSeedEnv, tls, listed)
 	}
 	return b.String(), nil
 }

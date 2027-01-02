@@ -47,6 +47,11 @@ type readingReloader interface {
 	ReloadRead() (read bool, err error)
 }
 
+// quietable is a Reloader whose events for a reload can be held back.
+type quietable interface {
+	setQuiet(bool)
+}
+
 // Manager keeps a managed broker's rendered configuration current with the
 // applied teams. Team passwords are minted here, held in memory for
 // injection into session environments (aae-orc-1qyo3), and written only to
@@ -72,7 +77,12 @@ type Manager struct {
 	hasLeafSeed func() bool
 	admin       User
 	seat        string            // the director seat's password; empty when no seat is declared
+	hubs        *hubStore         // remembered hub addresses; nil without hub.host_key or a file
 	passwords   map[string]string // broker user name (a team, or <team>.supervisor) -> password
+
+	// reloadMu keeps one render and reload at a time: each reads its answer
+	// from the broker's log. Taken before mu.
+	reloadMu sync.Mutex
 
 	// leafAttached is the operator's connect/disconnect decision, persisted
 	// beside the conf and defaulting to attached. It is an atomic rather than
@@ -92,6 +102,11 @@ type Manager struct {
 	// puts a server_name into a conf the running broker would refuse to
 	// reload (aae-orc-a7h5h). Nil reads as no broker running.
 	Broker BrokerNamer
+	// rendered is the hub remote of the last render, and freshRender that no
+	// broker was running for it; baselineRead and heldLogged keep what
+	// listedOnly does once.
+	rendered                              hubRemote
+	freshRender, baselineRead, heldLogged bool
 
 	// Events receives bus.global-role-unadmitted. Nil is safe: the daemon wires
 	// its ring, and a test may leave it unset.
@@ -248,6 +263,10 @@ func NewManager(dir, domain string, rb config.ResolvedBus, teams TeamLister, has
 		log.Printf("bus: recovered %d password(s) from %s; running sessions keep their credentials", n, filepath.Join(dir, AuthName))
 	}
 	m.leafAttached.Store(readLeafAttached(filepath.Join(dir, LeafStateName)))
+	// A file left by a key since removed still says what the broker was given.
+	if _, err := os.Stat(filepath.Join(dir, hubAddrsName)); rb.HubHostKey != "" || err == nil {
+		m.hubs = openHubStore(dir, rb.HubHostKey)
+	}
 	return m, nil
 }
 
@@ -390,6 +409,8 @@ func (m *Manager) Regenerate() (bool, error) {
 // regenerate is Regenerate, also reporting whether a reload was asked for and
 // the broker's answer to it was read.
 func (m *Manager) regenerate() (changed, read bool, err error) {
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
 	changed, err = m.Render()
 	if err != nil {
 		return changed, false, err
@@ -403,11 +424,50 @@ func (m *Manager) regenerate() (changed, read bool, err error) {
 		if err != nil {
 			return changed, false, fmt.Errorf("reload broker after rewrite: %w", err)
 		}
+		_, reading := m.Reloader.(readingReloader)
+		m.remoteSent(read || !reading)
 	}
 	if m.Reloader != nil {
 		m.confirmAsync()
 	}
 	return changed, read, nil
+}
+
+// reloadRendered renders and asks the broker to reload even when the files did
+// not change, for a list written earlier that the broker has not taken. taken
+// is true when the broker answered the reload, or when the reloader cannot
+// say and returned no error.
+func (m *Manager) reloadRendered() (taken bool, err error) {
+	return m.reloadHubList(false)
+}
+
+// reloadHubList is reloadRendered, with the broker's own events held back when
+// quiet.
+func (m *Manager) reloadHubList(quiet bool) (taken bool, err error) {
+	m.reloadMu.Lock()
+	defer m.reloadMu.Unlock()
+	if q, ok := m.Reloader.(quietable); ok {
+		q.setQuiet(quiet)
+		defer q.setQuiet(false)
+	}
+	if _, err := m.Render(); err != nil {
+		return false, err
+	}
+	switch r := m.Reloader.(type) {
+	case nil:
+		return false, errors.New("no broker to reload")
+	case readingReloader:
+		taken, err = r.ReloadRead()
+	default:
+		err = r.Reload()
+		taken = err == nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("reload broker after rewrite: %w", err)
+	}
+	m.remoteSent(taken)
+	m.confirmAsync()
+	return taken, nil
 }
 
 // omitServerName reports whether the conf leaves server_name out: when a broker
@@ -453,6 +513,30 @@ func (m *Manager) Render() (bool, error) {
 		Admin:        m.admin,
 	}
 	spec.OmitServerName = m.omitServerName()
+	m.rendered, m.freshRender = hubRemote{}, false
+	if m.hubs != nil && m.Broker != nil {
+		_, running, _ := m.Broker.ServerName()
+		m.freshRender = !running
+	}
+	// Only a conf that was written can be recorded.
+	written := false
+	defer func() {
+		if !written {
+			m.rendered = hubRemote{}
+		}
+	}()
+	if m.hubs != nil {
+		// What was given stays listed across renders and restarts, so a
+		// render for another reason never drops a good link.
+		spec.HubURLs = hubURLsWith(spec.HubURLs, m.hubs.given())
+	}
+	if spec.HubURL != "" && spec.LeafSeed && spec.LeafAttached {
+		urls := spec.HubURLs
+		if len(urls) == 0 {
+			urls = []string{spec.HubURL}
+		}
+		spec.ListedOnly = m.listedOnly(urls)
+	}
 	if m.bus.Seat != nil && m.seat != "" {
 		spec.Seat = &SeatUser{Workspace: m.bus.Seat.Workspace, Team: m.bus.Seat.Team, Password: m.seat}
 	}
@@ -541,6 +625,8 @@ func (m *Manager) Render() (bool, error) {
 	if err := m.writeSeatPass(spec.Seat); err != nil {
 		return changed, err
 	}
+	written = true
+	m.startsWith()
 	return changed, nil
 }
 

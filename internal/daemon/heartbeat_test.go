@@ -67,8 +67,8 @@ func TestHandleHeartbeatBindsToItsSession(t *testing.T) {
 		{
 			name: "peer token refused",
 			key:  selfKey, token: peerToken,
-			wantErr:   "does not match",
-			wantEvent: events.KindHeartbeatRefused,
+			wantErr:   "heartbeat token",
+			wantEvent: events.KindHeartbeatStale,
 		},
 		{
 			name: "no token refused",

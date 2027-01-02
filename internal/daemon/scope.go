@@ -122,6 +122,9 @@ type caller struct {
 	peerKnown bool
 	// peer is the process tree of a local caller, read at accept.
 	peer peerTrace
+	// seen is the class of the caller, set for a recorded method before its
+	// handler runs.
+	seen callerClass
 	// ctx ends when the caller's connection does. Only a method that holds the
 	// connection open (run.sandboxed) reads it; nil means no connection to watch.
 	ctx context.Context

@@ -328,6 +328,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(waitCmd())
 	root.AddCommand(runCmd())
 	root.AddCommand(killCmd())
+	root.AddCommand(sessionCmd())
 	root.AddCommand(shiftCmd())
 	root.AddCommand(resetHealthCmd())
 	root.AddCommand(viewCmd())

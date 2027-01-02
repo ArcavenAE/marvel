@@ -190,12 +190,16 @@ func readHubLeafz(mon string) ([]string, error) {
 	return names, nil
 }
 
-// hubLinesLocked is what Status shows: nothing without a hub_monitor. The
+// hubLinesLocked is what Status shows: the hub's leaf list with a
+// hub_monitor, and the remembered hub addresses with a hub.host_key. The
 // caller holds s.mu.
 func (s *Supervisor) hubLinesLocked() []string {
-	if s.mgr.bus.HubMonitor == "" {
-		return nil
+	var out []string
+	if s.mgr.bus.HubMonitor != "" {
+		out = HubStatusLines(s.hubReading, s.mgr.bus.HubExpectedLeafs, s.mgr.Domain(), s.now(), hubValidPolls*s.leafPoll)
 	}
-	r := s.hubReading
-	return HubStatusLines(r, s.mgr.bus.HubExpectedLeafs, s.mgr.Domain(), s.now(), hubValidPolls*s.leafPoll)
+	if s.mgr.hubs != nil {
+		out = append(out, s.mgr.hubs.lines()...)
+	}
+	return out
 }

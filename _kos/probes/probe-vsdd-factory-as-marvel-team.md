@@ -195,7 +195,7 @@ Unit tests (shell, with a fake `marvel` on PATH):
 
 **5.1 Environment, frozen for each series.**
 - **One probe host.** Arms run in series, never at once. Sessions on one macOS host share one config home and one rate limit.
-- **A probe marvel daemon** on its own `--socket` and tmux socket, with every `MARVEL_*` variable unset (`env | grep '^MARVEL_'` must print nothing).
+- **A probe marvel daemon** on its own `--socket` and tmux socket, started from a shell with every `MARVEL_*` variable unset (`env | grep '^MARVEL_'` must print nothing). This is a check on that shell, not on the seats: marvel sets `MARVEL_*` variables in its seats, and under a separate marvel home (`--marvel-home` or `MARVEL_HOME`) the seats also carry `MARVEL_HOME`.
 - **One account, one auth class, one Claude Code build,** with auto-update off (`DISABLE_AUTOUPDATER=1`). The probe daemon's PATH begins with a directory holding one `claude` symlink to the pinned version's absolute path, and the protocol file records that path. Before each run, the probe daemon launches one probe-socket pane exactly as it launches a seat, and `command -v claude` and `claude --version` in that pane must print the pinned path and build, or the run does not start. A seat resolves `claude` through its pane's environment, since marvel hands a command string to `tmux new-window` (`internal/runtime/adapter.go:287`).
 - **The pack:**
   - check `shasum -a 256` of the tarball against s2;

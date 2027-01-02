@@ -458,7 +458,7 @@ const (
 	// itself.
 	KindReconcileKilled Kind = "reconcile.killed"
 	// KindHeartbeatRefused records that a heartbeat claimed a session it
-	// was not issued for: it presented no token, or the wrong one, for a
+	// was not issued for: it presented no token for a
 	// session marvel minted a token for. Warning severity, and it names
 	// the claimed session, because the interesting case is not a broken
 	// agent reporting itself but one process reporting on another's
@@ -466,6 +466,12 @@ const (
 	// and shift readiness, so a forged one keeps a dead peer looking
 	// healthy for as long as it keeps sending.
 	KindHeartbeatRefused Kind = "heartbeat.refused"
+
+	// Revocation outcomes, and a token used after its session ended.
+	KindHeartbeatRevokeIssued Kind = "heartbeat.revoked.issued"
+	KindHeartbeatRevoked      Kind = "heartbeat.revoked"
+	KindHeartbeatStale        Kind = "heartbeat.stale"
+	KindHeartbeatAfterEnd     Kind = "heartbeat.after-end"
 	// KindHeartbeatUnbound records that a heartbeat was admitted against
 	// a session record carrying no token hash: a session spawned before
 	// marvel minted tokens, still beating across the upgrade. Warning
@@ -575,7 +581,19 @@ const (
 	KindBusReloadUnanswered Kind = "bus.reload-unanswered"
 	KindBusLeafUp           Kind = "bus.leaf.up"
 	KindBusLeafDown         Kind = "bus.leaf.down"
-	KindBusLeafUnenrolled   Kind = "bus.leaf.unenrolled"
+	// KindBusHubAddressUsed reports a new hub address given to the broker
+	// because the computer there showed the approved host key.
+	KindBusHubAddressUsed Kind = "bus.hub-address.used"
+	// KindBusHubAddressWrongKey reports a remembered hub address where a
+	// different host key answered; it is dropped.
+	KindBusHubAddressWrongKey Kind = "bus.hub-address.wrong-key"
+	// KindBusHubAddressNotTaken reports that the broker has not taken a hub
+	// list with a new address in it; the daemon tries again.
+	KindBusHubAddressNotTaken Kind = "bus.hub-address.not-taken"
+	// KindBusHubAddressUnproven reports a given hub address the link runs
+	// through that has not shown the approved key, or got too old.
+	KindBusHubAddressUnproven Kind = "bus.hub-address.unproven"
+	KindBusLeafUnenrolled     Kind = "bus.leaf.unenrolled"
 	// KindBusLeafDropped reports a hub leaf credential that did not survive a
 	// daemon change: the running broker was started with a leaf seed and this
 	// daemon's store holds none, or holds a different one. The link is gone or
@@ -767,6 +785,10 @@ var allKinds = []Kind{
 	KindReconcileAdopted,
 	KindReconcileKilled,
 	KindHeartbeatRefused,
+	KindHeartbeatRevokeIssued,
+	KindHeartbeatRevoked,
+	KindHeartbeatStale,
+	KindHeartbeatAfterEnd,
 	KindHeartbeatUnbound,
 	KindHeartbeatRefusalOnset,
 	KindHeartbeatRefusalClear,
@@ -798,6 +820,10 @@ var allKinds = []Kind{
 	KindBusReloadUnanswered,
 	KindBusLeafUp,
 	KindBusLeafDown,
+	KindBusHubAddressUsed,
+	KindBusHubAddressWrongKey,
+	KindBusHubAddressNotTaken,
+	KindBusHubAddressUnproven,
 	KindBusLeafUnenrolled,
 	KindBusLeafDropped,
 	KindBusGlobalRoleUnadmitted,

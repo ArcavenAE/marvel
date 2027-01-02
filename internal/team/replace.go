@@ -149,12 +149,9 @@ func collapseReplacements(t *api.Team, role string, rows []api.Session) ([]api.S
 	return out, len(entries)
 }
 
-// startReplacement begins the replacement of pred (D1, D2). It refuses with an
-// error, naming why, when it may not start: a shift in flight, a pruning or
-// hibernated team, a seat already in an entry, or the role's cap (D5, D7).
-// req is the handoff request the replacement consumes, nil for an operator
-// replacement with none. Caller holds c.mu.
-func (c *Controller) startReplacement(t *api.Team, role *api.Role, pred api.Session, cause, reason string, req *api.ShiftRequest) error {
+// replaceRefusal is why startReplacement would not replace pred, before
+// admission. It changes nothing. Caller holds c.mu.
+func (c *Controller) replaceRefusal(t *api.Team, role *api.Role, pred api.Session, cause string) error {
 	switch {
 	case cannotStartAgain(role):
 		return fmt.Errorf("team %s: role %s %s; it starts no replacement", t.Key(), role.Name, whyNotStarted(*role))
@@ -181,6 +178,45 @@ func (c *Controller) startReplacement(t *api.Team, role *api.Role, pred api.Sess
 		return fmt.Errorf("team %s: role %s already has the replacement of %s by %s standing; the request for %s waits",
 			t.Key(), role.Name, standing[0].Predecessor, standing[0].Successor, pred.Key())
 	}
+	return nil
+}
+
+// ReplaceRefusal says why `marvel shift --session --no-handoff` would not
+// replace sess now, or "" when it would. The team's budget is asked only at the
+// replacement itself.
+func (c *Controller) ReplaceRefusal(sess api.Session) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if sess.Team == "" {
+		return "it belongs to no team"
+	}
+	t, err := c.store.GetTeam(sess.Workspace + "/" + sess.Team)
+	if err != nil {
+		return "its team is not declared"
+	}
+	for i := range t.Roles {
+		if t.Roles[i].Name != sess.Role {
+			continue
+		}
+		if err := c.replaceRefusal(&t, &t.Roles[i], sess, replaceCauseOperator); err != nil {
+			return err.Error()
+		}
+		return ""
+	}
+	return "its role is not declared"
+}
+
+// startReplacement begins the replacement of pred (D1, D2). It refuses with an
+// error, naming why, when it may not start: a shift in flight, a pruning or
+// hibernated team, a seat already in an entry, or the role's cap (D5, D7).
+// req is the handoff request the replacement consumes, nil for an operator
+// replacement with none. Caller holds c.mu.
+func (c *Controller) startReplacement(t *api.Team, role *api.Role, pred api.Session, cause, reason string, req *api.ShiftRequest) error {
+	if err := c.replaceRefusal(t, role, pred, cause); err != nil {
+		return err
+	}
+	standing := replacementsOfRole(t, role.Name)
+
 	// A health restart ends the seat it adds to, so admission is not asked.
 	if t.Budget.Declared() && cause != replaceCauseHealth {
 		if v := c.admitSeat(t); v.Refused() {

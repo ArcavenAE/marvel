@@ -29,6 +29,8 @@ type Request struct {
 type Response struct {
 	Result json.RawMessage `json:"result,omitempty"`
 	Error  string          `json:"error,omitempty"`
+	// Code names why a token was refused, so a producer never reads the text.
+	Code string `json:"code,omitempty"`
 
 	// DaemonHome is the layout home this daemon is rooted at
 	// (~/.marvel), stamped on every response so a client can tell

@@ -233,6 +233,7 @@ func cloneSession(s *Session) Session {
 	out.SpendCacheWrite = copyInt(s.SpendCacheWrite)
 	out.CostSamples = slices.Clone(s.CostSamples)
 	out.APISamples = slices.Clone(s.APISamples)
+	out.HeartbeatRevoked = slices.Clone(s.HeartbeatRevoked)
 	if s.RingClaim != nil {
 		rc := *s.RingClaim
 		out.RingClaim = &rc
