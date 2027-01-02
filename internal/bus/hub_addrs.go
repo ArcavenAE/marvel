@@ -541,6 +541,8 @@ func (s *Supervisor) probeAndRecord(hosts []string) []string {
 			did = "marvel's own entry is off the list, and a configured URL still leads to an address that shows another key, so a person has to look"
 		case slices.Contains(off, host):
 			did = "it is taken off the list at once, also with the link up, which drops the link for a moment"
+		case slices.Contains(forgot, host) && configured[host]:
+			did = "marvel has forgotten it; it is configured by hand and stays, so a person has to look"
 		case slices.Contains(forgot, host):
 			did = "forgotten"
 		case configured[host]:
