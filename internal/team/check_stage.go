@@ -28,9 +28,10 @@ func (c *Controller) successor(t *api.Team, role *api.Role) *api.Session {
 	}
 }
 
-// shiftCheck takes a verdict for every role of the shift before any session is
-// touched. A refused role is left out; with every role refused the shift ends
-// where it began. Caller holds c.mu.
+// shiftCheck takes a verdict for every role of the shift. No role that names a
+// definition is touched before every such role has its verdict; a role without
+// one is repaired as usual, at the old generation. A refused role is left out;
+// with every role refused the shift ends where it began. Caller holds c.mu.
 func (c *Controller) shiftCheck(t *api.Team) {
 	// A role being checked is not reconciled: a role with all its seats has
 	// its finished check dropped, and the check would start over each pass.
@@ -101,9 +102,15 @@ func (c *Controller) sayLeftOut(t *api.Team, role string) {
 }
 
 // endWithNoRole ends a shift that has no role left to shift, at the generation
-// it began from.
+// it began from. With a seat kept at the new generation it ends there instead,
+// so that the next shift replaces that seat.
 func (c *Controller) endWithNoRole(t *api.Team) {
 	generation := t.Shift.OldGeneration
+	for _, sess := range c.store.ListSessionsByTeam(t.Workspace, t.Name) {
+		if sess.Generation == t.Generation && sess.State.CountsAsAlive() {
+			generation = t.Generation
+		}
+	}
 	events.Emit(c.Events, events.Event{
 		Kind:      events.KindShiftCompleted,
 		Severity:  events.SeverityWarning,
@@ -125,10 +132,25 @@ func (c *Controller) storeShift(t *api.Team, generation int64, shift api.ShiftSt
 	t.Generation, t.Shift = generation, shift
 }
 
-// leaveOutRole drops a role refused at its launch: the successors this shift
-// made for it are removed, its old seats stay, and the shift goes on.
+// leaveOutRole drops a role refused at its launch: its old seats stay, the
+// successors this shift made for it are removed, and the shift goes on. Where
+// the old seats alive no longer make the wanted count, that many successors are
+// kept in their place.
 func (c *Controller) leaveOutRole(t *api.Team, role *api.Role) {
-	for _, sess := range c.store.ListSessionsByTeamRoleGeneration(t.Workspace, t.Name, role.Name, t.Generation) {
+	successors := c.store.ListSessionsByTeamRoleGeneration(t.Workspace, t.Name, role.Name, t.Generation)
+	old := aliveSessions(withoutRetiring(t, sessionsOutsideGeneration(
+		c.store.ListSessionsByTeamRole(t.Workspace, t.Name, role.Name), t.Generation)))
+	short := t.DesiredReplicas(role) - len(old)
+	live := aliveSessions(successors)
+	sortNewestFirst(live)
+	keep := map[string]bool{}
+	for i := len(live) - 1; i >= 0 && len(keep) < short; i-- {
+		keep[live[i].Key()] = true
+	}
+	for _, sess := range successors {
+		if keep[sess.Key()] {
+			continue
+		}
 		if err := c.sessMgr.Delete(sess.Key()); err != nil {
 			log.Printf("shift: delete successor %s of a refused role: %v", sess.Key(), err)
 		}
@@ -158,46 +180,69 @@ func refusalCause(why string) string {
 }
 
 // reportCheckRefusals tells the team's supervisor of each cause that refuses a
-// role a start, once until no role of the team has it. The refusal's event is
-// raised where the start is refused; with no bus, no supervisor role, or the
+// role a start. The message names every role the cause refuses, and is sent
+// again only when a role it has not named joins. The refusal's event is raised
+// where the start is refused; with no bus, no supervisor role, or the
 // supervisor itself refused, the event is all there is.
 func (c *Controller) reportCheckRefusals(t *api.Team) {
 	if c.Publisher == nil || !hasSupervisorRole(t) || !addressable.MatchString(t.Workspace) || !addressable.MatchString(t.Name) {
 		return
 	}
-	stands := map[string]bool{}
+	var causes []string
+	roles, whys := map[string][]string{}, map[string]string{}
 	for _, role := range t.Roles {
 		why, ok := c.sessMgr.StandingRefusal(t.Workspace + "/" + t.Name + "/" + role.Name)
 		if !ok || role.Name == supervisorRoleName {
 			continue
 		}
 		key := t.Key() + "\x00" + refusalCause(why)
-		stands[key] = true
-		if c.checkReported[key] {
-			continue
+		if roles[key] == nil {
+			causes = append(causes, key)
+			whys[key] = why
 		}
-		if c.checkReported == nil {
-			c.checkReported = map[string]bool{}
+		roles[key] = append(roles[key], role.Name)
+	}
+	if c.checkReported == nil {
+		c.checkReported = map[string]map[string]bool{}
+	}
+	for _, key := range causes {
+		told, now, joined := c.checkReported[key], map[string]bool{}, false
+		for _, name := range roles[key] {
+			now[name] = true
+			joined = joined || !told[name]
 		}
-		c.checkReported[key] = true
-		c.publishCheckRefusal(t, role.Name, why)
+		c.checkReported[key] = now
+		if joined {
+			c.publishCheckRefusal(t, roles[key], whys[key])
+		}
 	}
 	for key := range c.checkReported {
-		if strings.HasPrefix(key, t.Key()+"\x00") && !stands[key] {
+		if strings.HasPrefix(key, t.Key()+"\x00") && roles[key] == nil {
 			delete(c.checkReported, key)
 		}
 	}
 }
 
-// publishCheckRefusal sends one refusal, once: a publish that fails is logged
-// and not tried again.
-func (c *Controller) publishCheckRefusal(t *api.Team, role, why string) {
+// publishCheckRefusal sends the roles one cause refuses, once: a publish that
+// fails is logged and not tried again.
+func (c *Controller) publishCheckRefusal(t *api.Team, roles []string, why string) {
 	now := c.nowUTC()
 	id := newULID(now)
 	corr := fmt.Sprintf("check-refused/%s/%s/%s", t.Workspace, t.Name, id)
-	text := fmt.Sprintf("check-refused: role %s in %s is refused a start: %s", role, t.Key(), why)
-	if release := "marvel reset-health " + t.Key() + " --role " + role; !strings.Contains(why, release) {
-		text += "; release it with `" + release + "`"
+	commands := make([]string, len(roles))
+	for i, role := range roles {
+		commands[i] = "marvel reset-health " + t.Key() + " --role " + role
+	}
+	var text string
+	if len(roles) == 1 {
+		text = fmt.Sprintf("check-refused: role %s in %s is refused a start: %s", roles[0], t.Key(), why)
+		// A hold's reason already names the command.
+		if !strings.Contains(why, commands[0]+"`") {
+			text += "; release it with `" + commands[0] + "`"
+		}
+	} else {
+		text = fmt.Sprintf("check-refused: roles %s in %s are refused a start: %s; release each with `%s`",
+			strings.Join(roles, ", "), t.Key(), why, strings.Join(commands, "`, `"))
 	}
 	env := envelope.Envelope{
 		SchemaVersion: 1,
@@ -213,6 +258,6 @@ func (c *Controller) publishCheckRefusal(t *api.Team, role, why string) {
 	ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
 	defer cancel()
 	if err := c.Publisher.PublishRoleInbox(ctx, t.Workspace, t.Name, supervisorRoleName, env, corr); err != nil {
-		log.Printf("check refusal: %s role %s: publish: %v", t.Key(), role, err)
+		log.Printf("check refusal: %s roles %s: publish: %v", t.Key(), strings.Join(roles, ", "), err)
 	}
 }

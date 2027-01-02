@@ -1471,7 +1471,9 @@ const (
 	ShiftNone      ShiftPhase = ""
 	ShiftLaunching ShiftPhase = "launching"
 	// ShiftChecking is a shift that has not yet had a verdict for every role
-	// it names; it has touched no session.
+	// it names. No role that names a definition is touched before every such
+	// role has its verdict; a role without one is repaired as usual, at the
+	// old generation.
 	ShiftChecking ShiftPhase = "checking"
 	ShiftDraining ShiftPhase = "draining"
 )

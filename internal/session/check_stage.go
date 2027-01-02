@@ -17,13 +17,34 @@ func (e *CheckRefusal) Error() string { return e.Why + ": " + ErrPlacementRefuse
 
 func (e *CheckRefusal) Unwrap() error { return ErrPlacementRefused }
 
+// Stopped reports a check ended because marvel is stopping, which says nothing
+// about the role.
+func (e *CheckRefusal) Stopped() bool { return e.Why == preflightStopped }
+
 // CheckStart asks for the verdict on sess's role and uses up no pass, so that a
-// start that follows still checks. pending means no answer yet; refused means a
-// check said no. The wait is bounded by the check's own limits.
+// start that follows still checks. pending means no answer yet, which includes
+// a check that a stop ended; refused means the role cannot start, and
+// StandingRefusal says why. The wait is bounded by the check's own limits.
 func (m *Manager) CheckStart(sess *api.Session) (refused, pending bool) {
 	_, err := m.libraryPassFor(sess, true)
 	var no *CheckRefusal
-	return errors.As(err, &no), errors.Is(err, errStillChecking)
+	switch {
+	case err == nil:
+		return false, false
+	case errors.Is(err, errStillChecking):
+		return false, true
+	case errors.As(err, &no):
+		return !no.Stopped(), no.Stopped()
+	}
+	// No check fails another way today. One that did would say why here
+	// rather than pass in silence.
+	m.refusedMu.Lock()
+	defer m.refusedMu.Unlock()
+	if m.standing == nil {
+		m.standing = map[string]string{}
+	}
+	m.standing[sess.Workspace+"/"+sess.Team+"/"+sess.Role] = err.Error()
+	return true, false
 }
 
 // StandingRefusal is why a check last refused the role, until the role starts

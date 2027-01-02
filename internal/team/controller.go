@@ -116,8 +116,9 @@ type Controller struct {
 	// handoff-missing: a report whose publish failed waits here for its retry.
 	busReports map[string]*busReport
 
-	// checkReported is the team and cause of each refusal already told.
-	checkReported map[string]bool
+	// checkReported is, for each team and cause already told, the roles that
+	// were named and still stand refused.
+	checkReported map[string]map[string]bool
 
 	// roleHealth tracks per-role crash-loop state: restart count and
 	// next-allowed-restart deadline. Keyed by workspace/team/role so
@@ -3061,7 +3062,8 @@ func (c *Controller) shiftLaunch(t *api.Team, role *api.Role) {
 			}
 			if err := c.sessMgr.Create(sess); err != nil {
 				var no *session.CheckRefusal
-				if errors.As(err, &no) {
+				// A stop of marvel leaves the role in: the shift asks again.
+				if errors.As(err, &no) && !no.Stopped() {
 					c.leaveOutRole(t, role)
 					return
 				}
