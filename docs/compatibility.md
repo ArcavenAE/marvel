@@ -56,13 +56,16 @@ refuses to start: an earlier migration was interrupted or the file is stale. Mov
 A daemon refuses a store stamped newer than the schema it knows, so a version 1
 binary cannot open a migrated store. To go back across the migration:
 
-1. Stop the daemon with `marvel stop --teardown`, which ends every seat. A
-   plain `marvel stop` leaves seats running, and the restored store does not
-   record the ones started after the migration. If a service manager runs the
-   daemon, stop it through that manager so it does not restart (see
-   [Switching a running broker to managed](admin-guide.md#switching-a-running-broker-to-managed)
-   in the admin guide). A daemon that came back before then may have started
-   seats again. Check that the daemon has exited before you move the store.
+1. If the fleet is suspended, resume it first. Stop the daemon with `marvel
+   stop --teardown`, which ends every seat the daemon recorded, unless the
+   fleet is suspended. A plain `marvel stop` leaves seats running, and the
+   restored store does not record the ones started after the migration. If a
+   service manager runs the daemon, stop it through that manager so it does not
+   restart (see [Switching a running broker to
+   managed](admin-guide.md#switching-a-running-broker-to-managed) in the admin
+   guide). A daemon that came back before then may have started seats again.
+   After `marvel stop --teardown`, check that the daemon and every seat have
+   exited before you move the store.
 2. Move the version 2 store aside. Keep it.
 3. Copy `<store>.v1.bak` to the store path.
 4. Move `<store>.v1.bak` aside too, so that a later upgrade can take a new one.
