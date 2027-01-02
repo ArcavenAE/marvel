@@ -42,8 +42,7 @@ func TestARecordRefusalIsListedBeforeItBlocks(t *testing.T) {
 	r := followRig(t)
 	at := r.now.Add(-time.Minute)
 	r.add(recCall(r.ago(2*time.Minute), "c1", "Bash"), recRefused(at.Format(time.RFC3339Nano), "c1", "Deploy"))
-	r.pass()
-	r.wantNoCause()
+	r.wait()
 	want := listedRefusal{Source: "session-record", Tool: "Bash", CallID: "c1", Reason: "Deploy"}
 	got := r.listed()
 	if len(got) != 1 || !got[0].At.Equal(at) {
@@ -53,7 +52,7 @@ func TestARecordRefusalIsListedBeforeItBlocks(t *testing.T) {
 	if got[0] != want {
 		t.Fatalf("refusal = %+v, want %+v", got[0], want)
 	}
-	r.pass()
+	r.wait()
 	if got := r.listed(); len(got) != 1 {
 		t.Fatalf("list after a second pass = %+v, want no double", got)
 	}
