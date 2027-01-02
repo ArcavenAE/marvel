@@ -7,6 +7,7 @@ monitoring documentation for the api_request log event.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -105,6 +106,59 @@ class Converts(Case):
         self.assertEqual(m.returncode, 0, m.stdout + m.stderr)
         self.assertTrue(json.loads(m.stdout)["pass"])
 
+    def test_meter_cost_accepts_the_output_and_keeps_the_otel_only_row(self):
+        with open(OTEL, encoding="utf-8") as f:
+            source = [json.loads(line) for line in f if line.strip()]
+        records = [api(model=e["model"], query_source=e["query_source"], **{k: e[k] for k in TOKENS})
+                   for e in source]
+        p = self.convert({"0001": post(*records)})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        with tempfile.TemporaryDirectory() as d:
+            run = os.path.join(d, "run")
+            shutil.copytree(RUN, run)
+            with open(os.path.join(run, "run.json"), encoding="utf-8") as f:
+                conf = json.load(f)
+            # the fixture's unmeasured seat makes cost refuse, whatever the OTEL file holds
+            conf["seats"] = [s for s in conf["seats"] if s["transcript"]]
+            with open(os.path.join(run, "run.json"), "w", encoding="utf-8") as f:
+                json.dump(conf, f)
+            converted = os.path.join(d, "otel.jsonl")
+            with open(converted, "w", encoding="utf-8") as f:
+                f.write(p.stdout)
+            costs = []
+            for otel in (OTEL, converted):
+                m = subprocess.run([sys.executable, "-I", "-B", METER, "cost", run, "--otel", otel],
+                                   capture_output=True, text=True)
+                self.assertEqual(m.returncode, 0, m.stdout + m.stderr)
+                costs.append(json.loads(m.stdout))
+        self.assertIn("auto_mode_classifier", costs[1]["otel_only"])
+        self.assertEqual(costs[1]["otel_only"], costs[0]["otel_only"])
+        self.assertEqual(costs[1]["total_usd"], costs[0]["total_usd"])
+
+    def test_stderr_counts_the_sessions_and_each_query_source(self):
+        _, err = self.events({"0001": post(api(), api(query_source="agent"), api(**{"session.id": "s-2"}))})
+        self.assertIn('sessions=2 query_sources={"agent": 1, "repl_main_thread": 2}', err)
+
+    def test_a_resend_with_the_same_request_id_is_kept_and_reported(self):
+        first = api(request_id="r-1")
+        again = api(request_id="r-1")
+        again["observedTimeUnixNano"] = "1760522400000000001"
+        again["attributes"].reverse()
+        events, err = self.events({"0001": post(first), "0002": post(again)})
+        self.assertEqual(len(events), 2)
+        self.assertIn("warning: 1 api_request record(s) repeat", err)
+
+    def test_equal_counts_alone_are_not_a_repeat(self):
+        later = api()
+        later["timeUnixNano"] = "1760522400000000001"
+        for files in ({"0001": post(api(), later)},
+                      {"0001": post(api(request_id="r-1"), api(request_id="r-2"))},
+                      {"0001": post(api(request_id="r-1"), api(request_id="r-1", **{"session.id": "s-2"}))}):
+            with self.subTest(files=files):
+                events, err = self.events(files)
+                self.assertEqual(len(events), 2)
+                self.assertNotIn("warning:", err)
+
     def test_a_record_marked_only_by_its_body_is_not_dropped(self):
         bare = api()
         bare["attributes"] = [a for a in bare["attributes"] if a["key"] != "event.name"]
@@ -143,6 +197,49 @@ class Refuses(Case):
     def test_a_post_whose_records_are_not_a_list(self):
         self.refused({"0001": json.dumps({"resourceLogs": [{"scopeLogs": [{"logRecords": {}}]}]})},
                      "0001", "logRecords")
+
+    def test_a_post_that_omits_or_misnames_a_record_list(self):
+        for shape in ({"scope_logs": []}, {"instrumentationLibraryLogs": []},
+                      {"scopeLogs": [{"log_records": [api()]}]},
+                      {"scopeLogs": [{"logrecords": [api()]}]},
+                      {"scopeLogs": [{"instrumentationLibraryLogs": []}]}):
+            with self.subTest(shape=list(shape)):
+                self.refused({"0001": post(api()), "0002": json.dumps({"resourceLogs": [shape]})},
+                             "0002")
+
+    def test_token_attributes_on_a_record_not_marked_api_request(self):
+        unmarked = api()
+        unmarked["attributes"] = [a for a in unmarked["attributes"] if a["key"] != "event.name"]
+        del unmarked["body"]
+        self.refused({"0001": post(api()), "0002": post(unmarked)}, "0002")
+
+    def test_two_marks_that_disagree(self):
+        for name, body in (("user_prompt", "claude_code.api_request"), ("api_request", "claude_code.user_prompt")):
+            with self.subTest(name=name):
+                odd = api()
+                odd["body"] = {"stringValue": body}
+                for a in odd["attributes"]:
+                    if a["key"] == "event.name":
+                        a["value"] = {"stringValue": name}
+                self.refused({"0001": post(api()), "0002": post(odd)}, "0002", "disagree")
+
+    def test_a_repeated_request_id_with_another_model_or_count(self):
+        for change in ({"input_tokens": 9}, {"model": "claude-opus-5-6"}):
+            with self.subTest(change=change):
+                self.refused({"0001": post(api(request_id="r-1")),
+                              "0002": post(api(request_id="r-1", **change))}, "0002", "request_id")
+
+    def test_a_json_key_that_appears_twice(self):
+        whole = post(api())
+        twice = '{"resourceLogs": [], ' + whole[1:]
+        self.refused({"0001": whole, "0002": twice}, "0002", "twice")
+
+    def test_an_attribute_value_with_two_types(self):
+        both = api()
+        for a in both["attributes"]:
+            if a["key"] == "input_tokens":
+                a["value"] = {"intValue": "1", "stringValue": "1000"}
+        self.refused({"0001": post(both)}, "0001", "input_tokens")
 
     def test_a_directory_with_nothing_to_price(self):
         self.refused({}, "no files")
