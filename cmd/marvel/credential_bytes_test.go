@@ -52,11 +52,11 @@ func TestCredentialPutPrintsTheBytesItSent(t *testing.T) {
 	}
 }
 
-// The table's last column is the count held, "-" from a daemon that sends none.
+// The table's last column is the count held, "-" where the daemon sends none.
 func TestCredentialTableShowsTheByteCount(t *testing.T) {
 	for _, tc := range []struct{ name, row, want string }{
-		{"a count", `{"name":"bus","kind":"seat-secret","binding":"b","bytes":11}`, "11"},
-		{"an older daemon", `{"name":"bus","kind":"seat-secret","binding":"b"}`, "-"},
+		{"a count", `{"name":"bus","kind":"nats-nkey-seed","binding":"b","bytes":11}`, "11"},
+		{"no count sent", `{"name":"bus","kind":"seat-secret","binding":"b"}`, "-"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := captureStdout(t, func() {
