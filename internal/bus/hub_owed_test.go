@@ -477,3 +477,32 @@ func TestAStopWaitsForTheOwedReloadAndStartsNoOther(t *testing.T) {
 }
 
 func noAddresses(context.Context, string) ([]string, error) { return nil, nil }
+
+// Where a configured URL, by number or by name, still leads to an address that
+// shows another key, only marvel's own entry comes off, and the event and the
+// status say that a person has to look.
+func TestAnotherKeyOnAnAddressAConfiguredURLStillLeadsTo(t *testing.T) {
+	for name, byName := range map[string]bool{"by number": false, "by name": true} {
+		t.Run(name, func(t *testing.T) {
+			r := newHubRig(t)
+			r.serveHostKey(t, newSigner(t))
+			if byName {
+				r.configured = "nats-leaf://hub.invalid:7442"
+			} else {
+				r.configured = r.newAddr()
+			}
+			r.writeBook(t, []hubAddr{{Host: "::1", LastProven: time.Now()}}, []string{"::1"})
+			_, m, ring := r.daemon(t, loopbackListen(t), r.approved)
+			const said = "a configured URL still leads to an address that shows another key"
+			waitFor(t, loadedBrokerWait, "the event to say a configured URL still leads there", func() bool {
+				return slices.ContainsFunc(messages(ring, events.KindBusHubAddressWrongKey), func(s string) bool { return strings.Contains(s, said) })
+			})
+			if lines := strings.Join(m.hubs.lines(), "\n"); !strings.Contains(lines, "marvel's own entry is off the list") {
+				t.Errorf("status lines do not say marvel's own entry is off:\n%s", lines)
+			}
+			if got := m.hubs.given(); len(got) != 0 {
+				t.Errorf("given = %q, want marvel's own entry gone", got)
+			}
+		})
+	}
+}
