@@ -16,8 +16,9 @@ import (
 // Such a row counts as alive, so nothing starts its seat again.
 //
 // One pane of this launch, by its mark or its window's name and with no mark
-// naming another key or launch, that is the only candidate and is recorded by
-// no other row, is taken over.
+// naming another key or launch, that is the only key- or launch-window-matching
+// pane, recorded by no other row, is taken over; other unkeyed panes do not
+// block that match.
 // The row is removed only when tmux listed, no pane carries the key, and no
 // marvel pane without a key is left unrecorded in the workspace, since one made
 // before keys could be the row's. Anything else holds the row and says why.
@@ -68,11 +69,13 @@ func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, re
 		// launch's, and no mark on them names another key or launch. A key alone
 		// can be an earlier launch's, since a name is handed out again.
 		var marked, ours, unmarked []string
+		foreign := map[string]bool{} // marked with another key
 		for _, p := range panes[name] {
 			born := row.LaunchID != "" && p.Window == row.LaunchID
 			switch {
 			case p.Stamp == key || born:
 				marked = append(marked, p.ID)
+				foreign[p.ID] = p.Stamp != "" && p.Stamp != key
 				keyFits := p.Stamp == "" || p.Stamp == key
 				launchFits := p.Launch == "" || p.Launch == row.LaunchID
 				if (born && keyFits && launchFits) ||
@@ -88,27 +91,23 @@ func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, re
 		switch {
 		case len(marked) == 1 && len(ours) == 1 && recordedByPane[marked[0]] == "":
 			m.takeOver(actor, row, marked[0], recordedByPane, held)
-		case len(marked) == 1 && recordedByPane[marked[0]] != "":
-			m.reportHeld(actor, row, fmt.Sprintf(
-				"pane %s carries its key and session %s records it. To free it, look at the pane first, "+
-					"then run `marvel delete session %s`", marked[0], recordedByPane[marked[0]], key))
-		case len(marked) > 1 && len(ours) == 1 && recordedByPane[ours[0]] == "":
-			var others []string
+		case len(marked) == 1 && recordedByPane[marked[0]] != "",
+			len(ours) == 1 && recordedByPane[ours[0]] != "":
 			for _, pane := range marked {
 				if recordedByPane[pane] == "" {
 					held[pane] = true
 				}
-				if pane != ours[0] {
-					others = append(others, pane)
-				}
+			}
+			owned := marked[0]
+			if len(ours) == 1 {
+				owned = ours[0]
 			}
 			m.reportHeld(actor, row, fmt.Sprintf(
-				"pane %s is this launch's. The others (%s) carry its key or its launch's window name and "+
-					"may be another seat's. To free it, look at the pane first, then run `%s` and "+
-					"`marvel delete session %s`. `marvel reap` does not know a held row and kills these panes",
-				ours[0], strings.Join(others, ", "), killPaneCommand(ours[0]), key))
+				"pane %s matches its key or its launch's window name and session %s records it. "+
+					"To free it, look at the pane first, then run `marvel delete session %s`",
+				owned, recordedByPane[owned], key))
 		case len(marked) > 0 || len(unmarked) > 0:
-			candidates, why := marked, "carry its key"
+			candidates, why := marked, "match its key or its launch's window name"
 			switch {
 			case len(marked) == 0:
 				candidates, why = unmarked, "carry no key, so any could be its own"
@@ -117,28 +116,46 @@ func (m *Manager) settleRowsWithoutPane(names []string, prefix, actor string, re
 				why = "carry its key or its launch's window name but not this launch's marks, " +
 					"or no key at all, so none is proven its own"
 			}
-			var kill []string
+			offered := candidates
+			said := fmt.Sprintf("these panes %s: %s", why, strings.Join(candidates, ", "))
+			if len(ours) == 1 {
+				offered = ours
+				others := slices.DeleteFunc(slices.Clone(marked), func(p string) bool { return p == ours[0] })
+				said = fmt.Sprintf("pane %s is this launch's. The others (%s) carry its key or its launch's "+
+					"window name and may be another seat's", ours[0], strings.Join(others, ", "))
+			}
+			unrecorded := false
 			for _, pane := range candidates {
-				if recordedByPane[pane] == "" {
-					held[pane] = true
+				if recordedByPane[pane] != "" {
+					continue
+				}
+				held[pane], unrecorded = true, true
+				if foreign[pane] {
+					said += fmt.Sprintf(". Pane %s carries another seat's key, so no line kills it", pane)
+				}
+			}
+			var kill []string
+			for _, pane := range offered {
+				if recordedByPane[pane] == "" && !foreign[pane] {
 					kill = append(kill, "`"+killPaneCommand(pane)+"`")
 				}
 			}
 			free := fmt.Sprintf("`marvel delete session %s`", key)
-			switch {
-			case len(kill) == 0:
+			switch len(kill) {
+			case 0:
 				free = "To free it, look at the pane first, then run " + free
-			case len(ours) == 0 && len(kill) > 1:
+			case 1:
+				free = fmt.Sprintf("To free it, look at the pane first, then run %s and %s", kill[0], free)
+			default:
 				free = fmt.Sprintf("To free it, look at each pane first; at most one of them is this seat's, "+
 					"so run only that one's line, leave the others, then run %s. The lines: %s",
 					free, strings.Join(kill, ", "))
-			default:
-				free = fmt.Sprintf("To free it, look at the pane first, then run %s and %s", strings.Join(kill, ", "), free)
 			}
-			if len(kill) > 0 {
-				free += ". `marvel reap` does not know a held row and kills these panes"
+			if unrecorded {
+				free += ". `marvel reap` does not preserve this hold; it can kill unrecorded panes " +
+					"carrying the created marker"
 			}
-			m.reportHeld(actor, row, fmt.Sprintf("these panes %s: %s. %s", why, strings.Join(candidates, ", "), free))
+			m.reportHeld(actor, row, said+". "+free)
 		default:
 			if err := m.dropSession(row, "session removed at start: no pane was recorded and none is running for it"); err != nil {
 				log.Printf("session %s: remove row with no pane: %v", key, err)
