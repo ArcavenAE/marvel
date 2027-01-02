@@ -31,29 +31,32 @@ func TestRevokeNoticeShiftCommandKeepsTheTarget(t *testing.T) {
 		ownHome                   bool
 		cluster, socket, identity string
 		// want is what follows base; DEFAULT is the default socket of the
-		// home in effect and HOMEDIR a marvel home given for the call.
+		// home in effect and HOMEDIR that marvel home.
 		want string
 	}{
-		"nothing given":            {want: " --socket DEFAULT"},
+		"nothing given":            {want: " --socket DEFAULT --marvel-home HOMEDIR"},
 		"a marvel home":            {ownHome: true, want: " --socket DEFAULT --marvel-home HOMEDIR"},
 		"a marvel home and a name": {ownHome: true, cluster: "lab", want: " --cluster lab --marvel-home HOMEDIR"},
-		"a cluster":                {cluster: "lab", want: " --cluster lab"},
-		"a socket":                 {socket: "/tmp/a dir/m.sock", want: " --socket '/tmp/a dir/m.sock'"},
-		"an identity":              {cluster: "lab", identity: "/keys/it's", want: ` --cluster lab --identity '/keys/it'\''s'`},
+		"a cluster":                {cluster: "lab", want: " --cluster lab --marvel-home HOMEDIR"},
+		"a socket":                 {socket: "/tmp/a dir/m.sock", want: " --socket '/tmp/a dir/m.sock' --marvel-home HOMEDIR"},
+		"an identity":              {cluster: "lab", identity: "/keys/it's", want: ` --cluster lab --marvel-home HOMEDIR --identity '/keys/it'\''s'`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			home := ""
+			// Short made-up paths, so each home's socket fits.
+			const user = "/srv/made-up-user"
+			home, named := "", user+"/.marvel"
 			if c.ownHome {
 				// Short, so its socket fits; nothing is written under it.
 				home = "/srv/made-up-marvel-home"
+				named = home
 			}
-			t.Setenv("HOME", t.TempDir())
+			t.Setenv("HOME", user)
 			t.Setenv("MARVEL_SOCKET", "")
 			t.Setenv("MARVEL_HOME", home)
 			was := []string{clusterName, socketPath, identityPath}
 			t.Cleanup(func() { clusterName, socketPath, identityPath = was[0], was[1], was[2] })
 			clusterName, socketPath, identityPath = c.cluster, c.socket, c.identity
-			want := base + strings.NewReplacer("DEFAULT", config.ResolveSocket(), "HOMEDIR", home).Replace(c.want) + "\n"
+			want := base + strings.NewReplacer("DEFAULT", config.ResolveSocket(), "HOMEDIR", named).Replace(c.want) + "\n"
 
 			got := revokeNotice(daemonrpc.SessionRevokeResult{SessionKey: "ws/squad-worker-g1-0", Team: "ws/squad", State: "running"})
 

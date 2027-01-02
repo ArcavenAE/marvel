@@ -87,8 +87,9 @@ func revokeNotice(r daemonrpc.SessionRevokeResult) string {
 	return b.String()
 }
 
-// targetFlags is what a printed command needs to reach the daemon this one
-// reached, as the same caller.
+// targetFlags preserves explicit target and identity flags, a resolved address
+// or cluster name, and the marvel home. Implicit SSH authentication is resolved
+// again from the shell running the printed command.
 func targetFlags() string {
 	flag, value := "", ""
 	switch {
@@ -110,10 +111,10 @@ func targetFlags() string {
 	if flag != "" {
 		out = " " + flag + " " + shellArg(value)
 	}
-	// A cluster name is read from the marvel home's config, so a home other
-	// than the usual one goes along.
-	if home := paths.NonDefaultHome(); home != "" {
-		out += " --marvel-home " + shellArg(home)
+	// A cluster name is read from the marvel home's config, and the shell that
+	// runs the line may export another home, so the home is always named.
+	if layout, err := paths.Default(); err == nil {
+		out += " --marvel-home " + shellArg(layout.Home)
 	}
 	if identityPath != "" {
 		out += " --identity " + shellArg(identityPath)
