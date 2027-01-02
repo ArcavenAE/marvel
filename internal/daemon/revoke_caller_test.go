@@ -168,7 +168,7 @@ func TestRevokeIsRefusedWithoutACallerRecord(t *testing.T) {
 		setup func(d *Daemon) (caller, func())
 	}{
 		{
-			name:  "a local caller with no class",
+			name:  "a local caller whose process was not read",
 			setup: func(*Daemon) (caller, func()) { return localCaller(), func() {} },
 		},
 		{
@@ -212,5 +212,11 @@ func TestRevokeIsRefusedWithoutACallerRecord(t *testing.T) {
 				t.Errorf("revoke issued events = %d, want 0", n)
 			}
 		})
+	}
+}
+
+func TestACallerNeverClassedIsRefused(t *testing.T) {
+	if got := revokeRefusal(localCaller()); !strings.Contains(got, "no caller record for this call") {
+		t.Errorf("refusal = %q, want it to say there is no caller record", got)
 	}
 }
