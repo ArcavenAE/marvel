@@ -74,8 +74,12 @@ func revokeNotice(r daemonrpc.SessionRevokeResult) string {
 	b.WriteString("broker tokens the seat already holds last until their own end")
 	if r.NoReplace == "" {
 		b.WriteString(", so replace the seat promptly\n")
-		fmt.Fprintf(&b, "to replace the seat: marvel shift %s --session %s --no-handoff%s\n",
-			shellArg(r.Team), shellArg(r.SessionKey), targetFlags())
+		if target, err := targetFlags(); err != nil {
+			fmt.Fprintf(&b, "replacement command not printed: %v; issue shift with the original target and home environment\n", err)
+		} else {
+			fmt.Fprintf(&b, "to replace the seat: marvel shift %s --session %s --no-handoff%s\n",
+				shellArg(r.Team), shellArg(r.SessionKey), target)
+		}
 	} else {
 		fmt.Fprintf(&b, "\nno shift replaces this seat now: %s\n", r.NoReplace)
 	}
@@ -90,7 +94,7 @@ func revokeNotice(r daemonrpc.SessionRevokeResult) string {
 // targetFlags preserves explicit target and identity flags, a resolved address
 // or cluster name, and the marvel home. Implicit SSH authentication is resolved
 // again from the shell running the printed command.
-func targetFlags() string {
+func targetFlags() (string, error) {
 	flag, value := "", ""
 	switch {
 	case socketPath != "":
@@ -111,15 +115,19 @@ func targetFlags() string {
 	if flag != "" {
 		out = " " + flag + " " + shellArg(value)
 	}
-	// A cluster name is read from the marvel home's config, and the shell that
-	// runs the line may export another home, so the home is always named.
+	// A cluster name is read from the marvel home's config, so include the
+	// effective home when it resolves and can be represented in the printed
+	// command.
 	if layout, err := paths.Default(); err == nil {
+		if _, err := paths.ParseHome(layout.Home, "--marvel-home"); err != nil {
+			return "", err
+		}
 		out += " --marvel-home " + shellArg(layout.Home)
 	}
 	if identityPath != "" {
 		out += " --identity " + shellArg(identityPath)
 	}
-	return out
+	return out, nil
 }
 
 var plainShellArg = regexp.MustCompile(`^[A-Za-z0-9_./:@-]+$`)

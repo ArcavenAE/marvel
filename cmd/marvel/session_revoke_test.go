@@ -23,8 +23,9 @@ func TestRevokeNoticeNamesTheShiftCommandAndTheHealthcheck(t *testing.T) {
 	}
 }
 
-// The printed shift command goes to the daemon the revoke went to, as the same
-// caller, and is safe to paste.
+// The printed shift command keeps the target flags and a resolvable marvel
+// home. Implicit SSH authentication requires the environment described in the
+// user guide.
 func TestRevokeNoticeShiftCommandKeepsTheTarget(t *testing.T) {
 	const base = "marvel shift ws/squad --session ws/squad-worker-g1-0 --no-handoff"
 	for name, c := range map[string]struct {
