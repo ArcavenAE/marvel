@@ -21,33 +21,69 @@ const fakeMarvel = `#!/bin/bash
 echo "$*" >> "$FAKE_LOG"
 case "$1 $2" in
 "daemon ") [[ "$FAKE_MODE" == daemon-dies ]] && exit 1
-  echo $$ > "$FAKE_STATE.daemon"; while [[ ! -e "$FAKE_STATE.stop" ]]; do sleep 0.1; ((SECONDS < 60)) || exit 1; done ;;
-"example ") echo demo ;;
+  echo $$ > "$FAKE_STATE.daemon"; while [[ ! -e "$FAKE_STATE.stop" ]]; do sleep 0.1; ((SECONDS < 60)) || exit 1; done
+  [[ "$FAKE_MODE" != daemon-fails-stop ]] || exit 3 ;;
+"example ") [[ "$FAKE_MODE" == example-empty ]] || echo demo ;;
 "example demo") echo '[workspace]' ;;
 "work "*) [[ "$FAKE_MODE" == work-fails ]] && exit 1
-  echo 1 > "$FAKE_STATE" ;;
+  echo 1 > "$FAKE_STATE"
+  mkdir -p "$TMUX_TMPDIR/tmux-$(id -u)"
+  echo up > "$TMUX_TMPDIR/tmux-$(id -u)/marvel"
+  echo "$TMUX_TMPDIR/tmux-$(id -u)/marvel" > "$FAKE_STATE.tmux"
+  [[ "$FAKE_MODE" != daemon-dies-after-work ]] || kill "$(cat "$FAKE_STATE.daemon")" ;;
 "shift "*) [[ "$FAKE_MODE" == shift-noop ]] || echo 2 > "$FAKE_STATE" ;;
 "get sessions")
   # No daemon, no answer.
   [[ "$FAKE_MODE" == daemon-dies ]] && exit 1
+  [[ "$FAKE_MODE" == daemon-dies-after-work && -e "$FAKE_STATE" ]] && exit 1
   g=$(cat "$FAKE_STATE" 2>/dev/null) || { echo '[]'; exit 0; }
+  # Without -o it prints the table, one row a session.
+  if [[ -z "$3" ]]; then
+    [[ "$FAKE_MODE" == get-empty ]] || printf 'demo squad squad-agent-g%s-0\ndemo squad squad-agent-g%s-1\n' "$g" "$g"
+    exit 0
+  fi
   echo x >> "$FAKE_STATE.polls"
   state=running; [[ "$FAKE_MODE" == never-runs ]] && state=pending
   [[ "$FAKE_MODE" == shift-leaves-pending && $g == 2 ]] && state=pending
   # slow-start answers running only from the fourth look on.
   [[ "$FAKE_MODE" == slow-start ]] && (($(wc -l < "$FAKE_STATE.polls") < 4)) && state=pending
   ws=demo; [[ "$FAKE_MODE" == another-workspace ]] && ws=other
-  s() { echo "{\"Workspace\":\"$ws\",\"Team\":\"squad\",\"Generation\":$1,\"State\":\"$state\"}"; }
+  s() {
+    local gen="$1"
+    [[ "$FAKE_MODE" == no-generation && "$gen" == 1 ]] && gen=null
+    echo "{\"Workspace\":\"$ws\",\"Team\":\"squad\",\"Generation\":$gen,\"State\":\"$state\"}"
+  }
   case "$FAKE_MODE" in
   one-session) echo "[$(s $g)]" ;;
   shift-keeps-old) if [[ $g == 2 ]]; then echo "[$(s 1),$(s 2),$(s 2)]"; else echo "[$(s $g),$(s $g)]"; fi ;;
   *) echo "[$(s $g),$(s $g)]" ;;
   esac ;;
 "stop --teardown") [[ "$FAKE_MODE" == stop-fails ]] && exit 1
+  [[ "$FAKE_MODE" == tmux-left ]] || echo down > "$(cat "$FAKE_STATE.tmux")"
   [[ "$FAKE_MODE" == daemon-stays ]] || : > "$FAKE_STATE.stop" ;;
 *) exit 2 ;;
 esac
 `
+
+// fakeTmux answers for a server recorded in the socket's file as "up".
+const fakeTmux = `#!/bin/bash
+[[ "$1" == -S && "$(cat "$2" 2>/dev/null)" == up ]] || exit 1
+[[ "$3" != kill-server ]] || echo down > "$2"
+`
+
+// tmuxGone reports whether the fake tmux server of the last run was ended.
+func tmuxGone(t *testing.T, state string) bool {
+	t.Helper()
+	sock, err := os.ReadFile(filepath.Join(state, "gen.tmux"))
+	if err != nil {
+		return true
+	}
+	raw, err := os.ReadFile(strings.TrimSpace(string(sock)))
+	if err != nil {
+		return true
+	}
+	return strings.TrimSpace(string(raw)) != "up"
+}
 
 // daemonGone reports whether the fake daemon the last run started has exited.
 func daemonGone(t *testing.T, state string) bool {
@@ -75,6 +111,9 @@ func runQuickstartIn(t *testing.T, mode string) (bool, string, []string, string)
 	t.Helper()
 	bin, state := t.TempDir(), t.TempDir()
 	if err := os.WriteFile(filepath.Join(bin, "marvel"), []byte(fakeMarvel), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte(fakeTmux), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	script, err := filepath.Abs(filepath.Join("..", "..", "scripts", quickstartScript))
@@ -118,7 +157,8 @@ func readmeQuickstart(t *testing.T) []string {
 	return cmds
 }
 
-// The script runs every command the README tells a new user to run.
+// The script runs the commands the README tells a new user to run, with
+// `get sessions` once instead of watching.
 func TestQuickstartRunsTheReadmeCommands(t *testing.T) {
 	t.Parallel()
 	passed, out, calls := runQuickstart(t, "")
@@ -156,6 +196,14 @@ func TestQuickstartFailsWhenAStepDoesNothing(t *testing.T) {
 		"another-workspace":    "2 running sessions",
 		"shift-leaves-pending": "after the shift",
 		"shift-keeps-old":      "after the shift",
+		// A command that only exits 0 does not pass.
+		"example-empty": "marvel example",
+		"get-empty":     "marvel get sessions",
+		"tmux-left":     "tmux server",
+		// The tmux server outlives a daemon that dies, and is ended too.
+		"daemon-dies-after-work": "daemon",
+		"no-generation":          "generation",
+		"daemon-fails-stop":      "exited with an error",
 	} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -163,6 +211,9 @@ func TestQuickstartFailsWhenAStepDoesNothing(t *testing.T) {
 			// A failed run leaves no daemon behind.
 			if !daemonGone(t, state) {
 				t.Errorf("the daemon the script started is still running\n%s", out)
+			}
+			if !tmuxGone(t, state) {
+				t.Errorf("the tmux server is still running\n%s", out)
 			}
 			if passed || !strings.Contains(out, "quickstart-smoke:") || !strings.Contains(out, want) {
 				t.Errorf("passed = %v; want a failure naming %q\n%s", passed, want, out)
