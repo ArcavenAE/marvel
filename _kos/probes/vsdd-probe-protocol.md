@@ -57,8 +57,8 @@ This departs from Claude Code's default setup, the same way in both arms, and th
 **Run rulings (director, 2027-01-02).** These apply to every probe session in both arms.
 
 - **Transcripts.** They stay under `~/.claude`, written under the computer's own login. Only the probe's own transcripts are copied into the probe folder. No login file is copied or opened.
-- **No file copy through marvel.** No seat runs `marvel cp`. The probe daemon's log shows no read of the file-copy settings before the run and none after it. One such read ends the run.
-- **Setting sources.** Each session runs with `--setting-sources project,local`, once a first session has shown that the login works and the pack's hooks run. If either fails, the probe operator stops and tells director. No run uses the user's own hooks.
+- **No file copy through marvel.** No seat runs `marvel cp`. Before and after the run, the probe operator reads the probe daemon's log from its start for `cp policy:`. Any such line ends the run.
+- **Setting sources.** The first S14 branch session in each arm runs with `--setting-sources project,local` and the pinned MCP flags; its request is part of the smoke run. It must show that the login works and the pack's hooks run before any later session starts. If either fails, the probe operator stops and tells director. No run uses the user's own hooks.
 
 ## 3. Project, seed and suite
 
