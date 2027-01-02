@@ -1,6 +1,7 @@
 package session
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -143,4 +144,24 @@ func TestPreflightWritesNoPasswordFileAfterAStop(t *testing.T) {
 	default:
 	}
 	f.notRun(t)
+}
+
+// A shift asks for a verdict without starting anything. A check that a stop
+// ended has none to give, while a start is still refused.
+func TestPreflightStopLeavesAShiftsCheckUnanswered(t *testing.T) {
+	f := passFixture(t, "exit 0", "1m")
+	writeStub(t, f.stub, f.out, fmt.Sprintf("/bin/sleep 30 &\necho $! > '%s/child'\nwait", f.out))
+	t.Cleanup(f.mgr.StopChecks)
+	if _, pending := f.mgr.CheckStart(builderSession()); !pending {
+		t.Fatal("control: the first ask was not left to a running check")
+	}
+	f.childPID(t)
+	f.mgr.StopChecks()
+	checkEnded(t, f.mgr)
+	if refused, pending := f.mgr.CheckStart(builderSession()); refused || !pending {
+		t.Errorf("after the stop, refused = %v, pending = %v, want still checking", refused, pending)
+	}
+	if err := f.mgr.Create(builderSession()); !errors.Is(err, ErrPlacementRefused) {
+		t.Errorf("a start after the stop = %v, want refused", err)
+	}
 }
