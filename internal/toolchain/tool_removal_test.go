@@ -84,7 +84,7 @@ flood)
 	echo "$refusal" >&2
 	seq 5000 | sed 's/^/2027-01-01T19:45:24.000000Z ERROR codex_core::exec: failed /' >&2
 	;;
-inside) echo "note: $refusal, then the call ran" >&2 ;;
+inside) echo "the run could not stop $refusal" >&2 ;;
 Error:* | FATAL* | Panic*) echo "$mode" >&2 ;;
 twoperline)
 	echo '{"type":"item.completed","item":{"type":"reasoning"}} {"type":"item.completed","item":{"type":"command_execution"}}'
