@@ -114,7 +114,9 @@ type Controller struct {
 	// busReports is what the controller keeps, in memory, about delivering each
 	// bus-credential report (bus_refusal.go), the way publishRecords does for
 	// handoff-missing: a report whose publish failed waits here for its retry.
-	busReports map[string]*busReport
+	// checkReported is the team and cause of each refusal already told.
+	checkReported map[string]bool
+	busReports    map[string]*busReport
 
 	// roleHealth tracks per-role crash-loop state: restart count and
 	// next-allowed-restart deadline. Keyed by workspace/team/role so
@@ -1162,6 +1164,8 @@ func (c *Controller) reconcileTeam(t *api.Team) {
 
 	// Tell each seat whose view moved, on the handoff timing, during a shift too.
 	c.deliverViewNotices(t)
+
+	c.reportCheckRefusals(t)
 
 	if t.Shift.Phase != api.ShiftNone {
 		c.reconcileShift(t)
@@ -2559,6 +2563,12 @@ func (c *Controller) initiateShiftIfLocked(teamKey, role string, check func(*api
 
 	oldGen := t.Generation
 	newGen := oldGen + 1
+	phase := api.ShiftLaunching
+	for _, r := range t.Roles {
+		if r.Definition != "" && slices.Contains(roles, r.Name) {
+			phase = api.ShiftChecking
+		}
+	}
 	if err := c.store.UpdateTeam(teamKey, func(live *api.Team) error {
 		// Re-check inside the lock — another caller could have started
 		// a shift between our snapshot and this mutation.
@@ -2572,7 +2582,7 @@ func (c *Controller) initiateShiftIfLocked(teamKey, role string, check func(*api
 		}
 		live.Generation = newGen
 		live.Shift = api.ShiftState{
-			Phase:         api.ShiftLaunching,
+			Phase:         phase,
 			OldGeneration: oldGen,
 			RoleIndex:     0,
 			Roles:         roles,
@@ -2680,6 +2690,10 @@ roles:
 		}
 		// A held role starts nothing, so it is asked for no handoff either.
 		if cannotStartAgain(role) {
+			continue
+		}
+		// Nor is one whose check refusal stands: its shift would leave it out.
+		if role.Definition != "" && c.sessMgr.RefusalStands(c.successor(t, role)) {
 			continue
 		}
 		conds := role.Shift.Conditions()
@@ -2832,6 +2846,11 @@ func (c *Controller) firstSessionOverRemainder(t *api.Team, role *api.Role, head
 }
 
 func (c *Controller) reconcileShift(t *api.Team) {
+	// Checking comes before the timeout: a check has its own limits.
+	if t.Shift.Phase == api.ShiftChecking {
+		c.shiftCheck(t)
+		return
+	}
 	// Shift timeout: bound how long a shift may run. A launch whose new
 	// generation never reaches readiness would otherwise keep the team in
 	// phase=launching forever, both generations running and scale refused
@@ -3025,18 +3044,8 @@ func (c *Controller) shiftLaunch(t *api.Team, role *api.Role) {
 		// so a dead row keeps its index and the replacement gets a fresh,
 		// non-colliding one.
 		for i := len(live); i < desired; i++ {
-			name := fmt.Sprintf("%s-%s-g%d-%d", t.Name, role.Name, t.Generation, c.nextIndex(t, role, t.Generation))
-			sess := &api.Session{
-				Name:       name,
-				Workspace:  t.Workspace,
-				Team:       t.Name,
-				Role:       role.Name,
-				Generation: t.Generation,
-				Runtime:    role.Runtime,
-				Definition: role.Definition,
-				WorkDir:    c.placement(t, role),
-				Task:       role.Task,
-			}
+			sess := c.successor(t, role)
+			name := sess.Name
 			if i < len(predecessors) {
 				sess.Predecessor = predecessors[len(predecessors)-1-i].Key()
 				if req, ok := t.Shift.HandoffRequests[sess.Predecessor]; ok {
@@ -3049,6 +3058,11 @@ func (c *Controller) shiftLaunch(t *api.Team, role *api.Role) {
 				return
 			}
 			if err := c.sessMgr.Create(sess); err != nil {
+				var no *session.CheckRefusal
+				if errors.As(err, &no) {
+					c.leaveOutRole(t, role)
+					return
+				}
 				if !errors.Is(err, session.ErrPlacementRefused) && !errors.Is(err, session.ErrExposureRefused) && !errors.Is(err, session.ErrSettingsFileRefused) {
 					log.Printf("shift: create session %s: %v", name, err)
 				}

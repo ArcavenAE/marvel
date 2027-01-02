@@ -331,7 +331,20 @@ func (f *restartFixture) keys(ws string) []string {
 }
 
 func TestAShiftWithEveryRoleRefusedTouchesNothing(t *testing.T) {
-	f, key := startedRoles(t, "check-all", &fakePublisher{}, definitionRole("builder", 1), definitionRole("tester", 1))
+	f := newCheckFixture(t, &fakePublisher{})
+	// No supervisor role here: it names no definition and would be shifted.
+	createTeamFixture(t, f.store, "check-all", "squad", []api.Role{definitionRole("builder", 1), definitionRole("tester", 1)})
+	key := "check-all/squad"
+	if err := f.store.UpdateTeam(key, func(tm *api.Team) error { tm.Company = "acme-roles"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if !f.passUntil(func() bool {
+		keys := f.keys("check-all")
+		return len(keys) == 2
+	}) {
+		t.Fatal("control: the two roles did not start")
+	}
+	f.passes(3)
 	before := f.keys("check-all")
 	old, err := f.store.GetTeam(key)
 	if err != nil {
@@ -401,7 +414,7 @@ func TestARoleRefusedAtItsLaunchKeepsItsOldSeats(t *testing.T) {
 		made.Add(1)
 		f.refuseAll()
 	}
-	if err := f.ctrl.InitiateShift(key, ""); err != nil {
+	if err := f.ctrl.InitiateShift(key, "builder"); err != nil {
 		t.Fatal(err)
 	}
 	if !f.ended(key) {

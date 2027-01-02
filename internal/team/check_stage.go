@@ -1,0 +1,184 @@
+package team
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/arcavenae/marvel/contracts/go/envelope"
+	"github.com/arcavenae/marvel/internal/api"
+	"github.com/arcavenae/marvel/internal/events"
+)
+
+// successor is the next session a shift would make for role.
+func (c *Controller) successor(t *api.Team, role *api.Role) *api.Session {
+	return &api.Session{
+		Name:       fmt.Sprintf("%s-%s-g%d-%d", t.Name, role.Name, t.Generation, c.nextIndex(t, role, t.Generation)),
+		Workspace:  t.Workspace,
+		Team:       t.Name,
+		Role:       role.Name,
+		Generation: t.Generation,
+		Runtime:    role.Runtime,
+		Definition: role.Definition,
+		WorkDir:    c.placement(t, role),
+		Task:       role.Task,
+	}
+}
+
+// shiftCheck takes a verdict for every role of the shift before any session is
+// touched. A refused role is left out; with every role refused the shift ends
+// where it began. Caller holds c.mu.
+func (c *Controller) shiftCheck(t *api.Team) {
+	// A role being checked is not reconciled: a role with all its seats has
+	// its finished check dropped, and the check would start over each pass.
+	for i := range t.Roles {
+		if !slices.Contains(t.Shift.Roles, t.Roles[i].Name) {
+			c.reconcileRoleAt(t, &t.Roles[i], shiftRepairGeneration(t, t.Roles[i].Name))
+		}
+	}
+	checked := map[string]bool{}
+	for name, ok := range t.Shift.Checked {
+		checked[name] = ok
+	}
+	waiting := false
+	var passed []string
+	for _, name := range t.Shift.Roles {
+		if _, done := checked[name]; !done {
+			role := roleOf(t, name)
+			if role == nil || role.Definition == "" || role.Schedule != nil || cannotStartAgain(role) {
+				checked[name] = true
+			} else if refused, pending := c.sessMgr.CheckStart(c.successor(t, role)); pending {
+				waiting = true
+				continue
+			} else {
+				checked[name] = !refused
+			}
+		}
+		if checked[name] {
+			passed = append(passed, name)
+		}
+	}
+	c.reportCheckRefusals(t)
+	next := t.Shift
+	next.Checked = checked
+	generation := t.Generation
+	switch {
+	case waiting:
+	case len(passed) == 0:
+		generation, next = t.Shift.OldGeneration, api.ShiftState{}
+		events.Emit(c.Events, events.Event{
+			Kind:      events.KindShiftCompleted,
+			Severity:  events.SeverityWarning,
+			Workspace: t.Workspace,
+			Team:      t.Name,
+			Message:   fmt.Sprintf("every role was refused a start; no session was touched, gen %d stands", generation),
+		})
+	default:
+		next.Phase, next.Roles, next.Checked, next.StartedAt = api.ShiftLaunching, passed, nil, c.nowUTC()
+	}
+	c.storeShift(t, generation, next)
+}
+
+func (c *Controller) storeShift(t *api.Team, generation int64, shift api.ShiftState) {
+	if err := c.store.UpdateTeam(t.Key(), func(live *api.Team) error {
+		live.Generation, live.Shift = generation, shift
+		return nil
+	}); err != nil {
+		log.Printf("shift: %s: store the shift: %v", t.Key(), err)
+		return
+	}
+	t.Generation, t.Shift = generation, shift
+}
+
+// leaveOutRole drops a role refused at its launch: the successors this shift
+// made for it are removed, its old seats stay, and the shift goes on.
+func (c *Controller) leaveOutRole(t *api.Team, role *api.Role) {
+	for _, sess := range c.store.ListSessionsByTeamRoleGeneration(t.Workspace, t.Name, role.Name, t.Generation) {
+		if err := c.sessMgr.Delete(sess.Key()); err != nil {
+			log.Printf("shift: delete successor %s of a refused role: %v", sess.Key(), err)
+		}
+	}
+	c.reportCheckRefusals(t)
+	// Taken off the shift's roles, not stepped over: a role stepped over
+	// counts as carried, and its repairs would take the new generation.
+	next, generation := t.Shift, t.Generation
+	next.Roles = slices.DeleteFunc(slices.Clone(next.Roles), func(name string) bool { return name == role.Name })
+	next.Phase = api.ShiftLaunching
+	// With no role left and none carried, the shift ends where it began.
+	if len(next.Roles) == 0 {
+		generation, next = t.Shift.OldGeneration, api.ShiftState{}
+	}
+	c.storeShift(t, generation, next)
+}
+
+var refusalTook = regexp.MustCompile(` after [0-9][0-9.hmsµn]*`)
+
+// refusalCause is a refusal's reason without what differs between two runs of
+// one failing check: the hold's ending and the time the check took.
+func refusalCause(why string) string {
+	why, _, _ = strings.Cut(why, "; held until")
+	return refusalTook.ReplaceAllString(why, "")
+}
+
+// reportCheckRefusals tells the team's supervisor of each cause that refuses a
+// role a start, once until no role of the team has it. The refusal's event is
+// raised where the start is refused; with no bus, no supervisor role, or the
+// supervisor itself refused, the event is all there is.
+func (c *Controller) reportCheckRefusals(t *api.Team) {
+	if c.Publisher == nil || !hasSupervisorRole(t) || !addressable.MatchString(t.Workspace) || !addressable.MatchString(t.Name) {
+		return
+	}
+	stands := map[string]bool{}
+	for _, role := range t.Roles {
+		why, ok := c.sessMgr.StandingRefusal(t.Workspace + "/" + t.Name + "/" + role.Name)
+		if !ok || role.Name == supervisorRoleName {
+			continue
+		}
+		key := t.Key() + "\x00" + refusalCause(why)
+		stands[key] = true
+		if c.checkReported[key] {
+			continue
+		}
+		if c.checkReported == nil {
+			c.checkReported = map[string]bool{}
+		}
+		c.checkReported[key] = true
+		c.publishCheckRefusal(t, role.Name, why)
+	}
+	for key := range c.checkReported {
+		if strings.HasPrefix(key, t.Key()+"\x00") && !stands[key] {
+			delete(c.checkReported, key)
+		}
+	}
+}
+
+// publishCheckRefusal sends one refusal, once: a publish that fails is logged
+// and not tried again.
+func (c *Controller) publishCheckRefusal(t *api.Team, role, why string) {
+	now := c.nowUTC()
+	id := newULID(now)
+	corr := fmt.Sprintf("check-refused/%s/%s/%s", t.Workspace, t.Name, id)
+	text := fmt.Sprintf("check-refused: role %s in %s is refused a start: %s", role, t.Key(), why)
+	if release := "marvel reset-health " + t.Key() + " --role " + role; !strings.Contains(why, release) {
+		text += "; release it with `" + release + "`"
+	}
+	env := envelope.Envelope{
+		SchemaVersion: 1,
+		MessageID:     id,
+		CorrelationID: &corr,
+		Sender:        envelope.Sender{AgentID: escalationSender, Workspace: t.Workspace},
+		Recipient:     envelope.Recipient{Address: fmt.Sprintf("role://%s/%s", t.Name, supervisorRoleName)},
+		Performative:  envelope.PerformativeREQUEST,
+		Authority:     &envelope.Authority{Strength: envelope.StrengthNone},
+		Content:       envelope.Content{Type: envelope.TypeSignal, Data: text},
+		SentAt:        now.UTC(),
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), publishTimeout)
+	defer cancel()
+	if err := c.Publisher.PublishRoleInbox(ctx, t.Workspace, t.Name, supervisorRoleName, env, corr); err != nil {
+		log.Printf("check refusal: %s role %s: publish: %v", t.Key(), role, err)
+	}
+}
