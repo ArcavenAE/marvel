@@ -506,3 +506,20 @@ func TestAnotherKeyOnAnAddressAConfiguredURLStillLeadsTo(t *testing.T) {
 		})
 	}
 }
+
+// A configured address marvel had remembered and never given, once it shows
+// another key, is forgotten, stays configured, and needs a person to look.
+func TestAnotherKeyOnARememberedConfiguredAddressSaysBoth(t *testing.T) {
+	r := newHubRig(t)
+	r.serveHostKey(t, newSigner(t))
+	r.configured = r.newAddr()
+	r.writeBook(t, []hubAddr{{Host: "::1", LastProven: time.Now()}}, nil)
+	_, _, ring := r.daemon(t, loopbackListen(t), r.approved)
+	waitFor(t, loadedBrokerWait, "the wrong key to be reported", func() bool { return len(messages(ring, events.KindBusHubAddressWrongKey)) > 0 })
+	got := messages(ring, events.KindBusHubAddressWrongKey)[0]
+	for _, want := range []string{"forgotten", "configured by hand and stays, so a person has to look"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("bus.hub-address.wrong-key = %q, want it to say %q", got, want)
+		}
+	}
+}
