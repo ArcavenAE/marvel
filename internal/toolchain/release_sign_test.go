@@ -34,10 +34,11 @@ const signStubLog = `#!/bin/sh
 printf '%s %s\n' "$(basename "$0")" "$*" >> "$SCRATCH/calls"
 `
 
-// signStubXcrun logs like signStubLog. For "notarytool submit" asked for JSON
-// it also answers as the real tool does: exit 0 and one object with a status.
+// signStubXcrun logs like signStubLog. For "notarytool submit" and for a wait
+// on the id it gave, asked for JSON, it also answers as the real tool does:
+// exit 0 and one object with the id and a status.
 const signStubXcrun = signStubLog + `case "$1 $2 $*" in
-"notarytool submit "*"--output-format json"*)
+"notarytool submit "*"--output-format json"* | "notarytool wait "*" wait sub-123 "*"--output-format json"*)
 	printf '{"id":"sub-123","status":"%s"}\n' "${NOTARY_STATUS:-Accepted}" ;;
 esac
 `
@@ -121,6 +122,13 @@ func runSignSteps(t *testing.T, platforms []string, extraEnv ...string) (errs ma
 	write(filepath.Join(work, "scripts", "create-dmg.sh"), "#!/bin/sh\n: > \"$3\"\n")
 	write(filepath.Join(work, "scripts", "create-pkg.sh"), "#!/bin/sh\n: > \"$4\"\n")
 
+	// The notarize script is the real one: it is part of what is under test.
+	notarize, err := os.ReadFile(filepath.Join("..", "..", "scripts", "notarize.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(filepath.Join(work, "scripts", "notarize.sh"), string(notarize))
+
 	env := append(os.Environ()[:0:0],
 		"PATH="+stubs+":/usr/bin:/bin", "HOME="+scratch, "LANG=C",
 		"SCRATCH="+scratch, "FIXTURES="+fixtures, "VERSION=1.0.0", "TAG=v1.0.0", "GH_TOKEN=unused",
@@ -180,8 +188,8 @@ func TestSignJobUploadsNothingWhenNotarizationIsRefused(t *testing.T) {
 		t.Error("the sign step reported success on an Invalid answer")
 	}
 	calls, _ := os.ReadFile(filepath.Join(scratch, "calls"))
-	if !strings.Contains(string(calls), "notarytool submit") {
-		t.Errorf("nothing was submitted, so the refusal was not reached:\n%s", calls)
+	if !strings.Contains(string(calls), "notarytool wait sub-123 ") {
+		t.Errorf("nothing was waited for, so the refusal was not reached:\n%s", calls)
 	}
 	if strings.Contains(string(calls), "stapler") {
 		t.Errorf("stapled a refused artifact:\n%s", calls)
